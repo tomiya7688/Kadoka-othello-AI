@@ -41,6 +41,43 @@ Kadoka check: 1 error(s)
 
 詳細は `tools/kadoka_rule_checker/README.md` を参照。
 
+## Linux
+
+CIのLinux検証と同じ手順で、configure → build → CTest → headless smokeを行う。
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build --config Release --parallel 4
+ctest --test-dir build -C Release --output-on-failure
+./build/kadoka_othello_headless 2 8 "" 12345
+```
+
+Runtime-only（AI Creator無効）ビルド:
+
+```bash
+cmake -S . -B build-runtime -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DKADOKA_BUILD_AI_CREATOR=OFF
+cmake --build build-runtime --config Release --target kadoka_othello_headless kadoka_othello_core_tests --parallel 4
+ctest --test-dir build-runtime -C Release -R '^kadoka_othello_core_tests$' --output-on-failure
+./build-runtime/kadoka_othello_headless 2 8 "" 12345
+```
+
+サニタイザー付きDebugビルド（ASan / LeakSanitizer / UBSan）:
+
+```bash
+cmake -S . -B build-safety -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DKADOKA_BUILD_AI_CREATOR=ON \
+  -DCMAKE_CXX_COMPILER=g++ \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -D_GLIBCXX_ASSERTIONS" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" \
+  -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+cmake --build build-safety --config Debug --parallel 4
+ctest --test-dir build-safety -C Debug --output-on-failure
+```
+
+clang++で行う場合は `-DCMAKE_CXX_COMPILER=clang++` に変え、ビルド先を `build-safety-clang` などに分ける。clang++のサニタイザーはclang用のASanランタイム（Ubuntuでは `libclang-rt-18-dev` 等）が必要。
+
+- 生成したビルドディレクトリ（`build*/`）は追跡しない。`.gitignore` で除外している。
+- LeakSanitizerの既定終了コードはコンパイラ・ランタイムの版で変わる。確認時は `ASAN_OPTIONS=exitcode=23` を付けると CI の probe（終了コード23を期待）と揃う。
+
 ## Headless Runner
 
 ビルド後の `kadoka_othello_headless` を使用する。
