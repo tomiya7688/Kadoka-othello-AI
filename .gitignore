@@ -2,6 +2,7 @@
 build/
 build-runtime/
 build-safety/
+build-safety-clang/
 
 # Codex local task context
 .codex/
