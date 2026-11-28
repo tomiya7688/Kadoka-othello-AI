@@ -1,5 +1,6 @@
 # Local build output
 build/
+build-runtime/
 
 # Codex local task context
 .codex/
