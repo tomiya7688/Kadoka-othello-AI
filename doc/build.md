@@ -74,3 +74,32 @@ build\Release\kadoka_othello_headless.exe 100 8 - 12345 - - board-state.jsonl ga
 - BoardState/GameAux: Game Record v1。2本同時指定する
 
 Record仕様は `doc/game-record-v1.md`。
+
+## CI: LeakSanitizerの動作確認
+
+対象: `.github/workflows/cpp-memory-safety.yml` の「Verify LeakSanitizer is active」ステップ。
+
+目的: ASan/LSanが有効で、意図的なリークを実際に検出できることを確認する。
+
+手順:
+
+1. `leak_probe.cpp`（`new int[8]()` を解放せずに終了する）を `-fsanitize=address,undefined` でビルドする。
+2. `ASAN_OPTIONS="${ASAN_OPTIONS}:exitcode=23"` を付けて実行する。
+3. 終了コードが **23** で、かつログに `LeakSanitizer: detected memory leaks` があれば成功とする。どちらか一方でも満たさなければCIを失敗させる。
+
+注記（LeakSanitizerの既定終了コードは版で変わる）:
+
+- リークを検出した時のLSanの既定終了コードは、コンパイラ版やランタイム版で異なる前提で扱う。本リポジトリの検証（Ubuntu 24.04、g++ 13.3.0、clang++ 18.1.3、`libclang-rt-18-dev`）では既定が **1** だった。版による既定値の保証はないため、CIでは終了コードを明示的に23へ固定している。
+- 固定に使うのは `exitcode=23`。`LSAN_OPTIONS` だけでも同じ結果になるが、ジョブ共通の `LSAN_OPTIONS` に依存せず、判定対象の probe 実行行で `ASAN_OPTIONS` に指定する。
+- 判定を「0以外」に緩めない。0以外では、ASan/UBSanの別種のエラーやprobe自体のクラッシュも成功扱いになり、LSanが無効化された場合の検出漏れを見逃すため。
+- 同じ理由で、終了コードの一致とログ文言の両方を要求する。
+- 対照確認: リークしないプログラムに同じ設定を付けると終了コードは0になり、判定は失敗しない（失敗扱いはリーク検出時だけ）。
+
+ローカル再現（既定値の確認）:
+
+```bash
+g++ -g -fsanitize=address,undefined -fno-omit-frame-pointer leak_probe.cpp -o probe && ./probe; echo $?
+ASAN_OPTIONS="exitcode=23" ./probe; echo $?
+```
+
+`clang++` の場合は `libclang-rt-18-dev` が必要になる。
