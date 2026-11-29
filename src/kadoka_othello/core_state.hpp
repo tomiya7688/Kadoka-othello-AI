@@ -12,6 +12,31 @@
 namespace kadoka::othello {
 
 inline constexpr const char* kCoreStateFormat = "kadoka.core_state.v1";
+inline constexpr const char* kCoreStateFormatV2 = "kadoka.core_state.v2";
+
+/*
+{
+  "責務": { "GameVariant": "ゲームの勝敗規則の種類（標準・ミゼール）を表す" }
+}
+*/
+enum class GameVariant : std::uint8_t {
+    Standard,
+    Misere,
+};
+
+/*
+{
+  "責務": { "RulesetIdentity": "同じ盤面・手番でも規則が違えば評価が変わるため、規則の識別子を保持する" },
+  "フィールド": {
+    "variant": "勝敗規則の種類",
+    "rules_version": "規則の版。既定は1"
+  }
+}
+*/
+struct RulesetIdentity {
+    GameVariant variant{GameVariant::Standard};
+    std::uint32_t rules_version{1};
+};
 
 struct CoreTimeState {
     std::optional<std::uint64_t> black_remaining_ms;
@@ -23,6 +48,7 @@ struct CoreStateView {
     const Board* board{nullptr};
     Player side_to_move{Player::Black};
     CoreTimeState time;
+    RulesetIdentity rules;
 };
 
 struct CoreState {
@@ -30,6 +56,7 @@ struct CoreState {
     std::vector<Cell> cells;
     Player side_to_move{Player::Black};
     CoreTimeState time;
+    RulesetIdentity rules;
 };
 
 [[nodiscard]] CoreState make_core_state(const CoreStateView& view);
@@ -37,5 +64,25 @@ struct CoreState {
 [[nodiscard]] std::string core_state_to_json(const CoreStateView& view);
 [[nodiscard]] std::string core_state_to_json(const CoreState& state);
 [[nodiscard]] CoreState parse_core_state_json(std::string_view json);
+
+/*
+{
+  "責務": { "core_state_v2_to_json": "規則の識別子を含む v2 形式の JSON を作る" },
+  "引数": { "view": "書き出す盤面・手番・時間・規則", "state": "書き出す正規化済みの状態" },
+  "戻り値": { "string": "kadoka.core_state.v2 形式の JSON" }
+}
+*/
+[[nodiscard]] std::string core_state_v2_to_json(const CoreStateView& view);
+[[nodiscard]] std::string core_state_v2_to_json(const CoreState& state);
+
+/*
+{
+  "責務": { "migrate_core_state_v1_to_v2": "v1 の状態を v2 として扱うため、規則を標準（Standard）に明示する" },
+  "引数": { "state": "v1 から読み込んだ状態" },
+  "戻り値": { "CoreState": "規則が Standard の状態" },
+  "補足": ["v1 は標準ルールだけを表せるため、ミゼールの状態を v1 へ変換することはできない"]
+}
+*/
+[[nodiscard]] CoreState migrate_core_state_v1_to_v2(CoreState state);
 
 }  // namespace kadoka::othello

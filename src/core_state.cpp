@@ -7,6 +7,31 @@
 namespace kadoka::othello {
 namespace {
 
+/*
+{
+  "責務": { "variant_name": "勝敗規則の種類を JSON 用の文字列にする" },
+  "引数": { "variant": "変換する規則の種類" },
+  "戻り値": { "string_view": "standard または misere" }
+}
+*/
+std::string_view variant_name(GameVariant variant) noexcept {
+    return variant == GameVariant::Misere ? "misere" : "standard";
+}
+
+/*
+{
+  "責務": { "parse_variant": "JSON の文字列から勝敗規則の種類を復元する" },
+  "引数": { "value": "standard または misere" },
+  "戻り値": { "GameVariant": "復元した規則の種類" },
+  "エラー": { "invalid_argument": "未知の規則名" }
+}
+*/
+GameVariant parse_variant(std::string_view value) {
+    if (value == "standard") return GameVariant::Standard;
+    if (value == "misere") return GameVariant::Misere;
+    throw std::invalid_argument("unsupported game variant");
+}
+
 const char* player_name(Player player) noexcept {
     return player == Player::Black ? "black" : "white";
 }
@@ -130,17 +155,40 @@ void write_optional_uint(std::ostringstream& out, const std::optional<std::uint6
     else out << "null";
 }
 
+/*
+{
+  "責務": { "serialize": "盤面・手番・時間を指定の形式の JSON 文字列にする" },
+  "処理": [
+    "cells の長さが board_size の二乗と一致することを確認する",
+    "format・盤面・手番を書き出す",
+    "rules が指定されていれば規則の識別子を書き出す（v2 のみ）",
+    "時間を書き出す"
+  ],
+  "引数": {
+    "format": "書き出す形式名（v1 または v2）",
+    "board_size": "盤面の一辺",
+    "cells": "盤面の石の列（行優先）",
+    "side_to_move": "手番",
+    "time": "残り時間",
+    "rules": "規則の識別子。v1 では nullptr"
+  },
+  "戻り値": { "string": "JSON 文字列" },
+  "エラー": { "invalid_argument": "cells の長さが board_size と一致しない" }
+}
+*/
 std::string serialize(
+    std::string_view format,
     std::size_t board_size,
     const std::vector<Cell>& cells,
     Player side_to_move,
-    const CoreTimeState& time) {
+    const CoreTimeState& time,
+    const RulesetIdentity* rules) {
     if (cells.size() != board_size * board_size) {
         throw std::invalid_argument("core state cells length does not match board_size");
     }
 
     std::ostringstream out;
-    out << "{\"format\":\"" << kCoreStateFormat << "\""
+    out << "{\"format\":\"" << format << "\""
         << ",\"board_size\":" << board_size
         << ",\"cells\":[";
     for (std::size_t i = 0; i < cells.size(); ++i) {
@@ -148,7 +196,12 @@ std::string serialize(
         out << static_cast<int>(cells[i]);
     }
     out << "],\"side_to_move\":\"" << player_name(side_to_move) << "\""
-        << ",\"time\":{\"black_remaining_ms\":";
+        << "";
+    if (rules != nullptr) {
+        out << ",\"rules\":{\"variant\":\"" << variant_name(rules->variant) << "\""
+            << ",\"rules_version\":" << rules->rules_version << '}';
+    }
+    out << ",\"time\":{\"black_remaining_ms\":";
     write_optional_uint(out, time.black_remaining_ms);
     out << ",\"white_remaining_ms\":";
     write_optional_uint(out, time.white_remaining_ms);
@@ -168,6 +221,7 @@ CoreState make_core_state(const CoreStateView& view) {
     state.board_size = view.board->size();
     state.side_to_move = view.side_to_move;
     state.time = view.time;
+    state.rules = view.rules;
     state.cells.reserve(state.board_size * state.board_size);
     for (std::size_t row = 0; row < state.board_size; ++row) {
         for (std::size_t col = 0; col < state.board_size; ++col) {
@@ -195,12 +249,65 @@ std::string core_state_to_json(const CoreStateView& view) {
     return core_state_to_json(state);
 }
 
+/*
+{
+  "責務": { "core_state_to_json(CoreState)": "状態を v1 形式の JSON にする" },
+  "処理": [
+    "ミゼールの状態は v1 で表せないため拒否する",
+    "規則の識別子を含めない v1 形式で書き出す"
+  ],
+  "引数": { "state": "書き出す状態" },
+  "戻り値": { "string": "kadoka.core_state.v1 形式の JSON" },
+  "エラー": { "invalid_argument": "規則が Standard 以外の状態を v1 で書こうとした" }
+}
+*/
 std::string core_state_to_json(const CoreState& state) {
-    return serialize(state.board_size, state.cells, state.side_to_move, state.time);
+    // v1 はミゼールを表せないため、規則が Standard 以外なら v1 への書き出しを禁止する
+    if (state.rules.variant != GameVariant::Standard) {
+        throw std::invalid_argument("misere core state cannot be written as v1");
+    }
+    return serialize(kCoreStateFormat, state.board_size, state.cells, state.side_to_move, state.time, nullptr);
+}
+
+/*
+{
+  "責務": { "core_state_v2_to_json(CoreStateView)": "盤面を作り、規則の識別子を含む v2 形式の JSON にする" },
+  "引数": { "view": "書き出す盤面・手番・時間・規則" },
+  "戻り値": { "string": "kadoka.core_state.v2 形式の JSON" }
+}
+*/
+std::string core_state_v2_to_json(const CoreStateView& view) {
+    return core_state_v2_to_json(make_core_state(view));
+}
+
+/*
+{
+  "責務": { "core_state_v2_to_json(CoreState)": "状態を規則の識別子付きの v2 形式の JSON にする" },
+  "引数": { "state": "書き出す状態" },
+  "戻り値": { "string": "kadoka.core_state.v2 形式の JSON" }
+}
+*/
+std::string core_state_v2_to_json(const CoreState& state) {
+    return serialize(kCoreStateFormatV2, state.board_size, state.cells, state.side_to_move, state.time, &state.rules);
+}
+
+/*
+{
+  "責務": { "migrate_core_state_v1_to_v2": "v1 の状態を v2 として扱うため、規則を標準に明示する" },
+  "引数": { "state": "v1 から読み込んだ状態" },
+  "戻り値": { "CoreState": "規則が Standard・版1 の状態" }
+}
+*/
+CoreState migrate_core_state_v1_to_v2(CoreState state) {
+    // v1 は標準ルールだけを表す。版は既定の1とする
+    state.rules = RulesetIdentity{};
+    return state;
 }
 
 CoreState parse_core_state_json(std::string_view json) {
-    if (read_string(json, "format") != kCoreStateFormat) {
+    const std::string format = read_string(json, "format");
+    const bool is_v2 = format == kCoreStateFormatV2;
+    if (format != kCoreStateFormat && !is_v2) {
         throw std::invalid_argument("unsupported core state format");
     }
 
@@ -216,6 +323,16 @@ CoreState parse_core_state_json(std::string_view json) {
     state.time.black_remaining_ms = read_optional_uint(time, "black_remaining_ms");
     state.time.white_remaining_ms = read_optional_uint(time, "white_remaining_ms");
     state.time.move_limit_ms = read_optional_uint(time, "move_limit_ms");
+
+    if (is_v2) {
+        // v2 は規則の識別子を必ず持つ
+        const std::string_view rules = read_object(json, "rules");
+        state.rules.variant = parse_variant(read_string(rules, "variant"));
+        state.rules.rules_version = static_cast<std::uint32_t>(read_uint(rules, "rules_version"));
+    } else {
+        // v1 は標準ルールとして読む（互換層。v1 のミゼール表現は存在しない）
+        state.rules = RulesetIdentity{};
+    }
     return state;
 }
 

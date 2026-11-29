@@ -40,6 +40,21 @@ cell:
 
 timeはmillisecond。`null` は現在のtime-control policyが値を提供しないことを示す。
 
+## v2: 規則の識別子（#442）
+
+`kadoka.core_state.v2` は、規則の識別子 `rules` を必ず持つ。
+
+```json
+{"format":"kadoka.core_state.v2","board_size":8,"cells":[...],"side_to_move":"black",
+ "rules":{"variant":"standard","rules_version":1},
+ "time":{"black_remaining_ms":null,"white_remaining_ms":null,"move_limit_ms":null}}
+```
+
+- `variant` は `standard` または `misere`。`rules_version` は規則の版で、既定は1。
+- v1 の入力は標準規則（Standard・版1）として読む。これは明示的な互換層で、`migrate_core_state_v1_to_v2` でも同じ結果になる。
+- ミゼールの状態は v1 として書き出せない（書き出しは拒否する）。
+- 現時点では Core の読み書きだけが v2 に対応する。AI 入力・Game Record・外部プロトコルへの伝播は後続（#442 の残り）。
+
 ## Core stateに含めないもの
 
 - legal move list
