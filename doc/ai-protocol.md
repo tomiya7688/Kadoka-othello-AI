@@ -38,6 +38,10 @@ proposalは `Game::play()` へ渡し、native/package AI由来でも合法とは
 - value
 - policy
 - optional Q
+- value_semantic（既定 Heuristic）
+- value_perspective（既定 SideToMove）
+
+value_semantic / value_perspective の既定値は、既存producerの実際の意味を確認するまでの仮定である。producerごとの確定と型付けは Issue #450 で行う。型定義は `doc/score-value.md` を参照。
 
 Qを提供しない既存AIは空のままでよい。
 

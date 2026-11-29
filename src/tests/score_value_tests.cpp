@@ -2,6 +2,7 @@
 #include <exception>
 #include <iostream>
 
+#include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/score_value.hpp"
 
 #include "test_support.hpp"
@@ -143,6 +144,16 @@ void test_negate_for_negamax() {
     KADOKA_REQUIRE(negated.scale_id == "test.v1");
 }
 
+// AICandidate の既定契約（未確定の仮定）と、位置引数の初期化が従来どおり動くことを確認する
+void test_ai_candidate_default_contract() {
+    const AICandidate legacy{Position{2, 3}, 0.42, 0.70};
+    KADOKA_REQUIRE(legacy.move == (Position{2, 3}));
+    KADOKA_REQUIRE(std::abs(legacy.value - 0.42) < 1e-12);
+    KADOKA_REQUIRE(legacy.value_semantic == ScoreSemantic::Heuristic);
+    KADOKA_REQUIRE(legacy.value_perspective == ScorePerspective::SideToMove);
+    KADOKA_REQUIRE(!legacy.q.has_value());
+}
+
 }  // namespace
 
 int main() {
@@ -155,6 +166,7 @@ int main() {
         test_convert_perspective_root_player_resolution();
         test_convert_perspective_is_involutive();
         test_negate_for_negamax();
+        test_ai_candidate_default_contract();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

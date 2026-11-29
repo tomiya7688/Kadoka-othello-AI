@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/score_value.hpp"
 
 namespace kadoka::othello {
 
@@ -31,11 +32,31 @@ void apply_standard_ai_metric(
     std::string_view key,
     std::string_view value);
 
+/*
+{
+  "責務": { "AICandidate": "解析用に、AIが返した合法候補1手の評価を保持する" },
+  "フィールド": {
+    "move": "候補の手",
+    "value": "候補の評価値（数値本体）",
+    "policy": "候補の方策確率",
+    "q": "任意のQ値。提供しないAIでは空",
+    "value_semantic": "valueが何を表すか。既定はHeuristic",
+    "value_perspective": "valueの符号基準。既定はSideToMove"
+  },
+  "補足": [
+    "value_semantic と value_perspective の既定値は、既存producerの実際の意味を確認するまでの仮定である",
+    "producerごとの確定と型付けは Issue #450 で行う"
+  ]
+}
+*/
 struct AICandidate {
     Position move{};
     double value{};
     double policy{};
     std::optional<double> q;
+    // 既定値は仮定。producerの実際の意味が確定したら各producerで設定する
+    ScoreSemantic value_semantic{ScoreSemantic::Heuristic};
+    ScorePerspective value_perspective{ScorePerspective::SideToMove};
 };
 
 struct AIDiagnostic {
