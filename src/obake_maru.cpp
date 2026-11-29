@@ -90,11 +90,15 @@ AIInspection ObakeMaruAI::inspect(const AIInput& input) {
     inspection.output = AIOutput{move};
     inspection.candidates.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
-        inspection.candidates.push_back(AICandidate{
+        AICandidate candidate{
             candidates[i].move,
             candidates[i].score,
             total > 0.0 ? candidates[i].weight / total : 0.0,
-        });
+        };
+        // 局所ヒューリスティックの評価。手番視点の値として記録する（doc/ai-protocol.md の producer 表）
+        candidate.value_semantic = ScoreSemantic::Heuristic;
+        candidate.value_perspective = ScorePerspective::SideToMove;
+        inspection.candidates.push_back(candidate);
     }
     inspection.diagnostics.push_back({"engine", id()});
     inspection.diagnostics.push_back({"strategy", "simple_local_interest_plus_high_randomness"});

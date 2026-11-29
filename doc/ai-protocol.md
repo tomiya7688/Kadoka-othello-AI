@@ -41,7 +41,20 @@ proposalは `Game::play()` へ渡し、native/package AI由来でも合法とは
 - value_semantic（既定 Heuristic）
 - value_perspective（既定 SideToMove）
 
-value_semantic / value_perspective の既定値は、既存producerの実際の意味を確認するまでの仮定である。producerごとの確定と型付けは Issue #450 で行う。型定義は `doc/score-value.md` を参照。
+value_semantic / value_perspective の既定値は、既存producerの実際の意味を確認するまでの仮定である。
+型定義は `doc/score-value.md` を参照。
+
+### producer ごとの値の契約（#450）
+
+| producer | value の意味 | 視点 | 根拠 |
+| --- | --- | --- | --- |
+| Obake Maru（局所ヒューリスティック） | Heuristic | SideToMove | 手ごとの局所評価で、手番が選ぶ想定（`doc/obake-maru.md`） |
+| Obake Kadoka（局所パターン） | Heuristic | SideToMove | 置きたそうな場所の評価（`doc/obake-kadoka.md`） |
+| 外部 AI プロトコル（`candidate` 行） | 未確定 | 未確定 | プロトコル仕様が `value` の意味を定義していない。既定値のまま |
+| パッケージ読込（manifest 由来の候補） | 未確定 | 未確定 | 同上。既定値のまま |
+| script evaluator | 未確定 | 未確定 | `score` の意味は仕様で定義していない。既定値のまま |
+
+「未確定」の行は、仕様で意味を定めるまで既定値（Heuristic / SideToMove）を仮定として使う。推測で意味を決めない。
 
 Qを提供しない既存AIは空のままでよい。
 

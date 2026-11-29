@@ -121,11 +121,15 @@ AIInspection ObakeKadokaAI::inspect(const AIInput& input) {
 
     const WeightedMove* selected_candidate = nullptr;
     for (std::size_t i = 0; i < count; ++i) {
-        inspection.candidates.push_back(AICandidate{
+        AICandidate candidate{
             candidates[i].move,
             candidates[i].evaluation.score,
             total_weight > 0.0 ? candidates[i].weight / total_weight : 0.0,
-        });
+        };
+        // 局所パターンの評価。手番視点のヒューリスティックとして記録する（doc/ai-protocol.md の producer 表）
+        candidate.value_semantic = ScoreSemantic::Heuristic;
+        candidate.value_perspective = ScorePerspective::SideToMove;
+        inspection.candidates.push_back(candidate);
         if (candidates[i].move == selected) selected_candidate = &candidates[i];
     }
 
