@@ -1046,10 +1046,12 @@ RelabelBatchResult relabel_positions(
                 load_ai_package(
                     manifest,
                     seed);
+            // 元の局面が持つ規則の識別子をそのまま AI 入力へ渡す
             const AIInput ai_input{
                 &board,
                 input.position.state.side_to_move,
                 input.position.state.time,
+                input.position.state.rules,
             };
             const auto engine_start =
                 std::chrono::steady_clock::now();

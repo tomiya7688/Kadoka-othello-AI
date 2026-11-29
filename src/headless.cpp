@@ -152,7 +152,8 @@ HeadlessSummary run_games(
                 continue;
             }
 
-            const AIInput input{&game.board(), game.current_player(), {}};
+            // Game はまだ規則の種類を持たないため、標準規則を明示する（#449 で variant を導入）
+            const AIInput input{&game.board(), game.current_player(), {}, RulesetIdentity{}};
             const AIPackage current = package_for_player(
                 game.current_player(),
                 black,
