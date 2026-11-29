@@ -7,6 +7,10 @@ Game Record v1は実際のOthello対局を2本のUTF-8 JSON Linesへ分離保存
 
 `game_id + ply` でjoinし、同一plyの複数eventは `event_index` で順序付けする。
 
+## 規則の識別子（#442）
+
+Game Record v1 は標準規則（Standard）だけを表す。ミゼールの BoardState を v1 として書き出すことは禁止する（書き出しは拒否する）。規則の識別子を含む Record の形式は、Game Record v2（#448）で扱う。
+
 ## BoardState JSONL
 
 ```text

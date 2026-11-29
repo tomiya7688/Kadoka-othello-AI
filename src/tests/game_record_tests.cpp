@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -136,8 +137,35 @@ void test_board_sizes() {
 
 }  // namespace
 
+// ミゼールの BoardState を Game Record v1 として書き出せないことを確認する（#442）
+void test_misere_board_state_is_rejected_in_v1() {
+    Board board(6);
+    CoreStateView view;
+    view.board = &board;
+    view.side_to_move = Player::Black;
+    view.rules.variant = GameVariant::Misere;
+
+    BoardStateRecord record;
+    record.game_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    record.ply = 0;
+    record.state = make_core_state(view);
+
+    bool rejected = false;
+    try {
+        (void)board_state_record_to_json(record);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+
+    // 標準規則の BoardState は従来どおり書き出せる
+    record.state.rules = RulesetIdentity{};
+    KADOKA_REQUIRE(board_state_record_to_json(record).find("kadoka.board_state") != std::string::npos);
+}
+
 int main() {
     test_ulid_shape();
+    test_misere_board_state_is_rejected_in_v1();
     test_record_events_and_round_trip();
     test_board_sizes();
     return 0;

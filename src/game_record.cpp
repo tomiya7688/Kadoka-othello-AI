@@ -357,6 +357,11 @@ std::string board_state_record_to_json(const BoardStateRecord& record) {
         throw std::invalid_argument("BoardState cells length does not match board_size");
     }
 
+    // Game Record v1 はミゼールを表せないため、標準規則以外の BoardState を書き出すことを禁止する（#442）
+    if (state.rules.variant != GameVariant::Standard) {
+        throw std::invalid_argument("misere BoardState cannot be written as Game Record v1");
+    }
+
     std::ostringstream out;
     out << "{\"schema\":\"" << kBoardStateRecordSchema << "\""
         << ",\"version\":" << kGameRecordVersion
