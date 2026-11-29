@@ -1,0 +1,56 @@
+# ScoreValue
+
+> この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
+
+## 要約
+
+`ScoreValue` は、スコアの数値と、その意味（semantic）・符号の基準（perspective）・確からしさ（certainty）・尺度ID（scale_id）をまとめて保持する共有型である。裸の `double` で value・Q・石差を受け渡さないための型で、実装は `src/kadoka_othello/score_value.hpp` と `src/score_value.cpp` にある。
+
+## 目的
+
+value / Q / 勝敗 / 石差を裸の `double` で渡すと、符号の基準や意味を取り違えても型検査で検出できない。ScoreValue は、意味と視点を値の一部として運ぶことで、色反転や尺度の混同を防ぐ。
+
+## 型
+
+| 型 | 値 |
+| --- | --- |
+| `ScoreSemantic` | `Heuristic` / `Value` / `Q` / `WinDrawLoss` / `DiscDifference` |
+| `ScorePerspective` | `SideToMove` / `Black` / `White` / `RootPlayer` |
+| `ScoreCertainty` | `Estimated` / `Exact` |
+
+`ScoreValue` のフィールドは `value`、`semantic`、`perspective`、`certainty`、`scale_id` の 5 つである。
+
+## 規則
+
+- `RootPlayer` は探索の根のプレイヤーを指す。根の識別と一緒にのみ解釈する。
+- 正規化された値（`Value` / `Q` / `WinDrawLoss`）は `[-1, 1]` に収まる。
+- `DiscDifference`（石数差）は整数値である。盤面サイズに依存する値域は検査しない。
+- 石数差を正規化された値へ暗黙に変換しない。
+- `scale_id` は空にしない。
+
+## 操作
+
+| 関数 | 役割 |
+| --- | --- |
+| `validate_score` | 有限性・値域・整数性・`scale_id` の空でないことを検査する |
+| `convert_perspective` | 視点を付け替える。解決後の絶対プレイヤーが異なる時だけ符号を反転する |
+| `negate_for_negamax` | ネガマックス探索で値の符号だけを反転する。視点は変えない |
+| `to_string` / `parse_*` | 列挙値と文字列を相互変換する。文字列は artifact・inspect の境界だけで使う |
+
+`SideToMove` は局面の手番、`RootPlayer` は根のプレイヤーで、絶対プレイヤー（黒・白）へ解決してから比較する。
+
+## 未実装（後続）
+
+Issue #453 の完了条件のうち、次は未対応である。
+
+- Candidate / Relabel / Tree / ML / Fusion の各 adapter
+- 既存の `double` を使う箇所の移行
+
+## テスト
+
+`src/tests/score_value_tests.cpp`（CTest 名 `kadoka_score_value_tests`）で次を検査する。
+
+- 列挙と文字列の往復変換、未知の文字列の拒否
+- 値域・有限性・石数差の整数性・`scale_id` の境界
+- 色反転・`SideToMove` の解決・`RootPlayer` の解決・変換の対称性
+- negamax の符号反転
