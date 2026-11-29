@@ -76,7 +76,7 @@ ctest --test-dir build-safety -C Debug --output-on-failure
 clang++で行う場合は `-DCMAKE_CXX_COMPILER=clang++` に変え、ビルド先を `build-safety-clang` などに分ける。clang++のサニタイザーはclang用のASanランタイム（Ubuntuでは `libclang-rt-18-dev` 等）が必要。
 
 - 生成したビルドディレクトリ（`build*/`）は追跡しない。`.gitignore` で除外している。
-- LeakSanitizerの既定終了コードはコンパイラ・ランタイムの版で変わる。確認時は `ASAN_OPTIONS=exitcode=23` を付けると CI の probe（終了コード23を期待）と揃う。
+- LeakSanitizerの既定終了コードはコンパイラ・ランタイムの版で変わる（Ubuntu 24.04のg++ 13.3では既定1）。CIのLeakSanitizer probeは `ASAN_OPTIONS=exitcode=23` を明示して終了コード23を期待するため、ランタイムの既定値に依存しない。ローカルで probe を再現する場合も同じ指定を付ける。
 
 ## Headless Runner
 

@@ -69,7 +69,7 @@ jobs:
           EOF
           "${{ matrix.compiler }}" -g -fsanitize=address,undefined -fno-omit-frame-pointer leak_probe.cpp -o leak_probe
           set +e
-          ./leak_probe > leak_probe.log 2>&1
+          ASAN_OPTIONS=exitcode=23 ./leak_probe > leak_probe.log 2>&1
           status=$?
           set -e
           if [ "$status" -ne 23 ] || ! grep -q "LeakSanitizer: detected memory leaks" leak_probe.log; then
