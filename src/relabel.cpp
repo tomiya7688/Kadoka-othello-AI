@@ -67,11 +67,80 @@ void write_position_or_null(
         << ",\"col\":" << move->col << '}';
 }
 
+/*
+{
+  "責務": { "exact_score": "完全読みの石差を ScoreValue にする（DiscDifference・Exact・側番視点）" },
+  "引数": { "disc_difference": "側番視点の最終石差" },
+  "戻り値": { "ScoreValue": "石差を表す確定スコア" },
+  "補足": ["scale_id は relabel の完全読み値を示す固定識別子"]
+}
+*/
+ScoreValue exact_score(double disc_difference) {
+    ScoreValue score;
+    score.value = disc_difference;
+    score.semantic = ScoreSemantic::DiscDifference;
+    score.perspective = ScorePerspective::SideToMove;
+    score.certainty = ScoreCertainty::Exact;
+    score.scale_id = "relabel.exact_disc_difference.v1";
+    return score;
+}
+
+/*
+{
+  "責務": { "engine_score": "engine 候補の値を ScoreValue にする" },
+  "処理": [
+    "候補の value と、AICandidate に記録された意味・視点をそのまま使う",
+    "確かさは推定（Estimated）とする"
+  ],
+  "引数": { "candidate": "engine が返した候補" },
+  "戻り値": { "ScoreValue": "engine 由来の推定スコア" }
+}
+*/
+ScoreValue engine_score(const AICandidate& candidate) {
+    ScoreValue score;
+    score.value = candidate.value;
+    score.semantic = candidate.value_semantic;
+    score.perspective = candidate.value_perspective;
+    score.certainty = ScoreCertainty::Estimated;
+    score.scale_id = "relabel.engine_value.v1";
+    return score;
+}
+
+/*
+{
+  "責務": { "score_number": "任意の ScoreValue から数値部分だけを取り出す" },
+  "引数": { "score": "取り出し元。空の場合もある" },
+  "戻り値": { "optional<double>": "値があれば数値、無ければ空" }
+}
+*/
+std::optional<double> score_number(const std::optional<ScoreValue>& score) {
+    if (score) return score->value;
+    return std::nullopt;
+}
+
+/*
+{
+  "責務": { "write_optional_double": "任意の数値を JSON へ書き出す" },
+  "引数": { "out": "出力先", "value": "書き出す値" }
+}
+*/
 void write_optional_double(
     std::ostringstream& out,
     const std::optional<double>& value) {
     if (value) out << std::setprecision(17) << *value;
     else out << "null";
+}
+
+/*
+{
+  "責務": { "write_optional_score": "任意の ScoreValue の数値部分を JSON へ書き出す（出力形式は従来と同じ）" },
+  "引数": { "out": "出力先", "score": "書き出す値" }
+}
+*/
+void write_optional_score(
+    std::ostringstream& out,
+    const std::optional<ScoreValue>& score) {
+    write_optional_double(out, score_number(score));
 }
 
 void write_optional_u64(
@@ -318,7 +387,7 @@ find_engine_candidate(
         if (candidate.move == move) {
             RelabelCandidateEvaluation result;
             result.move = move;
-            result.value = candidate.value;
+            result.value = engine_score(candidate);
             result.policy = candidate.policy;
             result.q = candidate.q;
             return result;
@@ -363,7 +432,7 @@ filter_engine_candidates(
         }
         result.push_back(RelabelCandidateEvaluation{
             candidate.move,
-            candidate.value,
+            engine_score(candidate),
             candidate.policy,
             candidate.q,
             false,
@@ -376,10 +445,10 @@ filter_engine_candidates(
         [](const RelabelCandidateEvaluation& lhs,
            const RelabelCandidateEvaluation& rhs) {
             const double lhs_value =
-                lhs.value.value_or(
+                score_number(lhs.value).value_or(
                     -std::numeric_limits<double>::infinity());
             const double rhs_value =
-                rhs.value.value_or(
+                score_number(rhs.value).value_or(
                     -std::numeric_limits<double>::infinity());
             return lhs_value > rhs_value;
         });
@@ -588,8 +657,8 @@ RelabelExactResult run_exact_relabel(
 
         RelabelCandidateEvaluation candidate;
         candidate.move = move;
-        candidate.value =
-            static_cast<double>(*value);
+        candidate.value = exact_score(
+            static_cast<double>(*value));
         candidate.exact = true;
         result.candidates.push_back(
             std::move(candidate));
@@ -650,9 +719,9 @@ RelabelDisagreement compute_disagreement(
         for (const auto& candidate : engine.candidates) {
             if (candidate.move ==
                     engine.selected_move &&
-                candidate.value) {
+                score_number(candidate.value)) {
                 selected_values.push_back(
-                    *candidate.value);
+                    *score_number(candidate.value));
                 break;
             }
         }
@@ -678,9 +747,8 @@ RelabelDerivedLabel derive_after_label(
         exact.final_disc_difference) {
         label.selected_move =
             exact.selected_move;
-        label.value =
-            static_cast<double>(
-                *exact.final_disc_difference);
+        label.value = exact_score(
+            static_cast<double>(*exact.final_disc_difference));
         label.exact = true;
         label.source =
             "exact_endgame";
@@ -1119,9 +1187,7 @@ std::string relabel_record_to_json(
         out,
         record.before.selected_move);
     out << ",\"value\":";
-    write_optional_double(
-        out,
-        record.before.value);
+    write_optional_score(out, record.before.value);
     out << ",\"source\":\""
         << escape_json(record.before.source) << "\"}";
 
@@ -1234,9 +1300,7 @@ std::string relabel_record_to_json(
                 out,
                 candidate.move);
             out << ",\"value\":";
-            write_optional_double(
-                out,
-                candidate.value);
+            write_optional_score(out, candidate.value);
             out << ",\"policy\":";
             write_optional_double(
                 out,
@@ -1318,9 +1382,7 @@ std::string relabel_record_to_json(
             out,
             candidate.move);
         out << ",\"value\":";
-        write_optional_double(
-            out,
-            candidate.value);
+        write_optional_score(out, candidate.value);
         out << ",\"exact\":true}";
     }
     out << "]}";
@@ -1330,9 +1392,7 @@ std::string relabel_record_to_json(
         out,
         record.after.selected_move);
     out << ",\"value\":";
-    write_optional_double(
-        out,
-        record.after.value);
+    write_optional_score(out, record.after.value);
     out << ",\"exact\":"
         << (record.after.exact
                 ? "true"

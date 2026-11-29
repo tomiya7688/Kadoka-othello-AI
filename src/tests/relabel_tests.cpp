@@ -35,7 +35,7 @@ RelabelInput make_initial_input(
     if (!legal.empty()) {
         original.selected_move = legal.back();
     }
-    original.value = -0.25;
+    original.value = ScoreValue{-0.25, ScoreSemantic::Heuristic, ScorePerspective::SideToMove, ScoreCertainty::Estimated, "test.v1"};
     original.source = "obake_generated_label";
 
     RelabelInput input;

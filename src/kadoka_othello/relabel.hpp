@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "kadoka_othello/score_value.hpp"
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/confidence.hpp"
 #include "kadoka_othello/core_state.hpp"
@@ -48,7 +49,7 @@ struct RelabelEngineSpec {
 
 struct RelabelOriginalLabel {
     std::optional<Position> selected_move;
-    std::optional<double> value;
+    std::optional<ScoreValue> value;
     std::string source;
 };
 
@@ -62,7 +63,7 @@ struct RelabelPosition {
 
 struct RelabelCandidateEvaluation {
     Position move{};
-    std::optional<double> value;
+    std::optional<ScoreValue> value;
     std::optional<double> policy;
     std::optional<double> q;
     bool exact{false};
@@ -118,7 +119,7 @@ struct RelabelDisagreement {
 
 struct RelabelDerivedLabel {
     std::optional<Position> selected_move;
-    std::optional<double> value;
+    std::optional<ScoreValue> value;
     bool exact{false};
     std::string source;
 };
