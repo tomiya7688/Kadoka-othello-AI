@@ -3,6 +3,7 @@
 #include <string>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/game.hpp"
 #include "kadoka_othello/core_state.hpp"
 
 #include "test_support.hpp"
@@ -106,6 +107,24 @@ void test_unknown_variant_is_rejected() {
     KADOKA_REQUIRE(rejected);
 }
 
+// Game は既定で標準規則になり、ミゼールは未実装のため拒否することを確認する（#449）
+void test_game_rules_contract() {
+    const Game standard(6);
+    KADOKA_REQUIRE(standard.rules().variant == GameVariant::Standard);
+
+    const Game explicit_standard(6, RulesetIdentity{});
+    KADOKA_REQUIRE(explicit_standard.rules().variant == GameVariant::Standard);
+
+    bool rejected = false;
+    try {
+        const Game misere(6, RulesetIdentity{GameVariant::Misere, 1});
+        (void)misere;
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
 }  // namespace
 
 int main() {
@@ -116,6 +135,7 @@ int main() {
         test_v1_output_is_unchanged();
         test_misere_cannot_be_written_as_v1();
         test_unknown_variant_is_rejected();
+        test_game_rules_contract();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

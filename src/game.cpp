@@ -1,13 +1,46 @@
 #include "kadoka_othello/game.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 #include <utility>
 
 namespace kadoka::othello {
 
+/*
+{
+  "責務": { "Game(board_size)": "標準規則の対局を作る" },
+  "処理": ["既定の規則（Standard）で Game(board_size, rules) に委譲する"],
+  "引数": { "board_size": "盤面の一辺" }
+}
+*/
 Game::Game(std::size_t board_size)
-    : board_(board_size) {
+    : Game(board_size, RulesetIdentity{}) {}
+
+/*
+{
+  "責務": { "Game(board_size, rules)": "盤面サイズと規則の識別子を指定して対局を作る" },
+  "処理": [
+    "規則が Standard 以外なら拒否する（ミゼールの勝敗はまだ実装していない）",
+    "盤面と規則を保持し、初期の終局状態を判定する"
+  ],
+  "引数": {
+    "board_size": "盤面の一辺",
+    "rules": "勝敗規則の識別子"
+  },
+  "エラー": { "invalid_argument": "規則が Standard 以外（ミゼール未実装）" }
+}
+*/
+Game::Game(std::size_t board_size, RulesetIdentity rules)
+    : board_(board_size), rules_(rules) {
+    // ミゼールの勝敗規則は未実装のため、標準規則以外は受け付けない
+    if (rules_.variant != GameVariant::Standard) {
+        throw std::invalid_argument("misere rules are not implemented yet");
+    }
     update_finished_state();
+}
+
+RulesetIdentity Game::rules() const noexcept {
+    return rules_;
 }
 
 const Board& Game::board() const noexcept {

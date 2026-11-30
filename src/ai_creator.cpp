@@ -66,8 +66,7 @@ std::vector<std::string> load_position_list(const std::string& path) {
 AICreatorRunResult run_creator_inference(
     LoadedAIPackage& package,
     const CreatorPosition& position) {
-    // CreatorPosition はまだ規則の種類を持たないため、標準規則を明示する（#449 で variant を導入）
-    const AIInput input{&position.board, position.player, {}, RulesetIdentity{}};
+    const AIInput input{&position.board, position.player, {}, position.rules};
     const auto start = std::chrono::steady_clock::now();
     AIInspection inspection = inspect_ai(package.view(), input);
     const auto end = std::chrono::steady_clock::now();
@@ -80,8 +79,7 @@ AIBenchmarkResult benchmark_creator_ai(
     const CreatorPosition& position,
     std::size_t iterations) {
     if (iterations == 0) throw std::invalid_argument("benchmark iterations must be greater than zero");
-    // CreatorPosition はまだ規則の種類を持たないため、標準規則を明示する（#449 で variant を導入）
-    const AIInput input{&position.board, position.player, {}, RulesetIdentity{}};
+    const AIInput input{&position.board, position.player, {}, position.rules};
     double total = 0.0;
     double minimum = std::numeric_limits<double>::max();
     double maximum = 0.0;

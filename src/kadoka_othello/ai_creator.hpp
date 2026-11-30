@@ -15,6 +15,7 @@ struct CreatorPosition {
     Board board;
     Player player{Player::Black};
     std::size_t ply{};
+    RulesetIdentity rules;
 
     explicit CreatorPosition(std::size_t board_size = 8)
         : board(board_size) {}

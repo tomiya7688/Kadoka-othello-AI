@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 
+#include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/rules.hpp"
 
 namespace kadoka::othello {
@@ -40,6 +41,14 @@ using GameEventListenerId = std::uint64_t;
 class Game {
 public:
     explicit Game(std::size_t board_size = 8);
+    /*
+    {
+      "責務": { "Game": "盤面サイズと規則の識別子を指定して対局を作る" },
+      "エラー": { "invalid_argument": "ミゼールはまだ実装していないため拒否する" }
+    }
+    */
+    Game(std::size_t board_size, RulesetIdentity rules);
+    [[nodiscard]] RulesetIdentity rules() const noexcept;
     [[nodiscard]] const Board& board() const noexcept;
     [[nodiscard]] Player current_player() const noexcept;
     [[nodiscard]] GameStatus status() const noexcept;
@@ -61,6 +70,7 @@ private:
     void emit_terminal_if_finished(Player actor) const;
 
     Board board_;
+    RulesetIdentity rules_;
     Player current_player_{Player::Black};
     GameStatus status_{GameStatus::Playing};
     std::size_t consecutive_passes_{0};
