@@ -34,7 +34,7 @@ std::string build_request(std::size_t request_id, const AIInput& input) {
 
     std::ostringstream out;
     out << "request " << request_id << '\n';
-    out << "state " << core_state_to_json(input) << '\n';
+    out << "state " << core_state_protocol_json(input) << '\n';
     out << "end\n";
     return out.str();
 }

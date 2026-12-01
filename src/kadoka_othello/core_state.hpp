@@ -96,6 +96,19 @@ struct CoreState {
 
 /*
 {
+  "責務": { "core_state_protocol_json": "外部 AI へ送る状態の JSON を作る。標準規則は従来の v1、それ以外は v2 にする" },
+  "処理": [
+    "規則が標準なら v1 で書き出す（既存の外部 AI との互換を保つ）",
+    "規則が標準以外なら v2 で書き出す（v1 では規則が失われるため）"
+  ],
+  "引数": { "view": "外部 AI へ送る盤面・手番・時間・規則" },
+  "戻り値": { "string": "kadoka.core_state.v1 または v2 の JSON" }
+}
+*/
+[[nodiscard]] std::string core_state_protocol_json(const CoreStateView& view);
+
+/*
+{
   "責務": { "migrate_core_state_v1_to_v2": "v1 の状態を v2 として扱うため、規則を標準（Standard）に明示する" },
   "引数": { "state": "v1 から読み込んだ状態" },
   "戻り値": { "CoreState": "規則が Standard の状態" },

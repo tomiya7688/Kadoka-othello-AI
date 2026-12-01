@@ -299,6 +299,31 @@ std::string core_state_to_json(const CoreState& state) {
   "戻り値": { "string": "kadoka.core_state.v2 形式の JSON" }
 }
 */
+/*
+{
+  "責務": { "core_state_protocol_json": "外部 AI へ送る状態の JSON を作る。標準規則は従来の v1、それ以外は v2 にする" },
+  "処理": [
+    "規則が標準なら v1 で書き出す（既存の外部 AI との互換を保つ）",
+    "規則が標準以外なら v2 で書き出す（v1 では規則が失われるため）"
+  ],
+  "引数": { "view": "外部 AI へ送る盤面・手番・時間・規則" },
+  "戻り値": { "string": "kadoka.core_state.v1 または v2 の JSON" }
+}
+*/
+std::string core_state_protocol_json(const CoreStateView& view) {
+    if (view.rules.variant == GameVariant::Standard) {
+        return core_state_to_json(view);
+    }
+    return core_state_v2_to_json(view);
+}
+
+/*
+{
+  "責務": { "core_state_v2_to_json": "規則の識別子を含む v2 形式の JSON を作る" },
+  "引数": { "view": "書き出す盤面・手番・時間・規則" },
+  "戻り値": { "string": "kadoka.core_state.v2 形式の JSON" }
+}
+*/
 std::string core_state_v2_to_json(const CoreStateView& view) {
     return core_state_v2_to_json(make_core_state(view));
 }

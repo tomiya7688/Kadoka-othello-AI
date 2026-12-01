@@ -39,7 +39,11 @@ state {"format":"kadoka.core_state.v1","board_size":8,"cells":[...],"side_to_mov
 end
 ```
 
-Core stateはboard / side-to-move / timeのみ。legal move listは送らない。
+Core stateはboard / side-to-move / time / rulesのみ。legal move listは送らない。
+
+- 標準規則（Standard）の状態は `kadoka.core_state.v1` で送る（既存の外部AIとの互換）。
+- 標準以外の規則（ミゼール）の状態は `kadoka.core_state.v2` で送る。`rules` に `variant` と `rules_version` を含む。
+- v2 を解釈できない外部AIは、その状態を処理できないものとして扱う。v1 へ落として規則を失わせない。
 
 Response:
 

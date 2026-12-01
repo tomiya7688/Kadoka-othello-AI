@@ -132,7 +132,7 @@ public:
         {
             std::ofstream request(request_path);
             if (!request) throw std::runtime_error("failed to create external AI request file");
-            request << core_state_to_json(input) << '\n';
+            request << core_state_protocol_json(input) << '\n';
         }
 
         const fs::path entry = resolve_entry_path(manifest_);

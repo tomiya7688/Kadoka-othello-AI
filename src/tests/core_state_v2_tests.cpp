@@ -89,6 +89,18 @@ void test_misere_cannot_be_written_as_v1() {
     KADOKA_REQUIRE(rejected);
 }
 
+// 外部 AI へ送る状態は、標準規則なら従来の v1、ミゼールなら v2 になることを確認する（#442）
+void test_protocol_json_selects_version_by_rules() {
+    const Board board = make_board();
+    const std::string standard = core_state_protocol_json(make_view(board, GameVariant::Standard));
+    KADOKA_REQUIRE(standard.find("kadoka.core_state.v1") != std::string::npos);
+    KADOKA_REQUIRE(standard.find("\"rules\"") == std::string::npos);
+
+    const std::string misere = core_state_protocol_json(make_view(board, GameVariant::Misere));
+    KADOKA_REQUIRE(misere.find("kadoka.core_state.v2") != std::string::npos);
+    KADOKA_REQUIRE(misere.find("\"variant\":\"misere\"") != std::string::npos);
+}
+
 // 未知の規則名は拒否されることを確認する
 void test_unknown_variant_is_rejected() {
     const Board board = make_board();
@@ -181,6 +193,7 @@ int main() {
         test_v1_output_is_unchanged();
         test_misere_cannot_be_written_as_v1();
         test_unknown_variant_is_rejected();
+        test_protocol_json_selects_version_by_rules();
         test_game_rules_contract();
         test_decide_winner_by_variant();
         test_finished_game_winner_follows_variant();
