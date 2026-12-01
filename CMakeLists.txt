@@ -264,6 +264,20 @@ if(BUILD_TESTING)
         COMMAND kadoka_core_state_v2_tests
     )
 
+    add_executable(kadoka_ai_decision_tests
+        src/tests/ai_decision_tests.cpp
+    )
+
+    target_link_libraries(kadoka_ai_decision_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_ai_decision_tests
+        COMMAND kadoka_ai_decision_tests
+    )
+
     add_executable(kadoka_game_record_tests
         src/tests/game_record_tests.cpp
     )

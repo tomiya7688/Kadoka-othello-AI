@@ -60,6 +60,19 @@ Qを提供しない既存AIは空のままでよい。
 
 candidate情報はCore stateではない。
 
+## AIDecision（#443 の第一段階）
+
+AIの判断結果は `AIDecision`（`src/kadoka_othello/ai_decision.hpp`）で表す。種類は `Move` / `Pass` / `Error` / `Timeout` / `Cancelled`。
+
+- `Move` は手を必要とし、エラーを持たない。
+- `Pass` は手もエラーも持たない。
+- `Error` は安定したエラーコードを必要とし、手を持たない。
+- `Timeout` と `Cancelled` は手もエラーも持たない。
+
+`validate_ai_decision` で上の不変条件を検査する。従来の「手だけ」の出力は `decision_from_move` で `Move` に変換する（標準規則の手の提案専用の互換変換）。
+
+`AIOutput` の移行（各 AI・Headless・League・外部プロトコル）は後続で段階的に行う（#443 の残り）。
+
 ## Invalid move
 
 illegal proposal:
