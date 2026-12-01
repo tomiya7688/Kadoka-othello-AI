@@ -127,6 +127,50 @@ void test_decide_winner_by_variant() {
     KADOKA_REQUIRE(decide_winner(8, 8, GameVariant::Misere) == Winner::Draw);
 }
 
+// 先頭の合法手で終局まで進め、結果を返す（決定的な対局）
+GameResult play_to_end(Game& game) {
+    // 無限ループを防ぐ上限（盤面マス数より十分大きい）
+    std::size_t guard = 0;
+    while (game.status() == GameStatus::Playing) {
+        KADOKA_REQUIRE(++guard < 10000);
+        const auto moves = game.legal_moves();
+        if (moves.empty()) {
+            KADOKA_REQUIRE(game.pass());
+        } else {
+            KADOKA_REQUIRE(game.play(moves.front()));
+        }
+    }
+    const auto result = game.result();
+    KADOKA_REQUIRE(result.has_value());
+    return *result;
+}
+
+// 終局まで回した結果の勝者が、規則どおりであることを確認する（#449）
+void test_finished_game_winner_follows_variant() {
+    const std::size_t sizes[] = {6, 8};
+    for (const std::size_t size : sizes) {
+        Game standard(size, RulesetIdentity{GameVariant::Standard, 1});
+        const GameResult standard_result = play_to_end(standard);
+        KADOKA_REQUIRE(standard_result.black_discs == standard.board().count(Cell::Black));
+        KADOKA_REQUIRE(standard_result.white_discs == standard.board().count(Cell::White));
+        KADOKA_REQUIRE(standard_result.winner ==
+            decide_winner(standard_result.black_discs, standard_result.white_discs, GameVariant::Standard));
+
+        Game misere(size, RulesetIdentity{GameVariant::Misere, 1});
+        const GameResult misere_result = play_to_end(misere);
+        KADOKA_REQUIRE(misere_result.winner ==
+            decide_winner(misere_result.black_discs, misere_result.white_discs, GameVariant::Misere));
+        // ミゼールでは石数の少ない側が勝つ（同数を除く）
+        if (misere_result.black_discs < misere_result.white_discs) {
+            KADOKA_REQUIRE(misere_result.winner == Winner::Black);
+        } else if (misere_result.white_discs < misere_result.black_discs) {
+            KADOKA_REQUIRE(misere_result.winner == Winner::White);
+        } else {
+            KADOKA_REQUIRE(misere_result.winner == Winner::Draw);
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -139,6 +183,7 @@ int main() {
         test_unknown_variant_is_rejected();
         test_game_rules_contract();
         test_decide_winner_by_variant();
+        test_finished_game_winner_follows_variant();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
