@@ -20,22 +20,16 @@ Game::Game(std::size_t board_size)
 {
   "責務": { "Game(board_size, rules)": "盤面サイズと規則の識別子を指定して対局を作る" },
   "処理": [
-    "規則が Standard 以外なら拒否する（ミゼールの勝敗はまだ実装していない）",
     "盤面と規則を保持し、初期の終局状態を判定する"
   ],
   "引数": {
     "board_size": "盤面の一辺",
     "rules": "勝敗規則の識別子"
-  },
-  "エラー": { "invalid_argument": "規則が Standard 以外（ミゼール未実装）" }
+  }
 }
 */
 Game::Game(std::size_t board_size, RulesetIdentity rules)
     : board_(board_size), rules_(rules) {
-    // ミゼールの勝敗規則は未実装のため、標準規則以外は受け付けない
-    if (rules_.variant != GameVariant::Standard) {
-        throw std::invalid_argument("misere rules are not implemented yet");
-    }
     update_finished_state();
 }
 
@@ -75,6 +69,33 @@ bool Game::can_pass() const {
            !rules::has_legal_move(board_, current_player_);
 }
 
+/*
+{
+  "責務": { "decide_winner": "石数と規則の種類から勝者を決める" },
+  "処理": [
+    "標準規則では石数の多い側、ミゼールでは石数の少ない側を勝ちとする",
+    "同数は引き分けとする"
+  ],
+  "引数": {
+    "black_discs": "黒の石数",
+    "white_discs": "白の石数",
+    "variant": "勝敗規則の種類"
+  },
+  "戻り値": { "Winner": "勝者（Black / White / Draw）" }
+}
+*/
+Winner decide_winner(
+    std::size_t black_discs,
+    std::size_t white_discs,
+    GameVariant variant) noexcept {
+    if (black_discs == white_discs) return Winner::Draw;
+
+    // 標準は多い側の勝ち、ミゼールは少ない側の勝ち
+    const bool black_has_more = black_discs > white_discs;
+    const bool black_wins = variant == GameVariant::Misere ? !black_has_more : black_has_more;
+    return black_wins ? Winner::Black : Winner::White;
+}
+
 std::optional<GameResult> Game::result() const {
     if (status_ != GameStatus::Finished) {
         return std::nullopt;
@@ -83,14 +104,7 @@ std::optional<GameResult> Game::result() const {
     const std::size_t black = board_.count(Cell::Black);
     const std::size_t white = board_.count(Cell::White);
 
-    Winner winner = Winner::Draw;
-    if (black > white) {
-        winner = Winner::Black;
-    } else if (white > black) {
-        winner = Winner::White;
-    }
-
-    return GameResult{black, white, winner};
+    return GameResult{black, white, decide_winner(black, white, rules_.variant)};
 }
 
 bool Game::play(Position position) {

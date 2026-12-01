@@ -54,7 +54,8 @@ timeはmillisecond。`null` は現在のtime-control policyが値を提供しな
 - v1 の入力は標準規則（Standard・版1）として読む。これは明示的な互換層で、`migrate_core_state_v1_to_v2` でも同じ結果になる。
 - ミゼールの状態は v1 として書き出せない（書き出しは拒否する）。
 - AI 入力（`AIInput`）は `rules` を持つ。Relabel は元の局面の規則をそのまま渡す。headless は `Game::rules()`、AI creator は `CreatorPosition::rules` から渡す。
-- `Game` は規則の識別子を持つ。既定は Standard。ミゼールの勝敗はまだ実装していないため、`Game` はミゼールを拒否する（#449 で実装する）。
+- `Game` は規則の識別子を持つ。既定は Standard。
+- 勝者は `decide_winner` で決める。標準規則は石数の多い側が勝ち、ミゼールは石数の少ない側が勝ち。同数は規則によらず引き分け。
 - Game Record・外部プロトコルへの伝播は後続（#442 の残り）。
 
 ## Core stateに含めないもの

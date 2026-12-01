@@ -107,22 +107,24 @@ void test_unknown_variant_is_rejected() {
     KADOKA_REQUIRE(rejected);
 }
 
-// Game は既定で標準規則になり、ミゼールは未実装のため拒否することを確認する（#449）
+// Game は既定で標準規則になり、ミゼールも構築できることを確認する（#449）
 void test_game_rules_contract() {
     const Game standard(6);
     KADOKA_REQUIRE(standard.rules().variant == GameVariant::Standard);
 
-    const Game explicit_standard(6, RulesetIdentity{});
-    KADOKA_REQUIRE(explicit_standard.rules().variant == GameVariant::Standard);
+    const Game misere(6, RulesetIdentity{GameVariant::Misere, 1});
+    KADOKA_REQUIRE(misere.rules().variant == GameVariant::Misere);
+}
 
-    bool rejected = false;
-    try {
-        const Game misere(6, RulesetIdentity{GameVariant::Misere, 1});
-        (void)misere;
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    KADOKA_REQUIRE(rejected);
+// 勝者は規則によって変わることを確認する（ミゼールは石数の少ない側が勝つ）
+void test_decide_winner_by_variant() {
+    KADOKA_REQUIRE(decide_winner(10, 6, GameVariant::Standard) == Winner::Black);
+    KADOKA_REQUIRE(decide_winner(10, 6, GameVariant::Misere) == Winner::White);
+    KADOKA_REQUIRE(decide_winner(6, 10, GameVariant::Standard) == Winner::White);
+    KADOKA_REQUIRE(decide_winner(6, 10, GameVariant::Misere) == Winner::Black);
+    // 同数は規則によらず引き分け
+    KADOKA_REQUIRE(decide_winner(8, 8, GameVariant::Standard) == Winner::Draw);
+    KADOKA_REQUIRE(decide_winner(8, 8, GameVariant::Misere) == Winner::Draw);
 }
 
 }  // namespace
@@ -136,6 +138,7 @@ int main() {
         test_misere_cannot_be_written_as_v1();
         test_unknown_variant_is_rejected();
         test_game_rules_contract();
+        test_decide_winner_by_variant();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -14,6 +14,27 @@ namespace kadoka::othello {
 enum class GameStatus { Playing, Finished };
 enum class Winner { Black, White, Draw };
 
+/*
+{
+  "責務": { "decide_winner": "石数と規則の種類から勝者を決める" },
+  "処理": [
+    "標準規則では石数の多い側を勝ちとする",
+    "ミゼールでは石数の少ない側を勝ちとする",
+    "同数は規則によらず引き分けとする"
+  ],
+  "引数": {
+    "black_discs": "黒の石数",
+    "white_discs": "白の石数",
+    "variant": "勝敗規則の種類"
+  },
+  "戻り値": { "Winner": "勝者（Black / White / Draw）" }
+}
+*/
+[[nodiscard]] Winner decide_winner(
+    std::size_t black_discs,
+    std::size_t white_discs,
+    GameVariant variant) noexcept;
+
 struct GameResult {
     std::size_t black_discs{};
     std::size_t white_discs{};
