@@ -170,6 +170,8 @@ public:
             parser >> kind;
             if (kind == "move") {
                 parser >> inspection.output.move.row >> inspection.output.move.col;
+                // 手を読んだら判断結果も Move に同期する（#443 の移行）
+                inspection.output.decision = decision_from_move(inspection.output.move);
                 has_move = true;
             } else if (kind == "diag") {
                 std::string pair;

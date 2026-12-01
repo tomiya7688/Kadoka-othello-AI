@@ -71,7 +71,9 @@ AIの判断結果は `AIDecision`（`src/kadoka_othello/ai_decision.hpp`）で�
 
 `validate_ai_decision` で上の不変条件を検査する。従来の「手だけ」の出力は `decision_from_move` で `Move` に変換する（標準規則の手の提案専用の互換変換）。
 
-`AIOutput` の移行（各 AI・Headless・League・外部プロトコル）は後続で段階的に行う（#443 の残り）。
+`AIOutput` は `move`（従来の手）と `decision`（AIDecision）を併せて持つ。手から作ると両者は一致し、`ai_output_is_consistent` で検査できる。外部プロトコルとパッケージ読込は手を読んだ時点で `decision` も Move に同期する。未設定の出力は『未設定』のエラー判断結果になる。
+
+残りの移行（`move` の参照を `decision` に置き換え、`move` を削除する。Headless と League の方針、Pass と timeout の経路、外部プロトコル v2）は後続で段階的に行う（#443 の残り）。
 
 ## Invalid move
 

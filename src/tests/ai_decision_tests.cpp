@@ -1,5 +1,6 @@
 #include <iostream>
 
+#include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/ai_decision.hpp"
 
 #include "test_support.hpp"
@@ -57,12 +58,32 @@ void test_legacy_move_adapter() {
     KADOKA_REQUIRE(!decision.error.has_value());
 }
 
+// 手から作った AI 出力は、従来の手と判断結果が一致することを確認する（#443 の移行）
+void test_ai_output_pairs_move_with_decision() {
+    const Position move{3, 4};
+    const AIOutput output{move};
+    KADOKA_REQUIRE(output.move == move);
+    KADOKA_REQUIRE(output.decision.kind == AIDecisionKind::Move);
+    KADOKA_REQUIRE(ai_output_is_consistent(output));
+
+    // 設定されていない出力は未設定のエラーになり、一致とはみなさない
+    const AIOutput unset;
+    KADOKA_REQUIRE(unset.decision.kind == AIDecisionKind::Error);
+    KADOKA_REQUIRE(!ai_output_is_consistent(unset));
+
+    // 手を後から書き換えて食い違うと検出できる
+    AIOutput diverged{move};
+    diverged.move = Position{5, 5};
+    KADOKA_REQUIRE(!ai_output_is_consistent(diverged));
+}
+
 }  // namespace
 
 int main() {
     try {
         test_invariants_per_kind();
         test_legacy_move_adapter();
+        test_ai_output_pairs_move_with_decision();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
