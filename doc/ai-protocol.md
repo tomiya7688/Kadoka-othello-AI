@@ -73,7 +73,9 @@ AIの判断結果は `AIDecision`（`src/kadoka_othello/ai_decision.hpp`）で�
 
 `AIOutput` は `move`（従来の手）と `decision`（AIDecision）を併せて持つ。手から作ると両者は一致し、`ai_output_is_consistent` で検査できる。外部プロトコルとパッケージ読込は手を読んだ時点で `decision` も Move に同期する。未設定の出力は『未設定』のエラー判断結果になる。
 
-残りの移行（`move` の参照を `decision` に置き換え、`move` を削除する。Headless と League の方針、Pass と timeout の経路、外部プロトコル v2）は後続で段階的に行う（#443 の残り）。
+Headless は判断結果で手を適用する。Move は手を指し、Pass は合法手が無くパスできる時だけ行う。Error・Timeout・Cancelled は適用せず、従来の無効な試行として再試行上限に数える。
+
+残りの移行（League の方針、timeout と error の型付き処理、`move` の削除、外部プロトコル v2）は後続で段階的に行う（#443 の残り）。
 
 ## Invalid move
 

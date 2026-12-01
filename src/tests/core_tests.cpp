@@ -31,8 +31,8 @@ public:
             rules::legal_moves(*input.board, input.side_to_move);
         KADOKA_REQUIRE(!legal.empty());
 
-        AIOutput output;
-        output.move = legal.front();
+        // 手から作る（判断結果も Move として設定される）
+        AIOutput output{legal.front()};
         output.metrics.nodes = 100;
         output.metrics.simulations = 25;
         output.metrics.depth = 4;
