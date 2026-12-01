@@ -9,7 +9,7 @@ Game Record v1は実際のOthello対局を2本のUTF-8 JSON Linesへ分離保存
 
 ## 規則の識別子（#442）
 
-Game Record v1 は標準規則（Standard）だけを表す。ミゼールの BoardState を v1 として書き出すことは禁止する（書き出しは拒否する）。規則の識別子を含む Record の形式は、Game Record v2（#448）で扱う。
+Game Record v1 は標準規則（Standard）だけを表す。ミゼールの BoardState を v1 として書き出すことは禁止する（書き出しは拒否する）。規則の識別子を含む BoardState は v2 で書き出す（`version` が 2 で、`rules` を持つ）。v2 の BoardState は v1 と同じ `kadoka.board_state` スキーマを使い、読み込みは v1 と v2 の両方を受け付ける（v1 は標準規則として読む）。GameAux と Record 全体の v2 化、decision outcome の記録は後続（#448 の残り）。
 
 ## BoardState JSONL
 

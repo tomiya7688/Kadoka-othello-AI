@@ -213,6 +213,29 @@ std::string serialize(
 
 }  // namespace
 
+/*
+{
+  "責務": { "game_variant_name": "勝敗規則の種類を JSON 用の文字列にする" },
+  "引数": { "variant": "変換する規則の種類" },
+  "戻り値": { "string_view": "standard または misere" }
+}
+*/
+std::string_view game_variant_name(GameVariant variant) noexcept {
+    return variant_name(variant);
+}
+
+/*
+{
+  "責務": { "parse_game_variant": "JSON の文字列から勝敗規則の種類を復元する" },
+  "引数": { "value": "standard または misere" },
+  "戻り値": { "GameVariant": "復元した規則の種類" },
+  "エラー": { "invalid_argument": "未知の規則名" }
+}
+*/
+GameVariant parse_game_variant(std::string_view value) {
+    return parse_variant(value);
+}
+
 CoreState make_core_state(const CoreStateView& view) {
     if (view.board == nullptr) {
         throw std::invalid_argument("core state requires board");

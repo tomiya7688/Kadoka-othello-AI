@@ -348,7 +348,26 @@ std::string generate_game_ulid() {
     return encoded;
 }
 
-std::string board_state_record_to_json(const BoardStateRecord& record) {
+// v2（規則の識別子を含む）BoardState のバージョン番号
+constexpr std::uint64_t kBoardStateRecordVersionV2 = 2;
+
+/*
+{
+  "責務": { "board_state_record_json_body": "BoardState を JSON にする。規則を含めるかどうかを指定する" },
+  "処理": [
+    "game_id と盤面サイズ、石の列の整合を確認する",
+    "with_rules が真なら v2 として規則の識別子を書き出す",
+    "with_rules が偽なら従来の v1 形式で書き出す（規則は書かない）"
+  ],
+  "引数": {
+    "record": "書き出す BoardState",
+    "with_rules": "v2 形式で規則を含めるか"
+  },
+  "戻り値": { "string": "BoardState の JSON 文字列" },
+  "エラー": { "invalid_argument": "game_id が空、または石の列の長さが盤面サイズと一致しない" }
+}
+*/
+std::string board_state_record_json_body(const BoardStateRecord& record, bool with_rules) {
     const CoreState& state = record.state;
     if (record.game_id.empty()) {
         throw std::invalid_argument("BoardState record requires game_id");
@@ -357,14 +376,9 @@ std::string board_state_record_to_json(const BoardStateRecord& record) {
         throw std::invalid_argument("BoardState cells length does not match board_size");
     }
 
-    // Game Record v1 はミゼールを表せないため、標準規則以外の BoardState を書き出すことを禁止する（#442）
-    if (state.rules.variant != GameVariant::Standard) {
-        throw std::invalid_argument("misere BoardState cannot be written as Game Record v1");
-    }
-
     std::ostringstream out;
     out << "{\"schema\":\"" << kBoardStateRecordSchema << "\""
-        << ",\"version\":" << kGameRecordVersion
+        << ",\"version\":" << (with_rules ? kBoardStateRecordVersionV2 : static_cast<std::uint64_t>(kGameRecordVersion))
         << ",\"game_id\":\"" << escape_json(record.game_id) << "\""
         << ",\"ply\":" << record.ply
         << ",\"board_size\":" << state.board_size
@@ -374,10 +388,43 @@ std::string board_state_record_to_json(const BoardStateRecord& record) {
         out << static_cast<int>(state.cells[i]);
     }
     out << "],\"side_to_move\":\"" << player_name(state.side_to_move) << "\""
-        << ",\"time\":";
+        << "";
+    if (with_rules) {
+        out << ",\"rules\":{\"variant\":\"" << game_variant_name(state.rules.variant) << "\""
+            << ",\"rules_version\":" << state.rules.rules_version << '}';
+    }
+    out << ",\"time\":";
     write_time(out, state.time);
     out << '}';
     return out.str();
+}
+
+/*
+{
+  "責務": { "board_state_record_to_json": "標準規則の BoardState を Game Record v1 の JSON にする" },
+  "処理": ["規則が Standard 以外なら拒否する（v1 はミゼールを表せないため）", "v1 形式で書き出す"],
+  "引数": { "record": "書き出す BoardState" },
+  "戻り値": { "string": "kadoka.board_state v1 形式の JSON" },
+  "エラー": { "invalid_argument": "規則が Standard 以外（v1 では書き出せない）" }
+}
+*/
+std::string board_state_record_to_json(const BoardStateRecord& record) {
+    // Game Record v1 はミゼールを表せないため、標準規則以外の BoardState を書き出すことを禁止する（#442）
+    if (record.state.rules.variant != GameVariant::Standard) {
+        throw std::invalid_argument("misere BoardState cannot be written as Game Record v1");
+    }
+    return board_state_record_json_body(record, false);
+}
+
+/*
+{
+  "責務": { "board_state_record_v2_to_json": "規則の識別子を含む Game Record v2 の BoardState JSON にする" },
+  "引数": { "record": "書き出す BoardState" },
+  "戻り値": { "string": "kadoka.board_state v2 形式の JSON（rules を含む）" }
+}
+*/
+std::string board_state_record_v2_to_json(const BoardStateRecord& record) {
+    return board_state_record_json_body(record, true);
 }
 
 std::string game_aux_record_to_json(const GameAuxRecord& record) {
@@ -437,8 +484,10 @@ std::string game_aux_record_to_json(const GameAuxRecord& record) {
 }
 
 BoardStateRecord parse_board_state_record_json(const std::string& json) {
+    // v1 は標準規則、v2 は規則の識別子を持つ
+    const std::uint64_t version = read_uint(json, "version");
     if (read_string(json, "schema") != kBoardStateRecordSchema ||
-        read_uint(json, "version") != kGameRecordVersion) {
+        (version != kGameRecordVersion && version != kBoardStateRecordVersionV2)) {
         throw std::invalid_argument("unsupported BoardState record schema/version");
     }
 
@@ -451,6 +500,14 @@ BoardStateRecord parse_board_state_record_json(const std::string& json) {
     }
     record.state.cells = read_cells(json, record.state.board_size);
     record.state.side_to_move = parse_player(read_string(json, "side_to_move"));
+    if (version == kBoardStateRecordVersionV2) {
+        const std::string_view rules = read_object(json, "rules");
+        record.state.rules.variant = parse_game_variant(read_string(rules, "variant"));
+        record.state.rules.rules_version = static_cast<std::uint32_t>(read_uint(rules, "rules_version"));
+    } else {
+        // v1 は標準規則として読む
+        record.state.rules = RulesetIdentity{};
+    }
     record.state.time = parse_time(read_object(json, "time"));
     return record;
 }

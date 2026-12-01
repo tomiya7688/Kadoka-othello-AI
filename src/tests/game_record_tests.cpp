@@ -163,9 +163,42 @@ void test_misere_board_state_is_rejected_in_v1() {
     KADOKA_REQUIRE(board_state_record_to_json(record).find("kadoka.board_state") != std::string::npos);
 }
 
+// v2 の BoardState は規則の識別子を保ったまま往復できることを確認する（#448）
+void test_board_state_v2_round_trip_keeps_rules() {
+    Board board(6);
+    CoreStateView view;
+    view.board = &board;
+    view.side_to_move = Player::White;
+    view.rules.variant = GameVariant::Misere;
+
+    BoardStateRecord record;
+    record.game_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    record.ply = 3;
+    record.state = make_core_state(view);
+
+    const std::string json = board_state_record_v2_to_json(record);
+    KADOKA_REQUIRE(json.find("\"version\":2") != std::string::npos);
+    KADOKA_REQUIRE(json.find("\"rules\":{\"variant\":\"misere\",\"rules_version\":1}") != std::string::npos);
+
+    const BoardStateRecord parsed = parse_board_state_record_json(json);
+    KADOKA_REQUIRE(parsed.game_id == record.game_id);
+    KADOKA_REQUIRE(parsed.ply == 3);
+    KADOKA_REQUIRE(parsed.state.rules.variant == GameVariant::Misere);
+    KADOKA_REQUIRE(parsed.state.cells == record.state.cells);
+    KADOKA_REQUIRE(parsed.state.side_to_move == Player::White);
+
+    // 標準規則の v2 も読み直せる。v1 の JSON は標準規則として読まれる
+    record.state.rules = RulesetIdentity{};
+    const BoardStateRecord standard = parse_board_state_record_json(board_state_record_v2_to_json(record));
+    KADOKA_REQUIRE(standard.state.rules.variant == GameVariant::Standard);
+    const BoardStateRecord from_v1 = parse_board_state_record_json(board_state_record_to_json(record));
+    KADOKA_REQUIRE(from_v1.state.rules.variant == GameVariant::Standard);
+}
+
 int main() {
     test_ulid_shape();
     test_misere_board_state_is_rejected_in_v1();
+    test_board_state_v2_round_trip_keeps_rules();
     test_record_events_and_round_trip();
     test_board_sizes();
     return 0;

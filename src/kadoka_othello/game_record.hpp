@@ -60,6 +60,8 @@ using CoreTimeProvider = std::function<CoreTimeState()>;
 
 [[nodiscard]] std::string board_state_record_to_json(
     const BoardStateRecord& record);
+[[nodiscard]] std::string board_state_record_v2_to_json(
+    const BoardStateRecord& record);
 [[nodiscard]] std::string game_aux_record_to_json(
     const GameAuxRecord& record);
 
