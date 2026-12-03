@@ -110,6 +110,19 @@ inline AIDecision decision_pass() noexcept {
 
 /*
 {
+  "責務": { "decision_timeout": "応答時間切れの判断結果を作る" },
+  "戻り値": { "AIDecision": "Timeout の判断結果。失敗コードは持たない" },
+  "補足": ["Timeout は手もエラーも持たない（validate_ai_decision の不変条件）"]
+}
+*/
+inline AIDecision decision_timeout() noexcept {
+    AIDecision decision;
+    decision.kind = AIDecisionKind::Timeout;
+    return decision;
+}
+
+/*
+{
   "責務": { "decision_error": "安定したコードで失敗を表す判断結果を作る" },
   "引数": {
     "code": "安定した失敗コード",

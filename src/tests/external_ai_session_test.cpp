@@ -101,12 +101,18 @@ int main(int argc, char** argv) {
         }
         ExternalAISession session(std::move(config));
         bool failed = false;
+        bool typed_timeout = false;
         try {
             (void)session.inspect(input_for(game));
+        } catch (const ExternalAITimeoutError&) {
+            failed = true;
+            typed_timeout = true;
         } catch (const std::runtime_error&) {
             failed = true;
         }
         KADOKA_REQUIRE(failed);
+        // 時間切れは専用の型で伝わることを確認する（判断結果への変換の入力）
+        KADOKA_REQUIRE(typed_timeout == (mode == "timeout"));
     }
 
     return 0;

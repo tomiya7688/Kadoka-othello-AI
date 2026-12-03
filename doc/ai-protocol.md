@@ -75,6 +75,8 @@ AIの判断結果は `AIDecision`（`src/kadoka_othello/ai_decision.hpp`）で�
 
 Headless は判断結果で手を適用する。Move は手を指し、Pass は合法手が無くパスできる時だけ行う。Error・Timeout・Cancelled は適用せず、従来の無効な試行として再試行上限に数える。
 
+常駐型の外部AI（persistent）は、応答が制限時間内に来なかった場合に `ExternalAITimeoutError` を送出し、判断結果を Timeout として返す。例外で対局を止めず、Headless は再試行の対象にする。手の無い判断結果なので、`output.move` を読む経路は判断結果を先に確認する。遅れて届いた応答は要求番号の不一致として扱われる想定だが、この挙動は未検証である。
+
 適用は `try_apply_decision`（`kadoka_othello/headless.hpp`）で行う。Pass は、合法手が無くパスできる局面でだけ成功し、それ以外は拒否する。テストは `kadoka_ai_decision_tests` で、盤外の手・失敗系の判断が対局を変えないこと、固定の種で見つけたパス局面で手番が進むことを確認する。
 
 残りの移行（League の方針、timeout と error の型付き処理、`move` の削除、外部プロトコル v2）は後続で段階的に行う（#443 の残り）。

@@ -75,11 +75,18 @@ public:
     std::string id() const override { return manifest_.id; }
 
     AIOutput think(const AIInput& input) override {
-        return session_.inspect(input).output;
+        return inspect(input).output;
     }
 
     AIInspection inspect(const AIInput& input) override {
-        return session_.inspect(input);
+        try {
+            return session_.inspect(input);
+        } catch (const ExternalAITimeoutError&) {
+            // 応答時間切れは例外で止めず、判断結果として返して再試行の対象にする
+            AIInspection timed_out;
+            timed_out.output.decision = decision_timeout();
+            return timed_out;
+        }
     }
 
 private:

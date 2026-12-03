@@ -20,6 +20,10 @@ void test_invariants_per_kind() {
     KADOKA_REQUIRE(validate_ai_decision(decision_from_move(move)));
     KADOKA_REQUIRE(validate_ai_decision(decision_pass()));
     KADOKA_REQUIRE(validate_ai_decision(decision_error("model_unavailable", "model missing")));
+    KADOKA_REQUIRE(validate_ai_decision(decision_timeout()));
+    KADOKA_REQUIRE(decision_timeout().kind == AIDecisionKind::Timeout);
+    KADOKA_REQUIRE(!decision_timeout().move.has_value());
+    KADOKA_REQUIRE(!decision_timeout().error.has_value());
 
     // Move は手が必要
     AIDecision move_without_position;

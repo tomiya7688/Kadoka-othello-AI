@@ -404,7 +404,7 @@ private:
 
             const auto now = std::chrono::steady_clock::now();
             if (now >= deadline) {
-                throw std::runtime_error("external AI response timed out");
+                throw ExternalAITimeoutError();
             }
 
 #ifdef _WIN32

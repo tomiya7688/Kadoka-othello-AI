@@ -2,12 +2,24 @@
 
 #include <chrono>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "kadoka_othello/ai.hpp"
 
 namespace kadoka::othello {
+
+/*
+{
+  "責務": { "ExternalAITimeoutError": "外部AIの応答が制限時間内に来なかったことを、他の失敗と区別して伝える" },
+  "補足": ["std::runtime_error を継承するので、従来の捕捉はそのまま動く"]
+}
+*/
+class ExternalAITimeoutError final : public std::runtime_error {
+public:
+    ExternalAITimeoutError() : std::runtime_error("external AI response timed out") {}
+};
 
 struct ExternalAISessionConfig {
     std::string executable;
