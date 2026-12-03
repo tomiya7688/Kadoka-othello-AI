@@ -50,6 +50,20 @@ struct AIOutput {
 
 /*
 {
+  "責務": { "ai_output_selected_move": "AIOutput が指定した手を判断結果から取り出す。Move 以外は手が無い" },
+  "処理": ["判断結果が Move なら、その手を返す", "それ以外は空を返す"],
+  "引数": { "output": "AI の出力" },
+  "戻り値": { "optional<Position>": "指した手。Pass・Error・Timeout・Cancelled は空" },
+  "補足": ["従来の move フィールドは読まない。手が無い判断で既定値の手を誤って使わないため"]
+}
+*/
+inline std::optional<Position> ai_output_selected_move(const AIOutput& output) noexcept {
+    if (output.decision.kind != AIDecisionKind::Move) return std::nullopt;
+    return output.decision.move;
+}
+
+/*
+{
   "責務": { "ai_output_is_consistent": "AIOutput の従来の手と判断結果が一致するかを検査する" },
   "処理": ["decision が Move で、その手が move と一致するかを確認する"],
   "引数": { "output": "検査する AI 出力" },

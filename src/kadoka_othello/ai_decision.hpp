@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <string_view>
 #include <string>
 #include <utility>
 
@@ -20,6 +21,29 @@ enum class AIDecisionKind {
     Timeout,
     Cancelled,
 };
+
+/*
+{
+  "責務": { "to_string": "判断結果の種類を診断用の文字列にする" },
+  "引数": { "kind": "判断結果の種類" },
+  "戻り値": { "string_view": "種類の名前" }
+}
+*/
+inline std::string_view to_string(AIDecisionKind kind) noexcept {
+    switch (kind) {
+        case AIDecisionKind::Move:
+            return "Move";
+        case AIDecisionKind::Pass:
+            return "Pass";
+        case AIDecisionKind::Error:
+            return "Error";
+        case AIDecisionKind::Timeout:
+            return "Timeout";
+        case AIDecisionKind::Cancelled:
+            return "Cancelled";
+    }
+    return "Error";
+}
 
 /*
 {

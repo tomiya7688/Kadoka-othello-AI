@@ -457,8 +457,11 @@ filter_engine_candidates(
         result.resize(top_k);
     }
 
-    if (is_legal_position(
-            inspection.output.move,
+    const auto selected_move =
+        ai_output_selected_move(inspection.output);
+    if (selected_move &&
+        is_legal_position(
+            *selected_move,
             legal_moves)) {
         const bool selected_present =
             std::any_of(
@@ -466,11 +469,11 @@ filter_engine_candidates(
                 result.end(),
                 [&](const RelabelCandidateEvaluation& item) {
                     return item.move ==
-                        inspection.output.move;
+                        *selected_move;
                 });
         if (!selected_present) {
             RelabelCandidateEvaluation selected{
-                inspection.output.move,
+                *selected_move,
             };
             if (result.size() < top_k) {
                 result.push_back(std::move(selected));
@@ -1076,11 +1079,16 @@ RelabelBatchResult relabel_positions(
                 spec.search_config;
             engine_result.seed =
                 seed;
+            // 手を指さなかった判断（パス・失敗など）は手を持たず、合法とも数えない
+            const auto selected_move =
+                ai_output_selected_move(
+                    inspection.output);
             engine_result.selected_move =
-                inspection.output.move;
+                selected_move.value_or(Position{});
             engine_result.selected_move_legal =
+                selected_move.has_value() &&
                 is_legal_position(
-                    inspection.output.move,
+                    *selected_move,
                     legal_moves);
             engine_result.metrics =
                 inspection.output.metrics;

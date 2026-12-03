@@ -38,8 +38,12 @@ LoadedAIPackage load_manifest_package(const std::string& manifest_path, std::uin
 
 void print_inspection(const AICreatorRunResult& result) {
     std::cout << "model: " << result.model_id << '\n';
-    std::cout << "move: " << result.inspection.output.move.row
-              << ',' << result.inspection.output.move.col << '\n';
+    const auto selected_move = kadoka::othello::ai_output_selected_move(result.inspection.output);
+    if (selected_move) {
+        std::cout << "move: " << selected_move->row << ',' << selected_move->col << '\n';
+    } else {
+        std::cout << "decision: " << to_string(result.inspection.output.decision.kind) << '\n';
+    }
     std::cout << "elapsed_us: " << result.elapsed_us << '\n';
     for (const auto& candidate : result.inspection.candidates) {
         std::cout << "candidate " << candidate.move.row << ',' << candidate.move.col

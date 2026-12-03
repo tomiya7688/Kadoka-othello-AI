@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <iostream>
+#include <optional>
 #include <random>
 
 #include "kadoka_othello/ai.hpp"
@@ -85,6 +86,23 @@ void test_ai_output_pairs_move_with_decision() {
     KADOKA_REQUIRE(!ai_output_is_consistent(diverged));
 }
 
+// 判断結果から手を取り出すのは Move だけで、他の種類は手を返さないことを確認する（#443）
+void test_selected_move_only_for_move() {
+    AIOutput move_output{Position{2, 3}};
+    KADOKA_REQUIRE(ai_output_selected_move(move_output) == std::optional<Position>(Position{2, 3}));
+
+    AIOutput timed_out;
+    timed_out.decision = decision_timeout();
+    KADOKA_REQUIRE(!ai_output_selected_move(timed_out).has_value());
+
+    AIOutput passed;
+    passed.decision = decision_pass();
+    KADOKA_REQUIRE(!ai_output_selected_move(passed).has_value());
+
+    KADOKA_REQUIRE(to_string(AIDecisionKind::Timeout) == "Timeout");
+    KADOKA_REQUIRE(to_string(AIDecisionKind::Move) == "Move");
+}
+
 // 手の判断は合法手だけを指し、不正な手や失敗の判断では対局が進まないことを確認する（#443）
 void test_try_apply_move_and_failures() {
     Game game(8);
@@ -152,6 +170,7 @@ int main() {
         test_ai_output_pairs_move_with_decision();
         test_try_apply_move_and_failures();
         test_try_apply_pass();
+        test_selected_move_only_for_move();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
