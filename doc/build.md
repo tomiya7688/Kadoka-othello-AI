@@ -98,6 +98,13 @@ Record仕様は `doc/game-record-v1.md`。
 ローカル再現（既定値の確認）:
 
 ```bash
+cat > leak_probe.cpp <<'EOF'
+int main() {
+    int* leaked = new int[8]();
+    leaked[0] = 17;
+    return leaked[0] == 17 ? 0 : 1;
+}
+EOF
 g++ -g -fsanitize=address,undefined -fno-omit-frame-pointer leak_probe.cpp -o probe && ./probe; echo $?
 ASAN_OPTIONS="exitcode=23" ./probe; echo $?
 ```
