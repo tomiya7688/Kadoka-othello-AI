@@ -1,7 +1,11 @@
+#include <cstddef>
 #include <iostream>
+#include <random>
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/ai_decision.hpp"
+#include "kadoka_othello/game.hpp"
+#include "kadoka_othello/headless.hpp"
 
 #include "test_support.hpp"
 
@@ -77,6 +81,64 @@ void test_ai_output_pairs_move_with_decision() {
     KADOKA_REQUIRE(!ai_output_is_consistent(diverged));
 }
 
+// 手の判断は合法手だけを指し、不正な手や失敗の判断では対局が進まないことを確認する（#443）
+void test_try_apply_move_and_failures() {
+    Game game(8);
+    const auto legal = game.legal_moves();
+    KADOKA_REQUIRE(!legal.empty());
+
+    // 合法手は指せて手数が進む
+    KADOKA_REQUIRE(try_apply_decision(game, decision_from_move(legal.front())));
+    KADOKA_REQUIRE(game.ply() == 1);
+
+    // 盤外の手は拒否され、対局は変わらない
+    const auto before = game.ply();
+    KADOKA_REQUIRE(!try_apply_decision(game, decision_from_move(Position{8, 8})));
+    KADOKA_REQUIRE(game.ply() == before);
+
+    // 失敗系の判断は適用されない
+    KADOKA_REQUIRE(!try_apply_decision(game, decision_error("model_unavailable", "model missing")));
+    AIDecision timeout;
+    timeout.kind = AIDecisionKind::Timeout;
+    timeout.error = AIError{"timeout", "time limit"};
+    KADOKA_REQUIRE(!try_apply_decision(game, timeout));
+    AIDecision cancelled;
+    cancelled.kind = AIDecisionKind::Cancelled;
+    cancelled.error = AIError{"cancelled", "stopped"};
+    KADOKA_REQUIRE(!try_apply_decision(game, cancelled));
+    KADOKA_REQUIRE(game.ply() == before);
+}
+
+// 合法手が無いのにパスを指したら拒否し、パスできる局面では手番が進むことを確認する（#443）
+void test_try_apply_pass() {
+    // 序盤は合法手があるので、パスは拒否される
+    Game opening(8);
+    KADOKA_REQUIRE(!opening.can_pass());
+    KADOKA_REQUIRE(!try_apply_decision(opening, decision_pass()));
+    KADOKA_REQUIRE(opening.current_player() == Player::Black);
+
+    // 乱数で対局を進め、パスが必要になった局面で適用する。固定の種なので再現できる
+    std::mt19937 rng(443);
+    bool found = false;
+    for (int trial = 0; trial < 500 && !found; ++trial) {
+        Game game(8);
+        while (game.status() == GameStatus::Playing) {
+            if (game.can_pass()) {
+                const auto player_before = game.current_player();
+                KADOKA_REQUIRE(try_apply_decision(game, decision_pass()));
+                KADOKA_REQUIRE(game.current_player() != player_before);
+                found = true;
+                break;
+            }
+            const auto moves = game.legal_moves();
+            KADOKA_REQUIRE(!moves.empty());
+            std::uniform_int_distribution<std::size_t> pick(0, moves.size() - 1);
+            KADOKA_REQUIRE(game.play(moves[pick(rng)]));
+        }
+    }
+    KADOKA_REQUIRE(found);
+}
+
 }  // namespace
 
 int main() {
@@ -84,6 +146,8 @@ int main() {
         test_invariants_per_kind();
         test_legacy_move_adapter();
         test_ai_output_pairs_move_with_decision();
+        test_try_apply_move_and_failures();
+        test_try_apply_pass();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

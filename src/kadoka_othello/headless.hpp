@@ -7,9 +7,29 @@
 #include <vector>
 
 #include "kadoka_othello/ai.hpp"
+#include "kadoka_othello/ai_decision.hpp"
+#include "kadoka_othello/game.hpp"
 #include "kadoka_othello/state.hpp"
 
 namespace kadoka::othello {
+
+/*
+{
+  "責務": { "try_apply_decision": "AI の判断結果を対局に適用する。手は指し、パスは指せる時だけ行い、それ以外は失敗とする" },
+  "処理": [
+    "判断結果が不変条件を満たさなければ適用しない",
+    "Move は手を指す。手が不正なら対局が拒否する",
+    "Pass は合法手が無く、パスできる時だけ行う",
+    "Error・Timeout・Cancelled は適用せず失敗とする"
+  ],
+  "引数": {
+    "game": "適用先の対局",
+    "decision": "AI の判断結果"
+  },
+  "戻り値": { "bool": "適用できた場合は true" }
+}
+*/
+bool try_apply_decision(Game& game, const AIDecision& decision);
 
 struct HeadlessConfig {
     std::size_t board_size{8};

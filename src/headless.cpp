@@ -19,36 +19,6 @@ AIPackage package_for_player(
     return player == Player::Black ? black : white;
 }
 
-/*
-{
-  "責務": { "try_apply_decision": "AI の判断結果を対局に適用する。手は指し、パスは指せる時だけ行い、それ以外は失敗とする" },
-  "処理": [
-    "判断結果が不変条件を満たさなければ適用しない",
-    "Move は手を指す。手が不正なら対局が拒否する",
-    "Pass は合法手が無く、パスできる時だけ行う",
-    "Error・Timeout・Cancelled は適用せず失敗とする"
-  ],
-  "引数": {
-    "game": "適用先の対局",
-    "decision": "AI の判断結果"
-  },
-  "戻り値": { "bool": "適用できた場合は true" }
-}
-*/
-bool try_apply_decision(Game& game, const AIDecision& decision) {
-    if (!validate_ai_decision(decision)) return false;
-    switch (decision.kind) {
-        case AIDecisionKind::Move:
-            return game.play(*decision.move);
-        case AIDecisionKind::Pass:
-            return game.can_pass() && game.pass();
-        case AIDecisionKind::Error:
-        case AIDecisionKind::Timeout:
-        case AIDecisionKind::Cancelled:
-            return false;
-    }
-    return false;
-}
 
 AIOutput invoke_with_optional_timing(
     const HeadlessConfig& config,
@@ -129,6 +99,37 @@ void record_turn_metrics(
 }
 
 }  // namespace
+
+/*
+{
+  "責務": { "try_apply_decision": "AI の判断結果を対局に適用する。手は指し、パスは指せる時だけ行い、それ以外は失敗とする" },
+  "処理": [
+    "判断結果が不変条件を満たさなければ適用しない",
+    "Move は手を指す。手が不正なら対局が拒否する",
+    "Pass は合法手が無く、パスできる時だけ行う",
+    "Error・Timeout・Cancelled は適用せず失敗とする"
+  ],
+  "引数": {
+    "game": "適用先の対局",
+    "decision": "AI の判断結果"
+  },
+  "戻り値": { "bool": "適用できた場合は true" }
+}
+*/
+bool try_apply_decision(Game& game, const AIDecision& decision) {
+    if (!validate_ai_decision(decision)) return false;
+    switch (decision.kind) {
+        case AIDecisionKind::Move:
+            return game.play(*decision.move);
+        case AIDecisionKind::Pass:
+            return game.can_pass() && game.pass();
+        case AIDecisionKind::Error:
+        case AIDecisionKind::Timeout:
+        case AIDecisionKind::Cancelled:
+            return false;
+    }
+    return false;
+}
 
 HeadlessSummary run_games(
     const HeadlessConfig& config,
