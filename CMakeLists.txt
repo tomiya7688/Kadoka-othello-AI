@@ -31,6 +31,7 @@ add_library(kadoka_othello_runtime
     src/score_value.cpp
     src/search_budget.cpp
     src/position_identity.cpp
+    src/seed_context.cpp
     src/capability.cpp
     src/json_reader.cpp
     src/core_state.cpp
@@ -282,6 +283,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_package_manifest_tests
         COMMAND kadoka_package_manifest_tests
+    )
+
+    add_executable(kadoka_seed_context_tests
+        src/tests/seed_context_tests.cpp
+    )
+
+    target_link_libraries(kadoka_seed_context_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_seed_context_tests
+        COMMAND kadoka_seed_context_tests
     )
 
     add_executable(kadoka_position_identity_tests

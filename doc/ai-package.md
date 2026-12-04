@@ -6,6 +6,7 @@
 - 対局ごとに `create_match_instance(MatchAIContext)` で実体を作る。乱数・記憶・外部プロセスは実体ごとに分かれ、対局の間で漏れない。
 - 組み込み AI のモデル設定と評価器の読み込み元は、読み込み時に一度だけ読み、読み取り専用で共有する。
 - league は package をリーグ全体で一度だけ読み、対局ごとに実体を作って、対局の終わりに `end_game` を呼ぶ。
+- 乱数 stream の導出（`SeedContext` と `derive_seed`）は `doc/seed-context.md` を参照する（#455）。
 
 ## 目的
 
