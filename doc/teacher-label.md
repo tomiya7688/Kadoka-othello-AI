@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続）。T1 の割り当て、同一 family の重複統合、exact holdout 評価、budget と resume、危険手の hard negative は未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て）。同一 family の重複統合、exact holdout 評価、budget と resume、危険手の hard negative は未実装。
 - 最終確認日: 2026-12-04
 - 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
@@ -22,7 +22,7 @@
 | 品質 | 値 | 割り当て条件 | 状態 |
 | --- | --- | --- | --- |
 | T0 Exact | `T0_exact` | exact が完了し、候補がある | 実装済み |
-| T1 Strong deterministic | `T1_strong_deterministic` | 完了深さ・PV・安定性が必要 | 未割り当て（結果型に深さの安定性がないため） |
+| T1 Strong deterministic | `T1_strong_deterministic` | exact が完了していない時、決定的な反復深化探索の記録が「T1 の判定」を満たす（下記） | 実装済み |
 | T2 Strong ensemble | `T2_strong_ensemble` | 合法なエンジン結果が2件以上 | 実装済み |
 | T3 Single engine | `T3_single_engine` | 合法なエンジン結果が1件 | 実装済み |
 | T4 Outcome only | `T4_outcome_only` | 合法なエンジン結果が0件 | 実装済み（候補なし） |
@@ -31,13 +31,70 @@
 
 ## 派生ルール
 
-1. exact が完了していれば、exact の候補だけを使う（T0）。exact が未完了なら、エンジン結果へ戻る。
+1. exact が完了していれば、exact の候補だけを使う（T0）。exact が未完了なら、決定的探索の記録（`StrongSearchRecord`）で T1 を判定し、T1 と認められなければエンジン結果へ戻る（T2・T3・T4）。
 2. エンジン結果は `selected_move_legal` が真のものだけを数える。不正な提案は票にも候補にもしない。
 3. 評価値は、最初に見つかった有限の評価値の「意味・視点・尺度」に合うものだけを採用する。合わないもの・NaN は捨て、`excluded_value_count` に数える。
 4. 手ごとに評価元の平均を取る。`engine_count` は評価元の数、`value_stddev` は2件以上のときの母集団標準偏差とする。
 5. 最善値と同点の手を `teacher_best_set` に全部残す。`selected_move` は、exact の最善手が含まれればそれ、無ければ先頭とする。
 6. `regret = 最善値 - value`、`rank` は値の降順（同値は同順位、1始まり）とする。
 7. `policy_target` は、評価元の平均方策を候補の中で合計1に正規化する。方策が無い、または合計が0なら作らない。
+
+## T1 の割り当て（決定的な反復深化探索）
+
+T1 は、exact が完了していない局面で、深い決定的な反復深化探索（PVS・alpha-beta・TT 等）の記録が十分に深く安定している時に割り当てる。判定は盤面を使わない純粋関数 `judge_strong_search()` が行い、ラベルの作成は `build_strong_teacher_label()` が行う。
+
+### 入力（`StrongSearchRecord`）
+
+- `depths`: 完了した反復ごとの結果（`StrongSearchDepthEntry`）。深さ（1始まり・連続）、最善手、PV、その深さを完了した時点の累計ノード数（計測できなければ空）を持つ。途中で止まった反復は入れない。
+- `root_values`: 最終深さで評価した全候補（`StrongSearchRootValue`）。評価値（`ScoreValue`）と下限・上限を持つ。
+
+### 閾値（定数）
+
+| 定数 | 値 | 意味 |
+| --- | --- | --- |
+| `kT1MinCompletedDepth` | 10 | 最終深さ（完了深さ）がこれ以上 |
+| `kT1MinStableDepthCount` | 3 | 最終深さから末尾へ、最善手が最終と同じ深さが続く数（安定深さ数）がこれ以上 |
+
+閾値の選び方: 10 手は教師として「深い」探索の下限の目安である。3 深さは、最善手が1〜2深さだけ同じで終わる偶然の一致を除くための最小の連続数である。どちらも既定値であり、変える時は `kTeacherLabelFormat` の版ではなく、この表と検査を同時に更新する。
+
+### 判定の順序
+
+`judge_strong_search()` は次の順で確かめ、最初に外れた理由を返す。
+
+| 判定 | 理由（`StrongSearchVerdict`） | 条件 |
+| --- | --- | --- |
+| 通過 | `Accepted` | 下の全条件を満たす |
+| × | `NoDepth` | 完了した深さが無い |
+| × | `DepthNotContiguous` | 深さが1から連続していない |
+| × | `DepthTooShallow` | 完了深さが `kT1MinCompletedDepth` 未満 |
+| × | `BestMoveUnstable` | 安定深さ数が `kT1MinStableDepthCount` 未満（深さで最善手が反転した） |
+| × | `PvInvalid` | 最終深さの PV が空、または先頭が最善手と違う |
+| × | `NodesMissing` | 最終深さの累計ノード数が無い |
+| × | `RootValuesIncomplete` | 根の値が空、手が重複、評価値が有限でない、下限・上限が無い、値が境界の外、尺度が最初の値と違う、最善手が最大値でない |
+
+- 根の値の境界は全候補に必須とする（不完全な境界から T1 を作らない）。
+- 最善手の同点は許す。最善手が最大値（許容差 1e-9 内）であることだけを求める。
+- 安定深さは「最善手が同じ」だけで数える。値の揺れは、根の値の境界と score gap の記録で残す。
+
+### 要約（`StrongSearchSummary`）
+
+採用した記録から、次をラベルの `strong_search` に残す。
+
+- `completed_depth`: 完了した最後の反復の深さ
+- `best_move`・`pv`: 最終深さの最善手と主要変化
+- `nodes`: 最終深さを完了した時点の累計ノード数
+- `stable_depth_count`: 安定深さ数
+- `score_gap`: 最終深さで最善手と別の手の最大値との差（候補が1手だけなら空）
+- `best_lower_bound`・`best_upper_bound`: 最善手の値の境界
+
+### ラベルの作り方
+
+1. `exact` が完了し候補があれば、`build_teacher_label()` の T0 をそのまま返す（T0 を優先し、T1 の判定はしない）。
+2. 判定が `Accepted` なら T1 とする。候補は最終深さの根の値だけから作り、エンジン結果は使わない。`engine_count` は1になる。
+3. 代表手（`selected_move`）は最終深さの最善手とし、最善値の同点集合に含まれる時だけ採用する。
+4. 判定が通らなければ `build_teacher_label()`（T2・T3・T4）へ戻る。
+
+T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに `strong_search` が無いものを拒否する。
 
 ## 候補 coverage（評価する手の選択）
 
@@ -154,6 +211,7 @@
 - `teacher_quality`, `exact`, `selected_move`, `teacher_best_set`
 - `best_value`（意味・視点・確からしさ・尺度を含む）, `final_disc_difference`
 - `excluded_value_count`
+- `strong_search`（T1 の要約。他の品質では `null`。`completed_depth`, `best_move`, `pv`, `nodes`（10進数の文字列）, `stable_depth_count`, `score_gap`, `best_lower_bound`, `best_upper_bound`）
 - `candidates`（`move`, `engine_count`, `value`, `value_stddev`, `q`, `regret`, `policy_target`, `rank`）
 - `history`
 
@@ -161,7 +219,7 @@
 
 ## 未実装（残件）
 
-- T1 の割り当て（完了深さ・PV・安定性を `RelabelEngineResult` から取り出す設計が必要）。
+- 決定的な反復深化探索の記録を作る探索側（深さごとの結果を `StrongSearchRecord` へ書き出す経路）。既存の `RelabelEngineResult` は深さを1つ（`metrics.depth`）しか持たず、PV・境界・深さごとの最善手を持たないため、本単位では判定と割り当てだけを作った。
 - 同一 family の重複ラベルの統合（どの label を残すかの規則は、label の upgrade と合わせて決める）。
 - 教師ラベル（`TeacherLabel`）の着手位置を正準形へ写す書き出し。本単位は写像の関数だけを作った。
 - exact holdout による teacher 精度評価（best move match・regret MAE 等）。
@@ -172,8 +230,8 @@
 
 ## 関連コード
 
-- `src/kadoka_othello/teacher_label.hpp` / `src/teacher_label.cpp`
-- `src/tests/teacher_label_tests.cpp`（`kadoka_teacher_label_tests`）
+- `src/kadoka_othello/teacher_label.hpp` / `src/teacher_label.cpp`（T1 の判定 `judge_strong_search()` と割り当て `build_strong_teacher_label()` を含む）
+- `src/tests/teacher_label_tests.cpp`（`kadoka_teacher_label_tests`。T1 の採用・閾値の境界・反転・境界不完全・PV/ノード欠落・T0 優先・JSON 往復を検査する）
 - `src/kadoka_othello/candidate_coverage.hpp` / `src/kadoka_othello/candidate_coverage.cpp`
 - `src/tests/candidate_coverage_tests.cpp`（`kadoka_candidate_coverage_tests`）
 - `src/kadoka_othello/canonical_family.hpp` / `src/kadoka_othello/canonical_family.cpp`

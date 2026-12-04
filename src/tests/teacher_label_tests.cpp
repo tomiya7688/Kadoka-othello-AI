@@ -518,6 +518,221 @@ void test_split_connection_keeps_families_on_one_side() {
     KADOKA_REQUIRE(!find_cross_split_families(family_ids, broken).empty());
 }
 
+// 最善手の列（深さ1から）から反復深化の記録を作る。最終深さの最善手が根の値の最大になる
+StrongSearchRecord make_search_record(const std::vector<Position>& best_per_depth) {
+    StrongSearchRecord search;
+    for (std::size_t index = 0; index < best_per_depth.size(); ++index) {
+        StrongSearchDepthEntry entry;
+        entry.depth = static_cast<std::uint32_t>(index + 1);
+        entry.best_move = best_per_depth[index];
+        entry.pv = {best_per_depth[index], Position{5, 5}};
+        entry.nodes = 1000 * (index + 1);
+        search.depths.push_back(entry);
+    }
+
+    // 最終の最善手は 5.0、残りの1手目は 3.0、2手目以降は -1.0（score gap は 2.0）
+    const Position final_best = best_per_depth.back();
+    double next_other = 3.0;
+    for (Position move : {Position{2, 3}, Position{4, 4}, Position{0, 0}}) {
+        StrongSearchRootValue root;
+        root.move = move;
+        root.value = make_score(move == final_best ? 5.0 : next_other);
+        root.lower_bound = root.value.value - 1.0;
+        root.upper_bound = root.value.value + 1.0;
+        if (move != final_best) next_other = -1.0;
+        search.root_values.push_back(root);
+    }
+    return search;
+}
+
+// 同じ手を最後まで指す、安定した12深さの記録
+StrongSearchRecord make_stable_search_record() {
+    return make_search_record(std::vector<Position>(12, Position{2, 3}));
+}
+
+// 合法な2つのエンジン結果を持つ記録（T2 への戻り先を確かめるため）
+RelabelRecord make_engine_record() {
+    RelabelRecord record = make_record();
+    record.engines.push_back(make_engine("a", true, {make_candidate(Position{2, 3}, 1.0)}));
+    record.engines.push_back(make_engine("b", true, {make_candidate(Position{2, 3}, 1.5)}));
+    return record;
+}
+
+bool judgement_is(const StrongSearchRecord& search, StrongSearchVerdict verdict) {
+    return judge_strong_search(search).verdict == verdict;
+}
+
+void test_deep_stable_search_is_t1() {
+    const StrongSearchRecord search = make_stable_search_record();
+    const StrongSearchJudgement judgement = judge_strong_search(search);
+    KADOKA_REQUIRE(judgement.verdict == StrongSearchVerdict::Accepted);
+    KADOKA_REQUIRE(judgement.summary.has_value());
+    const StrongSearchSummary& summary = *judgement.summary;
+    KADOKA_REQUIRE(summary.completed_depth == 12);
+    KADOKA_REQUIRE(summary.stable_depth_count == 12);
+    KADOKA_REQUIRE(summary.nodes == 12000);
+    KADOKA_REQUIRE(summary.best_move == (Position{2, 3}));
+    KADOKA_REQUIRE(summary.pv.size() == 2);
+    KADOKA_REQUIRE(summary.score_gap && std::abs(*summary.score_gap - 2.0) < kEps);
+    KADOKA_REQUIRE(std::abs(summary.best_lower_bound - 4.0) < kEps);
+    KADOKA_REQUIRE(std::abs(summary.best_upper_bound - 6.0) < kEps);
+
+    const TeacherLabel label = build_strong_teacher_label(make_record(), search, "label-t1", 77);
+    KADOKA_REQUIRE(label.quality == TeacherQuality::T1StrongDeterministic);
+    KADOKA_REQUIRE(!label.exact);
+    KADOKA_REQUIRE(label.family_id && *label.family_id == 77);
+    KADOKA_REQUIRE(label.strong_search.has_value());
+    KADOKA_REQUIRE(label.selected_move == (Position{2, 3}));
+    const std::vector<Position> expected_best_set{Position{2, 3}};
+    KADOKA_REQUIRE(label.teacher_best_set == expected_best_set);
+    KADOKA_REQUIRE(label.best_value && std::abs(label.best_value->value - 5.0) < kEps);
+    KADOKA_REQUIRE(label.candidates.size() == 3);
+    // 候補は最終深さの根の値だけから作るため、評価元は1つ
+    KADOKA_REQUIRE(find_candidate(label, Position{2, 3}).engine_count == 1);
+    KADOKA_REQUIRE(std::abs(*find_candidate(label, Position{2, 3}).regret) < kEps);
+    KADOKA_REQUIRE(std::abs(*find_candidate(label, Position{4, 4}).regret - 2.0) < kEps);
+    KADOKA_REQUIRE(find_candidate(label, Position{4, 4}).rank == 2);
+}
+
+void test_shallow_search_falls_back_to_engines() {
+    // 完了深さが kT1MinCompletedDepth 未満なら T1 にしない
+    const StrongSearchRecord shallow = make_search_record(
+        std::vector<Position>(kT1MinCompletedDepth - 1, Position{2, 3}));
+    KADOKA_REQUIRE(judgement_is(shallow, StrongSearchVerdict::DepthTooShallow));
+    const TeacherLabel label = build_strong_teacher_label(make_engine_record(), shallow, "label-shallow");
+    KADOKA_REQUIRE(label.quality == TeacherQuality::T2StrongEnsemble);
+    KADOKA_REQUIRE(!label.strong_search.has_value());
+
+    // ちょうど最小の深さなら T1 になる（境界の確認）
+    const StrongSearchRecord minimum = make_search_record(
+        std::vector<Position>(kT1MinCompletedDepth, Position{2, 3}));
+    KADOKA_REQUIRE(judgement_is(minimum, StrongSearchVerdict::Accepted));
+}
+
+void test_best_move_flip_across_depths_is_not_t1() {
+    // 最終深さで最善手が反転（末尾の安定が1深さ）
+    std::vector<Position> one_flip(9, Position{2, 3});
+    one_flip.push_back(Position{4, 4});
+    one_flip.push_back(Position{2, 3});
+    one_flip.push_back(Position{4, 4});
+    KADOKA_REQUIRE(judgement_is(make_search_record(one_flip), StrongSearchVerdict::BestMoveUnstable));
+
+    // 末尾の安定が2深さでは足りない（kT1MinStableDepthCount は3）
+    std::vector<Position> two_stable(9, Position{2, 3});
+    two_stable.push_back(Position{2, 3});
+    two_stable.push_back(Position{4, 4});
+    two_stable.push_back(Position{4, 4});
+    KADOKA_REQUIRE(judgement_is(make_search_record(two_stable), StrongSearchVerdict::BestMoveUnstable));
+
+    // 末尾の安定がちょうど3深さなら採用し、安定深さ数は3になる
+    std::vector<Position> three_stable(9, Position{2, 3});
+    three_stable.push_back(Position{2, 3});
+    three_stable.push_back(Position{4, 4});
+    three_stable.push_back(Position{4, 4});
+    three_stable.push_back(Position{4, 4});
+    const StrongSearchJudgement judgement = judge_strong_search(make_search_record(three_stable));
+    KADOKA_REQUIRE(judgement.verdict == StrongSearchVerdict::Accepted);
+    KADOKA_REQUIRE(judgement.summary->stable_depth_count == 3);
+}
+
+void test_non_contiguous_depths_are_not_t1() {
+    StrongSearchRecord search = make_stable_search_record();
+    search.depths.erase(search.depths.begin());
+    KADOKA_REQUIRE(judgement_is(search, StrongSearchVerdict::DepthNotContiguous));
+    KADOKA_REQUIRE(judgement_is(StrongSearchRecord{}, StrongSearchVerdict::NoDepth));
+}
+
+void test_incomplete_bounds_or_scale_are_not_t1() {
+    // 最善手の下限が無い（境界が不完全）
+    StrongSearchRecord missing_bound = make_stable_search_record();
+    missing_bound.root_values[0].lower_bound.reset();
+    KADOKA_REQUIRE(judgement_is(missing_bound, StrongSearchVerdict::RootValuesIncomplete));
+    const TeacherLabel label = build_strong_teacher_label(make_engine_record(), missing_bound, "label-bound");
+    KADOKA_REQUIRE(label.quality == TeacherQuality::T2StrongEnsemble);
+
+    // 値が上限を超える（境界の不整合）
+    StrongSearchRecord outside = make_stable_search_record();
+    outside.root_values[0].upper_bound = 4.0;
+    KADOKA_REQUIRE(judgement_is(outside, StrongSearchVerdict::RootValuesIncomplete));
+
+    // 尺度が違う根の値は混ぜない
+    StrongSearchRecord scale = make_stable_search_record();
+    scale.root_values[1].value = make_score(3.0, "other.v1");
+    KADOKA_REQUIRE(judgement_is(scale, StrongSearchVerdict::RootValuesIncomplete));
+
+    // 最善手が根の値の最大でない
+    StrongSearchRecord not_max = make_stable_search_record();
+    not_max.root_values[0].value = make_score(1.0);
+    not_max.root_values[0].lower_bound = 0.0;
+    not_max.root_values[0].upper_bound = 2.0;
+    KADOKA_REQUIRE(judgement_is(not_max, StrongSearchVerdict::RootValuesIncomplete));
+}
+
+void test_missing_pv_or_nodes_are_not_t1() {
+    StrongSearchRecord no_pv = make_stable_search_record();
+    no_pv.depths.back().pv.clear();
+    KADOKA_REQUIRE(judgement_is(no_pv, StrongSearchVerdict::PvInvalid));
+
+    StrongSearchRecord wrong_pv = make_stable_search_record();
+    wrong_pv.depths.back().pv = {Position{4, 4}};
+    KADOKA_REQUIRE(judgement_is(wrong_pv, StrongSearchVerdict::PvInvalid));
+
+    StrongSearchRecord no_nodes = make_stable_search_record();
+    no_nodes.depths.back().nodes.reset();
+    KADOKA_REQUIRE(judgement_is(no_nodes, StrongSearchVerdict::NodesMissing));
+}
+
+void test_exact_stays_t0_even_with_deep_search() {
+    const StrongSearchRecord search = make_stable_search_record();
+    KADOKA_REQUIRE(judge_strong_search(search).verdict == StrongSearchVerdict::Accepted);
+
+    const TeacherLabel label = build_strong_teacher_label(make_exact_record(), search, "label-exact");
+    KADOKA_REQUIRE(label.quality == TeacherQuality::T0Exact);
+    KADOKA_REQUIRE(label.exact);
+    KADOKA_REQUIRE(!label.strong_search.has_value());
+    KADOKA_REQUIRE(label.selected_move == (Position{2, 3}));
+}
+
+void test_t1_json_round_trip_keeps_search_summary() {
+    const TeacherLabel label = build_strong_teacher_label(
+        make_record(), make_stable_search_record(), "label-t1-json", 5);
+    const std::string json = teacher_label_to_json(label);
+
+    KADOKA_REQUIRE(json.find("\"teacher_quality\":\"T1_strong_deterministic\"") != std::string::npos);
+    KADOKA_REQUIRE(json.find("\"completed_depth\":12") != std::string::npos);
+    KADOKA_REQUIRE(json.find("\"nodes\":\"12000\"") != std::string::npos);
+    KADOKA_REQUIRE(json.find("\"stable_depth_count\":12") != std::string::npos);
+    KADOKA_REQUIRE(json.find("\"score_gap\":2") != std::string::npos);
+    KADOKA_REQUIRE(json.find("nan") == std::string::npos);
+
+    const TeacherLabel read = teacher_label_from_json(json);
+    KADOKA_REQUIRE(read.strong_search.has_value());
+    KADOKA_REQUIRE(read.strong_search->completed_depth == 12);
+    KADOKA_REQUIRE(read.strong_search->nodes == 12000);
+    KADOKA_REQUIRE(read.strong_search->stable_depth_count == 12);
+    KADOKA_REQUIRE(read.strong_search->pv == (std::vector<Position>{Position{2, 3}, Position{5, 5}}));
+    KADOKA_REQUIRE(read.strong_search->score_gap && std::abs(*read.strong_search->score_gap - 2.0) < kEps);
+    KADOKA_REQUIRE(teacher_label_to_json(read) == json);
+
+    // T1 なのに strong_search が無い JSON は拒否する
+    TeacherLabel without = label;
+    without.strong_search.reset();
+    bool rejected = false;
+    try {
+        (void)teacher_label_from_json(teacher_label_to_json(without));
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+
+    // strong_search の無い旧形式（T2）は読め、書き直すと null になる
+    const TeacherLabel t2 = build_teacher_label(make_engine_record(), "label-t2-json");
+    const std::string t2_json = teacher_label_to_json(t2);
+    KADOKA_REQUIRE(t2_json.find("\"strong_search\":null") != std::string::npos);
+    const std::string legacy = replace_once(t2_json, "\"strong_search\":null,", "");
+    KADOKA_REQUIRE(teacher_label_to_json(teacher_label_from_json(legacy)) == t2_json);
+}
+
 }  // namespace
 
 int main() {
@@ -536,5 +751,13 @@ int main() {
     test_family_id_number_and_bad_format_are_rejected();
     test_family_id_is_shared_by_symmetric_positions();
     test_split_connection_keeps_families_on_one_side();
+    test_deep_stable_search_is_t1();
+    test_shallow_search_falls_back_to_engines();
+    test_best_move_flip_across_depths_is_not_t1();
+    test_non_contiguous_depths_are_not_t1();
+    test_incomplete_bounds_or_scale_are_not_t1();
+    test_missing_pv_or_nodes_are_not_t1();
+    test_exact_stays_t0_even_with_deep_search();
+    test_t1_json_round_trip_keeps_search_summary();
     return 0;
 }

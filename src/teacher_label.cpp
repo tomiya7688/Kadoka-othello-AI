@@ -161,66 +161,26 @@ std::string escape_json_text(std::string_view value) {
     return escaped;
 }
 
-}  // namespace
-
-std::string_view teacher_quality_name(TeacherQuality quality) noexcept {
-    switch (quality) {
-        case TeacherQuality::T0Exact: return "T0_exact";
-        case TeacherQuality::T1StrongDeterministic: return "T1_strong_deterministic";
-        case TeacherQuality::T2StrongEnsemble: return "T2_strong_ensemble";
-        case TeacherQuality::T3SingleEngine: return "T3_single_engine";
-        case TeacherQuality::T4OutcomeOnly: return "T4_outcome_only";
-    }
-    return "unknown";
+/*
+{
+  "責務": { "derive_candidates": "評価元の候補から手ごとの集約値・最善値・regret・rank・方策目標を作り、ラベルへ入れる" },
+  "引数": {
+    "label": "作成中のラベル。候補・最善値・最善手・excluded_value_count を書き込む",
+    "sources": "評価元ごとの候補一覧。同じ評価元の同じ手は1件として数える",
+    "preferred_move": "代表手の候補。最善値の同点集合に含まれる時だけ代表手にする。無ければ同点集合の先頭"
+  },
+  "処理": [
+    "尺度は最初に見つかった有限の評価値に合わせ、合わない値は除外して数える",
+    "手ごとに評価元の平均・標準偏差・Q・方策を取り、方策は合計1に正規化する",
+    "最善値と同点の手を残し、regret と rank を派生する"
+  ],
+  "副作用": "label の候補・excluded_value_count・best_value・teacher_best_set・selected_move を書き換える"
 }
-
-std::uint64_t teacher_label_family_id(
-    const Board& board,
-    Player side_to_move,
-    RulesetIdentity rules) {
-    // 盤面・手番・規則から正準形を作り、その family_id を使う（手数・履歴は含まない）
-    return make_canonical_family(make_position_identity(board, side_to_move, rules)).family_id;
-}
-
-TeacherLabel build_teacher_label(
-    const RelabelRecord& record,
-    std::string label_id,
-    std::optional<std::uint64_t> family_id) {
-    if (label_id.empty()) {
-        throw std::invalid_argument("teacher label の label_id は空にできません");
-    }
-
-    TeacherLabel label;
-    label.label_id = std::move(label_id);
-    label.game_id = record.game_id;
-    label.ply = record.ply;
-    label.board_size = record.board_size;
-    label.family_id = family_id;
-
-    // 評価元。T0 は完全読み、T2/T3 は合法なエンジン結果だけを使う
-    std::vector<const std::vector<RelabelCandidateEvaluation>*> sources;
-    if (record.exact.completed && !record.exact.candidates.empty()) {
-        label.quality = TeacherQuality::T0Exact;
-        label.exact = true;
-        label.final_disc_difference = record.exact.final_disc_difference;
-        sources.push_back(&record.exact.candidates);
-    } else {
-        std::size_t legal_engine_count = 0;
-        for (const auto& engine : record.engines) {
-            // 不正な提案の結果は合意の票にしない
-            if (!engine.selected_move_legal) continue;
-            ++legal_engine_count;
-            sources.push_back(&engine.candidates);
-        }
-        if (legal_engine_count >= 2) {
-            label.quality = TeacherQuality::T2StrongEnsemble;
-        } else if (legal_engine_count == 1) {
-            label.quality = TeacherQuality::T3SingleEngine;
-        } else {
-            label.quality = TeacherQuality::T4OutcomeOnly;
-        }
-    }
-
+*/
+void derive_candidates(
+    TeacherLabel& label,
+    const std::vector<const std::vector<RelabelCandidateEvaluation>*>& sources,
+    std::optional<Position> preferred_move) {
     // 採用する値の尺度は、最初に見つかった有限の評価値に合わせる
     std::optional<ScoreValue> reference;
     for (const auto* source : sources) {
@@ -317,13 +277,13 @@ TeacherLabel build_teacher_label(
         best_value.value = *best;
         label.best_value = best_value;
 
-        // exact の最善手が同点集合に含まれるなら、それを代表手にする
-        if (label.exact && record.exact.selected_move &&
+        // 代表手の候補（exact の最善手・T1 の最善手）が同点集合に含まれるなら、それを採用する
+        if (preferred_move &&
             std::find(label.teacher_best_set.begin(),
                       label.teacher_best_set.end(),
-                      *record.exact.selected_move) !=
+                      *preferred_move) !=
                 label.teacher_best_set.end()) {
-            label.selected_move = record.exact.selected_move;
+            label.selected_move = preferred_move;
         } else if (!label.teacher_best_set.empty()) {
             label.selected_move = label.teacher_best_set.front();
         }
@@ -342,6 +302,238 @@ TeacherLabel build_teacher_label(
         }
     }
 
+}
+
+/*
+{
+  "責務": { "write_strong_search": "T1 の要約を JSON へ書き出す（無ければ null）。ノード数は精度を失わないよう10進数の文字列で書く" },
+  "引数": { "out": "出力先", "summary": "書き出す要約" }
+}
+*/
+void write_strong_search(
+    std::ostringstream& out,
+    const std::optional<StrongSearchSummary>& summary) {
+    if (!summary) {
+        out << "null";
+        return;
+    }
+    out << "{\"completed_depth\":" << summary->completed_depth
+        << ",\"best_move\":";
+    write_position(out, summary->best_move);
+    out << ",\"pv\":[";
+    for (std::size_t i = 0; i < summary->pv.size(); ++i) {
+        if (i > 0) out << ',';
+        write_position(out, summary->pv[i]);
+    }
+    out << "],\"nodes\":\"" << summary->nodes << "\""
+        << ",\"stable_depth_count\":" << summary->stable_depth_count
+        << ",\"score_gap\":";
+    write_optional_double(out, summary->score_gap);
+    out << ",\"best_lower_bound\":";
+    write_optional_double(out, summary->best_lower_bound);
+    out << ",\"best_upper_bound\":";
+    write_optional_double(out, summary->best_upper_bound);
+    out << '}';
+}
+
+}  // namespace
+
+std::string_view teacher_quality_name(TeacherQuality quality) noexcept {
+    switch (quality) {
+        case TeacherQuality::T0Exact: return "T0_exact";
+        case TeacherQuality::T1StrongDeterministic: return "T1_strong_deterministic";
+        case TeacherQuality::T2StrongEnsemble: return "T2_strong_ensemble";
+        case TeacherQuality::T3SingleEngine: return "T3_single_engine";
+        case TeacherQuality::T4OutcomeOnly: return "T4_outcome_only";
+    }
+    return "unknown";
+}
+
+std::uint64_t teacher_label_family_id(
+    const Board& board,
+    Player side_to_move,
+    RulesetIdentity rules) {
+    // 盤面・手番・規則から正準形を作り、その family_id を使う（手数・履歴は含まない）
+    return make_canonical_family(make_position_identity(board, side_to_move, rules)).family_id;
+}
+
+TeacherLabel build_teacher_label(
+    const RelabelRecord& record,
+    std::string label_id,
+    std::optional<std::uint64_t> family_id) {
+    if (label_id.empty()) {
+        throw std::invalid_argument("teacher label の label_id は空にできません");
+    }
+
+    TeacherLabel label;
+    label.label_id = std::move(label_id);
+    label.game_id = record.game_id;
+    label.ply = record.ply;
+    label.board_size = record.board_size;
+    label.family_id = family_id;
+
+    // 評価元。T0 は完全読み、T2/T3 は合法なエンジン結果だけを使う
+    std::vector<const std::vector<RelabelCandidateEvaluation>*> sources;
+    if (record.exact.completed && !record.exact.candidates.empty()) {
+        label.quality = TeacherQuality::T0Exact;
+        label.exact = true;
+        label.final_disc_difference = record.exact.final_disc_difference;
+        sources.push_back(&record.exact.candidates);
+    } else {
+        std::size_t legal_engine_count = 0;
+        for (const auto& engine : record.engines) {
+            // 不正な提案の結果は合意の票にしない
+            if (!engine.selected_move_legal) continue;
+            ++legal_engine_count;
+            sources.push_back(&engine.candidates);
+        }
+        if (legal_engine_count >= 2) {
+            label.quality = TeacherQuality::T2StrongEnsemble;
+        } else if (legal_engine_count == 1) {
+            label.quality = TeacherQuality::T3SingleEngine;
+        } else {
+            label.quality = TeacherQuality::T4OutcomeOnly;
+        }
+    }
+
+    // 代表手は T0 のときだけ exact の最善手を優先する。それ以外は同点集合の先頭
+    std::optional<Position> preferred;
+    if (label.exact) preferred = record.exact.selected_move;
+    derive_candidates(label, sources, preferred);
+    return label;
+}
+
+StrongSearchJudgement judge_strong_search(const StrongSearchRecord& search) {
+    StrongSearchJudgement judgement;
+    // 不採用の理由を返す。要約は採用時だけ残す
+    auto reject = [&judgement](StrongSearchVerdict verdict) {
+        judgement.verdict = verdict;
+        judgement.summary.reset();
+        return judgement;
+    };
+
+    if (search.depths.empty()) return reject(StrongSearchVerdict::NoDepth);
+    for (std::size_t index = 0; index < search.depths.size(); ++index) {
+        if (search.depths[index].depth != index + 1) {
+            return reject(StrongSearchVerdict::DepthNotContiguous);
+        }
+    }
+    const StrongSearchDepthEntry& last = search.depths.back();
+    if (last.depth < kT1MinCompletedDepth) {
+        return reject(StrongSearchVerdict::DepthTooShallow);
+    }
+
+    // 安定深さ数: 末尾から、最善手が最終と同じ深さの連続数
+    std::uint32_t stable_depth_count = 0;
+    for (auto it = search.depths.rbegin();
+         it != search.depths.rend() && it->best_move == last.best_move;
+         ++it) {
+        ++stable_depth_count;
+    }
+    if (stable_depth_count < kT1MinStableDepthCount) {
+        return reject(StrongSearchVerdict::BestMoveUnstable);
+    }
+
+    if (last.pv.empty() || last.pv.front() != last.best_move) {
+        return reject(StrongSearchVerdict::PvInvalid);
+    }
+    if (!last.nodes) return reject(StrongSearchVerdict::NodesMissing);
+
+    // 根の値: 全候補が有限・境界あり・境界内・尺度が同じ・手が重複しない
+    if (search.root_values.empty()) {
+        return reject(StrongSearchVerdict::RootValuesIncomplete);
+    }
+    const ScoreValue& reference = search.root_values.front().value;
+    const StrongSearchRootValue* best_root = nullptr;
+    double max_value = 0.0;
+    for (std::size_t index = 0; index < search.root_values.size(); ++index) {
+        const StrongSearchRootValue& root = search.root_values[index];
+        if (!std::isfinite(root.value.value) ||
+            !root.lower_bound || !root.upper_bound ||
+            !std::isfinite(*root.lower_bound) || !std::isfinite(*root.upper_bound) ||
+            *root.lower_bound > root.value.value + kTieTolerance ||
+            root.value.value > *root.upper_bound + kTieTolerance ||
+            !same_scale(root.value, reference)) {
+            return reject(StrongSearchVerdict::RootValuesIncomplete);
+        }
+        for (std::size_t other = 0; other < index; ++other) {
+            if (search.root_values[other].move == root.move) {
+                return reject(StrongSearchVerdict::RootValuesIncomplete);
+            }
+        }
+        if (index == 0 || root.value.value > max_value) {
+            max_value = root.value.value;
+        }
+        if (root.move == last.best_move) best_root = &root;
+    }
+    // 最善手は根の値の最大（同点は可）でなければならない
+    if (best_root == nullptr || best_root->value.value < max_value - kTieTolerance) {
+        return reject(StrongSearchVerdict::RootValuesIncomplete);
+    }
+
+    // score gap: 最善手と、別の手の最大値との差（別の手が無ければ空）
+    std::optional<double> score_gap;
+    for (const auto& root : search.root_values) {
+        if (root.move == last.best_move) continue;
+        const double gap = best_root->value.value - root.value.value;
+        if (!score_gap || gap < *score_gap) score_gap = gap;
+    }
+
+    StrongSearchSummary summary;
+    summary.completed_depth = last.depth;
+    summary.best_move = last.best_move;
+    summary.pv = last.pv;
+    summary.nodes = *last.nodes;
+    summary.stable_depth_count = stable_depth_count;
+    summary.score_gap = score_gap;
+    summary.best_lower_bound = *best_root->lower_bound;
+    summary.best_upper_bound = *best_root->upper_bound;
+
+    judgement.verdict = StrongSearchVerdict::Accepted;
+    judgement.summary = std::move(summary);
+    return judgement;
+}
+
+TeacherLabel build_strong_teacher_label(
+    const RelabelRecord& record,
+    const StrongSearchRecord& search,
+    std::string label_id,
+    std::optional<std::uint64_t> family_id) {
+    if (label_id.empty()) {
+        throw std::invalid_argument("teacher label の label_id は空にできません");
+    }
+
+    // 完全読みが完了していれば T0 を優先し、T1 の判定はしない
+    if (record.exact.completed && !record.exact.candidates.empty()) {
+        return build_teacher_label(record, std::move(label_id), family_id);
+    }
+
+    const StrongSearchJudgement judgement = judge_strong_search(search);
+    if (judgement.verdict != StrongSearchVerdict::Accepted || !judgement.summary) {
+        return build_teacher_label(record, std::move(label_id), family_id);
+    }
+
+    TeacherLabel label;
+    label.label_id = std::move(label_id);
+    label.game_id = record.game_id;
+    label.ply = record.ply;
+    label.board_size = record.board_size;
+    label.family_id = family_id;
+    label.quality = TeacherQuality::T1StrongDeterministic;
+    label.exact = false;
+    label.strong_search = judgement.summary;
+
+    // T1 の候補は最終深さの根の値だけから作る。エンジン結果は使わない
+    std::vector<RelabelCandidateEvaluation> candidates;
+    candidates.reserve(search.root_values.size());
+    for (const auto& root : search.root_values) {
+        RelabelCandidateEvaluation candidate;
+        candidate.move = root.move;
+        candidate.value = root.value;
+        candidates.push_back(std::move(candidate));
+    }
+    const std::vector<const std::vector<RelabelCandidateEvaluation>*> sources{&candidates};
+    derive_candidates(label, sources, judgement.summary->best_move);
     return label;
 }
 
@@ -426,7 +618,9 @@ std::string teacher_label_to_json(const TeacherLabel& label) {
     if (label.final_disc_difference) out << *label.final_disc_difference;
     else out << "null";
     out << ",\"excluded_value_count\":" << label.excluded_value_count
-        << ",\"candidates\":[";
+        << ",\"strong_search\":";
+    write_strong_search(out, label.strong_search);
+    out << ",\"candidates\":[";
     for (std::size_t i = 0; i < label.candidates.size(); ++i) {
         const auto& candidate = label.candidates[i];
         if (i > 0) out << ',';
@@ -619,25 +813,49 @@ TeacherQuality read_quality(const JsonValue& value) {
   "補足": ["数値で書かれた family_id は精度を失うため拒否する"]
 }
 */
-std::optional<std::uint64_t> read_family_id(const JsonValue& object) {
-    const JsonValue* value = read_optional_field(object, "family_id", JsonValue::Kind::String);
-    if (value == nullptr) return std::nullopt;
-    if (value->string.empty()) {
-        throw std::invalid_argument("teacher label JSON の family_id が空です");
+std::uint64_t parse_decimal_uint64(std::string_view text, std::string_view key) {
+    if (text.empty()) {
+        throw std::invalid_argument("teacher label JSON の " + std::string(key) + " が空です");
     }
     std::uint64_t result = 0;
     const std::uint64_t max = std::numeric_limits<std::uint64_t>::max();
-    for (char ch : value->string) {
+    for (char ch : text) {
         if (ch < '0' || ch > '9') {
-            throw std::invalid_argument("teacher label JSON の family_id は10進数である必要があります");
+            throw std::invalid_argument("teacher label JSON の " + std::string(key) + " は10進数である必要があります");
         }
         const auto digit = static_cast<std::uint64_t>(ch - '0');
         if (result > (max - digit) / 10) {
-            throw std::invalid_argument("teacher label JSON の family_id が uint64 の範囲を超えています");
+            throw std::invalid_argument("teacher label JSON の " + std::string(key) + " が uint64 の範囲を超えています");
         }
         result = result * 10 + digit;
     }
     return result;
+}
+/*
+{
+  "責務": { "read_family_id": "family_id を読む。無い・null は空（旧形式・不明）、文字列は10進数として読む" },
+  "引数": { "object": "ラベルの JSON オブジェクト" },
+  "戻り値": { "optional<uint64_t>": "読んだ family_id。無ければ空" },
+  "エラー": { "std::invalid_argument": "数字だけでない、空、uint64 の範囲を超える、または数値で書かれている時" },
+  "補足": ["数値で書かれた family_id は精度を失うため拒否する"]
+}
+*/
+std::optional<std::uint64_t> read_family_id(const JsonValue& object) {
+    const JsonValue* value = read_optional_field(object, "family_id", JsonValue::Kind::String);
+    if (value == nullptr) return std::nullopt;
+    return parse_decimal_uint64(value->string, "family_id");
+}
+/*
+{
+  "責務": { "read_uint32": "範囲内の非負の整数の項目を uint32 で読む" },
+  "引数": { "value": "数値の JSON 値", "key": "項目名" },
+  "戻り値": { "uint32_t": "読んだ値" },
+  "エラー": { "std::invalid_argument": "小数・負・uint32 の範囲外の時" }
+}
+*/
+std::uint32_t read_uint32(const JsonValue& value, std::string_view key) {
+    return static_cast<std::uint32_t>(read_integral(
+        value, key, 0.0, static_cast<double>(std::numeric_limits<std::uint32_t>::max())));
 }
 
 /*
@@ -691,6 +909,31 @@ std::optional<ScoreValue> read_best_value(const JsonValue& object) {
     return score;
 }
 
+/*
+{
+  "責務": { "read_strong_search": "strong_search の要約を読む。無い・null は空" },
+  "引数": { "object": "ラベルの JSON オブジェクト" },
+  "戻り値": { "optional<StrongSearchSummary>": "読んだ要約。無ければ空" },
+  "エラー": { "std::invalid_argument": "項目の型や範囲が不正な時" }
+}
+*/
+std::optional<StrongSearchSummary> read_strong_search(const JsonValue& object) {
+    const JsonValue* value = read_optional_field(object, "strong_search", JsonValue::Kind::Object);
+    if (value == nullptr) return std::nullopt;
+    StrongSearchSummary summary;
+    summary.completed_depth = read_uint32(read_field(*value, "completed_depth", JsonValue::Kind::Number), "completed_depth");
+    summary.best_move = read_position(read_field(*value, "best_move", JsonValue::Kind::Object));
+    for (const JsonValue& item : read_field(*value, "pv", JsonValue::Kind::Array).array) {
+        summary.pv.push_back(read_position(item));
+    }
+    summary.nodes = parse_decimal_uint64(read_field(*value, "nodes", JsonValue::Kind::String).string, "nodes");
+    summary.stable_depth_count = read_uint32(read_field(*value, "stable_depth_count", JsonValue::Kind::Number), "stable_depth_count");
+    summary.score_gap = read_optional_double(*value, "score_gap");
+    summary.best_lower_bound = read_finite_double(read_field(*value, "best_lower_bound", JsonValue::Kind::Number), "best_lower_bound");
+    summary.best_upper_bound = read_finite_double(read_field(*value, "best_upper_bound", JsonValue::Kind::Number), "best_upper_bound");
+    return summary;
+}
+
 }  // namespace
 
 TeacherLabel teacher_label_from_json(std::string_view text) {
@@ -726,6 +969,11 @@ TeacherLabel teacher_label_from_json(std::string_view text) {
     }
     label.excluded_value_count = read_size(
         read_field(root, "excluded_value_count", JsonValue::Kind::Number), "excluded_value_count");
+    label.strong_search = read_strong_search(root);
+    // T1 は完了深さ・PV などの根拠が無ければ成り立たないため、無い T1 は拒否する
+    if (label.quality == TeacherQuality::T1StrongDeterministic && !label.strong_search) {
+        throw std::invalid_argument("teacher label JSON の T1 には strong_search が必要です");
+    }
     for (const JsonValue& item : read_field(root, "candidates", JsonValue::Kind::Array).array) {
         label.candidates.push_back(read_candidate(item));
     }

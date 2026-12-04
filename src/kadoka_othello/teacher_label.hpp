@@ -18,12 +18,17 @@ namespace kadoka::othello {
 
 inline constexpr const char* kTeacherLabelFormat = "kadoka.teacher_label.v1";
 
+// T1 に必要な最小の完了深さ（反復深化で、この深さの反復まで完了していること）
+inline constexpr std::uint32_t kT1MinCompletedDepth = 10;
+// T1 に必要な安定深さ数（最終深さから末尾へ、最善手が最終と同じ深さの連続数）
+inline constexpr std::uint32_t kT1MinStableDepthCount = 3;
+
 /*
 {
   "責務": { "TeacherQuality": "教師ラベルの品質階層を表す。小さい値ほど強い教師である" },
   "補足": [
     "T0 Exact: 完全読みが全候補を終えた結果",
-    "T1 StrongDeterministic: 深い決定的探索（完了深さ・PV・安定性が必要。本単位では割り当てない）",
+    "T1 StrongDeterministic: 深い決定的探索（完了深さ・PV・安定性が必要。build_strong_teacher_label で割り当てる）",
     "T2 StrongEnsemble: 2つ以上の合法なエンジン評価の集約",
     "T3 SingleEngine: 合法なエンジン評価が1つだけ",
     "T4 OutcomeOnly: エンジン評価がなく、対局結果だけに頼る弱い教師"
@@ -66,6 +71,109 @@ struct TeacherLabelCandidate {
 
 /*
 {
+  "責務": { "StrongSearchDepthEntry": "反復深化の1深さぶんの結果（完了した反復だけ）を保持する" },
+  "フィールド": {
+    "depth": "完了した反復の深さ（1始まり・連続）",
+    "best_move": "この深さで最善とした手",
+    "pv": "この深さの主要変化。先頭は best_move と同じであること",
+    "nodes": "この深さを完了した時点の累計ノード数。計測できなければ空"
+  }
+}
+*/
+struct StrongSearchDepthEntry {
+    std::uint32_t depth{};
+    Position best_move{};
+    std::vector<Position> pv;
+    std::optional<std::uint64_t> nodes;
+};
+
+/*
+{
+  "責務": { "StrongSearchRootValue": "最終深さで評価した1手の値と境界を保持する" },
+  "フィールド": {
+    "move": "対象の手",
+    "value": "評価値（意味・視点・尺度を含む）",
+    "lower_bound": "値の下限。T1 では必須",
+    "upper_bound": "値の上限。T1 では必須"
+  }
+}
+*/
+struct StrongSearchRootValue {
+    Position move{};
+    ScoreValue value;
+    std::optional<double> lower_bound;
+    std::optional<double> upper_bound;
+};
+
+/*
+{
+  "責務": { "StrongSearchRecord": "決定的な反復深化探索の記録（深さごとの結果と最終深さの根の値）を保持する" },
+  "フィールド": {
+    "depths": "完了した反復の結果。浅い順に並べ、深さは1から連続すること。途中で止まった反復は入れない",
+    "root_values": "最終深さで評価した全候補の値と境界"
+  },
+  "補足": ["完了深さは depths の最後の深さになる"]
+}
+*/
+struct StrongSearchRecord {
+    std::vector<StrongSearchDepthEntry> depths;
+    std::vector<StrongSearchRootValue> root_values;
+};
+
+/*
+{
+  "責務": { "StrongSearchSummary": "T1 と判定した探索から、ラベルに残す要約を保持する" },
+  "フィールド": {
+    "completed_depth": "完了した最後の反復の深さ",
+    "best_move": "最終深さの最善手",
+    "pv": "最終深さの主要変化",
+    "nodes": "最終深さを完了した時点の累計ノード数",
+    "stable_depth_count": "最終深さから末尾へ続く、最善手が最終と同じ深さの数（安定深さ数）",
+    "score_gap": "最終深さで最善手と次善手（別の手）の値の差。候補が1手だけなら空",
+    "best_lower_bound": "最善手の値の下限",
+    "best_upper_bound": "最善手の値の上限"
+  }
+}
+*/
+struct StrongSearchSummary {
+    std::uint32_t completed_depth{};
+    Position best_move{};
+    std::vector<Position> pv;
+    std::uint64_t nodes{};
+    std::uint32_t stable_depth_count{};
+    std::optional<double> score_gap;
+    double best_lower_bound{};
+    double best_upper_bound{};
+};
+
+// T1 の判定結果。Accepted 以外は T1 にせず、T2/T3/T4 へ戻す理由になる
+enum class StrongSearchVerdict {
+    Accepted,             // T1 として採用する
+    NoDepth,              // 完了した深さが無い
+    DepthNotContiguous,   // 深さが1から連続していない
+    DepthTooShallow,      // 完了深さが kT1MinCompletedDepth 未満
+    BestMoveUnstable,     // 安定深さ数が kT1MinStableDepthCount 未満（深さで最善手が反転した）
+    PvInvalid,            // 最終深さの PV が空、または先頭が最善手と違う
+    NodesMissing,         // 最終深さの累計ノード数が無い
+    RootValuesIncomplete, // 根の値が欠ける・境界が不完全・尺度が違う・最善手が最大でない
+};
+
+/*
+{
+  "責務": { "StrongSearchJudgement": "T1 判定の結果（判定理由と、採用時の要約）を保持する" },
+  "フィールド": {
+    "verdict": "判定結果",
+    "summary": "Accepted の時だけ要約を持つ。それ以外は空"
+  }
+}
+*/
+struct StrongSearchJudgement {
+    StrongSearchVerdict verdict{StrongSearchVerdict::NoDepth};
+    std::optional<StrongSearchSummary> summary;
+};
+
+/*
+{
   "責務": { "TeacherLabelHistoryEntry": "昇格の前に存在していた教師ラベルの要約を保持する" },
   "補足": [
     "過去のラベルは上書きせず、履歴として残す",
@@ -98,11 +206,13 @@ struct TeacherLabelHistoryEntry {
     "final_disc_difference": "T0 のみ。手番側視点の最終石差",
     "candidates": "手ごとの集約値",
     "excluded_value_count": "採用基準（意味・視点・尺度）に合わず捨てた評価値の数",
+    "strong_search": "T1 の時だけ、完了深さ・PV・ノード数・安定深さ数などの要約。他の品質では空",
     "history": "昇格前のラベルの要約（古い順）"
   },
   "補足": [
     "Othello特徴は持たない。教師の値の代替にしない",
     "T4 は候補を持たない",
+    "T1 は strong_search を必ず持つ（無い T1 は読めない）",
     "JSON では family_id を10進数の文字列で書く（uint64 は number だと精度を失うため）"
   ]
 }
@@ -123,6 +233,7 @@ struct TeacherLabel {
     std::optional<int> final_disc_difference;
     std::vector<TeacherLabelCandidate> candidates;
     std::size_t excluded_value_count{};
+    std::optional<StrongSearchSummary> strong_search;
     std::vector<TeacherLabelHistoryEntry> history;
 };
 
@@ -155,13 +266,61 @@ struct TeacherLabel {
   ],
   "エラー": "label_id が空なら std::invalid_argument",
   "補足": [
-    "T1 は完了深さ・PV・安定性が必要なため、本関数では割り当てない",
+    "T1 は完了深さ・PV・安定性が必要なため、本関数では割り当てない（build_strong_teacher_label を使う）",
     "不正な値（NaN・無限大・負の方策）は採用せず、excluded_value_count や欠損で表す"
   ]
 }
 */
 [[nodiscard]] TeacherLabel build_teacher_label(
     const RelabelRecord& record,
+    std::string label_id,
+    std::optional<std::uint64_t> family_id = std::nullopt);
+
+/*
+{
+  "責務": { "judge_strong_search": "決定的な反復深化探索の記録から、T1 と認めるかを判定する（純粋関数）" },
+  "処理": [
+    "深さが1から連続しているか確かめる",
+    "完了深さが kT1MinCompletedDepth 以上か確かめる",
+    "末尾から最善手が最終と同じ深さを数え、kT1MinStableDepthCount 以上か確かめる（安定深さ数）",
+    "最終深さの PV が空でなく、先頭が最善手と同じか確かめる",
+    "最終深さの累計ノード数が計測されているか確かめる",
+    "最終深さの根の値が全て有限で、境界（下限・上限）を持ち、値が境界の中にあり、尺度が揃い、手が重複せず、最善手が最大値か確かめる",
+    "score gap は最善手と別の手の最大値との差とする（候補が1手だけなら空）"
+  ],
+  "引数": { "search": "判定する探索の記録" },
+  "戻り値": { "StrongSearchJudgement": "判定結果。Accepted の時だけ要約を持つ" },
+  "副作用": "なし",
+  "補足": ["判定は盤面を使わない。合法性は RelabelRecord 側の情報と合わせて上位で扱う"]
+}
+*/
+[[nodiscard]] StrongSearchJudgement judge_strong_search(
+    const StrongSearchRecord& search);
+
+/*
+{
+  "責務": { "build_strong_teacher_label": "完全読みが無く、探索が T1 と認められる時だけ T1 のラベルを作り、それ以外は build_teacher_label へ戻す" },
+  "処理": [
+    "exact が完了し候補があれば、build_teacher_label の T0 をそのまま返す（T0 を優先する）",
+    "judge_strong_search が Accepted なら T1 とし、候補は最終深さの根の値だけから作る（エンジン結果は使わない）",
+    "T1 の代表手は最善手とし、最善値の同点集合に含まれる時だけ採用する",
+    "要約は strong_search に残す",
+    "T1 と認められなければ build_teacher_label（T2・T3・T4）を返す"
+  ],
+  "引数": {
+    "record": "relabel 記録。exact の完了判定に使う",
+    "search": "決定的な反復深化探索の記録",
+    "label_id": "作成するラベルの識別子。空は不可",
+    "family_id": "局面の family_id。不明なら空"
+  },
+  "戻り値": { "TeacherLabel": "T0・T1・T2・T3・T4 のいずれかのラベル" },
+  "エラー": "label_id が空なら std::invalid_argument（build_teacher_label と同じ）",
+  "補足": ["T1 の候補の評価元は1つの探索なので、engine_count は1になる"]
+}
+*/
+[[nodiscard]] TeacherLabel build_strong_teacher_label(
+    const RelabelRecord& record,
+    const StrongSearchRecord& search,
     std::string label_id,
     std::optional<std::uint64_t> family_id = std::nullopt);
 
