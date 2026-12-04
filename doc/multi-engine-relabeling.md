@@ -355,6 +355,12 @@ Obake Kadoka / Maru、random、old checkpoint、人間棋譜、external AIのBoa
 
 unit testでは3 sizeすべてを同じmulti-engine pathへ投入する。
 
+## 教師品質と昇格
+
+relabel 記録から教師の品質（T0〜T4）・regret・policy 目標・rank を派生し、親より強い教師への昇格を履歴付きで残す。
+
+詳細: `doc/teacher-label.md`
+
 ## 設計原則
 
 **弱いAIの手を正解にはしない。しかし弱いAIが到達した局面そのものは捨てない。**
