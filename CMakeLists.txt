@@ -87,6 +87,7 @@ target_link_libraries(kadoka_headless_benchmark
 # League orchestration is intentionally outside the runtime library. It uses the
 # same packaged AI/headless path without becoming a dependency of game binaries.
 add_library(kadoka_othello_league_support
+    src/glicko2.cpp
     src/league.cpp
     src/league_registry.cpp
     src/league_scheduler.cpp

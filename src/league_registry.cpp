@@ -152,9 +152,16 @@ void validate_entry(const LeagueRegistryEntry& entry) {
         throw std::invalid_argument(
             "league registry board_size must be 6, 8 or 10");
     }
-    if (entry.rating.deviation <= 0.0) {
+    if (!std::isfinite(entry.rating.rating) ||
+        !std::isfinite(entry.rating.deviation) ||
+        entry.rating.deviation <= 0.0) {
         throw std::invalid_argument(
-            "league registry rating deviation must be positive");
+            "league registry rating deviation must be positive and finite");
+    }
+    if (!std::isfinite(entry.rating.volatility) ||
+        entry.rating.volatility <= 0.0) {
+        throw std::invalid_argument(
+            "league registry rating volatility must be positive and finite");
     }
     if (entry.rating.wins +
             entry.rating.losses +
@@ -282,6 +289,9 @@ std::string league_registry_entry_to_json(
         << entry.rating.rating
         << ",\"deviation\":" << std::setprecision(17)
         << entry.rating.deviation
+        << ",\"volatility\":" << std::setprecision(17)
+        << entry.rating.volatility
+        << ",\"rating_algorithm\":\"" << kGlicko2Algorithm << "\""
         << ",\"games\":" << entry.rating.games
         << ",\"wins\":" << entry.rating.wins
         << ",\"losses\":" << entry.rating.losses
@@ -326,6 +336,17 @@ LeagueRegistryEntry parse_league_registry_entry_json(
     entry.rating.rating = read_double(json, "rating");
     entry.rating.deviation =
         read_double(json, "deviation");
+    // #195 以前の行には volatility と rating_algorithm が無い。既定値として読む
+    if (json.find("\"rating_algorithm\"") != std::string_view::npos) {
+        if (read_string(json, "rating_algorithm") != kGlicko2Algorithm) {
+            throw std::invalid_argument(
+                "unsupported league registry rating_algorithm");
+        }
+    }
+    entry.rating.volatility =
+        json.find("\"volatility\"") != std::string_view::npos
+            ? read_double(json, "volatility")
+            : 0.06;
     entry.rating.games = static_cast<std::size_t>(
         read_uint(json, "games"));
     entry.rating.wins = static_cast<std::size_t>(

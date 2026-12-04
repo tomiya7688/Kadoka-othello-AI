@@ -1,7 +1,10 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <map>
+#include <exception>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -9,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "kadoka_othello/glicko2.hpp"
 #include "kadoka_othello/league.hpp"
 #include "kadoka_othello/league_registry.hpp"
 #include "kadoka_othello/league_scheduler.hpp"
@@ -875,6 +879,203 @@ void test_paired_color_swap_and_fixed_seed_replay(
         other.games[0].white_seed != first.games[0].white_seed);
 }
 
+/*
+{
+  "責務": { "test_glicko2_reference_and_properties": "Glicko-2 を公式の worked example と、draw・対局の無い期間・疎な参加者・収束・不正値の拒否で確かめる（#195）" },
+  "処理": [
+    "glickman の例（1500/200/0.06 と3対局）で rating・RD・σ が公式値と一致することを確かめる",
+    "draw、対局の無い期間、1局だけの RD、多数対局での RD の収束、NaN・Inf・範囲外の拒否を確かめる"
+  ],
+  "引数": { "": "なし" },
+  "副作用": "なし。失敗時は KADOKA_REQUIRE で終了する",
+  "補足": ["参照値は glicko.net の Glicko-2 worked example（τ = 0.5）による"]
+}
+*/
+void test_glicko2_reference_and_properties() {
+    // 公式 worked example: 1500/200/0.06 に3対局（1400/30 勝ち、1550/100 負け、1700/300 負け）
+    const Glicko2Rating reference = glicko2_update(
+        Glicko2Rating{1500.0, 200.0, 0.06},
+        {Glicko2Game{Glicko2Rating{1400.0, 30.0, 0.06}, 1.0},
+         Glicko2Game{Glicko2Rating{1550.0, 100.0, 0.06}, 0.0},
+         Glicko2Game{Glicko2Rating{1700.0, 300.0, 0.06}, 0.0}},
+        0.5);
+    KADOKA_REQUIRE(std::fabs(reference.rating - 1464.06) < 0.01);
+    KADOKA_REQUIRE(std::fabs(reference.deviation - 151.52) < 0.01);
+    KADOKA_REQUIRE(std::fabs(reference.volatility - 0.05999) < 0.00001);
+
+    // draw: 同じ強さの相手との引き分けは rating を変えない
+    const Glicko2Rating draw = glicko2_update(
+        Glicko2Rating{1500.0, 200.0, 0.06},
+        {Glicko2Game{Glicko2Rating{1500.0, 200.0, 0.06}, 0.5}});
+    KADOKA_REQUIRE(std::fabs(draw.rating - 1500.0) < 1e-9);
+    KADOKA_REQUIRE(draw.deviation < 200.0);
+
+    // 対局の無い period は rating を変えず、RD だけを広げる
+    const Glicko2Rating idle = glicko2_update(
+        Glicko2Rating{1500.0, 200.0, 0.06}, {});
+    KADOKA_REQUIRE(idle.rating == 1500.0);
+    KADOKA_REQUIRE(idle.deviation > 200.0);
+    KADOKA_REQUIRE(idle.volatility == 0.06);
+
+    // 疎な参加者（1局だけ）は RD が大きいまま残る
+    const Glicko2Rating sparse = glicko2_update(
+        Glicko2Rating{1500.0, 350.0, 0.06},
+        {Glicko2Game{Glicko2Rating{1500.0, 350.0, 0.06}, 1.0}});
+    KADOKA_REQUIRE(sparse.deviation > 250.0);
+
+    // 多数対局では RD が単調に減り、十分小さくなる
+    Glicko2Rating many{1500.0, 350.0, 0.06};
+    double previous_deviation = many.deviation;
+    for (int i = 0; i < 200; ++i) {
+        many = glicko2_update(
+            many,
+            {Glicko2Game{Glicko2Rating{1500.0, 50.0, 0.06}, i % 2 == 0 ? 1.0 : 0.0}});
+        KADOKA_REQUIRE(many.deviation <= previous_deviation);
+        previous_deviation = many.deviation;
+    }
+    KADOKA_REQUIRE(many.deviation < 100.0);
+    KADOKA_REQUIRE(std::fabs(many.rating - 1500.0) < 25.0);
+
+    // NaN・Inf・RD や σ の非正値・得点の範囲外・τ の非正値は拒否する
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const std::vector<Glicko2Game> one_win{
+        Glicko2Game{Glicko2Rating{1500.0, 350.0, 0.06}, 1.0}};
+    const auto rejects = [&](const Glicko2Rating& player,
+                             const std::vector<Glicko2Game>& games,
+                             double tau) {
+        try {
+            static_cast<void>(glicko2_update(player, games, tau));
+            return false;
+        } catch (const std::exception&) {
+            return true;
+        }
+    };
+    KADOKA_REQUIRE(rejects(Glicko2Rating{nan, 350.0, 0.06}, one_win, 0.5));
+    KADOKA_REQUIRE(rejects(Glicko2Rating{1500.0, inf, 0.06}, one_win, 0.5));
+    KADOKA_REQUIRE(rejects(Glicko2Rating{1500.0, 0.0, 0.06}, one_win, 0.5));
+    KADOKA_REQUIRE(rejects(Glicko2Rating{1500.0, 350.0, -1.0}, one_win, 0.5));
+    KADOKA_REQUIRE(rejects(Glicko2Rating{1500.0, 350.0, 0.06},
+        {Glicko2Game{Glicko2Rating{1500.0, nan, 0.06}, 1.0}}, 0.5));
+    KADOKA_REQUIRE(rejects(Glicko2Rating{1500.0, 350.0, 0.06},
+        {Glicko2Game{Glicko2Rating{1500.0, 350.0, 0.06}, 1.5}}, 0.5));
+    KADOKA_REQUIRE(rejects(Glicko2Rating{1500.0, 350.0, 0.06}, one_win, 0.0));
+}
+
+/*
+{
+  "責務": { "test_league_replay_and_pool_separation": "対局記録の再計算が実行結果と一致し、盤面の違う pool が Rating を混ぜないことを確かめる（#195）" },
+  "処理": [
+    "2参加者の総当たりを実行し、その対局記録だけから Rating を再計算して表の値と比べる",
+    "同じ2参加者の盤面 6 と 8 の対局を作り、pool ごとに別の Rating になることを確かめる"
+  ],
+  "引数": { "manifest_path": "テスト用 manifest の場所" },
+  "副作用": "なし。失敗時は KADOKA_REQUIRE で終了する"
+}
+*/
+void test_league_replay_and_pool_separation(
+    const std::string& manifest_path) {
+    LeagueParticipantConfig first_config;
+    first_config.manifest_path = manifest_path;
+    first_config.board_size = 6;
+    first_config.seed = 2001;
+    first_config.config_hash = "replay-a";
+    LeagueParticipantConfig second_config = first_config;
+    second_config.seed = 2002;
+    second_config.config_hash = "replay-b";
+    const LeagueParticipant first = load_league_participant(first_config);
+    const LeagueParticipant second = load_league_participant(second_config);
+
+    LeagueRunConfig run_config;
+    run_config.games_per_color = 2;
+    run_config.seed = 31337;
+    const LeagueRunResult result = run_round_robin_league(
+        std::vector<LeagueParticipant>{first, second}, run_config);
+    KADOKA_REQUIRE(result.games.size() == 4);
+
+    // 初期値は既定の Rating。記録だけから作った値が表の値と一致する
+    const std::map<std::string, LeagueRating> replayed =
+        replay_league_ratings({}, result.games);
+    for (const LeagueTableEntry& entry : result.table) {
+        const std::string key = league_rating_key(
+            RatingPoolKey{6, GameVariant::Standard, AIRole::Benchmark, 1},
+            entry.participant.participant_id);
+        const auto found = replayed.find(key);
+        KADOKA_REQUIRE(found != replayed.end());
+        KADOKA_REQUIRE(std::fabs(found->second.rating - entry.rating.rating) < 1e-9);
+        KADOKA_REQUIRE(std::fabs(found->second.deviation - entry.rating.deviation) < 1e-9);
+        KADOKA_REQUIRE(std::fabs(found->second.volatility - entry.rating.volatility) < 1e-9);
+        KADOKA_REQUIRE(found->second.games == entry.rating.games);
+    }
+
+    // 盤面 6 では黒が勝ち、盤面 8 では白が勝つ。pool が違えば Rating も別になる
+    LeagueGameRecord on_six;
+    on_six.black_participant_id = first.participant_id;
+    on_six.white_participant_id = second.participant_id;
+    on_six.outcome = LeagueGameOutcome::BlackWin;
+    on_six.rating_pool = RatingPoolKey{6, GameVariant::Standard, AIRole::Benchmark, 1};
+    LeagueGameRecord on_eight = on_six;
+    on_eight.outcome = LeagueGameOutcome::WhiteWin;
+    on_eight.rating_pool = RatingPoolKey{8, GameVariant::Standard, AIRole::Benchmark, 1};
+
+    const auto pools = replay_league_ratings({}, {on_six, on_eight});
+    const LeagueRating six = pools.at(league_rating_key(on_six.rating_pool, first.participant_id));
+    const LeagueRating eight = pools.at(league_rating_key(on_eight.rating_pool, first.participant_id));
+    KADOKA_REQUIRE(six.games == 1 && six.wins == 1 && six.losses == 0);
+    KADOKA_REQUIRE(eight.games == 1 && eight.wins == 0 && eight.losses == 1);
+    KADOKA_REQUIRE(six.rating > 1500.0);
+    KADOKA_REQUIRE(eight.rating < 1500.0);
+}
+
+/*
+{
+  "責務": { "test_registry_rating_versioning": "Registry の Rating に volatility と計算方法の版を書き、旧形式の行を既定値で読むことを確かめる（#195）" },
+  "処理": [
+    "新形式の行に volatility と rating_algorithm が入り、読み戻すと値が一致する",
+    "volatility と rating_algorithm の無い旧形式の行は、σ を 0.06 として読める",
+    "未知の rating_algorithm の行は拒否する"
+  ],
+  "引数": { "manifest_path": "テスト用 manifest の場所" },
+  "副作用": "なし。失敗時は KADOKA_REQUIRE で終了する"
+}
+*/
+void test_registry_rating_versioning(const std::string& manifest_path) {
+    LeagueRegistryEntry entry = make_entry(
+        manifest_path, 3001, "version-a", LeagueParticipantRole::Standard);
+    entry.rating.volatility = 0.2;
+    entry.rating.rating = 1523.5;
+    entry.rating.deviation = 210.25;
+
+    const std::string line = league_registry_entry_to_json(entry);
+    KADOKA_REQUIRE(line.find("\"rating_algorithm\":\"glicko2.v1\"") != std::string::npos);
+    const LeagueRegistryEntry restored = parse_league_registry_entry_json(line);
+    KADOKA_REQUIRE(restored.rating.volatility == 0.2);
+    KADOKA_REQUIRE(restored.rating.rating == 1523.5);
+    KADOKA_REQUIRE(restored.rating.deviation == 210.25);
+
+    // 旧形式（volatility と rating_algorithm が無い）は σ = 0.06 として読む
+    std::string legacy = line;
+    const std::size_t begin = legacy.find(",\"volatility\"");
+    const std::size_t end = legacy.find(",\"games\"");
+    KADOKA_REQUIRE(begin != std::string::npos && end != std::string::npos);
+    legacy.erase(begin, end - begin);
+    const LeagueRegistryEntry old_row = parse_league_registry_entry_json(legacy);
+    KADOKA_REQUIRE(old_row.rating.volatility == 0.06);
+
+    // 未知の計算方法の行は、数値を別の手順で読まないよう拒否する
+    std::string unknown = line;
+    const std::size_t algorithm = unknown.find("glicko2.v1");
+    KADOKA_REQUIRE(algorithm != std::string::npos);
+    unknown.replace(algorithm, 10, "glicko9.v9");
+    bool rejected = false;
+    try {
+        static_cast<void>(parse_league_registry_entry_json(unknown));
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 2);
     const std::string manifest_path = argv[1];
@@ -887,5 +1088,8 @@ int main(int argc, char** argv) {
     test_identity_registry_validation_and_round_trip(manifest_path);
     test_schedule_board_sizes_duplicates_and_balance(manifest_path);
     test_paired_color_swap_and_fixed_seed_replay(manifest_path);
+    test_glicko2_reference_and_properties();
+    test_league_replay_and_pool_separation(manifest_path);
+    test_registry_rating_versioning(manifest_path);
     return 0;
 }

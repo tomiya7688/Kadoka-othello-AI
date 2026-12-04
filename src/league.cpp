@@ -13,6 +13,7 @@
 
 #include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/capability.hpp"
+#include "kadoka_othello/glicko2.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/model_descriptor.hpp"
@@ -23,8 +24,6 @@ namespace {
 
 constexpr std::uint64_t kFnvOffset = 1469598103934665603ULL;
 constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
-constexpr double kGlickoQ = 0.005756462732485114;
-constexpr double kMinDeviation = 30.0;
 
 void hash_bytes(std::uint64_t& hash, const char* data, std::size_t size) noexcept {
     for (std::size_t i = 0; i < size; ++i) {
@@ -252,47 +251,42 @@ LeagueGameOutcome outcome_from_summary(const HeadlessSummary& summary) {
     throw std::logic_error("league game summary has no result");
 }
 
-double glicko_g(double deviation) noexcept {
-    const double q2 = kGlickoQ * kGlickoQ;
-    return 1.0 / std::sqrt(1.0 + (3.0 * q2 * deviation * deviation) /
-                                      (3.14159265358979323846 * 3.14159265358979323846));
+/*
+{
+  "責務": { "updated_glicko": "1対局の結果で1参加者の Glicko-2 の値と W/D/L を更新する（#195）" },
+  "処理": [
+    "対局を1 rating period とし、相手の更新前の値で glicko2_update を呼ぶ",
+    "W/D/L を得点（1・0.5・0）で数える"
+  ],
+  "引数": {
+    "current": "更新前の参加者の値",
+    "opponent": "対局相手の更新前の値",
+    "score": "自分の得点（勝ち 1、引き分け 0.5、負け 0）"
+  },
+  "戻り値": "更新後の LeagueRating",
+  "エラー": "Glicko-2 の入力が不正、または結果が有限でない時は例外にする",
+  "補足": ["league は1対局ごとに period を作るため、同じ記録の順序なら結果も同じになる"]
 }
-
-double glicko_expected(
-    double rating,
-    double opponent_rating,
-    double opponent_deviation) noexcept {
-    const double g = glicko_g(opponent_deviation);
-    return 1.0 /
-        (1.0 + std::pow(10.0, -g * (rating - opponent_rating) / 400.0));
-}
-
+*/
 LeagueRating updated_glicko(
     const LeagueRating& current,
     const LeagueRating& opponent,
     double score) {
-    const double g = glicko_g(opponent.deviation);
-    const double expected = glicko_expected(
-        current.rating,
-        opponent.rating,
-        opponent.deviation);
-    const double variance_denominator =
-        kGlickoQ * kGlickoQ * g * g * expected * (1.0 - expected);
-    const double d2 = variance_denominator > 0.0
-        ? 1.0 / variance_denominator
-        : std::numeric_limits<double>::infinity();
-    const double precision =
-        1.0 / (current.deviation * current.deviation) + 1.0 / d2;
+    const Glicko2Rating next = glicko2_update(
+        Glicko2Rating{current.rating, current.deviation, current.volatility},
+        {Glicko2Game{
+            Glicko2Rating{opponent.rating, opponent.deviation, opponent.volatility},
+            score}});
 
-    LeagueRating next = current;
-    next.rating = current.rating +
-        (kGlickoQ / precision) * g * (score - expected);
-    next.deviation = std::max(kMinDeviation, std::sqrt(1.0 / precision));
-    ++next.games;
-    if (score > 0.5) ++next.wins;
-    else if (score < 0.5) ++next.losses;
-    else ++next.draws;
-    return next;
+    LeagueRating updated = current;
+    updated.rating = next.rating;
+    updated.deviation = next.deviation;
+    updated.volatility = next.volatility;
+    ++updated.games;
+    if (score > 0.5) ++updated.wins;
+    else if (score < 0.5) ++updated.losses;
+    else ++updated.draws;
+    return updated;
 }
 
 void update_ratings(
@@ -1082,6 +1076,46 @@ LeagueGameRecord parse_league_game_record(std::string_view line) {
         record,
         is_forfeit_reason(record.failure_reason) ? 1 : 0);
     return record;
+}
+
+std::string league_rating_key(
+    const RatingPoolKey& pool,
+    const std::string& participant_id) {
+    return rating_pool_key_text(pool) + "|" + participant_id;
+}
+
+/*
+{
+  "責務": { "replay_league_ratings": "対局記録の列から Rating を先頭から再計算する（#195）" },
+  "処理": [
+    "記録の順に、黒と白の key を作り、初期値（無ければ既定値）から update_ratings で更新する",
+    "run_league_schedule と同じ更新関数を使うため、同じ順序の記録からは同じ値になる"
+  ],
+  "引数": {
+    "initial_ratings": "key から初期 Rating への対応",
+    "games": "対局記録の列"
+  },
+  "戻り値": "key から再計算後の LeagueRating への対応",
+  "補足": ["pool が違う対局は別の key に入り、互いの Rating に混ざらない"]
+}
+*/
+std::map<std::string, LeagueRating> replay_league_ratings(
+    const std::map<std::string, LeagueRating>& initial_ratings,
+    const std::vector<LeagueGameRecord>& games) {
+    std::map<std::string, LeagueRating> ratings = initial_ratings;
+    for (const LeagueGameRecord& game : games) {
+        const std::string black_key =
+            league_rating_key(game.rating_pool, game.black_participant_id);
+        const std::string white_key =
+            league_rating_key(game.rating_pool, game.white_participant_id);
+        // 初期値が無い参加者は既定の Rating（1500・RD 350・σ 0.06）から始める
+        LeagueRating black = ratings[black_key];
+        LeagueRating white = ratings[white_key];
+        update_ratings(black, white, game.outcome);
+        ratings[black_key] = black;
+        ratings[white_key] = white;
+    }
+    return ratings;
 }
 
 }  // namespace kadoka::othello

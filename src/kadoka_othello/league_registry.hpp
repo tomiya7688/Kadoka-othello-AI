@@ -13,6 +13,9 @@ namespace kadoka::othello {
 inline constexpr const char* kLeagueRegistryFormat =
     "kadoka.league_registry.v1";
 
+// Rating の計算方法の版（#195）。rating の再計算にはこの版の手順を使う
+inline constexpr const char* kGlicko2Algorithm = "glicko2.v1";
+
 enum class LeagueParticipantRole {
     Standard,
     Champion,

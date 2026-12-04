@@ -89,18 +89,21 @@ Registryはparticipant設定とratingをJSONLで永続化する。
 - config hash
 - role
 - checkpoint ID
-- rating / RD
+- rating / RD / volatility
 - games / wins / losses / draws
+- rating_algorithm（`glicko2.v1`。#195）
 
 Registry load時に現在のpackage/configからparticipant fingerprintを再計算し、保存済みparticipant_idと一致しなければrejectする。
 
 これにより同じpathのmodel内容だけ差し替えて過去ratingを誤継承することを防ぐ。
 
+#195 以前の行には `volatility` と `rating_algorithm` が無い。読み込み時は volatility を 0.06 とし、`rating_algorithm` が無ければ旧形式として受け入れる。`rating_algorithm` があって `glicko2.v1` 以外の行は拒否する。
+
 登録時（`register_entry`）は次を拒否し、登録しない:
 
 - participant_id が空、または manifest の場所が空
 - 盤面の一辺が 6・8・10 以外
-- rating deviation が正の値でない
+- rating deviation / volatility が正の有限値でない
 - wins + losses + draws が games と一致しない
 - 同じ participant_id の登録が既にある（duplicate）
 
@@ -207,13 +210,30 @@ game_idはprovenance join用、reproducibility_keyは同条件再実行・duplic
 
 ## Rating
 
-online Glicko-1 style。
+Glicko-2（#195）。公式の手順（glicko.net）で、rating・RD（deviation）・volatility（σ）を更新する。実装は `src/glicko2.cpp`（`glicko2_update`）にあり、league の更新と Registry の再計算は同じ関数を使う。
 
 - initial rating: 1500
 - initial RD: 350
-- RDをrating uncertaintyとして保持
-- win/loss/drawを保持
+- initial volatility: 0.06
+- 系の定数 τ: 0.5（公式の reference 例と同じ）
+- rating period: league は1対局を1 period として更新する。複数対局を1 period にする手順も `glicko2_update` で扱えるが、league の schedule はまだ使わない
+- 対局の無い期間は rating を変えず、RD を `sqrt(φ² + σ²)` で広げる
+- draw は得点 0.5 として扱う
+- RDは不確かさとして保持し、対局数（games）と一緒に読む。rating だけで採用判定しない
 - Registryへ保存して次runから継続
+
+検証（`src/tests/league_tests.cpp`）:
+
+- 公式 worked example（1500/200/0.06 と3対局）で 1464.06 / 151.52 / 0.05999 に一致する
+- draw・対局の無い期間・1局だけの疎な参加者（RDが大きいまま残る）・200局でのRD減少
+- NaN・Inf・RD/σの非正値・得点の範囲外・τの非正値は例外で拒否する
+- `replay_league_ratings` が対局記録だけから、実行結果の rating・RD・σ・対局数を再計算する
+- 盤面（pool）が違う対局は別の Rating の key に入り、混ざらない
+
+残件（#195 のまま open）:
+
+- 時間制御（5sec / 1min 等）の pool 分離。`RatingPoolKey` に時間の項目は無いため、設計変更として別に決める（「時間制御プロファイルの分離（未実装）」の節を参照）
+- board size・time profile別の rating view（表示）。現在の Registry と対局記録に表示用の集計は無い
 
 board sizeはparticipant identityに含まれ、schedulerもboard sizeを明示するため6x6 / 8x8 / 10x10 ratingが混在しない。
 

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -82,9 +83,20 @@ struct LeagueParticipant {
     LeagueParticipantFingerprints fingerprints;
 };
 
+/*
+{
+  "責務": { "LeagueRating": "Registry と対局記録で使う1参加者の Glicko-2 の値と W/D/L" },
+  "フィールド": {
+    "rating・deviation・volatility": "Glicko-2 の rating・RD・σ（#195）。旧 Registry の行には volatility が無く、既定 0.06 とする",
+    "games・wins・losses・draws": "その pool での対局数と勝敗。games は wins + losses + draws と一致する"
+  },
+  "補足": ["rating だけで採用判定しない。RD と対局数は promotion の根拠として一緒に読む"]
+}
+*/
 struct LeagueRating {
     double rating{1500.0};
     double deviation{350.0};
+    double volatility{0.06};
     std::size_t games{};
     std::size_t wins{};
     std::size_t losses{};
@@ -281,6 +293,42 @@ struct LeagueRunOutputs {
 
 [[nodiscard]] const char* league_outcome_name(
     LeagueGameOutcome outcome) noexcept;
+
+/*
+{
+  "責務": { "replay_league_ratings": "対局記録の列だけから、pool と参加者ごとの Rating を先頭から再計算する（#195）" },
+  "処理": [
+    "記録の順に、pool と参加者 ID を合わせた key の Rating を Glicko-2 で更新する",
+    "初期値が無い key は既定の LeagueRating（1500・RD 350・σ 0.06）から始める",
+    "run_league_schedule の更新と同じ関数を使うため、同じ記録からは同じ値になる"
+  ],
+  "引数": {
+    "initial_ratings": "key（rating_pool_key_text + '|' + 参加者 ID）から初期 Rating への対応",
+    "games": "対局記録。v1 から読んだ記録も pool は盤面から作られている"
+  },
+  "戻り値": "key から再計算後の LeagueRating への対応",
+  "エラー": "値が有限でない・範囲外の時は std::invalid_argument か std::runtime_error",
+  "補足": ["key は rating_pool_key_text と参加者 ID を区切り文字 '|' でつないだもの。pool が違えば別の Rating になる"]
+}
+*/
+[[nodiscard]] std::map<std::string, LeagueRating> replay_league_ratings(
+    const std::map<std::string, LeagueRating>& initial_ratings,
+    const std::vector<LeagueGameRecord>& games);
+
+/*
+{
+  "責務": { "league_rating_key": "pool と参加者 ID から Rating の key を作る（#195）" },
+  "引数": {
+    "pool": "対局の RatingPoolKey",
+    "participant_id": "参加者 ID"
+  },
+  "戻り値": "replay_league_ratings の key",
+  "補足": ["pool が違えば同じ参加者でも別の key になる"]
+}
+*/
+[[nodiscard]] std::string league_rating_key(
+    const RatingPoolKey& pool,
+    const std::string& participant_id);
 
 /*
 {
