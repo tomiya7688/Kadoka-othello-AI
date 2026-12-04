@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続。第11単位: work item の識別・budget 判定・checkpoint と再開の純粋規則。第12単位: relabel runner への budget・checkpoint の接続、checkpoint のファイル書き出しと読み込み、run_id の採番）。exact holdout 評価、派生ラベルの書き出し、探索側の深さごとの書き出しは未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続。第11単位: work item の識別・budget 判定・checkpoint と再開の純粋規則。第12単位: relabel runner への budget・checkpoint の接続、checkpoint のファイル書き出しと読み込み、run_id の採番。第13単位: 6・8・10 の盤面サイズごとの統合検証（テストのみ））。exact holdout 評価、派生ラベルの書き出し、探索側の深さごとの書き出しは未実装。
 - 最終確認日: 2026-12-04
 - 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
@@ -262,6 +262,19 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 - JSON: `kadoka.family_label_merge.v1` の1行 JSON。`counts`（`input`・`kept`・`excluded`・`groups`・`unmerged`）、`kept`（`label_id`・`family_id`（10進数の文字列）・`teacher_quality`・`label_version`）、`exclusions`（`reason`・`representative_label_id`・`family_id`・`canonical_move`・`label`（`teacher_label_to_json()` の全内容））。除外したラベルの全内容を含むため、統合の前の情報を JSON から戻せる。
 - 検査（`src/tests/family_label_merge_tests.cpp`、`kadoka_family_label_merge_tests`）: 90度回転した対称形の重複が1件に統合されること、T0 が新しい版の T2 より優先されること、品質の順（T1 が T2 より強い）、同じ品質で版が新しい方が残ること、同じ版で `label_id` が小さい方が残ること、除外したラベルの履歴が残り JSON にも出ること、family_id が違うものは統合されないこと、同じ family でも正準手が違えば統合されないこと、family_id や着手が無いラベルは統合されないこと、空入力、JSON が厳密に読めること、不正な入力の拒否。
 - 規則を変える時は、代表の選び方を変えた版として扱い、既存の統合結果と比べられるように `kadoka.family_label_merge.v1` の版を上げる。
+
+## 3 board size 統合検証
+
+- 目的: 盤面サイズごとに、盤面から JSON までの一連（canonical family → TeacherLabel → 候補 coverage → 重複統合 → family 単位の分割 → JSON 往復）が破綻なく動くことを、統合テストで確かめる。
+- 対象サイズ: 6x6・8x8・10x10。Issue #3 の本文は盤面サイズを指定していないため、校正・昇格・confidence の検査（`is_valid_board_size()`・`supported_board_size()`・`ConfidenceBoardParameters`）と `current-state.md` が対象とする6・8・10に合わせた。4x4 は既存の規則と文書に無いため対象外とする。
+- 検査（`src/tests/teacher_label_tests.cpp`、`kadoka_teacher_label_tests`）:
+  1. パイプライン: 盤面から `make_canonical_family()` で family を作り、2エンジン合意の T2 ラベルを作る。着手は family の変換で正準形へ写り、逆写像で元の手へ戻る。正準形の盤面で正準手は合法である。coverage は着手を含み、上限以下・重複なし・全て合法手である。hard negative は危険と判定された手からだけ選ばれ、1件以上選ばれる。JSON 往復で family_id・正準手・変換・盤面サイズが保たれ、書き直すと同じ文字列になる。
+  2. 重複統合: 8対称形のラベルを `merge_family_labels()` に渡す。群の数は（family_id, 正準手）の組の数と一致し、残りは除外として残る。
+  3. 分割: 3サイズ・各2標本・8対称形のラベルを `assign_teacher_label_splits()` で分ける。`require_no_cross_split_families()` が通り、同じ family_id は同じ側に入る。
+  4. family_id の衝突: 3サイズの標本で、正準形の同一性（`serialize_position_identity()`）と family_id が1対1に対応する。正準形の文字列には `|size=N|` が含まれる。
+- 検査の設定: 既定の上限12以下の局面は全合法手（full）になり、負例と hard negative の枠が生じない。そのため統合検証の coverage は上限6・方策の上位1・並び順の上位2・負例50%・hard negative 100%の予算で行い、制限付きの選択を通す。
+- family_id の衝突（決めたこと）: 盤面サイズは `serialize_position_identity()` の `size=` に含まれ、盤面の文字列の長さも変わるため、別サイズの局面は同じ正準形にならず、同じ family_id を持たない。衝突は起きる設計ではないため、`canonical_family` の導出規則は変えていない。衝突の対応は不要と判断した。
+- 制限: 標本は seed 固定の対局の途中局面である。FNV-1a 64 bit のハッシュは理論上は衝突しうるが、この検査の標本内では衝突しなかったことを確かめるに留まる。エンジンの値は検査用の合成値であり、探索の強さは検証しない（exact holdout 評価は残件）。
 
 ## budget・checkpoint・resume（work item の二重計上の防止）
 

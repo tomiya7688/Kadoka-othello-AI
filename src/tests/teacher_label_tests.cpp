@@ -1,13 +1,21 @@
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/candidate_coverage.hpp"
 #include "kadoka_othello/canonical_family.hpp"
+#include "kadoka_othello/family_label_merge.hpp"
 #include "kadoka_othello/family_split.hpp"
+#include "kadoka_othello/hard_negative.hpp"
 #include "kadoka_othello/position_identity.hpp"
+#include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/teacher_label.hpp"
 #include "test_support.hpp"
 
@@ -904,6 +912,305 @@ void test_upgrade_inherits_canonical_transform_for_same_family() {
     KADOKA_REQUIRE(mismatch_rejected);
 }
 
+// ---- 3 board size 統合検証（6x6 / 8x8 / 10x10） ----
+// 盤面 → canonical family → TeacherLabel → 候補 coverage → 重複統合 → family 単位の分割 → JSON
+// の一連を、盤面サイズごとに通して確かめる。サイズは校正・昇格・confidence と同じ 6・8・10。
+
+constexpr std::size_t kIntegrationSizes[] = {6, 8, 10};
+
+// 統合検証の coverage 予算。上限を小さくして制限付きの選択（負例・hard negative の枠）を通す
+// 既定の上限 12 以下の局面は全合法手になり、負例の枠が生じないため
+const CandidateCoverageBudget kIntegrationBudget{6, 2, 1, 50, 100};
+
+constexpr BoardSymmetry kIntegrationSymmetries[] = {
+    BoardSymmetry::Identity,       BoardSymmetry::Rotate90,     BoardSymmetry::Rotate180, BoardSymmetry::Rotate270,
+    BoardSymmetry::FlipHorizontal, BoardSymmetry::FlipVertical, BoardSymmetry::Transpose, BoardSymmetry::AntiTranspose,
+};
+
+// 統合検証の局面。played は基準局面での着手（合法手の1つ）
+struct IntegrationState {
+    Board board;
+    Player side;
+    Position played;
+};
+
+// 1つの局面から作ったラベルと、その候補 coverage の選択結果
+struct BuiltIntegrationLabel {
+    TeacherLabel label;
+    CandidateCoverage coverage;
+};
+
+// 合法手が上限を超える盤面を含むよう、決まった乱数で対局を進めて局面を集める（パスは手番を飛ばす）
+std::vector<IntegrationState> sample_integration_states(std::size_t n, std::uint32_t seed) {
+    std::vector<IntegrationState> states;
+    Board board(n);
+    Player side = Player::Black;
+    std::uint32_t rng = seed;
+    for (std::size_t ply = 0; ply < 12; ++ply) {
+        std::vector<Position> moves = rules::legal_moves(board, side);
+        if (moves.empty()) {
+            side = opponent(side);
+            moves = rules::legal_moves(board, side);
+            if (moves.empty()) break;
+        }
+        rng = rng * 1103515245U + 12345U;
+        const Position chosen = moves[(rng >> 8) % moves.size()];
+        if (ply % 3 == 0) states.push_back(IntegrationState{board, side, chosen});
+        KADOKA_REQUIRE(rules::apply_move(board, chosen, side));
+        side = opponent(side);
+    }
+    return states;
+}
+
+// 基準局面を対称変換した像。盤面と着手を同じ変換で移す
+IntegrationState integration_image(const IntegrationState& base, BoardSymmetry symmetry) {
+    const std::size_t n = base.board.size();
+    return IntegrationState{
+        transform_board_cells(base.board, symmetry),
+        base.side,
+        map_position_under_symmetry(symmetry, base.played, n),
+    };
+}
+
+// 局面から「family → 候補 coverage → 2 エンジンの記録 → T2 ラベル → 正準形」を組む
+BuiltIntegrationLabel build_integration_label(const IntegrationState& state, const std::string& label_id,
+                                              const RulesetIdentity& rules) {
+    const std::size_t n = state.board.size();
+    const std::vector<Position> legal = rules::legal_moves(state.board, state.side);
+    KADOKA_REQUIRE(!legal.empty());
+    KADOKA_REQUIRE(std::find(legal.begin(), legal.end(), state.played) != legal.end());
+
+    CandidateCoverageInput input;
+    input.legal_moves = legal;
+    input.played_move = state.played;
+    for (const Position move : legal) {
+        input.ordering.push_back(MoveScore{move, static_cast<double>(move.row * n + move.col)});
+        input.policy.push_back(MoveScore{move, 1.0 / static_cast<double>(legal.size())});
+    }
+    input.dangerous_moves = dangerous_looking_moves(state.board, state.side, legal);
+    input.budget = kIntegrationBudget;
+    input.game_id = "integration-" + label_id;
+    input.ply = 10;
+    input.root_seed = 7;
+    CandidateCoverage coverage = select_candidate_coverage(input);
+
+    // 2 エンジンとも同じ値・同じ着手を返す（T2 として合意させる）
+    RelabelRecord record;
+    record.game_id = input.game_id;
+    record.ply = 10;
+    record.board_size = n;
+    for (const char* model : {"engine-a", "engine-b"}) {
+        RelabelEngineResult engine;
+        engine.model_id = model;
+        engine.model_version = "1";
+        engine.selected_move = state.played;
+        engine.selected_move_legal = true;
+        for (const CoverageCandidate& candidate : coverage.candidates) {
+            const double value = candidate.move == state.played ? 1.0 : 0.25;
+            engine.candidates.push_back(make_candidate(candidate.move, value));
+        }
+        record.engines.push_back(engine);
+    }
+
+    const CanonicalFamily family = make_canonical_family(make_position_identity(state.board, state.side, rules));
+    TeacherLabel label = build_teacher_label(record, label_id, family.family_id);
+    return BuiltIntegrationLabel{with_canonical_position(std::move(label), family), std::move(coverage)};
+}
+
+// 正準形の文字列から盤面を作り直す（'B' は黒、'W' は白、それ以外は空）
+Board integration_board_from_identity(const PositionIdentity& identity) {
+    const std::size_t n = identity.board_size;
+    Board board(n);
+    for (std::size_t row = 0; row < n; ++row) {
+        for (std::size_t col = 0; col < n; ++col) {
+            const char ch = identity.board[row * n + col];
+            Cell cell = Cell::Empty;
+            if (ch == 'B') cell = Cell::Black;
+            if (ch == 'W') cell = Cell::White;
+            board.set(Position{row, col}, cell);
+        }
+    }
+    return board;
+}
+
+bool contains_move(const std::vector<Position>& moves, Position move) {
+    return std::find(moves.begin(), moves.end(), move) != moves.end();
+}
+
+// 盤面の大きさごとに、ラベル化から正準手の逆写像・coverage・JSON 往復まで通ることを確かめる
+void test_integration_pipeline_for_each_board_size() {
+    const RulesetIdentity rules{};
+    std::size_t hard_negative_count = 0;
+
+    for (const std::size_t n : kIntegrationSizes) {
+        for (const std::uint32_t seed : {11U, 23U}) {
+            for (const IntegrationState& base : sample_integration_states(n, seed)) {
+                const CanonicalFamily family = make_canonical_family(make_position_identity(base.board, base.side, rules));
+                KADOKA_REQUIRE(family.family_id == teacher_label_family_id(base.board, base.side, rules));
+
+                const BuiltIntegrationLabel built = build_integration_label(base, "base", rules);
+                const TeacherLabel& label = built.label;
+                KADOKA_REQUIRE(label.board_size == n);
+                KADOKA_REQUIRE(label.family_id == family.family_id);
+                KADOKA_REQUIRE(label.quality == TeacherQuality::T2StrongEnsemble);
+                KADOKA_REQUIRE(label.selected_move && *label.selected_move == base.played);
+
+                // 正準手は family の変換で写した手と一致し、逆写像で元の手へ戻る
+                const Position expected_canonical = map_move_to_canonical(family.transform_from_raw, base.played, n);
+                KADOKA_REQUIRE(label.canonical_move && *label.canonical_move == expected_canonical);
+                KADOKA_REQUIRE(map_move_from_canonical(*label.canonical_transform, *label.canonical_move, n) == base.played);
+
+                // 正準形の盤面では、正準手が合法である
+                const Board canonical_board = integration_board_from_identity(family.canonical);
+                KADOKA_REQUIRE(contains_move(
+                    rules::legal_moves(canonical_board, family.canonical.side_to_move), *label.canonical_move));
+
+                // 候補 coverage: 着手を含み、上限以下で、重複がなく、全て合法手である
+                const std::vector<Position> legal = rules::legal_moves(base.board, base.side);
+                const std::vector<CoverageCandidate>& candidates = built.coverage.candidates;
+                KADOKA_REQUIRE(!candidates.empty());
+                KADOKA_REQUIRE(candidates.size() <= kIntegrationBudget.max_candidates);
+                bool played_included = false;
+                for (std::size_t i = 0; i < candidates.size(); ++i) {
+                    KADOKA_REQUIRE(contains_move(legal, candidates[i].move));
+                    for (std::size_t j = i + 1; j < candidates.size(); ++j) {
+                        KADOKA_REQUIRE(!(candidates[i].move == candidates[j].move));
+                    }
+                    if (candidates[i].move == base.played) played_included = true;
+                    // 危険な手の枠で選んだ手は、危険と判定された手の中からだけ選ばれる
+                    for (CandidateReason reason : candidates[i].reasons) {
+                        if (reason != CandidateReason::HardNegative) continue;
+                        ++hard_negative_count;
+                        KADOKA_REQUIRE(contains_move(
+                            dangerous_looking_moves(base.board, base.side, legal), candidates[i].move));
+                    }
+                }
+                KADOKA_REQUIRE(played_included);
+
+                // JSON の往復で family_id・正準手・変換・盤面サイズが保たれ、書き直すと同じ文字列になる
+                const std::string json = teacher_label_to_json(label);
+                const TeacherLabel restored = teacher_label_from_json(json);
+                KADOKA_REQUIRE(restored.family_id == label.family_id);
+                KADOKA_REQUIRE(restored.canonical_move == label.canonical_move);
+                KADOKA_REQUIRE(restored.canonical_transform == label.canonical_transform);
+                KADOKA_REQUIRE(restored.board_size == n);
+                KADOKA_REQUIRE(teacher_label_to_json(restored) == json);
+            }
+        }
+    }
+    // 危険な手の枠（hard negative）が、実際の盤面サイズの局面で選ばれることを確かめる
+    KADOKA_REQUIRE(hard_negative_count > 0);
+}
+
+// 8対称形のラベルを作り、重複統合が family と正準手ごとに1件へまとめることを確かめる
+void test_integration_merge_collapses_symmetric_images_per_size() {
+    const RulesetIdentity rules{};
+    for (const std::size_t n : kIntegrationSizes) {
+        for (const IntegrationState& base : sample_integration_states(n, 11U)) {
+            const CanonicalFamily base_family = make_canonical_family(make_position_identity(base.board, base.side, rules));
+
+            std::vector<FamilyLabelInput> inputs;
+            std::vector<TeacherLabel> image_labels;
+            std::set<std::size_t> canonical_keys;
+            for (std::size_t index = 0; index < 8; ++index) {
+                const IntegrationState image = integration_image(base, kIntegrationSymmetries[index]);
+                const CanonicalFamily family = make_canonical_family(make_position_identity(image.board, image.side, rules));
+                KADOKA_REQUIRE(family.family_id == base_family.family_id);
+
+                const BuiltIntegrationLabel built = build_integration_label(image, "image-" + std::to_string(index), rules);
+                KADOKA_REQUIRE(built.label.canonical_move.has_value());
+                canonical_keys.insert(built.label.canonical_move->row * n + built.label.canonical_move->col);
+                image_labels.push_back(built.label);
+                inputs.push_back(FamilyLabelInput{built.label, family.transform_from_raw});
+            }
+
+            // 同じ family・同じ正準手のラベルは1件になり、残りは除外として理由と内容が残る
+            const FamilyLabelMergeResult merged = merge_family_labels(inputs);
+            KADOKA_REQUIRE(merged.group_count == canonical_keys.size());
+            KADOKA_REQUIRE(merged.kept.size() == merged.group_count);
+            KADOKA_REQUIRE(merged.kept.size() + merged.exclusions.size() == 8);
+            for (const TeacherLabel& kept : merged.kept) {
+                KADOKA_REQUIRE(kept.family_id == base_family.family_id);
+            }
+        }
+    }
+}
+
+// 3 サイズの局面の8対称形を family 単位で分割し、跨がりが0件で、JSON 往復を通ることを確かめる
+void test_integration_split_keeps_each_size_family_on_one_side() {
+    const RulesetIdentity rules{};
+    std::vector<TeacherLabel> labels;
+    std::vector<std::uint64_t> family_ids;
+    std::map<std::size_t, std::size_t> per_size;
+
+    for (const std::size_t n : kIntegrationSizes) {
+        for (const std::uint32_t seed : {11U, 23U}) {
+            for (const IntegrationState& base : sample_integration_states(n, seed)) {
+                for (BoardSymmetry symmetry : kIntegrationSymmetries) {
+                    const IntegrationState image = integration_image(base, symmetry);
+                    const BuiltIntegrationLabel built =
+                        build_integration_label(image, "split-" + std::to_string(labels.size()), rules);
+                    labels.push_back(built.label);
+                    family_ids.push_back(*built.label.family_id);
+                    ++per_size[n];
+                }
+            }
+        }
+    }
+    KADOKA_REQUIRE(per_size.size() == 3);
+
+    const FamilySplitRule rule{2024, 300};
+    const std::vector<FamilySplitSide> sides = assign_teacher_label_splits(labels, rule);
+    KADOKA_REQUIRE(sides.size() == labels.size());
+    KADOKA_REQUIRE(std::count(sides.begin(), sides.end(), FamilySplitSide::Validation) > 0);
+    KADOKA_REQUIRE(std::count(sides.begin(), sides.end(), FamilySplitSide::Train) > 0);
+    require_no_cross_split_families(family_ids, sides);
+
+    // 同じ family_id のラベルは、サイズに関係なく同じ側に入る
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        for (std::size_t j = i + 1; j < labels.size(); ++j) {
+            if (family_ids[i] == family_ids[j]) KADOKA_REQUIRE(sides[i] == sides[j]);
+        }
+    }
+}
+
+// 盤面サイズを含めて family_id を区別し、別サイズの局面が同じ family_id を持たないことを確かめる
+void test_integration_family_ids_do_not_collide_across_sizes() {
+    const RulesetIdentity rules{};
+    std::map<std::uint64_t, std::string> identity_by_family;
+    std::map<std::string, std::uint64_t> family_by_identity;
+
+    for (const std::size_t n : kIntegrationSizes) {
+        // 盤面が空の局面（サイズだけが違う）
+        const Board empty(n);
+        const CanonicalFamily empty_family = make_canonical_family(make_position_identity(empty, Player::Black, rules));
+        KADOKA_REQUIRE(empty_family.canonical.board_size == n);
+        for (const std::uint32_t seed : {11U, 23U, 37U}) {
+            for (const IntegrationState& base : sample_integration_states(n, seed)) {
+                const CanonicalFamily family = make_canonical_family(make_position_identity(base.board, base.side, rules));
+                const std::string identity = serialize_position_identity(family.canonical);
+                KADOKA_REQUIRE(identity.find("|size=" + std::to_string(n) + "|") != std::string::npos);
+
+                // 同じ正準形は同じ family_id、違う正準形は違う family_id（この標本では衝突しない）
+                const auto by_identity = family_by_identity.find(identity);
+                if (by_identity == family_by_identity.end()) {
+                    family_by_identity.emplace(identity, family.family_id);
+                } else {
+                    KADOKA_REQUIRE(by_identity->second == family.family_id);
+                }
+                const auto by_family = identity_by_family.find(family.family_id);
+                if (by_family == identity_by_family.end()) {
+                    identity_by_family.emplace(family.family_id, identity);
+                } else {
+                    KADOKA_REQUIRE(by_family->second == identity);
+                }
+            }
+        }
+    }
+    KADOKA_REQUIRE(family_by_identity.size() == identity_by_family.size());
+    KADOKA_REQUIRE(family_by_identity.size() > 3);
+}
+
 }  // namespace
 
 int main() {
@@ -935,5 +1242,9 @@ int main() {
     test_legacy_json_without_canonical_fields_is_readable();
     test_invalid_symmetry_name_and_inconsistent_move_are_rejected();
     test_upgrade_inherits_canonical_transform_for_same_family();
+    test_integration_pipeline_for_each_board_size();
+    test_integration_merge_collapses_symmetric_images_per_size();
+    test_integration_split_keeps_each_size_family_on_one_side();
+    test_integration_family_ids_do_not_collide_across_sizes();
     return 0;
 }
