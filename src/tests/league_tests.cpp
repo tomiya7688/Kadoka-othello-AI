@@ -1634,6 +1634,17 @@ void test_time_profile_rating_pool(const std::string& manifest_path) {
     KADOKA_REQUIRE(rating_pool_key_text(timed) == "pool.v1:b6:standard:benchmark:r1:time-5sec");
     KADOKA_REQUIRE(rating_pool_key_text(timed) != rating_pool_key_text(untimed));
 
+    // 盤面 6・8・10 は、同じ参加者 ID でも別の Rating の key になる（10 は対局せず key だけで確かめる）
+    const std::string shared_id = "participant-x";
+    std::set<std::string> board_keys;
+    for (const std::size_t board : {std::size_t{6}, std::size_t{8}, std::size_t{10}}) {
+        const RatingPoolKey board_pool{board, GameVariant::Standard, AIRole::Benchmark, 1};
+        board_keys.insert(league_rating_key(board_pool, shared_id));
+    }
+    KADOKA_REQUIRE(board_keys.size() == 3);
+    KADOKA_REQUIRE(rating_pool_key_text(RatingPoolKey{10, GameVariant::Standard, AIRole::Benchmark, 1}) ==
+                   "pool.v1:b10:standard:benchmark:r1");
+
     // 区切り文字や引用符を含む時間制御は、pool の文字列にせず拒否する
     for (const std::string bad : {std::string("5 sec"), std::string("a:b"), std::string("a\"b"), std::string("a|b")}) {
         RatingPoolKey broken = untimed;
