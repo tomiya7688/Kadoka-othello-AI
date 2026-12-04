@@ -12,3 +12,4 @@ build-safety-clang/
 .idea/
 .DS_Store
 Thumbs.db
+.claude/handoff.md
