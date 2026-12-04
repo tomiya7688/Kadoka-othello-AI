@@ -1,5 +1,8 @@
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -15,15 +18,30 @@ using namespace kadoka::othello;
 
 namespace {
 
+/*
+{
+  "責務": { "make_entry": "テスト用の manifest から Registry 登録用の参加者を作る" },
+  "引数": {
+    "manifest_path": "テスト用 manifest の場所",
+    "seed": "参加者 seed",
+    "config_hash": "時間設定などを表す任意の文字列",
+    "role": "Registry 上の役割",
+    "checkpoint_id": "Hall of Fame の世代 ID。不要なら空",
+    "board_size": "参加者の盤面サイズ（#193 で追加。既定は 6）"
+  },
+  "戻り値": "読み込んだ参加者と役割を持つ Registry エントリ"
+}
+*/
 LeagueRegistryEntry make_entry(
     const std::string& manifest_path,
     std::uint64_t seed,
     std::string config_hash,
     LeagueParticipantRole role,
-    std::string checkpoint_id = {}) {
+    std::string checkpoint_id = {},
+    std::size_t board_size = 6) {
     LeagueParticipantConfig config;
     config.manifest_path = manifest_path;
-    config.board_size = 6;
+    config.board_size = board_size;
     config.seed = seed;
     config.config_hash = std::move(config_hash);
 
@@ -542,6 +560,281 @@ void test_identity_registry_validation_and_round_trip(
 
 }  // namespace
 
+/*
+{
+  "責務": { "add_schedule_group": "盤面サイズごとに Champion/Candidate/Hall of Fame/Standard の4参加者を登録する（#193）" },
+  "引数": {
+    "registry": "登録先の Registry",
+    "manifest_path": "テスト用 manifest の場所",
+    "board_size": "参加者の盤面サイズ",
+    "seed_base": "参加者 seed の基準値。盤面ごとに重ならない値を渡す"
+  },
+  "副作用": "registry に4参加者を追加する"
+}
+*/
+void add_schedule_group(
+    LeagueRegistry& registry,
+    const std::string& manifest_path,
+    std::size_t board_size,
+    std::uint64_t seed_base) {
+    registry.register_entry(make_entry(
+        manifest_path, seed_base + 1, "sched-champion",
+        LeagueParticipantRole::Champion, {}, board_size));
+    registry.register_entry(make_entry(
+        manifest_path, seed_base + 2, "sched-candidate",
+        LeagueParticipantRole::Candidate, {}, board_size));
+    registry.register_entry(make_entry(
+        manifest_path, seed_base + 3, "sched-hof",
+        LeagueParticipantRole::HallOfFame, "generation-2025", board_size));
+    registry.register_entry(make_entry(
+        manifest_path, seed_base + 4, "sched-standard",
+        LeagueParticipantRole::Standard, {}, board_size));
+}
+
+/*
+{
+  "責務": { "unordered_pair": "pair の順序を無視して、小さい index を先にした組を返す（#193）" },
+  "引数": { "pairing": "判定する pair" },
+  "戻り値": "index の小さい順に並べた組"
+}
+*/
+std::pair<std::size_t, std::size_t> unordered_pair(
+    const LeagueRegistryPairing pairing) {
+    return {
+        std::min(pairing.first_entry, pairing.second_entry),
+        std::max(pairing.first_entry, pairing.second_entry),
+    };
+}
+
+/*
+{
+  "責務": { "require_full_cycles": "schedule が cycle_size ごとに全 pair をちょうど1回ずつ含むことを確かめる（#193）" },
+  "引数": {
+    "schedule": "検査する schedule",
+    "cycle_size": "1周の pair 数"
+  },
+  "処理": ["各周の中で同じ pair が二度出ないこと、自分自身と組まれないことを確かめる"]
+}
+*/
+void require_full_cycles(
+    const std::vector<LeagueRegistryPairing>& schedule,
+    std::size_t cycle_size) {
+    KADOKA_REQUIRE(schedule.size() % cycle_size == 0);
+    for (std::size_t start = 0; start < schedule.size(); start += cycle_size) {
+        std::set<std::pair<std::size_t, std::size_t>> seen;
+        for (std::size_t i = start; i < start + cycle_size; ++i) {
+            KADOKA_REQUIRE(
+                schedule[i].first_entry != schedule[i].second_entry);
+            seen.insert(unordered_pair(schedule[i]));
+        }
+        KADOKA_REQUIRE(seen.size() == cycle_size);
+    }
+}
+
+/*
+{
+  "責務": { "count_pairs": "schedule 内で各 pair（順序は無視）が出た回数を数える（#193）" },
+  "引数": { "schedule": "数える schedule" },
+  "戻り値": "pair ごとの出現回数"
+}
+*/
+std::map<std::pair<std::size_t, std::size_t>, std::size_t> count_pairs(
+    const std::vector<LeagueRegistryPairing>& schedule) {
+    std::map<std::pair<std::size_t, std::size_t>, std::size_t> counts;
+    for (const auto pairing : schedule) {
+        ++counts[unordered_pair(pairing)];
+    }
+    return counts;
+}
+
+/*
+{
+  "責務": { "same_schedule": "二つの schedule の並び（参加者 index の順）が一致するかを返す（#193）" },
+  "引数": {
+    "lhs": "比較する schedule",
+    "rhs": "比較する schedule"
+  },
+  "戻り値": "件数と各 pairing の index が全て一致すれば true"
+}
+*/
+bool same_schedule(
+    const std::vector<LeagueRegistryPairing>& lhs,
+    const std::vector<LeagueRegistryPairing>& rhs) {
+    if (lhs.size() != rhs.size()) return false;
+    for (std::size_t i = 0; i < lhs.size(); ++i) {
+        if (lhs[i].first_entry != rhs[i].first_entry ||
+            lhs[i].second_entry != rhs[i].second_entry) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
+{
+  "責務": { "test_schedule_board_sizes_duplicates_and_balance": "6/8/10 の盤面分離、総当たりの重複なし、ランダムの偏り、seed 再現、rating band と候補戦の pair を確かめる（#193）" },
+  "処理": [
+    "3盤面の参加者を一つの Registry に入れ、各 scheduler が他盤面の参加者を選ばないことを確かめる",
+    "総当たりは重複なし・各参加者3 pair、ランダムは周ごとに全 pair を一度ずつ使うことを確かめる",
+    "途中で止めた schedule は pair の回数差が1以内であることを確かめる"
+  ]
+}
+*/
+void test_schedule_board_sizes_duplicates_and_balance(
+    const std::string& manifest_path) {
+    LeagueRegistry registry;
+    add_schedule_group(registry, manifest_path, 6, 5000);
+    add_schedule_group(registry, manifest_path, 8, 6000);
+    add_schedule_group(registry, manifest_path, 10, 7000);
+    KADOKA_REQUIRE(registry.entries().size() == 12);
+
+    const std::size_t board_sizes[] = {6, 8, 10};
+    for (const std::size_t board_size : board_sizes) {
+        // 4参加者の盤面ごとのグループは、登録順で 0-3 / 4-7 / 8-11 に並ぶ
+        const std::size_t offset = ((board_size - 6) / 2) * 4;
+
+        const auto round_robin = schedule_round_robin(registry, board_size);
+        KADOKA_REQUIRE(round_robin.size() == 6);
+        std::set<std::pair<std::size_t, std::size_t>> unique_pairs;
+        std::map<std::size_t, std::size_t> appearances;
+        for (const auto pairing : round_robin) {
+            KADOKA_REQUIRE(
+                registry.entries()[pairing.first_entry]
+                    .participant.config.board_size == board_size);
+            KADOKA_REQUIRE(
+                registry.entries()[pairing.second_entry]
+                    .participant.config.board_size == board_size);
+            unique_pairs.insert(unordered_pair(pairing));
+            ++appearances[pairing.first_entry];
+            ++appearances[pairing.second_entry];
+        }
+        KADOKA_REQUIRE(unique_pairs.size() == round_robin.size());
+        KADOKA_REQUIRE(appearances.size() == 4);
+        for (const auto& item : appearances) {
+            KADOKA_REQUIRE(item.second == 3);
+        }
+
+        const auto random_schedule =
+            schedule_random_matches(registry, board_size, 12, 31 + board_size);
+        require_full_cycles(random_schedule, 6);
+
+        const auto partial =
+            schedule_random_matches(registry, board_size, 10, 77);
+        const auto counts = count_pairs(partial);
+        KADOKA_REQUIRE(counts.size() == 6);
+        std::size_t lowest = counts.begin()->second;
+        std::size_t highest = counts.begin()->second;
+        for (const auto& item : counts) {
+            lowest = std::min(lowest, item.second);
+            highest = std::max(highest, item.second);
+        }
+        KADOKA_REQUIRE(highest - lowest <= 1);
+
+        const auto replay =
+            schedule_random_matches(registry, board_size, 12, 31 + board_size);
+        KADOKA_REQUIRE(same_schedule(random_schedule, replay));
+        const auto other_seed =
+            schedule_random_matches(registry, board_size, 12, 4242);
+        KADOKA_REQUIRE(!same_schedule(random_schedule, other_seed));
+
+        // rating 差が 20 以下なのは Champion と Candidate だけ（0 と 1）
+        auto& entries = registry.entries();
+        entries[offset + 0].rating.rating = 1500.0;
+        entries[offset + 1].rating.rating = 1510.0;
+        entries[offset + 2].rating.rating = 1800.0;
+        entries[offset + 3].rating.rating = 1200.0;
+        const auto band =
+            schedule_rating_band(registry, board_size, 3, 20.0, 9876);
+        KADOKA_REQUIRE(band.size() == 3);
+        for (const auto pairing : band) {
+            KADOKA_REQUIRE(
+                unordered_pair(pairing) ==
+                std::make_pair(offset + 0, offset + 1));
+        }
+
+        KADOKA_REQUIRE(
+            schedule_candidate_champion(registry, board_size).size() == 1);
+        KADOKA_REQUIRE(
+            schedule_candidate_hall_of_fame(registry, board_size).size() == 1);
+    }
+}
+
+/*
+{
+  "責務": { "test_paired_color_swap_and_fixed_seed_replay": "色交換が組ごとに両色で行われること、同じ league seed の再実行が同じ対局条件・結果になることを確かめる（#193）" },
+  "処理": [
+    "4参加者の総当たりを2回実行し、対局 seed・reproducibility_key・結果を比べる",
+    "game_id は ULID で毎回変わるため比べない",
+    "別の league seed では reproducibility_key と対局 seed が変わることを確かめる"
+  ]
+}
+*/
+void test_paired_color_swap_and_fixed_seed_replay(
+    const std::string& manifest_path) {
+    auto run_with_seed = [&](std::uint64_t league_seed) {
+        LeagueRegistry registry;
+        add_schedule_group(registry, manifest_path, 6, 5000);
+        const auto pairings = schedule_round_robin(registry, 6);
+        LeagueRunConfig config;
+        config.games_per_color = 1;
+        config.seed = league_seed;
+        return run_registry_schedule(registry, 6, pairings, config);
+    };
+
+    const LeagueRunResult first = run_with_seed(424242);
+    KADOKA_REQUIRE(first.games.size() == 12);
+
+    // 色交換: 各組は (A黒,B白) と (B黒,A白) を一度ずつ行う
+    std::map<std::pair<std::string, std::string>, std::size_t> color_pairs;
+    std::map<std::string, std::size_t> black_count;
+    std::map<std::string, std::size_t> white_count;
+    for (const auto& game : first.games) {
+        ++color_pairs[{game.black_participant_id, game.white_participant_id}];
+        ++black_count[game.black_participant_id];
+        ++white_count[game.white_participant_id];
+    }
+    KADOKA_REQUIRE(color_pairs.size() == 12);
+    for (const auto& item : color_pairs) {
+        KADOKA_REQUIRE(item.second == 1);
+    }
+    KADOKA_REQUIRE(black_count.size() == 4);
+    for (const auto& item : black_count) {
+        KADOKA_REQUIRE(item.second == 3);
+        KADOKA_REQUIRE(white_count[item.first] == 3);
+    }
+
+    // 固定 seed: 同じ条件の再実行は、対局 seed・key・結果が一致する
+    const LeagueRunResult replay = run_with_seed(424242);
+    KADOKA_REQUIRE(replay.games.size() == first.games.size());
+    for (std::size_t i = 0; i < first.games.size(); ++i) {
+        const auto& lhs = first.games[i];
+        const auto& rhs = replay.games[i];
+        KADOKA_REQUIRE(lhs.reproducibility_key == rhs.reproducibility_key);
+        KADOKA_REQUIRE(lhs.black_participant_id == rhs.black_participant_id);
+        KADOKA_REQUIRE(lhs.white_participant_id == rhs.white_participant_id);
+        KADOKA_REQUIRE(lhs.black_seed == rhs.black_seed);
+        KADOKA_REQUIRE(lhs.white_seed == rhs.white_seed);
+        KADOKA_REQUIRE(lhs.outcome == rhs.outcome);
+        KADOKA_REQUIRE(lhs.black_discs == rhs.black_discs);
+        KADOKA_REQUIRE(lhs.white_discs == rhs.white_discs);
+        KADOKA_REQUIRE(lhs.black_rating_after == rhs.black_rating_after);
+    }
+    for (std::size_t i = 0; i < first.table.size(); ++i) {
+        KADOKA_REQUIRE(
+            first.table[i].rating.rating == replay.table[i].rating.rating);
+    }
+
+    // league seed が変わると、key と対局 seed も変わる
+    const LeagueRunResult other = run_with_seed(99991);
+    KADOKA_REQUIRE(other.games.size() == first.games.size());
+    KADOKA_REQUIRE(
+        other.games[0].reproducibility_key !=
+        first.games[0].reproducibility_key);
+    KADOKA_REQUIRE(
+        other.games[0].black_seed != first.games[0].black_seed ||
+        other.games[0].white_seed != first.games[0].white_seed);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 2);
     const std::string manifest_path = argv[1];
@@ -551,5 +844,7 @@ int main(int argc, char** argv) {
     test_registry_schedulers_and_persistence(manifest_path);
     test_incompatible_capability_is_rejected_before_play(manifest_path);
     test_identity_registry_validation_and_round_trip(manifest_path);
+    test_schedule_board_sizes_duplicates_and_balance(manifest_path);
+    test_paired_color_swap_and_fixed_seed_replay(manifest_path);
     return 0;
 }

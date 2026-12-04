@@ -152,6 +152,19 @@ CandidateとHall of Fameを組み合わせる。
 
 新modelが現Championだけに過適応していないか、旧世代に対する回帰を確認できる。
 
+### 盤面サイズの分離・検査（#193）
+
+- 各schedulerは指定盤面（6 / 8 / 10）の参加者だけを選ぶ。他盤面の参加者は含めない。
+- round_robinは同じpairを二度出さない。参加者ごとのpair数は全員同じになる。
+- randomは全pairを一周として使い、周ごとに全pairをちょうど一度ずつ含む。途中で止めた場合もpairの回数差は1以内になる。
+- rating_bandは `max_rating_gap` 以内のpairだけを使う。
+
+検査は `src/tests/league_tests.cpp` の `test_schedule_board_sizes_duplicates_and_balance` で行う。
+
+### 時間制御プロファイルの分離（未実装）
+
+現在のschedulerは盤面サイズだけで分ける。時間制御（5sec / 1min 等）は participant の `config_hash` に不透明な文字列として入るだけで、pool（`RatingPoolKey`）の単位にはなっていない。そのため、時間制御が違う参加者が同じ schedule に入りうる。プロファイルを pool の項目に加えることは設計変更になるため、別Issueで決める。
+
 ## 色交換
 
 1 scheduled pairは `games_per_color=1` の場合、
@@ -164,6 +177,8 @@ B black vs A white
 を必ず実行する。
 
 色交換後は両AI packageをreloadし、character memory等のmatch-local stateを次gameへ漏らさない。
+
+色交換の検査は `test_paired_color_swap_and_fixed_seed_replay` で行い、総当たりの各組が両色で一度ずつ対局することを確かめる。
 
 ## Seed / reproducibility
 
@@ -187,6 +202,8 @@ Game Record v1のBoardState/GameAuxと同じIDを使う。
 participant/config/League seed/game indexから決定的に作る `run-...` key。
 
 game_idはprovenance join用、reproducibility_keyは同条件再実行・duplicate run分析用。
+
+固定seedの再現検査では、game_id（ULIDで毎回変わる）を比べず、reproducibility_key・対局seed・勝敗・石数・rating後の値が一致することを確かめる（#193）。league seedが変われば、reproducibility_keyと対局seedも変わる。
 
 ## Rating
 
