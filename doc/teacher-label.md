@@ -3,9 +3,9 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則）。T1 の割り当て、同一 family の重複統合、exact holdout 評価、budget と resume、危険手の hard negative は未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続）。T1 の割り当て、同一 family の重複統合、exact holdout 評価、budget と resume、危険手の hard negative は未実装。
 - 最終確認日: 2026-12-04
-- 関連文書: `doc/multi-engine-relabeling.md`（親ページ）、`doc/confidence-uncertainty.md`、`doc/dataset-pool.md`
+- 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
 ## 要約
 
@@ -122,14 +122,35 @@
 - 記録: `family_split_to_json()` が `kadoka.family_split.v1` の1行 JSON を返す。規則（seed を文字列で、validation_permille）、決め方、ラベル数・family 数、train/validation それぞれの件数、`cross_split_families`（検査結果、正常なら 0）を含む。
 - 撹拌式（`splitmix64`）を変えると分割が変わるため、変える時は分割の版を上げて扱う。
 - 検査（`src/tests/family_split_tests.cpp`、`kadoka_family_split_tests`）: 6/8/10 の局面の8対称形が同じ側に入ること、seed 固定で再現し seed が違えば変わること、validation の比率が family 数の床と一致すること（同じ family_id の重複を含む場合も含む）、跨がりを検出し拒否すること、比率の範囲外と空の入力、JSON の形式名と件数。
-- 未実装: 分割を `TeacherLabel` や Dataset Pool の書き出しへ接続すること（ラベルに `family_id` を持たせる作業は別単位）。
+- 第5単位で `TeacherLabel` への接続（`assign_teacher_label_splits()`）を実装した。Dataset Pool の書き出しへの接続は未実装。
+
+## family_id のラベルへの持たせ方
+
+`TeacherLabel` は `family_id`（`std::optional<std::uint64_t>`）を持つ。局面の D4 family を表し、family 単位の分割に使う。
+
+- 導出: `teacher_label_family_id(board, side_to_move, rules)` が盤面・手番・規則から `make_canonical_family()` の `family_id` を返す。8対称形は同じ値になり、手番や規則が違えば別の値になる。
+- 作成: `RelabelRecord` は盤面を持たないため、`build_teacher_label(record, label_id, family_id)` の第3引数で呼び出し側が渡す。盤面が無い記録からは family_id を決めない（空のまま作る）。
+- 昇格: 昇格先が `family_id` を持たなければ親から引き継ぐ。両方にあって値が違えば `std::invalid_argument`（別の局面の系譜を混ぜない）。
+- 旧データ: JSON に `family_id` の項目が無い、または `null` のラベルは、空の family_id として読む。`kadoka.teacher_label.v1` の版は上げない（項目の追加で、旧形式も読めるため）。旧データへ後から family_id を付けるには、盤面が分かる元データが必要である。
+- 分割への接続: `assign_teacher_label_splits(labels, rule)` は全ラベルの family_id を `assign_family_splits()` に渡し、ラベルごとの側を返す。family_id が空のラベルが1件でもあれば `std::invalid_argument` で拒否する（family を決められないまま分割しない）。
+- 検査: 返された側と family_id を `require_no_cross_split_families()` に渡すと、跨がりが無いことを確認できる。
+
+検査（`src/tests/teacher_label_tests.cpp`、`kadoka_teacher_label_tests`）:
+
+- `family_id` を含むラベルの JSON 往復。uint64 の最大値も文字列で往復し、書き直すと同じ文字列になること。
+- 昇格で family_id を引き継ぐことと、違う family への昇格を拒否すること。
+- family_id の無い旧形式（項目を削除した JSON）を読めること。読み直して書くと `null` が入ること。旧形式を分割すると拒否されること。
+- family_id を数値や数字でない文字列で書いた JSON を拒否すること。
+- 盤面の8対称形が同じ `family_id` を持つこと。手番・規則・石の位置が違えば別の値になること。
+- 6 局面（それぞれ8対称形）を分割すると、跨がりが0件で、train と validation の両方に入ること。側を1件だけ反転させると跨がりとして検出されること。
 
 ## JSON
 
-`teacher_label_to_json()` は1行の `kadoka.teacher_label.v1` を返す。主なフィールドは次の通り。
+`teacher_label_to_json()` は1行の `kadoka.teacher_label.v1` を返す。`teacher_label_from_json()` は同じ形式を読む（未知の項目は無視し、family_id の無い旧形式も読む）。主なフィールドは次の通り。
 
 - `format`, `label_id`, `label_version`, `parent_label_id`
 - `game_id`, `ply`, `board_size`
+- `family_id`（10進数の文字列。空は `null`。uint64 を number で書くと精度を失うため文字列にする）
 - `teacher_quality`, `exact`, `selected_move`, `teacher_best_set`
 - `best_value`（意味・視点・確からしさ・尺度を含む）, `final_disc_difference`
 - `excluded_value_count`

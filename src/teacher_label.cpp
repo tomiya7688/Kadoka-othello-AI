@@ -3,12 +3,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "kadoka_othello/canonical_family.hpp"
+#include "kadoka_othello/json_reader.hpp"
+#include "kadoka_othello/position_identity.hpp"
 
 namespace kadoka::othello {
 namespace {
@@ -168,9 +174,18 @@ std::string_view teacher_quality_name(TeacherQuality quality) noexcept {
     return "unknown";
 }
 
+std::uint64_t teacher_label_family_id(
+    const Board& board,
+    Player side_to_move,
+    RulesetIdentity rules) {
+    // 盤面・手番・規則から正準形を作り、その family_id を使う（手数・履歴は含まない）
+    return make_canonical_family(make_position_identity(board, side_to_move, rules)).family_id;
+}
+
 TeacherLabel build_teacher_label(
     const RelabelRecord& record,
-    std::string label_id) {
+    std::string label_id,
+    std::optional<std::uint64_t> family_id) {
     if (label_id.empty()) {
         throw std::invalid_argument("teacher label の label_id は空にできません");
     }
@@ -180,6 +195,7 @@ TeacherLabel build_teacher_label(
     label.game_id = record.game_id;
     label.ply = record.ply;
     label.board_size = record.board_size;
+    label.family_id = family_id;
 
     // 評価元。T0 は完全読み、T2/T3 は合法なエンジン結果だけを使う
     std::vector<const std::vector<RelabelCandidateEvaluation>*> sources;
@@ -347,11 +363,17 @@ TeacherLabel upgrade_teacher_label(
         throw std::invalid_argument(
             "昇格先は親と同じ局面（game_id・ply・board_size）である必要があります");
     }
+    if (parent.family_id && stronger.family_id &&
+        *parent.family_id != *stronger.family_id) {
+        throw std::invalid_argument(
+            "昇格先の family_id は親と同じである必要があります");
+    }
 
     TeacherLabel next = std::move(stronger);
     next.label_id = std::move(label_id);
     next.label_version = parent.label_version + 1;
     next.parent_label_id = parent.label_id;
+    if (!next.family_id) next.family_id = parent.family_id;
     next.history = parent.history;
     next.history.push_back(TeacherLabelHistoryEntry{
         parent.label_version,
@@ -377,7 +399,11 @@ std::string teacher_label_to_json(const TeacherLabel& label) {
     out << ",\"game_id\":\"" << escape_json_text(label.game_id) << "\""
         << ",\"ply\":" << label.ply
         << ",\"board_size\":" << label.board_size
-        << ",\"teacher_quality\":\"" << teacher_quality_name(label.quality) << "\""
+        << ",\"family_id\":";
+    // uint64 は number にすると精度を失うため、10進数の文字列で書く
+    if (label.family_id) out << "\"" << *label.family_id << "\"";
+    else out << "null";
+    out << ",\"teacher_quality\":\"" << teacher_quality_name(label.quality) << "\""
         << ",\"exact\":" << (label.exact ? "true" : "false")
         << ",\"selected_move\":";
     write_optional_position(out, label.selected_move);
@@ -436,6 +462,301 @@ std::string teacher_label_to_json(const TeacherLabel& label) {
     }
     out << "]}";
     return out.str();
+}
+
+namespace {
+
+/*
+{
+  "責務": { "read_field": "JSON オブジェクトの必須の項目を、期待する型で取り出す" },
+  "引数": { "object": "読む対象", "key": "項目名", "kind": "期待する型" },
+  "戻り値": { "JsonValue": "項目の値への参照" },
+  "エラー": { "std::invalid_argument": "項目が無い、または型が違う時" }
+}
+*/
+const JsonValue& read_field(const JsonValue& object, std::string_view key, JsonValue::Kind kind) {
+    const JsonValue* value = object.find(key);
+    if (value == nullptr || value->kind != kind) {
+        throw std::invalid_argument("teacher label JSON の項目が不正です: " + std::string(key));
+    }
+    return *value;
+}
+
+/*
+{
+  "責務": { "read_optional_field": "JSON オブジェクトの任意の項目を取り出す。無い・null は空として扱う" },
+  "引数": { "object": "読む対象", "key": "項目名", "kind": "期待する型（null 以外）" },
+  "戻り値": { "JsonValue*": "項目の値。無い・null の時は nullptr" },
+  "エラー": { "std::invalid_argument": "項目があって null でもなく、型が違う時" }
+}
+*/
+const JsonValue* read_optional_field(const JsonValue& object, std::string_view key, JsonValue::Kind kind) {
+    const JsonValue* value = object.find(key);
+    if (value == nullptr || value->kind == JsonValue::Kind::Null) return nullptr;
+    if (value->kind != kind) {
+        throw std::invalid_argument("teacher label JSON の項目が不正です: " + std::string(key));
+    }
+    return value;
+}
+
+/*
+{
+  "責務": { "read_integral": "JSON の数値が範囲内の整数であることを確かめて返す" },
+  "引数": {
+    "value": "数値の JSON 値",
+    "key": "項目名（エラー表示用）",
+    "min": "許す最小値",
+    "max": "許す最大値"
+  },
+  "戻り値": { "double": "整数の値（浮動小数点で保持）" },
+  "エラー": { "std::invalid_argument": "小数・範囲外の時" }
+}
+*/
+double read_integral(const JsonValue& value, std::string_view key, double min, double max) {
+    if (!std::isfinite(value.number) || std::floor(value.number) != value.number ||
+        value.number < min || value.number > max) {
+        throw std::invalid_argument("teacher label JSON の整数の項目が不正です: " + std::string(key));
+    }
+    return value.number;
+}
+
+/*
+{
+  "責務": { "read_size": "非負の整数の項目を std::size_t で読む" },
+  "引数": { "value": "数値の JSON 値", "key": "項目名" },
+  "戻り値": { "size_t": "読んだ値" },
+  "エラー": { "std::invalid_argument": "負・小数・2^53 を超える時" }
+}
+*/
+std::size_t read_size(const JsonValue& value, std::string_view key) {
+    constexpr double kMaxExactInteger = 9007199254740992.0;  // 2^53
+    return static_cast<std::size_t>(read_integral(value, key, 0.0, kMaxExactInteger));
+}
+
+/*
+{
+  "責務": { "read_int": "符号付きの整数の項目を int で読む" },
+  "引数": { "value": "数値の JSON 値", "key": "項目名" },
+  "戻り値": { "int": "読んだ値" },
+  "エラー": { "std::invalid_argument": "小数、または int の範囲外の時" }
+}
+*/
+int read_int(const JsonValue& value, std::string_view key) {
+    return static_cast<int>(read_integral(
+        value, key,
+        static_cast<double>(std::numeric_limits<int>::min()),
+        static_cast<double>(std::numeric_limits<int>::max())));
+}
+
+/*
+{
+  "責務": { "read_finite_double": "有限の数値の項目を読む（NaN・無限大は拒否する）" },
+  "引数": { "value": "数値の JSON 値", "key": "項目名" },
+  "戻り値": { "double": "読んだ値" },
+  "エラー": { "std::invalid_argument": "有限でない時" }
+}
+*/
+double read_finite_double(const JsonValue& value, std::string_view key) {
+    if (!std::isfinite(value.number)) {
+        throw std::invalid_argument("teacher label JSON の数値が有限ではありません: " + std::string(key));
+    }
+    return value.number;
+}
+
+/*
+{
+  "責務": { "read_optional_double": "任意の有限の数値を読む。無い・null は空" },
+  "引数": { "object": "読む対象", "key": "項目名" },
+  "戻り値": { "optional<double>": "読んだ値。無ければ空" },
+  "エラー": { "std::invalid_argument": "型が違う、または有限でない時" }
+}
+*/
+std::optional<double> read_optional_double(const JsonValue& object, std::string_view key) {
+    const JsonValue* value = read_optional_field(object, key, JsonValue::Kind::Number);
+    if (value == nullptr) return std::nullopt;
+    return read_finite_double(*value, key);
+}
+
+/*
+{
+  "責務": { "read_position": "手を表す JSON オブジェクト（row・col）を読む" },
+  "引数": { "value": "手の JSON 値" },
+  "戻り値": { "Position": "読んだ手" },
+  "エラー": { "std::invalid_argument": "オブジェクトでない、または row・col が不正な時" }
+}
+*/
+Position read_position(const JsonValue& value) {
+    if (value.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("teacher label JSON の手はオブジェクトである必要があります");
+    }
+    const std::size_t row = read_size(read_field(value, "row", JsonValue::Kind::Number), "row");
+    const std::size_t col = read_size(read_field(value, "col", JsonValue::Kind::Number), "col");
+    return Position{row, col};
+}
+
+/*
+{
+  "責務": { "read_quality": "teacher_quality の文字列を TeacherQuality へ戻す" },
+  "引数": { "value": "品質の JSON 文字列" },
+  "戻り値": { "TeacherQuality": "対応する品質" },
+  "エラー": { "std::invalid_argument": "既知の品質名でない時" }
+}
+*/
+TeacherQuality read_quality(const JsonValue& value) {
+    for (int index = 0; index <= 4; ++index) {
+        const auto quality = static_cast<TeacherQuality>(index);
+        if (value.string == teacher_quality_name(quality)) return quality;
+    }
+    throw std::invalid_argument("teacher label JSON の teacher_quality が不正です: " + value.string);
+}
+
+/*
+{
+  "責務": { "read_family_id": "family_id を読む。無い・null は空（旧形式・不明）、文字列は10進数として読む" },
+  "引数": { "object": "ラベルの JSON オブジェクト" },
+  "戻り値": { "optional<uint64_t>": "読んだ family_id。無ければ空" },
+  "エラー": { "std::invalid_argument": "数字だけでない、空、uint64 の範囲を超える、または数値で書かれている時" },
+  "補足": ["数値で書かれた family_id は精度を失うため拒否する"]
+}
+*/
+std::optional<std::uint64_t> read_family_id(const JsonValue& object) {
+    const JsonValue* value = read_optional_field(object, "family_id", JsonValue::Kind::String);
+    if (value == nullptr) return std::nullopt;
+    if (value->string.empty()) {
+        throw std::invalid_argument("teacher label JSON の family_id が空です");
+    }
+    std::uint64_t result = 0;
+    const std::uint64_t max = std::numeric_limits<std::uint64_t>::max();
+    for (char ch : value->string) {
+        if (ch < '0' || ch > '9') {
+            throw std::invalid_argument("teacher label JSON の family_id は10進数である必要があります");
+        }
+        const auto digit = static_cast<std::uint64_t>(ch - '0');
+        if (result > (max - digit) / 10) {
+            throw std::invalid_argument("teacher label JSON の family_id が uint64 の範囲を超えています");
+        }
+        result = result * 10 + digit;
+    }
+    return result;
+}
+
+/*
+{
+  "責務": { "read_candidate": "candidates の1要素（手ごとの集約値）を読む" },
+  "引数": { "object": "候補の JSON オブジェクト" },
+  "戻り値": { "TeacherLabelCandidate": "読んだ候補" },
+  "エラー": { "std::invalid_argument": "項目の型や範囲が不正な時" }
+}
+*/
+TeacherLabelCandidate read_candidate(const JsonValue& object) {
+    TeacherLabelCandidate candidate;
+    candidate.move = read_position(read_field(object, "move", JsonValue::Kind::Object));
+    candidate.engine_count = read_size(read_field(object, "engine_count", JsonValue::Kind::Number), "engine_count");
+    candidate.value = read_optional_double(object, "value");
+    candidate.value_stddev = read_optional_double(object, "value_stddev");
+    candidate.q = read_optional_double(object, "q");
+    candidate.regret = read_optional_double(object, "regret");
+    candidate.policy_target = read_optional_double(object, "policy_target");
+    if (const JsonValue* rank = read_optional_field(object, "rank", JsonValue::Kind::Number)) {
+        candidate.rank = read_size(*rank, "rank");
+    }
+    return candidate;
+}
+
+/*
+{
+  "責務": { "read_best_value": "best_value の ScoreValue を読む。無い・null は空" },
+  "引数": { "object": "ラベルの JSON オブジェクト" },
+  "戻り値": { "optional<ScoreValue>": "読んだ最善値。無ければ空" },
+  "エラー": { "std::invalid_argument": "意味・視点・確からしさの文字列が未知の時、または型が違う時" }
+}
+*/
+std::optional<ScoreValue> read_best_value(const JsonValue& object) {
+    const JsonValue* value = read_optional_field(object, "best_value", JsonValue::Kind::Object);
+    if (value == nullptr) return std::nullopt;
+
+    ScoreValue score;
+    score.value = read_finite_double(read_field(*value, "value", JsonValue::Kind::Number), "value");
+
+    const auto semantic = parse_score_semantic(read_field(*value, "semantic", JsonValue::Kind::String).string);
+    const auto perspective = parse_score_perspective(read_field(*value, "perspective", JsonValue::Kind::String).string);
+    const auto certainty = parse_score_certainty(read_field(*value, "certainty", JsonValue::Kind::String).string);
+    if (!semantic || !perspective || !certainty) {
+        throw std::invalid_argument("teacher label JSON の best_value の列挙値が不正です");
+    }
+    score.semantic = *semantic;
+    score.perspective = *perspective;
+    score.certainty = *certainty;
+    score.scale_id = read_field(*value, "scale_id", JsonValue::Kind::String).string;
+    return score;
+}
+
+}  // namespace
+
+TeacherLabel teacher_label_from_json(std::string_view text) {
+    const JsonValue root = parse_json_strict(text);
+    if (root.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("teacher label JSON はオブジェクトである必要があります");
+    }
+    if (read_field(root, "format", JsonValue::Kind::String).string != kTeacherLabelFormat) {
+        throw std::invalid_argument("teacher label の format が kadoka.teacher_label.v1 ではありません");
+    }
+
+    TeacherLabel label;
+    label.label_id = read_field(root, "label_id", JsonValue::Kind::String).string;
+    label.label_version = read_int(read_field(root, "label_version", JsonValue::Kind::Number), "label_version");
+    if (const JsonValue* parent = read_optional_field(root, "parent_label_id", JsonValue::Kind::String)) {
+        label.parent_label_id = parent->string;
+    }
+    label.game_id = read_field(root, "game_id", JsonValue::Kind::String).string;
+    label.ply = read_size(read_field(root, "ply", JsonValue::Kind::Number), "ply");
+    label.board_size = read_size(read_field(root, "board_size", JsonValue::Kind::Number), "board_size");
+    label.family_id = read_family_id(root);
+    label.quality = read_quality(read_field(root, "teacher_quality", JsonValue::Kind::String));
+    label.exact = read_field(root, "exact", JsonValue::Kind::Bool).boolean;
+    if (const JsonValue* move = read_optional_field(root, "selected_move", JsonValue::Kind::Object)) {
+        label.selected_move = read_position(*move);
+    }
+    for (const JsonValue& item : read_field(root, "teacher_best_set", JsonValue::Kind::Array).array) {
+        label.teacher_best_set.push_back(read_position(item));
+    }
+    label.best_value = read_best_value(root);
+    if (const JsonValue* diff = read_optional_field(root, "final_disc_difference", JsonValue::Kind::Number)) {
+        label.final_disc_difference = read_int(*diff, "final_disc_difference");
+    }
+    label.excluded_value_count = read_size(
+        read_field(root, "excluded_value_count", JsonValue::Kind::Number), "excluded_value_count");
+    for (const JsonValue& item : read_field(root, "candidates", JsonValue::Kind::Array).array) {
+        label.candidates.push_back(read_candidate(item));
+    }
+    for (const JsonValue& item : read_field(root, "history", JsonValue::Kind::Array).array) {
+        TeacherLabelHistoryEntry entry;
+        entry.label_version = read_int(read_field(item, "label_version", JsonValue::Kind::Number), "label_version");
+        entry.label_id = read_field(item, "label_id", JsonValue::Kind::String).string;
+        entry.quality = read_quality(read_field(item, "teacher_quality", JsonValue::Kind::String));
+        entry.exact = read_field(item, "exact", JsonValue::Kind::Bool).boolean;
+        if (const JsonValue* move = read_optional_field(item, "selected_move", JsonValue::Kind::Object)) {
+            entry.selected_move = read_position(*move);
+        }
+        label.history.push_back(std::move(entry));
+    }
+    return label;
+}
+
+std::vector<FamilySplitSide> assign_teacher_label_splits(
+    const std::vector<TeacherLabel>& labels,
+    const FamilySplitRule& rule) {
+    std::vector<std::uint64_t> family_ids;
+    family_ids.reserve(labels.size());
+    for (const TeacherLabel& label : labels) {
+        // family が決まらないラベルを分割すると、同じ family の跨がりを防げないため拒否する
+        if (!label.family_id) {
+            throw std::invalid_argument(
+                "family_id の無いラベルは family 単位で分割できません: " + label.label_id);
+        }
+        family_ids.push_back(*label.family_id);
+    }
+    return assign_family_splits(family_ids, rule);
 }
 
 }  // namespace kadoka::othello
