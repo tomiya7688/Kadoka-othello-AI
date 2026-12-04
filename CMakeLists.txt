@@ -613,4 +613,29 @@ if(BUILD_TESTING)
         COMMAND kadoka_external_ai_session_test
             "$<TARGET_FILE:kadoka_external_ai_session_helper>"
     )
+
+    if(NOT WIN32)
+        add_library(kadoka_test_script_evaluator_module MODULE
+            src/tests/script_evaluator_test_module.cpp
+        )
+        target_include_directories(kadoka_test_script_evaluator_module
+            PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/src
+        )
+
+        add_executable(kadoka_evaluator_ai_tests
+            src/tests/evaluator_ai_tests.cpp
+        )
+        target_link_libraries(kadoka_evaluator_ai_tests
+            PRIVATE
+                kadoka_othello_runtime
+        )
+        add_dependencies(kadoka_evaluator_ai_tests kadoka_test_script_evaluator_module)
+
+        add_test(
+            NAME kadoka_evaluator_ai_tests
+            COMMAND kadoka_evaluator_ai_tests
+                "$<TARGET_FILE:kadoka_test_script_evaluator_module>"
+        )
+    endif()
 endif()

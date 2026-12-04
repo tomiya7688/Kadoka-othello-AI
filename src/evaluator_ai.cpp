@@ -89,15 +89,24 @@ EvaluatorAI::EvaluatorAI(
     }
 }
 
+EvaluatorAI::EvaluatorAI(std::string package_id, ScriptEvaluator evaluator)
+    : package_id_(std::move(package_id)),
+      evaluator_(std::move(evaluator)) {}
+
 std::string EvaluatorAI::id() const {
     return package_id_;
 }
 
 AIOutput EvaluatorAI::think(const AIInput& input) {
-    return inspect(input).output;
+    // think() は手だけが必要なので、候補一覧を作らない（#450 の think/inspect 分離）
+    return evaluate(input, false).output;
 }
 
 AIInspection EvaluatorAI::inspect(const AIInput& input) {
+    return evaluate(input, true);
+}
+
+AIInspection EvaluatorAI::evaluate(const AIInput& input, bool materialize_candidates) {
     const std::vector<Position> legal_moves = derive_legal_moves(input);
     const auto cases = make_cases(input, legal_moves);
     const auto results = evaluator_.evaluate_batch(cases);
@@ -117,7 +126,9 @@ AIInspection EvaluatorAI::inspect(const AIInput& input) {
     }
 
     AIInspection inspection;
-    inspection.candidates.reserve(cases.size());
+    if (materialize_candidates) {
+        inspection.candidates.reserve(cases.size());
+    }
 
     bool selected = false;
     std::size_t selected_index = 0;
@@ -132,7 +143,9 @@ AIInspection EvaluatorAI::inspect(const AIInput& input) {
         if (!validate_ai_candidate(candidate)) {
             throw std::runtime_error("evaluator AI returned invalid candidate score");
         }
-        inspection.candidates.push_back(candidate);
+        if (materialize_candidates) {
+            inspection.candidates.push_back(candidate);
+        }
 
         if (!selected || value > selected_value) {
             selected = true;

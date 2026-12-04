@@ -77,6 +77,8 @@ Headless は判断結果で手を適用する。Move は手を指し、Pass は�
 
 外部AIの応答の内容が規約に合わない場合（手・候補・診断の書式が不正、要求番号の不一致、未知の記録、手の無い応答など）は `ExternalAIProtocolError` を送出する。persistent の外部AIはこれを安定したコード `invalid_response` の Error として返す。応答1行は読み切っているため、同じ子プロセスとの以後のやり取りは続けられる。通信の失敗（パイプの切断・プロセスの終了）は従来どおり例外のままである。
 
+`think()` は手だけを返し、候補一覧を作らない。`inspect()` だけが候補と診断を作る（#450）。Evaluator は `think()` と `inspect()` が同じ評価の本体（`evaluate`）を使い、候補一覧の作成だけを切り替える。`think()` の候補の省略は公開の戻り値からは見えないが、作業量を減らす。
+
 候補の数値は `validate_ai_candidate` で検査する（#450）。`value` と `q` は有限数、`policy` は有限で 0 以上 1 以下の確率である。外部AIの違反は不正な応答（`invalid_response`）、Evaluator の違反は例外として扱う。`value` の意味（尺度・視点）は producer ごとに別途確定する（#450 の残り）。
 
 手の読み取りは `ai_output_selected_move` を通す。Move 以外（Pass・Error・Timeout・Cancelled）は手を返さないので、既定値の手を誤って使わない。Relabel の engine 経路はこれを使い、手の無い判断は合法手として数えない。
