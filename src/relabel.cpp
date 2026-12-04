@@ -1048,9 +1048,11 @@ RelabelBatchResult relabel_positions(
                     engine_index);
 
             LoadedAIPackage package =
-                load_ai_package(
-                    manifest,
-                    seed);
+                load_ai_package(manifest);
+            // 1 局面 1 推論の単位で実体を作る。前の局面の状態を持ち越さない（#444）
+            const auto engine =
+                package.create_match_instance(
+                    MatchAIContext{"", manifest.id, seed});
             // 元の局面が持つ規則の識別子をそのまま AI 入力へ渡す
             const AIInput ai_input{
                 &board,
@@ -1062,7 +1064,7 @@ RelabelBatchResult relabel_positions(
                 std::chrono::steady_clock::now();
             AIInspection inspection =
                 inspect_ai(
-                    package.view(),
+                    AIPackage{engine.get()},
                     ai_input);
             const auto engine_end =
                 std::chrono::steady_clock::now();

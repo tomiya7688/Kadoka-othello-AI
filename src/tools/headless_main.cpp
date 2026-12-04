@@ -71,17 +71,18 @@ int main(int argc, char** argv) {
             if (black_manifest_path.empty()) black_manifest_path = default_random_manifest;
             if (white_manifest_path.empty()) white_manifest_path = default_random_manifest;
 
-            LoadedAIPackage black = load_ai_package(
-                load_ai_manifest(black_manifest_path),
-                config.seed == 0 ? 1 : config.seed);
-            LoadedAIPackage white = load_ai_package(
-                load_ai_manifest(white_manifest_path),
-                config.seed == 0 ? 2 : config.seed + 1);
+            LoadedAIPackage black_package = load_ai_package(load_ai_manifest(black_manifest_path));
+            LoadedAIPackage white_package = load_ai_package(load_ai_manifest(white_manifest_path));
+            // 対局の実体は、この実行の中で 1 組だけ作る
+            const auto black = black_package.create_match_instance(
+                MatchAIContext{"", black_package.manifest.id, config.seed == 0 ? 1 : config.seed});
+            const auto white = white_package.create_match_instance(
+                MatchAIContext{"", white_package.manifest.id, config.seed == 0 ? 2 : config.seed + 1});
 
             summary = run_games(
                 config,
-                black.view(),
-                white.view(),
+                AIPackage{black.get()},
+                AIPackage{white.get()},
                 dataset_stream,
                 board_state_stream,
                 game_aux_stream);

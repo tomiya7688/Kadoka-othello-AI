@@ -675,6 +675,23 @@ if(BUILD_TESTING)
             kadoka_othello_runtime
     )
 
+    add_executable(kadoka_package_factory_tests
+        src/tests/package_factory_tests.cpp
+    )
+
+    target_link_libraries(kadoka_package_factory_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_dependencies(kadoka_package_factory_tests kadoka_external_ai_session_helper)
+
+    add_test(
+        NAME kadoka_package_factory_tests
+        COMMAND kadoka_package_factory_tests
+            "$<TARGET_FILE:kadoka_external_ai_session_helper>"
+    )
+
     add_executable(kadoka_external_ai_session_test
         src/tests/external_ai_session_test.cpp
     )

@@ -306,9 +306,28 @@ void require_league_compatibility(
     }
 }
 
+/*
+{
+  "責務": { "run_league_game": "1 対局を行い、対局ごとに新しい AI の実体を使う（#444）" },
+  "処理": [
+    "package は読み込み済みのものを使い、この対局のために実体だけを作る",
+    "実体は対局の終わりに end_game で閉じる。次の対局へ状態を残さない"
+  ],
+  "引数": {
+    "black・white": "参加者",
+    "black_package・white_package": "参加者の読み込み済み package（リーグ全体で一度だけ読む）",
+    "game_index": "対局の番号。seed の導出に使う",
+    "config": "リーグの実行設定",
+    "outputs": "出力先"
+  },
+  "戻り値": { "LeagueGameRecord": "対局の記録" }
+}
+*/
 LeagueGameRecord run_league_game(
     const LeagueParticipant& black,
     const LeagueParticipant& white,
+    const LoadedAIPackage& black_package,
+    const LoadedAIPackage& white_package,
     std::size_t game_index,
     const LeagueRunConfig& config,
     LeagueRating& black_rating,
@@ -329,9 +348,6 @@ LeagueGameRecord run_league_game(
         game_index,
         0x5748495445ULL);
 
-    LoadedAIPackage black_package = load_ai_package(black.manifest, black_seed);
-    LoadedAIPackage white_package = load_ai_package(white.manifest, white_seed);
-
     HeadlessConfig headless;
     headless.board_size = black.config.board_size;
     headless.games = 1;
@@ -341,7 +357,16 @@ LeagueGameRecord run_league_game(
     headless.collect_metrics = config.collect_metrics;
     // リーグでは、再試行の上限を超えた参加者は投了扱いにして、リーグ全体は続ける
     headless.forfeit_on_retry_limit = true;
-    headless.record_game_id = generate_game_ulid();
+    const std::string game_id = generate_game_ulid();
+    headless.record_game_id = game_id;
+
+    // 対局ごとに実体を作る。実体の状態（乱数・記憶・外部プロセス）はこの対局だけのもの
+    const MatchAIContext black_context{game_id, black.participant_id, black_seed};
+    const MatchAIContext white_context{game_id, white.participant_id, white_seed};
+    const auto black_engine = black_package.create_match_instance(black_context);
+    const auto white_engine = white_package.create_match_instance(white_context);
+    black_engine->start_game(black_context);
+    white_engine->start_game(white_context);
 
     std::ostringstream raw_dataset;
     std::ostream* dataset_stream =
@@ -350,12 +375,14 @@ LeagueGameRecord run_league_game(
     const auto start = std::chrono::steady_clock::now();
     const HeadlessSummary summary = run_games(
         headless,
-        black_package.view(),
-        white_package.view(),
+        AIPackage{black_engine.get()},
+        AIPackage{white_engine.get()},
         dataset_stream,
         outputs.board_state_output,
         outputs.game_aux_output);
     const auto end = std::chrono::steady_clock::now();
+    black_engine->end_game();
+    white_engine->end_game();
 
     LeagueGameRecord record;
     record.game_id = headless.record_game_id;
@@ -474,6 +501,13 @@ LeagueRunResult run_league_schedule(
         require_league_compatibility(participant.manifest, board_size);
     }
 
+    // package はリーグ全体で一度だけ読み、対局ごとの実体は run_league_game で作る（#444）
+    std::vector<LoadedAIPackage> packages;
+    packages.reserve(participants.size());
+    for (const auto& participant : participants) {
+        packages.push_back(load_ai_package(participant.manifest));
+    }
+
     LeagueRunResult result;
     std::vector<LeagueRating> ratings = initial_ratings;
     std::size_t game_index = 0;
@@ -492,6 +526,8 @@ LeagueRunResult run_league_schedule(
             result.games.push_back(run_league_game(
                 participants[pairing.first],
                 participants[pairing.second],
+                packages[pairing.first],
+                packages[pairing.second],
                 game_index++,
                 config,
                 ratings[pairing.first],
@@ -501,6 +537,8 @@ LeagueRunResult run_league_schedule(
             result.games.push_back(run_league_game(
                 participants[pairing.second],
                 participants[pairing.first],
+                packages[pairing.second],
+                packages[pairing.first],
                 game_index++,
                 config,
                 ratings[pairing.second],

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -210,6 +211,26 @@ struct AIInspection {
     std::vector<AIDiagnostic> diagnostics;
 };
 
+/*
+{
+  "責務": { "MatchAIContext": "1対局の中で AI の実体を作る時に渡す、対局ごとの文脈を保持する（#444）" },
+  "フィールド": {
+    "game_id": "対局の識別子。空の時は実体が自分で作る（外部プロセスの対局識別に使う）",
+    "participant_id": "参加者の識別子。表示や記録の照合に使い、動作には使わない",
+    "seed": "この対局専用の乱数 seed。同じ package でも対局ごとに変えてよい"
+  },
+  "補足": [
+    "対局の状態（乱数・直前の手の記憶・セッション）は対局ごとの IAIEngine の実体に置く",
+    "盤面・規則・時間の情報は AIInput で手ごとに渡すため、ここには含めない"
+  ]
+}
+*/
+struct MatchAIContext {
+    std::string game_id;
+    std::string participant_id;
+    std::uint64_t seed{0};
+};
+
 class IAIEngine {
 public:
     virtual ~IAIEngine() = default;
@@ -219,6 +240,33 @@ public:
 
     // Development tools may request candidates and diagnostics. Games should use think() only.
     [[nodiscard]] virtual AIInspection inspect(const AIInput& input);
+
+    /*
+    {
+      "責務": { "start_game": "対局の開始を実体へ伝える。既定では何もしない（#444）" },
+      "処理": [
+        "対局専用の実体は、ここで対局の状態を用意してよい",
+        "対局の状態を持たない実体（RandomAI など）は何もしなくてよい"
+      ],
+      "引数": { "context": "対局の文脈" },
+      "副作用": "外部プロセスの実体では、start_game の送信と ACK の確認を行う",
+      "エラー": "実体が失敗を判断結果として返す時は例外を投げず、次の think で Error を返す"
+    }
+    */
+    virtual void start_game(const MatchAIContext& context);
+
+    /*
+    {
+      "責務": { "end_game": "対局の終了を実体へ伝える。既定では何もしない（#444）" },
+      "処理": [
+        "対局専用の資源（外部プロセスなど）をここで解放してよい",
+        "終了後に think を呼んだ時の挙動は実体ごとに決める"
+      ],
+      "副作用": "外部プロセスの実体では、プロセスを終了させる",
+      "補足": ["league は対局ごとに実体を作り直し、対局の終わりに end_game を呼ぶ"]
+    }
+    */
+    virtual void end_game();
 };
 
 class RandomAI final : public IAIEngine {

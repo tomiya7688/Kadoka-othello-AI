@@ -79,6 +79,15 @@ AIInspection IAIEngine::inspect(const AIInput& input) {
     return inspection;
 }
 
+void IAIEngine::start_game(const MatchAIContext& context) {
+    // 既定の実体は対局の状態を持たないので、開始の通知は何もしない
+    static_cast<void>(context);
+}
+
+void IAIEngine::end_game() {
+    // 既定の実体は対局の終わりに解放する資源を持たない
+}
+
 RandomAI::RandomAI(std::uint64_t seed)
     : rng_(seed == 0 ? std::random_device{}() : seed) {}
 

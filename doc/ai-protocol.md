@@ -137,7 +137,7 @@ GUI / character behavior / loggerはCore legality logicへ混ざらずevent購�
 
 ## Package Runtime
 
-`AIPackage` は `IAIEngine` を保持する。
+`AIPackage` は `IAIEngine` を参照する（所有しない）。`IAIEngine` は package の `LoadedAIPackage::create_match_instance` で対局ごとに作る（#444）。詳細は `doc/ai-package.md` の「Factoryと対局単位の実体」を参照。
 
 旧 `PassThroughAdapter` / `DropLegalMovesAdapter` は撤去済み。legal moves自体がCore inputではないため情報をdropするadapterも不要。
 
