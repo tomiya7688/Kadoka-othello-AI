@@ -80,6 +80,12 @@ void apply_standard_ai_metric(
     std::string_view key,
     std::string_view value);
 
+// AIInspection の形式の版。v2 から、候補の型付きスコアと診断の版を持つ（#450）
+inline constexpr std::uint32_t kAIInspectionSchemaVersion = 2;
+
+// 候補の尺度が未確定のときの仮の scale_id（producer が尺度を確定するまで使う）
+inline constexpr std::string_view kAICandidateUnspecifiedScaleId = "ai.candidate.unspecified.v1";
+
 /*
 {
   "責務": { "AICandidate": "解析用に、AIが返した合法候補1手の評価を保持する" },
@@ -93,7 +99,7 @@ void apply_standard_ai_metric(
   },
   "補足": [
     "value_semantic と value_perspective の既定値は、既存producerの実際の意味を確認するまでの仮定である",
-    "producerごとの確定と型付けは Issue #450 で行う"
+    "producerごとの確定は doc/ai-protocol.md の表で行い、型付きの読み取りは candidate_value_score / candidate_q_score で行う"
   ]
 }
 */
@@ -127,12 +133,78 @@ inline bool validate_ai_candidate(const AICandidate& candidate) noexcept {
     return true;
 }
 
+/*
+{
+  "責務": { "candidate_value_score": "候補の value を型付きの ScoreValue として読む（#450）" },
+  "処理": [
+    "value・value_semantic・value_perspective をそのまま ScoreValue へ写す",
+    "certainty は Estimated とし、scale_id は kAICandidateUnspecifiedScaleId を使う"
+  ],
+  "引数": { "candidate": "読む候補" },
+  "戻り値": { "ScoreValue": "候補の推定スコア" },
+  "補足": [
+    "scale_id は producer が尺度を確定するまでの仮の識別子であり、尺度の意味を表さない",
+    "value の値域は semantic によって違うため、この関数では検査しない"
+  ]
+}
+*/
+inline ScoreValue candidate_value_score(const AICandidate& candidate) {
+    ScoreValue score;
+    score.value = candidate.value;
+    score.semantic = candidate.value_semantic;
+    score.perspective = candidate.value_perspective;
+    score.certainty = ScoreCertainty::Estimated;
+    score.scale_id = std::string(kAICandidateUnspecifiedScaleId);
+    return score;
+}
+
+/*
+{
+  "責務": { "candidate_q_score": "候補の Q を型付きの ScoreValue として読む（#450）" },
+  "処理": [
+    "Q を提供しない候補は空を返す",
+    "Q の semantic は Q、perspective は value と同じ値を使う"
+  ],
+  "引数": { "candidate": "読む候補" },
+  "戻り値": { "optional<ScoreValue>": "Q があれば推定スコア、なければ空" },
+  "補足": [
+    "Q の値域は producer が定めるため、validate_score は呼ばない（有限性は validate_ai_candidate が検査する）"
+  ]
+}
+*/
+inline std::optional<ScoreValue> candidate_q_score(const AICandidate& candidate) {
+    if (!candidate.q) return std::nullopt;
+    ScoreValue score;
+    score.value = *candidate.q;
+    score.semantic = ScoreSemantic::Q;
+    score.perspective = candidate.value_perspective;
+    score.certainty = ScoreCertainty::Estimated;
+    score.scale_id = std::string(kAICandidateUnspecifiedScaleId);
+    return score;
+}
+
 struct AIDiagnostic {
     std::string key;
     std::string value;
 };
 
+/*
+{
+  "責務": { "AIInspection": "解析用に、判断結果・候補・診断をまとめて保持する（#450）" },
+  "フィールド": {
+    "output": "判断結果と標準の計測値",
+    "candidates": "候補一覧。think() では作らず、inspect() だけが作る",
+    "diagnostics": "key と value の診断。未知の key もそのまま保持する",
+    "schema_version": "この構造の形式の版。既定は kAIInspectionSchemaVersion"
+  },
+  "補足": [
+    "診断の標準の計測値は output.metrics へ変換して読む。変換できない値は受理しない",
+    "schema_version を変えるのは、フィールドの意味が変わる時だけ"
+  ]
+}
+*/
 struct AIInspection {
+    std::uint32_t schema_version{kAIInspectionSchemaVersion};
     AIOutput output{};
     std::vector<AICandidate> candidates;
     std::vector<AIDiagnostic> diagnostics;

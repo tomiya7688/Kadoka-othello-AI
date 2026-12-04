@@ -81,6 +81,8 @@ optional:
 
 末尾 `q` はoptional。従来の4数値candidateも有効。
 
+v2 の変更（#450）は、受理する行の形と意味を変えない。`candidate` の数値は `ScoreValue` として読めるが、その尺度と視点は仕様で定義しておらず、既定値（Heuristic / SideToMove）を仮定として使う。未知の `diag` は診断として保持する。`schema_version` は Runtime 内部の値で、応答には載らない。
+
 Game Runtimeがauthorityとしてmoveを検証する。
 
 ## protocol v2: lifecycle

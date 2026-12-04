@@ -1,5 +1,9 @@
 # AI Protocol
 
+## 要約
+
+AI は手（`AIOutput`）を返す。解析用の `AIInspection` は、候補一覧と診断を持つ。候補の評価値は `ScoreValue` として型付きで読み、診断は版（`schema_version`）付きの key/value として保持する（#450）。`think()` は候補を作らず、`inspect()` だけが候補と診断を作る。外部 AI の v1 応答（従来の `move` と4数値の `candidate`）は変えずに受理する。
+
 ## 目的
 
 全AIは同じ意味論のstateを受け取り、move proposalを返す。
@@ -43,6 +47,19 @@ proposalは `Game::play()` へ渡し、native/package AI由来でも合法とは
 
 value_semantic / value_perspective の既定値は、既存producerの実際の意味を確認するまでの仮定である。
 型定義は `doc/score-value.md` を参照。
+
+### 型付きの候補スコア（#450）
+
+候補の数値は、次の読み取り関数で `ScoreValue` として得られる。格納の型（`value`・`q` の `double`）は変えず、読む側だけを型付きにしている。
+
+- `candidate_value_score`: value・value_semantic・value_perspective を `ScoreValue` にする。certainty は `Estimated`。
+- `candidate_q_score`: Q があれば `ScoreValue`（semantic は `Q`、perspective は value と同じ）。Q がなければ空。Q の値域は producer が定めるため、`validate_score` は呼ばない。
+
+scale_id は `ai.candidate.unspecified.v1` を仮に使う。尺度の意味は producer が確定するまで定まらない。
+
+### AIInspection の版（#450）
+
+`AIInspection::schema_version` は、この構造の形式の版である（現在の値は 2）。版は外部プロトコルの応答には載せず、Runtime 内部の形式を表す。フィールドの意味が変わる時だけ上げる。
 
 ### producer ごとの値の契約（#450）
 
@@ -95,7 +112,7 @@ Headless は判断結果で手を適用する。Move は手を指し、Pass は�
 
 `think()` は手だけを返し、候補一覧を作らない。`inspect()` だけが候補と診断を作る（#450）。Evaluator は `think()` と `inspect()` が同じ評価の本体（`evaluate`）を使い、候補一覧の作成だけを切り替える。`think()` の候補の省略は公開の戻り値からは見えないが、作業量を減らす。
 
-候補の数値は `validate_ai_candidate` で検査する（#450）。`value` と `q` は有限数、`policy` は有限で 0 以上 1 以下の確率である。外部AIの違反は不正な応答（`invalid_response`）、Evaluator の違反は例外として扱う。`value` の意味（尺度・視点）は producer ごとに別途確定する（#450 の残り）。
+候補の数値は `validate_ai_candidate` で検査する（#450）。`value` と `q` は有限数、`policy` は有限で 0 以上 1 以下の確率である。外部AIの違反は不正な応答（`invalid_response`）、Evaluator の違反は例外として扱う。`value` の意味（尺度・視点）は producer ごとに上の表で確認し、未確定の行は既定値を仮定として使う。
 
 手の読み取りは `ai_output_selected_move` を通す。Move 以外（Pass・Error・Timeout・Cancelled）は手を返さないので、既定値の手を誤って使わない。Relabel の engine 経路はこれを使い、手の無い判断は合法手として数えない。
 
@@ -165,4 +182,8 @@ diag depth=7
 diag search_effort=1.5
 ```
 
-unknown diagnosticは通常の `AIInspection::diagnostics` として保持できる。
+unknown diagnosticは通常の `AIInspection::diagnostics` として保持できる。外部AIの未知の key は、意味を解釈せず key と value をそのまま保持する（外部プロトコルの仕様は `doc/external-ai-protocol.md`）。
+
+### ModelRecord v2 adapter（未対応）
+
+`ModelRecord` の v2 への変換は、この変更の対象外である。#450 の完了条件のうち未完了の項目として残す。

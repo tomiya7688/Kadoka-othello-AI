@@ -42,6 +42,7 @@ value / Q / 勝敗 / 石差を裸の `double` で渡すと、符号の基準や�
 
 ## 適用状況
 
+- `AICandidate`: 読み取り関数 `candidate_value_score` と `candidate_q_score` で `ScoreValue` を得られる（#450）。格納の型は `double` のまま。scale_id は仮の `ai.candidate.unspecified.v1`。
 - Relabel: 原本ラベル・候補評価・導出ラベルの `value` を `std::optional<ScoreValue>` にした。完全読みの値は `DiscDifference` / `Exact` / `SideToMove`（`scale_id` は `relabel.exact_disc_difference.v1`）。engine 由来の値は `AICandidate` の既定契約（`Heuristic` / `SideToMove`）を引き継ぎ、確かさは `Estimated`（`scale_id` は `relabel.engine_value.v1`）。JSON 出力の数値は従来と同じ。
 
 ## 未適用（後続）
@@ -49,7 +50,7 @@ value / Q / 勝敗 / 石差を裸の `double` で渡すと、符号の基準や�
 Issue #453 の完了条件のうち、次は未対応である。
 
 - Candidate / Tree / ML / Fusion の各 adapter
-- `AICandidate` の producer ごとの意味の確定（#450）
+- `AICandidate` の producer ごとの意味と尺度の確定（#450）。外部 AI・パッケージ・script evaluator は `doc/ai-protocol.md` の表で「未確定」のまま、既定値を仮定として使う
 
 ## テスト
 
