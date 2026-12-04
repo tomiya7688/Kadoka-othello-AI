@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ）。T1 の割り当て、family 単位の分割規則、exact holdout 評価、budget と resume、危険手の hard negative は未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則）。T1 の割り当て、同一 family の重複統合、exact holdout 評価、budget と resume、危険手の hard negative は未実装。
 - 最終確認日: 2026-12-04
 - 関連文書: `doc/multi-engine-relabeling.md`（親ページ）、`doc/confidence-uncertainty.md`、`doc/dataset-pool.md`
 
@@ -103,7 +103,26 @@
 - 手ごとの値を正準形へ写すと、正準形でその手を指した時の値と一致すること（評価が D4 不変な時）。
 - 逆写像が元に戻ること、盤面の外の手を拒否すること。
 
-補足: family は学習データの分割で使う識別子である。同じ `family_id` を train と validation へ跨がせない規則は、Dataset 側の分割で実装する（未実装）。augmentation の扱いも同じ分割規則の中で決める。
+補足: family は学習データの分割で使う識別子である。同じ `family_id` を train と validation へ跨がせない規則は次の「family 単位の train/validation 分割」で実装する。
+
+## family 単位の train/validation 分割
+
+同じ D4 family（8対称形を含む）のラベルを train と validation に跨がせないため、分割は `family_id` 単位で決める。
+
+- 実装: `src/kadoka_othello/family_split.hpp` / `src/kadoka_othello/family_split.cpp`。
+- 規則（`FamilySplitRule`）: `seed`（利用者が与える乱数の seed）と `validation_permille`（validation に回す family 数の割合、千分率、0 以上 1000 以下）。
+- 決め方（`assign_family_splits()`）:
+  1. ラベルの `family_id` を重複なしで集める。
+  2. `family_split_key(seed, family_id)` の鍵（seed を splitmix64 で撹拌し、family_id と混ぜてさらに撹拌した 64 bit）の昇順に並べる。同じ鍵なら `family_id` の昇順。
+  3. 先頭から `floor(family 数 × validation_permille / 1000)` 個の family を validation、残りを train とする。
+  4. 各ラベルには、その `family_id` の側を渡す（入力と同じ順）。
+- 保証: 同じ family の全ラベル（D4 の8対称形を含む）は必ず同じ側に入る。同じ seed と同じ family 集合なら、ラベルの並びに関係なく同じ分割になる。
+- 比率: family 数に対して守る。ラベル数は family ごとに違うため、ラベル単位の比率はおおむねになる。
+- 検査: `find_cross_split_families()` が両方の側に現れた family_id を昇順で返す。`require_no_cross_split_families()` は1つでもあれば `std::runtime_error` で拒否する。
+- 記録: `family_split_to_json()` が `kadoka.family_split.v1` の1行 JSON を返す。規則（seed を文字列で、validation_permille）、決め方、ラベル数・family 数、train/validation それぞれの件数、`cross_split_families`（検査結果、正常なら 0）を含む。
+- 撹拌式（`splitmix64`）を変えると分割が変わるため、変える時は分割の版を上げて扱う。
+- 検査（`src/tests/family_split_tests.cpp`、`kadoka_family_split_tests`）: 6/8/10 の局面の8対称形が同じ側に入ること、seed 固定で再現し seed が違えば変わること、validation の比率が family 数の床と一致すること（同じ family_id の重複を含む場合も含む）、跨がりを検出し拒否すること、比率の範囲外と空の入力、JSON の形式名と件数。
+- 未実装: 分割を `TeacherLabel` や Dataset Pool の書き出しへ接続すること（ラベルに `family_id` を持たせる作業は別単位）。
 
 ## JSON
 
@@ -122,7 +141,6 @@
 ## 未実装（残件）
 
 - T1 の割り当て（完了深さ・PV・安定性を `RelabelEngineResult` から取り出す設計が必要）。
-- family 単位の分割規則（同一 `family_id` を train と validation へ跨がせない。Dataset 側の分割で実装する）。
 - 同一 family の重複ラベルの統合（どの label を残すかの規則は、label の upgrade と合わせて決める）。
 - 教師ラベル（`TeacherLabel`）の着手位置を正準形へ写す書き出し。本単位は写像の関数だけを作った。
 - exact holdout による teacher 精度評価（best move match・regret MAE 等）。
@@ -139,5 +157,7 @@
 - `src/tests/candidate_coverage_tests.cpp`（`kadoka_candidate_coverage_tests`）
 - `src/kadoka_othello/canonical_family.hpp` / `src/kadoka_othello/canonical_family.cpp`
 - `src/tests/canonical_family_tests.cpp`（`kadoka_canonical_family_tests`）
+- `src/kadoka_othello/family_split.hpp` / `src/kadoka_othello/family_split.cpp`
+- `src/tests/family_split_tests.cpp`（`kadoka_family_split_tests`）
 - 正準化の土台: `src/kadoka_othello/position_identity.hpp`（`map_position_under_symmetry()` を含む）
 - 入力: `src/kadoka_othello/relabel.hpp` の `RelabelRecord`
