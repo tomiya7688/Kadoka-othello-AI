@@ -96,6 +96,21 @@ Registry load時に現在のpackage/configからparticipant fingerprintを再計
 
 これにより同じpathのmodel内容だけ差し替えて過去ratingを誤継承することを防ぐ。
 
+登録時（`register_entry`）は次を拒否し、登録しない:
+
+- participant_id が空、または manifest の場所が空
+- 盤面の一辺が 6・8・10 以外
+- rating deviation が正の値でない
+- wins + losses + draws が games と一致しない
+- 同じ participant_id の登録が既にある（duplicate）
+
+同一性の確認（`src/tests/league_tests.cpp` の `test_identity_registry_validation_and_round_trip`、#192）:
+
+- 同じ入力を二回読み込むと、participant_id と participant fingerprint が一致する
+- 同じファイルを `./` を挟んだ別の表記で指しても、participant_id は変わらない（fingerprint は場所の文字列を使わない）
+- 1件を JSON にして読み戻すと、ID・役割・checkpoint・rating が一致する（round-trip）
+- 保存された ID を書き換えた行と、未知の format（`kadoka.league_registry.v0` など）の行は読み込みで拒否する
+
 ### Role
 
 - `standard`

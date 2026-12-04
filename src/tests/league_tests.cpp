@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <filesystem>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -390,6 +391,155 @@ void test_game_record_v2_and_legacy(
     KADOKA_REQUIRE(rejected);
 }
 
+/*
+{
+  "責務": { "register_is_rejected": "Registry へ登録して、invalid_argument で拒否されたかを返す（#192）" },
+  "引数": { "entry": "登録を試す参加者の記録（値渡し）" },
+  "戻り値": { "bool": "拒否された時は true、登録できた時は false" }
+}
+*/
+bool register_is_rejected(LeagueRegistryEntry entry) {
+    LeagueRegistry registry;
+    try {
+        registry.register_entry(std::move(entry));
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+/*
+{
+  "責務": { "test_identity_registry_validation_and_round_trip": "参加者の同一性・配置表記に依らない fingerprint・Registry の拒否条件・1件の往復を確かめる（#192）" },
+  "処理": [
+    "同じ入力の二回の読み込みで ID が一致することを確かめる",
+    "同じファイルを別の表記（./ を挟んだ形）で指定しても ID が変わらないことを確かめる",
+    "重複・不正な盤面・W/L/D の不整合・非正の偏差・空の場所・空の ID を登録時に拒否することを確かめる",
+    "1件を JSON にして読み戻し、ID・役割・checkpoint・rating が一致することを確かめる",
+    "保存された ID を改ざんした行と、未知の format の行を読み込み時に拒否することを確かめる"
+  ],
+  "引数": { "manifest_path": "テスト用の manifest のパス" }
+}
+*/
+void test_identity_registry_validation_and_round_trip(
+    const std::string& manifest_path) {
+    LeagueParticipantConfig config;
+    config.manifest_path = manifest_path;
+    config.board_size = 6;
+    config.seed = 3001;
+    config.config_hash = "identity-a";
+
+    const LeagueParticipant first = load_league_participant(config);
+    const LeagueParticipant again = load_league_participant(config);
+    // 同じ入力からは同じ ID と fingerprint が得られる（stable serialization）
+    KADOKA_REQUIRE(first.participant_id == again.participant_id);
+    KADOKA_REQUIRE(
+        first.fingerprints.participant == again.fingerprints.participant);
+
+    // 同じファイルを別の表記で指す時も、同一性は場所の文字列に依らない
+    const std::filesystem::path original(manifest_path);
+    LeagueParticipantConfig alias_config = config;
+    alias_config.manifest_path =
+        (original.parent_path() / "." / original.filename()).string();
+    KADOKA_REQUIRE(alias_config.manifest_path != manifest_path);
+    const LeagueParticipant aliased = load_league_participant(alias_config);
+    KADOKA_REQUIRE(aliased.participant_id == first.participant_id);
+    KADOKA_REQUIRE(
+        aliased.fingerprints.package == first.fingerprints.package);
+
+    // 登録の拒否条件。どれも登録前に invalid_argument で落ちる
+    LeagueRegistryEntry base;
+    base.participant = first;
+    base.role = LeagueParticipantRole::Standard;
+    base.checkpoint_id = "identity-check";
+    base.rating.games = 4;
+    base.rating.wins = 2;
+    base.rating.losses = 1;
+    base.rating.draws = 1;
+
+    {
+        LeagueRegistry registry;
+        registry.register_entry(base);
+        bool duplicate_rejected = false;
+        try {
+            registry.register_entry(base);
+        } catch (const std::invalid_argument& error) {
+            duplicate_rejected =
+                std::string(error.what()).find("duplicate") !=
+                std::string::npos;
+        }
+        KADOKA_REQUIRE(duplicate_rejected);
+        KADOKA_REQUIRE(registry.entries().size() == 1);
+    }
+
+    LeagueRegistryEntry invalid = base;
+    invalid.participant.config.board_size = 7;
+    KADOKA_REQUIRE(register_is_rejected(invalid));
+
+    invalid = base;
+    invalid.rating.wins = 3;
+    KADOKA_REQUIRE(register_is_rejected(invalid));
+
+    invalid = base;
+    invalid.rating.deviation = 0.0;
+    KADOKA_REQUIRE(register_is_rejected(invalid));
+
+    invalid = base;
+    invalid.participant.config.manifest_path.clear();
+    KADOKA_REQUIRE(register_is_rejected(invalid));
+
+    invalid = base;
+    invalid.participant.participant_id.clear();
+    KADOKA_REQUIRE(register_is_rejected(invalid));
+
+    // 1件を JSON にして読み戻すと、ID・役割・checkpoint・rating が一致する
+    base.rating.rating = 1612.5;
+    base.rating.deviation = 80.0;
+    const std::string json = league_registry_entry_to_json(base);
+    const LeagueRegistryEntry parsed =
+        parse_league_registry_entry_json(json);
+    KADOKA_REQUIRE(parsed.participant.participant_id == base.participant.participant_id);
+    KADOKA_REQUIRE(parsed.role == base.role);
+    KADOKA_REQUIRE(parsed.checkpoint_id == base.checkpoint_id);
+    KADOKA_REQUIRE(parsed.rating.rating == 1612.5);
+    KADOKA_REQUIRE(parsed.rating.deviation == 80.0);
+    KADOKA_REQUIRE(parsed.rating.games == 4);
+    KADOKA_REQUIRE(parsed.rating.wins == 2);
+    KADOKA_REQUIRE(parsed.rating.losses == 1);
+    KADOKA_REQUIRE(parsed.rating.draws == 1);
+
+    // 保存された ID を書き換えた行は、読み込みで拒否される
+    std::string tampered = json;
+    const std::string id = base.participant.participant_id;
+    const std::size_t id_pos = tampered.find(id);
+    KADOKA_REQUIRE(id_pos != std::string::npos);
+    tampered[id_pos + id.size() - 1] =
+        id.back() == '0' ? '1' : '0';
+    bool tampered_rejected = false;
+    try {
+        static_cast<void>(parse_league_registry_entry_json(tampered));
+    } catch (const std::invalid_argument& error) {
+        tampered_rejected =
+            std::string(error.what()).find("no longer matches") !=
+            std::string::npos;
+    }
+    KADOKA_REQUIRE(tampered_rejected);
+
+    // 未知の registry format は拒否される
+    std::string unknown_format = json;
+    const std::string format = kLeagueRegistryFormat;
+    const std::size_t format_pos = unknown_format.find(format);
+    KADOKA_REQUIRE(format_pos != std::string::npos);
+    unknown_format.replace(format_pos, format.size(), "kadoka.league_registry.v0");
+    bool format_rejected = false;
+    try {
+        static_cast<void>(parse_league_registry_entry_json(unknown_format));
+    } catch (const std::invalid_argument&) {
+        format_rejected = true;
+    }
+    KADOKA_REQUIRE(format_rejected);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -400,5 +550,6 @@ int main(int argc, char** argv) {
     test_game_record_v2_and_legacy(manifest_path);
     test_registry_schedulers_and_persistence(manifest_path);
     test_incompatible_capability_is_rejected_before_play(manifest_path);
+    test_identity_registry_validation_and_round_trip(manifest_path);
     return 0;
 }
