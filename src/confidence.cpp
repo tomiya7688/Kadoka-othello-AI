@@ -1263,6 +1263,18 @@ void require_finite_value(double value, std::string_view name) {
 }
 
 // 理由の判定と加点の設定を検証する
+/*
+{
+  "責務": { "validate_reanalysis_policy": "再評価policyの閾値・加点・監査の上下限が有効な範囲かを検証する" },
+  "処理": [
+    "閾値・加点が有限値か検証する",
+    "監査率の下限・上限・件数の割合が0〜1か検証し、下限が上限を超えないか検証する"
+  ],
+  "引数": { "policy": "検証する再評価policy" },
+  "副作用": { "なし": "検証だけを行う" },
+  "エラー": { "std::invalid_argument": "非有限値、0〜1外の割合、監査率の下限が上限を超える場合" }
+}
+*/
 void validate_reanalysis_policy(const ReanalysisPolicy& policy) {
     require_finite_value(
         policy.low_confidence_threshold, "low_confidence_threshold");
@@ -1278,6 +1290,15 @@ void validate_reanalysis_policy(const ReanalysisPolicy& policy) {
         policy.close_candidate_bonus, "close_candidate_bonus");
     require_finite_value(
         policy.exact_solvable_bonus, "exact_solvable_bonus");
+    require_unit_interval(policy.audit_rate_floor, "audit_rate_floor");
+    require_unit_interval(
+        policy.audit_rate_ceiling, "audit_rate_ceiling");
+    require_unit_interval(
+        policy.audit_max_budget_share, "audit_max_budget_share");
+    if (policy.audit_rate_floor > policy.audit_rate_ceiling) {
+        throw std::invalid_argument(
+            "audit_rate_floor must not exceed audit_rate_ceiling");
+    }
 }
 
 // sampleの推定結果から、再評価の理由を決定的に判定する
@@ -1497,10 +1518,16 @@ ReanalysisPlan plan_reanalysis_queue(
         plan.items.push_back(std::move(item));
     };
 
-    // 3. 高confidenceのrandom audit（ranking順に乱数を引く）
+    // 3. 高confidenceのrandom audit（ranking順に乱数を引く）。
+    //    監査件数は audit_cap までに抑え、low-confidence 等の枠を食い潰さない
+    const std::size_t audit_cap = static_cast<std::size_t>(std::ceil(
+        policy.audit_max_budget_share *
+        static_cast<double>(budget.max_samples)));
+    std::size_t audit_count = 0;
     std::mt19937_64 rng(seed == 0 ? 1 : seed);
     for (std::size_t position = 0;
          position < candidates.size() &&
+             audit_count < audit_cap &&
              plan.items.size() < budget.max_samples;
          ++position) {
         PlanCandidate& candidate = candidates[position];
@@ -1508,8 +1535,12 @@ ReanalysisPlan plan_reanalysis_queue(
             candidate.parameters->high_confidence_threshold) {
             continue;
         }
-        std::bernoulli_distribution audit(
-            clamp01(candidate.parameters->high_confidence_audit_rate));
+        // 実効監査率は盤面parameterの値を下限・上限の範囲へ収めて使う
+        const double rate = std::clamp(
+            clamp01(candidate.parameters->high_confidence_audit_rate),
+            policy.audit_rate_floor,
+            policy.audit_rate_ceiling);
+        std::bernoulli_distribution audit(rate);
         if (!audit(rng)) continue;
         if (!fits(candidate)) continue;
 
@@ -1517,6 +1548,7 @@ ReanalysisPlan plan_reanalysis_queue(
             candidate.reasons.begin(),
             ReanalysisReason::kRandomAudit);
         take(position, ReanalysisStage::kRandomAudit);
+        ++audit_count;
     }
 
     // 4. source飢餓防止: 予算内で各sourceに最低1件を割り当てる

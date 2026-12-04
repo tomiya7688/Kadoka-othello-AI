@@ -198,11 +198,15 @@ enum class ReanalysisStage {
     "disagreement_threshold": "不一致factorがこれ以上なら disagreement（0〜1）",
     "close_candidate_gap": "top_candidate_gapがこれ未満なら close-candidate",
     "exact_solvable_requires_no_agreement": "exact候補のうち exact_endgame_agreement が未取得の時だけ exact-solvable とするか",
-    "*_bonus": "各理由の加点。ranking_score = reanalysis_priority + 理由加点の合計"
+    "*_bonus": "各理由の加点。ranking_score = reanalysis_priority + 理由加点の合計",
+    "audit_rate_floor": "random auditの実効監査率の下限（0〜1）。盤面parameterの監査率をこの値以上へ引き上げる",
+    "audit_rate_ceiling": "random auditの実効監査率の上限（0〜1）。盤面parameterの監査率をこの値以下へ抑える",
+    "audit_max_budget_share": "random auditに使う件数の上限を max_samples に対する割合で決める（0〜1）。残りの枠は low-confidence 等の priority に使う"
   },
   "補足": [
     "既定値は差替え可能な初期値で、正しい定義ではない",
-    "加点は並べ替えにだけ使い、confidenceや校正値には影響させない"
+    "加点は並べ替えにだけ使い、confidenceや校正値には影響させない",
+    "監査件数の上限は ceil(audit_max_budget_share × max_samples) で、0の時は監査を行わない"
   ]
 }
 */
@@ -215,6 +219,9 @@ struct ReanalysisPolicy {
     double disagreement_bonus{0.25};
     double close_candidate_bonus{0.1};
     double exact_solvable_bonus{0.25};
+    double audit_rate_floor{0.0};
+    double audit_rate_ceiling{1.0};
+    double audit_max_budget_share{0.25};
 };
 
 /*
@@ -318,7 +325,7 @@ struct ReanalysisPlan {
   "処理": [
     "各候補をcalculatorで推定し、理由（low-confidence等）を判定する",
     "ranking_score（priority＋理由加点）の降順に並べ、同点は source_id・game_id・ply の順で決める",
-    "high-confidenceのrandom auditを、ranking順にseedで決まる乱数で選ぶ",
+    "high-confidenceのrandom auditを、ranking順にseedで決まる乱数で選ぶ。実効監査率は policy の上下限で挟み、件数は audit_max_budget_share までに抑える",
     "各sourceの最上位候補を1件ずつ選ぶ（飢餓防止）",
     "残りの枠を ranking 順に、件数・計算量・quotaに収まる候補で埋める"
   ],

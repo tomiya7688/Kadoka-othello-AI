@@ -362,6 +362,17 @@ sliceは盤面sizeと段階の組で、`8x8/midgame` の形式です。予算に
 
 件数の予算がある限り、sourceごとに最低1件を選びます。ranking上位の候補だけで枠が埋まり、一部のsourceが一度も選ばれない状態を防ぎます。件数がsource数より少ない時は、ranking上位のsourceから順に選びます。選択段階は `source_floor` として記録します。
 
+#### 監査（random audit）の上限・下限と分離
+
+高confidenceのsampleを監査へ回す件数は、`ReanalysisPolicy` の次の値で挟みます。
+
+- `audit_rate_floor` / `audit_rate_ceiling`（0〜1、既定は0と1）: 盤面parameterの `high_confidence_audit_rate` を、この範囲へ収めて使います。上限0なら監査しません。下限1なら全件を監査します。
+- `audit_max_budget_share`（0〜1、既定0.25）: 監査に使う件数の上限を `ceil(audit_max_budget_share × max_samples)` で決めます。0なら監査しません。
+
+監査は予算の先頭から取るため、監査の上限を決めておけば残りの枠は low-confidence などの priority に残ります。監査は `source` と `slice`（盤面size×段階）のquotaにも従うので、1つのsourceや盤面sizeへ偏りません。
+
+同じ候補・設定・seedでは、監査の選択も含めて同じ計画を返します。入力順を変えても結果は変わりません（テストで確かめています）。
+
 #### 決定性とprovenance
 
 - 同じ候補・設定・seedからは同じ計画を返します。候補の入力順を変えても、選ばれる候補と順序は変わりません。

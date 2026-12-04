@@ -1015,6 +1015,172 @@ void test_reanalysis_audit_and_provenance_json() {
         inputs, calculator, parameters, policy, empty, 1).items.empty());
 }
 
+// 高confidenceの監査を全件対象にする盤面parameter（閾値は0.8）
+std::vector<ConfidenceBoardParameters> full_audit_parameters(double rate) {
+    auto parameters = default_confidence_board_parameters();
+    for (auto& item : parameters) {
+        item.high_confidence_threshold = 0.8;
+        item.high_confidence_audit_rate = rate;
+    }
+    return parameters;
+}
+
+// 計画のうち、指定の段階で選ばれた件数を数える
+std::size_t count_stage(const ReanalysisPlan& plan,
+                        ReanalysisStage stage) {
+    std::size_t count = 0;
+    for (const ReanalysisPlanItem& item : plan.items) {
+        if (item.stage == stage) ++count;
+    }
+    return count;
+}
+
+// 監査件数の上限（audit_max_budget_share）が low-confidence 枠を食い潰さないことを確かめる
+void test_reanalysis_audit_share_keeps_priority_slots() {
+    const auto parameters = full_audit_parameters(1.0);
+    BaselineConfidenceCalculator calculator;
+
+    // 単一sourceに高confidence 6件と低confidence 4件を置く
+    std::vector<ReanalysisInput> inputs;
+    for (int i = 0; i < 6; ++i) {
+        inputs.push_back(make_reanalysis_input(
+            "s", "h" + std::to_string(i), 30,
+            make_high_confidence_sample(), 1.0));
+    }
+    for (int i = 0; i < 4; ++i) {
+        inputs.push_back(make_reanalysis_input(
+            "s", "l" + std::to_string(i), 30,
+            make_low_confidence_sample(), 1.0));
+    }
+
+    // 既定の share 0.25 と max_samples 4 なら監査は ceil(1.0) = 1 件だけ
+    ReanalysisPolicy policy;
+    ReanalysisBudget budget;
+    budget.max_samples = 4;
+    const auto plan = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 3);
+    KADOKA_REQUIRE(plan.items.size() == 4);
+    KADOKA_REQUIRE(count_stage(plan, ReanalysisStage::kRandomAudit) == 1);
+    std::size_t low_selected = 0;
+    for (const ReanalysisPlanItem& item : plan.items) {
+        if (inputs[item.input_index].sample.game_id[0] == 'l') {
+            ++low_selected;
+        }
+    }
+    KADOKA_REQUIRE(low_selected == 3);
+
+    // share 0 なら監査は行わず、全件を priority で選ぶ
+    policy.audit_max_budget_share = 0.0;
+    const auto no_audit = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 3);
+    KADOKA_REQUIRE(count_stage(no_audit, ReanalysisStage::kRandomAudit) == 0);
+    KADOKA_REQUIRE(no_audit.items.size() == 4);
+}
+
+// 実効監査率が上限・下限で収まり、盤面parameterの値を上書きすることを確かめる
+void test_reanalysis_audit_rate_bounds() {
+    BaselineConfidenceCalculator calculator;
+    std::vector<ReanalysisInput> inputs;
+    for (int i = 0; i < 10; ++i) {
+        inputs.push_back(make_reanalysis_input(
+            "s", "h" + std::to_string(i), 30,
+            make_high_confidence_sample(), 1.0));
+    }
+    ReanalysisBudget budget;
+    budget.max_samples = 10;
+
+    // 盤面の監査率1.0でも上限0なら監査されない
+    ReanalysisPolicy capped;
+    capped.audit_rate_ceiling = 0.0;
+    const auto none = plan_reanalysis_queue(
+        inputs, calculator, full_audit_parameters(1.0), capped, budget, 9);
+    KADOKA_REQUIRE(count_stage(none, ReanalysisStage::kRandomAudit) == 0);
+
+    // 盤面の監査率0でも下限1.0なら全件が監査される
+    ReanalysisPolicy floored;
+    floored.audit_rate_floor = 1.0;
+    floored.audit_max_budget_share = 1.0;
+    const auto all = plan_reanalysis_queue(
+        inputs, calculator, full_audit_parameters(0.0), floored, budget, 9);
+    KADOKA_REQUIRE(count_stage(all, ReanalysisStage::kRandomAudit) == 10);
+
+    // 下限が上限を超える、または範囲外の値は拒否する
+    ReanalysisPolicy inverted;
+    inverted.audit_rate_floor = 0.6;
+    inverted.audit_rate_ceiling = 0.4;
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        static_cast<void>(plan_reanalysis_queue(inputs, calculator,
+            full_audit_parameters(0.5), inverted, budget, 9));
+    }));
+    ReanalysisPolicy out_of_range;
+    out_of_range.audit_max_budget_share = 1.5;
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        static_cast<void>(plan_reanalysis_queue(inputs, calculator,
+            full_audit_parameters(0.5), out_of_range, budget, 9));
+    }));
+}
+
+// 同じseedと入力順の違いで、監査の選択が再現されることを確かめる
+void test_reanalysis_audit_fixed_seed_replay() {
+    const auto parameters = full_audit_parameters(0.5);
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+    policy.audit_max_budget_share = 1.0;
+
+    std::vector<ReanalysisInput> inputs;
+    for (int i = 0; i < 20; ++i) {
+        inputs.push_back(make_reanalysis_input(
+            i % 2 == 0 ? "a" : "b", "g" + std::to_string(i), 30,
+            make_high_confidence_sample(), 1.0));
+    }
+    std::vector<ReanalysisInput> reversed(inputs.rbegin(), inputs.rend());
+
+    ReanalysisBudget budget;
+    budget.max_samples = 8;
+    const auto first = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 42);
+    const auto again = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 42);
+    const auto shuffled = plan_reanalysis_queue(
+        reversed, calculator, parameters, policy, budget, 42);
+
+    KADOKA_REQUIRE(reanalysis_plan_to_json(first) ==
+        reanalysis_plan_to_json(again));
+    KADOKA_REQUIRE(plan_identity(first, inputs) ==
+        plan_identity(again, inputs));
+    KADOKA_REQUIRE(plan_identity(first, inputs) ==
+        plan_identity(shuffled, reversed));
+    KADOKA_REQUIRE(count_stage(first, ReanalysisStage::kRandomAudit) > 0);
+}
+
+// 監査はsourceのquotaに従い、1 sourceへ偏らないことを確かめる
+void test_reanalysis_audit_respects_source_quota() {
+    const auto parameters = full_audit_parameters(1.0);
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+    policy.audit_max_budget_share = 1.0;
+
+    std::vector<ReanalysisInput> inputs;
+    for (int i = 0; i < 3; ++i) {
+        inputs.push_back(make_reanalysis_input(
+            "a", "a" + std::to_string(i), 30,
+            make_high_confidence_sample(), 1.0));
+        inputs.push_back(make_reanalysis_input(
+            "b", "b" + std::to_string(i), 30,
+            make_high_confidence_sample(), 1.0));
+    }
+    ReanalysisBudget budget;
+    budget.max_samples = 4;
+    budget.quota.max_per_source = 1;
+    const auto plan = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 7);
+
+    KADOKA_REQUIRE(plan.items.size() == 2);
+    KADOKA_REQUIRE(count_stage(plan, ReanalysisStage::kRandomAudit) == 2);
+    KADOKA_REQUIRE(inputs[plan.items[0].input_index].source_id !=
+        inputs[plan.items[1].input_index].source_id);
+}
+
 void test_reanalysis_rejects_invalid_inputs() {
     const auto parameters = no_audit_parameters();
     BaselineConfidenceCalculator calculator;
@@ -1090,6 +1256,10 @@ int main() {
     test_reanalysis_compute_budget_skips_oversized();
     test_reanalysis_source_floor_prevents_starvation();
     test_reanalysis_audit_and_provenance_json();
+    test_reanalysis_audit_share_keeps_priority_slots();
+    test_reanalysis_audit_rate_bounds();
+    test_reanalysis_audit_fixed_seed_replay();
+    test_reanalysis_audit_respects_source_quota();
     test_reanalysis_rejects_invalid_inputs();
     return 0;
 }
