@@ -124,6 +124,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/calibration_eval.cpp
         src/relabel.cpp
         src/teacher_label.cpp
+        src/kadoka_othello/candidate_coverage.cpp
     )
 
     target_include_directories(kadoka_othello_creator_support
@@ -826,6 +827,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_teacher_label_tests
             COMMAND kadoka_teacher_label_tests
+        )
+
+        add_executable(kadoka_candidate_coverage_tests
+            src/tests/candidate_coverage_tests.cpp
+        )
+
+        target_link_libraries(kadoka_candidate_coverage_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_candidate_coverage_tests
+            COMMAND kadoka_candidate_coverage_tests
         )
 
         add_executable(kadoka_relabel_tests
