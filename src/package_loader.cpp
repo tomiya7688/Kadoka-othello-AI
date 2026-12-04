@@ -86,6 +86,11 @@ public:
             AIInspection timed_out;
             timed_out.output.decision = decision_timeout();
             return timed_out;
+        } catch (const ExternalAIProtocolError& error) {
+            // 不正な応答は安定したコードの Error として返す
+            AIInspection invalid;
+            invalid.output.decision = decision_error("invalid_response", error.what());
+            return invalid;
         }
     }
 

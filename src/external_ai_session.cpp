@@ -43,7 +43,7 @@ AIInspection parse_response(
     std::size_t expected_request_id,
     const std::vector<std::string>& lines) {
     if (lines.empty()) {
-        throw std::runtime_error("external AI returned an empty response");
+        throw ExternalAIProtocolError("external AI returned an empty response");
     }
 
     {
@@ -52,7 +52,7 @@ AIInspection parse_response(
         std::size_t request_id = 0;
         first >> kind >> request_id;
         if (kind != "result" || request_id != expected_request_id) {
-            throw std::runtime_error("external AI response has invalid request id");
+            throw ExternalAIProtocolError("external AI response has invalid request id");
         }
     }
 
@@ -66,7 +66,7 @@ AIInspection parse_response(
 
         if (kind == "move") {
             if (!(parser >> inspection.output.move.row >> inspection.output.move.col)) {
-                throw std::runtime_error("external AI response contains malformed move");
+                throw ExternalAIProtocolError("external AI response contains malformed move");
             }
             // 手を読んだら判断結果も Move に同期する（#443 の移行）
             inspection.output.decision = decision_from_move(inspection.output.move);
@@ -76,7 +76,7 @@ AIInspection parse_response(
             parser >> pair;
             const std::size_t equals = pair.find('=');
             if (equals == std::string::npos) {
-                throw std::runtime_error("external AI response contains malformed diagnostic");
+                throw ExternalAIProtocolError("external AI response contains malformed diagnostic");
             }
             const std::string key = pair.substr(0, equals);
             const std::string value = pair.substr(equals + 1);
@@ -85,18 +85,18 @@ AIInspection parse_response(
         } else if (kind == "candidate") {
             AICandidate candidate;
             if (!(parser >> candidate.move.row >> candidate.move.col >> candidate.value >> candidate.policy)) {
-                throw std::runtime_error("external AI response contains malformed candidate");
+                throw ExternalAIProtocolError("external AI response contains malformed candidate");
             }
             double q = 0.0;
             if (parser >> q) candidate.q = q;
             inspection.candidates.push_back(candidate);
         } else {
-            throw std::runtime_error("external AI response contains unknown record: " + kind);
+            throw ExternalAIProtocolError("external AI response contains unknown record: " + kind);
         }
     }
 
     if (!has_move) {
-        throw std::runtime_error("external AI response does not contain move");
+        throw ExternalAIProtocolError("external AI response does not contain move");
     }
     return inspection;
 }
@@ -188,7 +188,7 @@ public:
         const std::string expected = "result " + std::to_string(request_id);
         const std::string first = read_line(config_.response_timeout);
         if (first != expected) {
-            throw std::runtime_error("external AI response does not begin with expected result frame");
+            throw ExternalAIProtocolError("external AI response does not begin with expected result frame");
         }
         lines.push_back(first);
 

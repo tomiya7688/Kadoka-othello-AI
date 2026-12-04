@@ -21,6 +21,20 @@ public:
     ExternalAITimeoutError() : std::runtime_error("external AI response timed out") {}
 };
 
+/*
+{
+  "責務": { "ExternalAIProtocolError": "外部AIの応答の内容が規約に合わないことを、通信の失敗と区別して伝える" },
+  "補足": [
+    "応答1行は読み切っているので、同じ子プロセスとの以後のやり取りは続けられる",
+    "std::runtime_error を継承するので、従来の捕捉はそのまま動く"
+  ]
+}
+*/
+class ExternalAIProtocolError final : public std::runtime_error {
+public:
+    explicit ExternalAIProtocolError(const std::string& message) : std::runtime_error(message) {}
+};
+
 struct ExternalAISessionConfig {
     std::string executable;
     std::vector<std::string> arguments;
