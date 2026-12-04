@@ -104,6 +104,22 @@ v2 は盤面・規則・役割を構造化した `capability` を持つ。
 - 盤面の一辺は偶数・4以上・64以下
 - `extensions` はオブジェクトなら無視する（未知の拡張の受け皿）
 - v2 では未知のトップレベルキーを拒否する（fail closed）
+- `artifacts` は成果物への参照の配列（省略可）。各要素は `type`・`path`・`fingerprint` だけを持つ
+  - `type` は `model`・`book`・`tree` のいずれか
+  - `path` は manifest のフォルダからの相対パス。絶対パスと `..` は拒否する
+  - `fingerprint` は `fnv1a64:` と小文字の16進数16桁。形式は `artifact_fingerprint.hpp` の `fingerprint_file` が作る値と同じ
+  - 読み込み時に成果物の内容を計算し、一致しなければ宣言全体を拒否する（fail closed）。成果物が無い・読めない場合も拒否する
+  - 同じパスの重複は拒否する
+
+fingerprint は FNV-1a 64 bit であり、参照の取り違えと破損の検出が目的。改ざんに対する暗号学的な保証はない。
+
+### 有効な設定の同一性（effective_manifest_identity）
+
+既定値を適用した後の宣言から `fnv1a64:` の同一性を作る。リーグの参加者 ID の一部になる。
+
+- 含む: `id`・`version`・`protocol_version`・`interface`・`entry`・`model`・`transport`・`executable`・`timeout_ms`・`capability`（順序は無視）・`artifacts`（順序は無視）
+- 含まない: `name`・`metadata`・`capabilities`（表示用・自由形式）と、manifest の置かれた場所
+- 値は長さを付けて書くため、区切り文字を含む値でも別の宣言と混ざらない
 
 ### v1 からの移行
 

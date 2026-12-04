@@ -70,6 +70,8 @@ std::uint64_t participant_content_hash(
     hash_text(hash, package_interface_name(manifest.interface_type));
     hash_text(hash, manifest.entry);
     hash_text(hash, manifest.model);
+    // 宣言の既定値を適用した後の設定（#445）。配置場所に依らない同一性
+    hash_text(hash, effective_manifest_identity(manifest));
     hash_text(hash, config.config_hash);
     hash_text(hash, std::to_string(config.board_size));
     hash_text(hash, std::to_string(config.seed));

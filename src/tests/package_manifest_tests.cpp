@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -5,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/package.hpp"
 
 #include "test_support.hpp"
@@ -203,6 +205,122 @@ void test_load_from_file_sets_source_directory() {
     std::filesystem::remove_all(directory);
 }
 
+// 成果物参照を持つ v2 の宣言を作る。artifacts の中身は呼び出し側が与える
+std::string v2_with_artifacts(const std::string& artifacts_json) {
+    return std::string(R"({
+  "schema_version": 2,
+  "id": "kadoka.artifact",
+  "name": "Artifact",
+  "version": "1.0.0",
+  "protocol_version": 1,
+  "interface": "native",
+  "entry": "builtin:artifact",
+  "transport": "persistent",
+  "timeout_ms": 2000,
+  "capability": {
+    "capability_version": 1,
+    "supported_board_sizes": [8],
+    "player_selectable_board_sizes": [8],
+    "supported_variants": ["standard"],
+    "roles": ["player"]
+  },
+  "artifacts": )") + artifacts_json + "\n}";
+}
+
+// 成果物を一時フォルダに書き、その場所を返す
+std::filesystem::path write_artifact_fixture(const std::string& name, const std::string& content) {
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "kadoka_artifact_fingerprint_test";
+    std::filesystem::create_directories(directory);
+    std::ofstream output(directory / name, std::ios::binary);
+    output << content;
+    return directory;
+}
+
+// 内容の fingerprint が一致する成果物は読め、一致しなければ拒否される（#445）
+void test_artifact_fingerprint_is_verified_at_load() {
+    const std::string content(10000, 'k');
+    const std::filesystem::path directory = write_artifact_fixture("model.bin", content);
+    const std::string good = fingerprint_bytes(content);
+
+    const std::string accepted = v2_with_artifacts(
+        "[{\"type\": \"model\", \"path\": \"model.bin\", \"fingerprint\": \"" + good + "\"}]");
+    const AIPackageManifest manifest = parse_ai_manifest(accepted, directory.string());
+    KADOKA_REQUIRE(manifest.artifacts.size() == 1);
+    KADOKA_REQUIRE(manifest.artifacts[0].type == "model");
+    KADOKA_REQUIRE(manifest.artifacts[0].fingerprint == good);
+
+    const std::string wrong = fingerprint_bytes("other content");
+    expect_rejected([&] {
+        (void)parse_ai_manifest(
+            v2_with_artifacts("[{\"type\": \"model\", \"path\": \"model.bin\", \"fingerprint\": \"" + wrong + "\"}]"),
+            directory.string());
+    });
+    expect_rejected([&] {
+        (void)parse_ai_manifest(
+            v2_with_artifacts("[{\"type\": \"model\", \"path\": \"missing.bin\", \"fingerprint\": \"" + good + "\"}]"),
+            directory.string());
+    });
+    std::filesystem::remove_all(directory);
+}
+
+// 成果物の参照は、相対パス・既知の型・形式の正しい fingerprint・未知の項目なしを求める
+void test_artifact_refs_are_validated() {
+    const std::string fp = fingerprint_bytes("x");
+    const std::string dir = ".";
+    auto ref = [&](const std::string& type, const std::string& path, const std::string& fingerprint,
+                   const std::string& extra = {}) {
+        return "[{\"type\": \"" + type + "\", \"path\": \"" + path + "\", \"fingerprint\": \"" + fingerprint +
+               "\"" + extra + "}]";
+    };
+    expect_rejected([&] { (void)parse_ai_manifest(v2_with_artifacts(ref("model", "../escape.bin", fp)), dir); });
+    expect_rejected([&] { (void)parse_ai_manifest(v2_with_artifacts(ref("model", "/abs/model.bin", fp)), dir); });
+    expect_rejected([&] { (void)parse_ai_manifest(v2_with_artifacts(ref("model", "", fp)), dir); });
+    expect_rejected([&] { (void)parse_ai_manifest(v2_with_artifacts(ref("weights", "a.bin", fp)), dir); });
+    expect_rejected([&] { (void)parse_ai_manifest(v2_with_artifacts(ref("model", "a.bin", "fnv1a64:XYZ")), dir); });
+    expect_rejected([&] { (void)parse_ai_manifest(v2_with_artifacts(ref("model", "a.bin", "sha256:0000000000000000")), dir); });
+    expect_rejected([&] {
+        (void)parse_ai_manifest(v2_with_artifacts(ref("model", "a.bin", fp, ", \"size\": 1")), dir);
+    });
+    expect_rejected([&] {
+        (void)parse_ai_manifest(
+            v2_with_artifacts("[{\"type\": \"model\", \"path\": \"a.bin\", \"fingerprint\": \"" + fp +
+                              "\"}, {\"type\": \"book\", \"path\": \"a.bin\", \"fingerprint\": \"" + fp + "\"}]"),
+            dir);
+    });
+    KADOKA_REQUIRE(is_valid_fingerprint(fp));
+    KADOKA_REQUIRE(!is_valid_fingerprint("fnv1a64:ABCDEF0123456789"));
+    KADOKA_REQUIRE(!is_valid_fingerprint("fnv1a64:0123"));
+}
+
+// 同じ宣言は同じ設定の同一性になり、動作を変える項目を変えると別の同一性になる（#445）
+void test_effective_identity_follows_declared_behavior() {
+    const AIPackageManifest base = parse_ai_manifest(kV2Sample, ".");
+    const std::string identity = effective_manifest_identity(base);
+    KADOKA_REQUIRE(identity.rfind("fnv1a64:", 0) == 0);
+    KADOKA_REQUIRE(identity == effective_manifest_identity(parse_ai_manifest(kV2Sample, "/elsewhere")));
+
+    // 表示名と自由形式の項目は同一性に含まれない
+    AIPackageManifest renamed = base;
+    renamed.name = "Renamed";
+    renamed.capabilities = {"other"};
+    renamed.metadata = "changed";
+    KADOKA_REQUIRE(identity == effective_manifest_identity(renamed));
+
+    // 並べ替えだけなら同じ、値が変われば別の同一性になる
+    AIPackageManifest reordered = base;
+    std::reverse(reordered.capability.roles.begin(), reordered.capability.roles.end());
+    KADOKA_REQUIRE(identity == effective_manifest_identity(reordered));
+
+    AIPackageManifest slower = base;
+    slower.timeout_ms = base.timeout_ms + 1;
+    KADOKA_REQUIRE(identity != effective_manifest_identity(slower));
+
+    AIPackageManifest other_variant = base;
+    other_variant.capability.supported_variants = {GameVariant::Standard};
+    KADOKA_REQUIRE(identity != effective_manifest_identity(other_variant));
+}
+
 }  // namespace
 
 int main() {
@@ -219,6 +337,9 @@ int main() {
         test_migration_round_trips_to_equal_declaration();
         test_migration_rejects_v2_input();
         test_load_from_file_sets_source_directory();
+        test_artifact_fingerprint_is_verified_at_load();
+        test_artifact_refs_are_validated();
+        test_effective_identity_follows_declared_behavior();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

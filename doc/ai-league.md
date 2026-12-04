@@ -41,6 +41,7 @@ participant IDは次をfingerprintする。
 - manifest内容
 - model descriptor内容
 - model asset内容
+- 有効な設定の同一性（`effective_manifest_identity`。既定値適用後の宣言。[ai-package.md](ai-package.md) 参照）
 - board size
 - seed
 - config hash

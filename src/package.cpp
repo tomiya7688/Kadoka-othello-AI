@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/json_reader.hpp"
 
 namespace kadoka::othello {
@@ -21,7 +22,10 @@ const std::set<std::string> kV2TopLevelKeys{
     "schema_version", "id", "name", "version", "protocol_version",
     "interface", "entry", "model", "metadata", "capability",
     "capabilities", "transport", "executable", "timeout_ms", "extensions",
+    "artifacts",
 };
+
+const std::set<std::string> kArtifactKeys{"type", "path", "fingerprint"};
 
 const std::set<std::string> kV2CapabilityKeys{
     "capability_version", "supported_board_sizes",
@@ -259,6 +263,71 @@ void parse_v1(const JsonValue& root, AIPackageManifest& manifest) {
     validate_capability(manifest.capability);
 }
 
+/*
+{
+  "責務": { "validate_artifact_path": "成果物の相対パスが manifest の外へ出ないことを確かめる（#445）" },
+  "処理": [
+    "空・絶対パス・ドライブ名・.. を含むパスを拒否する"
+  ],
+  "引数": { "path": "確かめるパス" },
+  "エラー": { "invalid_argument": "パスが相対でない、または外へ出る時" }
+}
+*/
+void validate_artifact_path(const std::string& path) {
+    const std::filesystem::path relative(path);
+    if (path.empty() || relative.is_absolute() || relative.has_root_name()) {
+        throw std::invalid_argument("artifact path must be relative: " + path);
+    }
+    for (const auto& part : relative) {
+        if (part == "..") {
+            throw std::invalid_argument("artifact path must not leave the manifest directory: " + path);
+        }
+    }
+}
+
+/*
+{
+  "責務": { "parse_artifacts": "v2 の artifacts を読み、型・パス・fingerprint の形式を検証する（#445）" },
+  "処理": [
+    "各要素は type・path・fingerprint だけを持つ宣言として読む（未知の項目は拒否）",
+    "type は model・book・tree のいずれか",
+    "同じパスの重複は拒否する"
+  ],
+  "引数": { "value": "artifacts の JSON 値" },
+  "戻り値": { "vector<ArtifactRef>": "検証済みの参照" },
+  "エラー": { "invalid_argument": "形式・型・パス・fingerprint のどれかが不正な時" }
+}
+*/
+std::vector<ArtifactRef> parse_artifacts(const JsonValue& value) {
+    if (value.kind != JsonValue::Kind::Array) {
+        throw std::invalid_argument("artifacts must be an array");
+    }
+    std::vector<ArtifactRef> out;
+    for (const JsonValue& item : value.array) {
+        const JsonValue& object = require_object(item, "artifact");
+        reject_unknown_keys(object, kArtifactKeys, "artifact");
+
+        ArtifactRef ref;
+        ref.type = read_string(require_member(object, "type"), "type");
+        if (ref.type != "model" && ref.type != "book" && ref.type != "tree") {
+            throw std::invalid_argument("unknown artifact type: " + ref.type);
+        }
+        ref.path = read_string(require_member(object, "path"), "path");
+        validate_artifact_path(ref.path);
+        ref.fingerprint = read_string(require_member(object, "fingerprint"), "fingerprint");
+        if (!is_valid_fingerprint(ref.fingerprint)) {
+            throw std::invalid_argument("artifact fingerprint has an invalid form: " + ref.path);
+        }
+        for (const ArtifactRef& existing : out) {
+            if (existing.path == ref.path) {
+                throw std::invalid_argument("artifact path is duplicated: " + ref.path);
+            }
+        }
+        out.push_back(std::move(ref));
+    }
+    return out;
+}
+
 void parse_v2(const JsonValue& root, AIPackageManifest& manifest) {
     reject_unknown_keys(root, kV2TopLevelKeys, "AI manifest");
     manifest.schema_version = 2;
@@ -287,6 +356,36 @@ void parse_v2(const JsonValue& root, AIPackageManifest& manifest) {
     if (const JsonValue* value = root.find("extensions")) {
         // extensions は読むが意味を持たない。未知の拡張を無視できるように型だけ確かめる
         require_object(*value, "extensions");
+    }
+    if (const JsonValue* value = root.find("artifacts")) {
+        manifest.artifacts = parse_artifacts(*value);
+    }
+}
+
+/*
+{
+  "責務": { "verify_artifacts": "成果物の内容が宣言の fingerprint と一致することを、読み込みの時に確かめる（#445）" },
+  "処理": [
+    "manifest の置かれたフォルダから相対パスで成果物を開き、内容の fingerprint を計算する",
+    "一致しない時、または読めない時は宣言全体を拒否する（fail closed）"
+  ],
+  "引数": { "manifest": "成果物の参照を持つ宣言" },
+  "エラー": { "invalid_argument": "成果物が無い、読めない、または一致しない時" }
+}
+*/
+void verify_artifacts(const AIPackageManifest& manifest) {
+    for (const ArtifactRef& ref : manifest.artifacts) {
+        const std::string path =
+            (std::filesystem::path(manifest.source_directory) / ref.path).string();
+        std::string actual;
+        try {
+            actual = fingerprint_file(path);
+        } catch (const std::runtime_error&) {
+            throw std::invalid_argument("artifact is missing or unreadable: " + ref.path);
+        }
+        if (actual != ref.fingerprint) {
+            throw std::invalid_argument("artifact fingerprint mismatch: " + ref.path);
+        }
     }
 }
 
@@ -360,10 +459,70 @@ AIPackageManifest parse_ai_manifest(std::string_view json, const std::string& so
         parse_v1(root, manifest);
     } else if (schema_version == 2) {
         parse_v2(root, manifest);
+        verify_artifacts(manifest);
     } else {
         throw std::invalid_argument("unsupported AI manifest schema_version");
     }
     return manifest;
+}
+
+std::string effective_manifest_identity(const AIPackageManifest& manifest) {
+    // 並べ替えても同じ宣言になるように、順序のない項目は並べ替えてから書く
+    auto sorted_sizes = [](std::vector<std::size_t> values) {
+        std::sort(values.begin(), values.end());
+        return render_size_array(values);
+    };
+    std::vector<std::string> variants;
+    for (const GameVariant variant : manifest.capability.supported_variants) {
+        variants.emplace_back(game_variant_name(variant));
+    }
+    std::sort(variants.begin(), variants.end());
+    std::vector<std::string> roles;
+    for (const AIRole role : manifest.capability.roles) {
+        roles.emplace_back(role_name(role));
+    }
+    std::sort(roles.begin(), roles.end());
+    std::vector<std::string> artifacts;
+    for (const ArtifactRef& ref : manifest.artifacts) {
+        artifacts.push_back(ref.type + "|" + ref.path + "|" + ref.fingerprint);
+    }
+    std::sort(artifacts.begin(), artifacts.end());
+
+    // 値は長さを付けて書き、区切り文字を含む値でも別の宣言と混ざらないようにする
+    std::string text;
+    auto line = [&text](std::string_view key, const std::string& value) {
+        text += key;
+        text += '=';
+        text += std::to_string(value.size());
+        text += ':';
+        text += value;
+        text += '\n';
+    };
+    auto join = [](const std::vector<std::string>& values) {
+        std::string out;
+        for (const std::string& value : values) {
+            if (!out.empty()) out += ';';
+            out += value;
+        }
+        return out;
+    };
+    line("identity", "v1");
+    line("id", manifest.id);
+    line("version", manifest.version);
+    line("protocol_version", std::to_string(manifest.protocol_version));
+    line("interface", std::string(package_interface_name(manifest.interface_type)));
+    line("entry", manifest.entry);
+    line("model", manifest.model);
+    line("transport", manifest.transport);
+    line("executable", manifest.executable);
+    line("timeout_ms", std::to_string(manifest.timeout_ms));
+    line("capability_version", std::to_string(manifest.capability.capability_version));
+    line("supported_board_sizes", sorted_sizes(manifest.capability.supported_board_sizes));
+    line("player_selectable_board_sizes", sorted_sizes(manifest.capability.player_selectable_board_sizes));
+    line("supported_variants", join(variants));
+    line("roles", join(roles));
+    line("artifacts", join(artifacts));
+    return fingerprint_bytes(text);
 }
 
 AIPackageManifest load_ai_manifest(const std::string& path) {

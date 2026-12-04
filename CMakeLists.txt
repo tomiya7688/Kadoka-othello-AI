@@ -46,6 +46,7 @@ add_library(kadoka_othello_runtime
     src/obake_maru_model.cpp
     src/obake_maru.cpp
     src/package.cpp
+    src/artifact_fingerprint.cpp
     src/package_loader.cpp
     src/headless.cpp
 )
