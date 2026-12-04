@@ -97,6 +97,22 @@ struct CanonicalPositionIdentity {
 
 /*
 {
+  "責務": { "map_position_under_symmetry": "マスを対称変換で移した先のマスを返す（盤面の変換と同じ写像）" },
+  "処理": ["apply_symmetry と同じ写像で、マス (row, col) の移動先を求める"],
+  "引数": {
+    "symmetry": "適用する対称変換",
+    "position": "移す前のマス",
+    "board_size": "正方形盤面の一辺"
+  },
+  "戻り値": { "Position": "移した後のマス" },
+  "補足": ["着手位置の対応づけに使う。盤面が board_size の正方形であること"]
+}
+*/
+[[nodiscard]] Position map_position_under_symmetry(BoardSymmetry symmetry, Position position,
+                                                   std::size_t board_size) noexcept;
+
+/*
+{
   "責務": { "apply_symmetry": "局面の同一性に対称変換を適用する" },
   "処理": ["盤面の各マスを変換先へ移す。手番と規則は変えない"],
   "引数": {

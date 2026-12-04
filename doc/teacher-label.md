@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択）。T1 の割り当て、D4 canonical family、exact holdout 評価、budget と resume、危険手の hard negative は未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ）。T1 の割り当て、family 単位の分割規則、exact holdout 評価、budget と resume、危険手の hard negative は未実装。
 - 最終確認日: 2026-12-04
 - 関連文書: `doc/multi-engine-relabeling.md`（親ページ）、`doc/confidence-uncertainty.md`、`doc/dataset-pool.md`
 
@@ -86,6 +86,25 @@
 
 過去のラベルの全内容は、親ラベルの artifact（`label_id` で参照）に残す。履歴には要約だけを置く。
 
+## D4 canonical family
+
+盤面の8通りの対称変換（D4）で同じになる局面を、同一の family として追跡する。正準化そのものは `PositionIdentity` の `canonicalize_position_identity()` を使い、ここでは family の識別子と、手・値の対応づけを追加する。
+
+- 実装: `src/kadoka_othello/canonical_family.hpp` の `make_canonical_family()`。
+- `family_id` は正準形の `position_identity_hash()`（FNV-1a 64 bit）。規則・手番は同一性に含むため、色の入れ替えや別の規則は別の family になる。
+- `transform_from_raw` は元の局面から正準形へ移した変換を残す。盤面が対称な局面では、この変換は一意ではない。それでも正準形は一致する。
+- 着手位置は `map_move_to_canonical()` で正準形へ移し、`map_move_from_canonical()` で元へ戻す。逆変換は、90 度回転の逆を 270 度回転とし、それ以外は自分自身とする。
+- 手ごとの値（方策・評価など）は `map_move_values_to_canonical()` で位置だけを写し、値と並び順は変えない。
+
+検査（`src/tests/canonical_family_tests.cpp`）:
+
+- 6x6 / 8x8 / 10x10 の局面で、8つの像がすべて同じ `family_id` と同じ正準形になること。
+- 合法手の集合を正準形へ写すと、正準形の合法手と一致すること。
+- 手ごとの値を正準形へ写すと、正準形でその手を指した時の値と一致すること（評価が D4 不変な時）。
+- 逆写像が元に戻ること、盤面の外の手を拒否すること。
+
+補足: family は学習データの分割で使う識別子である。同じ `family_id` を train と validation へ跨がせない規則は、Dataset 側の分割で実装する（未実装）。augmentation の扱いも同じ分割規則の中で決める。
+
 ## JSON
 
 `teacher_label_to_json()` は1行の `kadoka.teacher_label.v1` を返す。主なフィールドは次の通り。
@@ -103,7 +122,9 @@
 ## 未実装（残件）
 
 - T1 の割り当て（完了深さ・PV・安定性を `RelabelEngineResult` から取り出す設計が必要）。
-- D4 canonical family（同一 family を train と validation へ跨がせない規則）。
+- family 単位の分割規則（同一 `family_id` を train と validation へ跨がせない。Dataset 側の分割で実装する）。
+- 同一 family の重複ラベルの統合（どの label を残すかの規則は、label の upgrade と合わせて決める）。
+- 教師ラベル（`TeacherLabel`）の着手位置を正準形へ写す書き出し。本単位は写像の関数だけを作った。
 - exact holdout による teacher 精度評価（best move match・regret MAE 等）。
 - budget・checkpoint・resume（同じ work item を二重計上しない）。
 - 危険そうな手の hard negative（危険判定の基準が未定義のため）。
@@ -116,4 +137,7 @@
 - `src/tests/teacher_label_tests.cpp`（`kadoka_teacher_label_tests`）
 - `src/kadoka_othello/candidate_coverage.hpp` / `src/kadoka_othello/candidate_coverage.cpp`
 - `src/tests/candidate_coverage_tests.cpp`（`kadoka_candidate_coverage_tests`）
+- `src/kadoka_othello/canonical_family.hpp` / `src/kadoka_othello/canonical_family.cpp`
+- `src/tests/canonical_family_tests.cpp`（`kadoka_canonical_family_tests`）
+- 正準化の土台: `src/kadoka_othello/position_identity.hpp`（`map_position_under_symmetry()` を含む）
 - 入力: `src/kadoka_othello/relabel.hpp` の `RelabelRecord`

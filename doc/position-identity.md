@@ -13,6 +13,7 @@
 | `PositionIdentity` | `rules`（勝敗規則）・`board_size`・`side_to_move`・`board`（行優先の1文字ずつの盤面） |
 | `BoardSymmetry` | D4 の8通り（恒等・90/180/270 度回転・左右反転・上下反転・転置・反転転置） |
 | `CanonicalPositionIdentity` | 正準形・元からの変換・正準化規則の版（現在は 1） |
+| `map_position_under_symmetry()` | マスを対称変換で移した先を返す。着手位置の対応づけに使う（#3 の D4 family 用） |
 
 盤面の文字は `.`（空）・`B`（黒）・`W`（白）。
 

@@ -31,6 +31,7 @@ add_library(kadoka_othello_runtime
     src/score_value.cpp
     src/search_budget.cpp
     src/position_identity.cpp
+    src/kadoka_othello/canonical_family.cpp
     src/seed_context.cpp
     src/capability.cpp
     src/json_reader.cpp
@@ -317,6 +318,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_position_identity_tests
         COMMAND kadoka_position_identity_tests
+    )
+
+    add_executable(kadoka_canonical_family_tests
+        src/tests/canonical_family_tests.cpp
+    )
+
+    target_link_libraries(kadoka_canonical_family_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_canonical_family_tests
+        COMMAND kadoka_canonical_family_tests
     )
 
     add_executable(kadoka_score_value_tests
