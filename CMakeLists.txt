@@ -607,6 +607,20 @@ if(BUILD_TESTING)
             COMMAND kadoka_confidence_tests
         )
 
+        add_executable(kadoka_model_record_tests
+            src/tests/model_record_tests.cpp
+        )
+
+        target_link_libraries(kadoka_model_record_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_model_record_tests
+            COMMAND kadoka_model_record_tests
+        )
+
         add_executable(kadoka_relabel_tests
             src/tests/relabel_tests.cpp
         )

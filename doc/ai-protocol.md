@@ -184,6 +184,6 @@ diag search_effort=1.5
 
 unknown diagnosticは通常の `AIInspection::diagnostics` として保持できる。外部AIの未知の key は、意味を解釈せず key と value をそのまま保持する（外部プロトコルの仕様は `doc/external-ai-protocol.md`）。
 
-### ModelRecord v2 adapter（未対応）
+### ModelRecord v2 adapter
 
-`ModelRecord` の v2 への変換は、この変更の対象外である。#450 の完了条件のうち未完了の項目として残す。
+`make_model_record` は `AIInspection` を `kadoka.model_record.v2` の記録へ写す（#446）。判断結果（`AIOutput::decision`）はそのまま写し、候補の value と Q は `candidate_value_score`・`candidate_q_score` で型付きの `ScoreValue` にする。診断は key/value のまま、版（`schema_version`）を `diagnostics_schema_version` へ写す。Pass の判断では手を捏造しない。詳細は [doc/model-data.md](model-data.md) を参照。
