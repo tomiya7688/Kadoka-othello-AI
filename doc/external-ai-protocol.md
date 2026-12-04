@@ -1,5 +1,13 @@
 # External AI Protocol
 
+## 要約
+
+- 外部AIとの通信は stdin/stdout の行単位の framing で行う。通常は persistent transport を使う。
+- protocol v1（従来）は `request` / `result` で盤面（CoreState）を送り、`move` だけの AI も有効である。v1 の framing と判断の書式は変えない。
+- protocol v2 は `start_game`・`think`・`inspect`・`end_game` の lifecycle を持つ。対局の開始は ACK を必須にし、`think` は判断（DecisionResult）と標準の計測値だけを返す。`inspect` は候補と診断も返す。
+- 子プロセスの寿命は `process_per_match`（1対局1プロセス）と `reusable_with_reset`（終了後もプロセスを残し、ACK でリセットを確かめて再利用）から選ぶ。`reusable_with_reset` は v2 でだけ使える。
+- 失敗は、時間切れ（Timeout）、子プロセスの終了（Error の `process_exit`）、不正な応答（Error の `invalid_response`）に分けて Runtime へ返す。提案された手は Core へ渡し、Core が不正な手を `InvalidMove` として扱う。
+
 AI CreatorはPython scriptやexternal executableをKadoka AI packageとしてimportできる。
 
 通常実行はpersistent sessionを使用する。旧temp-file方式は `legacy_oneshot` compatibilityのみ。
@@ -75,6 +83,79 @@ optional:
 
 Game Runtimeがauthorityとしてmoveを検証する。
 
+## protocol v2: lifecycle
+
+manifest の `protocol_version` が 2 以上の package は v2 で通信する。`protocol_version` が 1 の従来の package は v1 のまま動き、lifecycle の frame は送られない。
+
+### 対局の開始: start_game
+
+```text
+start_game 7 match-1
+end
+```
+
+応答は ACK である。対局の識別子 `game_id` は空白と制御文字を含まない空でない文字列とする。
+
+```text
+ack 7
+end
+```
+
+ACK が時間内に来なければ時間切れとして扱い、対局は始まらない。`reusable_with_reset` の再開始でも ACK を必須にし、リセットの完了を確かめる。
+
+### 判断: think / inspect
+
+```text
+think 8 match-1
+deadline_ms 5000
+state {"format":"kadoka.core_state.v2",...}
+end
+```
+
+- ヘッダは `think` または `inspect`、要求 ID、対局の識別子。
+- `deadline_ms` はこの判断に許される制限時間（ミリ秒）。AI が探索量を決めるための情報で、超過の判定は Runtime が行う。
+- 状態は CoreState v2 で送る。
+
+応答は `result <request_id>` で始め、判断（`move` / `pass` / `error` のどれか1つ）と、`diag`・`candidate` を続けて `end` で閉じる。
+
+- `think` は判断と標準の計測値（`nodes`・`simulations`・`depth`・`search_effort`）だけを使う。`candidate` と標準以外の `diag` は受け取っても使わない。
+- `inspect` は判断・候補・診断をすべて返す。
+
+`think` と `inspect` の応答の書式は同じである。候補の有無だけが違う。
+
+### 終了: end_game
+
+```text
+end_game 9 match-1
+end
+```
+
+- `process_per_match`: `end_game` は送らず、stdin を閉じて子プロセスを終了させる。以後その session では新しい対局を始められない。
+- `reusable_with_reset`: `end_game` を送り、ACK を受けてからプロセスを残す。次の `start_game` は再び ACK を必要とする。
+
+### session の寿命（capability）
+
+| mode | 用途 | end_game 後 |
+| --- | --- | --- |
+| `process_per_match` | 既定。1対局1プロセス | プロセスを終了する |
+| `reusable_with_reset` | 起動の費用が大きい AI | プロセスを残し、ACK でリセットを確かめる |
+
+`reusable_with_reset` は v2 でだけ使える。v1 の AI は ACK を返せないので、この mode を指定すると session の作成で拒否する。
+
+現在の実装では、package loader は `process_per_match` で起動し、対局は最初の `think` / `inspect` の前に `start_game` で開始する（識別子はプロセス内の連番から作る）。manifest からの `session_mode` の指定と、Runtime が対局の開始・終了を明示する口は、次の作業で追加する。
+
+### 応答の大きさの安全装置
+
+- 応答は 1 行 64 KiB 以下、全体は 4096 行以下とする。超えた応答は不正な応答として扱う。
+- 応答の時間切れは従来どおり `response_timeout`（manifest の `timeout_ms`）で判定する。
+
+### v1 互換の方針
+
+- v1 の `request` / `result` の framing と、`move` だけの応答は変更しない。既存の AI はそのまま動く。
+- v1 の package は lifecycle を持たず、Runtime は start_game・end_game を送らない。
+- v2 は manifest の `protocol_version` で明示的に選ぶ。版の判定を応答の内容から推測しない。
+- v1 の session の think は inspect と同じ応答を返す。
+
 ## legacy_oneshot
 
 互換性用にtemp-file方式を残す。
@@ -110,7 +191,16 @@ Runtimeは次をerrorとして扱う。
 
 illegal move proposalはtransport errorではない。`error` の判断は、AI が自分で手を指せないと申告したものなので、transport errorではない。
 
-Runtime は `error` を Error の判断結果として返し、Headless は再試行の対象にする。不正な応答は `invalid_response` の Error として返す（時間切れは Timeout）。
+Runtime は `error` を Error の判断結果として返し、Headless は再試行の対象にする。不正な応答は `invalid_response` の Error として返す（時間切れは Timeout）。子プロセスが応答の完了前に終了した場合は `process_exit` の Error として返す。
+
+| 失敗 | 判断結果 |
+| --- | --- |
+| 時間切れ（ACK を含む） | Timeout |
+| 応答の完了前の子プロセス終了 | Error（`process_exit`） |
+| 不正な応答（ヘッダ・判断の数・規約違反） | Error（`invalid_response`） |
+| AI 自身の申告 | Error（申告のコード） |
+
+手の提案が不正な場合は transport の失敗ではない。提案された手は Core へ渡し、Core が `InvalidMove` を発行する。
 
 legacy_oneshot は `move` だけを扱う。`pass` と `error` は persistent の応答にだけ使える。
 

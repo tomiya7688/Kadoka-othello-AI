@@ -1,6 +1,8 @@
 #include "kadoka_othello/package_loader.hpp"
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -70,37 +72,76 @@ class PersistentExternalProcessAI final : public IAIEngine {
 public:
     PersistentExternalProcessAI(AIPackageManifest manifest, bool script)
         : manifest_(std::move(manifest)),
-          session_(make_session_config(manifest_, script)) {}
+          session_(make_session_config(manifest_, script)),
+          game_id_(make_game_id()) {}
 
     std::string id() const override { return manifest_.id; }
 
     AIOutput think(const AIInput& input) override {
-        return inspect(input).output;
+        try {
+            ensure_game_started();
+            return session_.think(input);
+        } catch (...) {
+            // 失敗は判断結果の Error・Timeout に変えて返す。想定外の例外はそのまま伝える
+            AIOutput failed;
+            failed.decision = decision_from_current_exception();
+            return failed;
+        }
     }
 
     AIInspection inspect(const AIInput& input) override {
         try {
+            ensure_game_started();
             return session_.inspect(input);
-        } catch (const ExternalAITimeoutError&) {
-            // 応答時間切れは例外で止めず、判断結果として返して再試行の対象にする
-            AIInspection timed_out;
-            timed_out.output.decision = decision_timeout();
-            return timed_out;
-        } catch (const ExternalAIProtocolError& error) {
-            // 不正な応答は安定したコードの Error として返す
-            AIInspection invalid;
-            invalid.output.decision = decision_error("invalid_response", error.what());
-            return invalid;
+        } catch (...) {
+            AIInspection failed;
+            failed.output.decision = decision_from_current_exception();
+            return failed;
         }
     }
 
 private:
+    // 対局の開始は一度だけ。V1 の session では start_game は何もしない
+    void ensure_game_started() {
+        if (game_started_) return;
+        session_.start_game(game_id_);
+        game_started_ = true;
+    }
+
+    // 対局の識別子は、このプロセス内で一意な番号から作る
+    static std::string make_game_id() {
+        static std::atomic<std::uint64_t> next_match{1};
+        return "match-" + std::to_string(next_match.fetch_add(1));
+    }
+
+    // 捕捉中の例外を判断結果へ変換する。知らない例外は再送出して呼び出し側へ伝える
+    static AIDecision decision_from_current_exception() {
+        try {
+            throw;
+        } catch (const ExternalAITimeoutError&) {
+            // 応答時間切れは再試行の対象になる Timeout
+            return decision_timeout();
+        } catch (const ExternalAIProcessExitError& error) {
+            return decision_error("process_exit", error.what());
+        } catch (const ExternalAIProtocolError& error) {
+            // 不正な応答は安定したコードの Error として返す
+            return decision_error("invalid_response", error.what());
+        } catch (...) {
+            // 通信以外の失敗（書き込みの失敗など）は従来どおり呼び出し側へ伝える
+            throw;
+        }
+    }
+
     static ExternalAISessionConfig make_session_config(
         const AIPackageManifest& manifest,
         bool script) {
         const std::filesystem::path entry = resolve_entry_path(manifest);
         ExternalAISessionConfig config;
         config.response_timeout = std::chrono::milliseconds(manifest.timeout_ms);
+        // package の protocol_version 2 以上は lifecycle と DecisionResult v2 を使う。従来の package は V1 のまま
+        config.protocol = manifest.protocol_version >= 2
+            ? ExternalAIProtocolVersion::V2
+            : ExternalAIProtocolVersion::V1;
 
         if (script) {
             config.executable = manifest.executable.empty() ? "python" : manifest.executable;
@@ -117,6 +158,8 @@ private:
 
     AIPackageManifest manifest_;
     ExternalAISession session_;
+    std::string game_id_;
+    bool game_started_{false};
 };
 
 // Compatibility transport for old external packages. New packages use

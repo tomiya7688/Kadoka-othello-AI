@@ -27,6 +27,64 @@
 namespace kadoka::othello {
 namespace {
 
+// 応答の大きさの上限。壊れた AI が無限に行を送っても読み続けないための安全装置
+constexpr std::size_t kMaxResponseLines = 4096;
+constexpr std::size_t kMaxLineBytes = 64 * 1024;
+
+/*
+{
+  "責務": { "validate_game_id": "対局の識別子が frame に載せられる形かを検査する" },
+  "処理": ["空でないことを確かめる", "空白と制御文字を含まないことを確かめる"],
+  "引数": { "game_id": "検査する対局の識別子" },
+  "例外": { "std::invalid_argument": "形式が不正な場合" }
+}
+*/
+void validate_game_id(std::string_view game_id) {
+    if (game_id.empty()) {
+        throw std::invalid_argument("external AI game id must not be empty");
+    }
+    for (const char ch : game_id) {
+        const auto byte = static_cast<unsigned char>(ch);
+        if (byte <= 0x20 || byte == 0x7f) {
+            throw std::invalid_argument("external AI game id must not contain spaces or control characters");
+        }
+    }
+}
+
+/*
+{
+  "責務": { "validate_session_config": "設定の組み合わせが成り立つかを、子プロセスを起動する前に検査する" },
+  "処理": [
+    "実行ファイルが空でないことを確かめる",
+    "ReusableWithReset は V2 でなければ拒否する（ACK によるリセットの確認が必要なため）"
+  ],
+  "引数": { "config": "検査する設定" },
+  "戻り値": { "ExternalAISessionConfig": "検査を通った設定の写し" },
+  "例外": { "std::invalid_argument": "設定が成り立たない場合" }
+}
+*/
+ExternalAISessionConfig validate_session_config(const ExternalAISessionConfig& config) {
+    if (config.executable.empty()) {
+        throw std::invalid_argument("external AI executable must not be empty");
+    }
+    if (config.session_mode == ExternalAISessionMode::ReusableWithReset &&
+        config.protocol != ExternalAIProtocolVersion::V2) {
+        throw std::invalid_argument("reusable_with_reset requires protocol v2");
+    }
+    return config;
+}
+
+/*
+{
+  "責務": { "build_request": "V1 の request frame を作る" },
+  "引数": {
+    "request_id": "応答と照合する要求の ID",
+    "input": "送る盤面の状態"
+  },
+  "戻り値": { "string": "request、state、end の3行からなる frame" },
+  "例外": { "std::invalid_argument": "盤面が無い場合" }
+}
+*/
 std::string build_request(std::size_t request_id, const AIInput& input) {
     if (input.board == nullptr) {
         throw std::invalid_argument("external AI session requires board input");
@@ -37,6 +95,78 @@ std::string build_request(std::size_t request_id, const AIInput& input) {
     out << "state " << core_state_protocol_json(input) << '\n';
     out << "end\n";
     return out.str();
+}
+
+/*
+{
+  "責務": { "build_lifecycle_frame": "start_game または end_game の frame を作る" },
+  "引数": {
+    "command": "start_game または end_game",
+    "request_id": "ACK と照合する要求の ID",
+    "game_id": "対局の識別子"
+  },
+  "戻り値": { "string": "command ID game、end の2行からなる frame" }
+}
+*/
+std::string build_lifecycle_frame(std::string_view command, std::size_t request_id, std::string_view game_id) {
+    std::ostringstream out;
+    out << command << ' ' << request_id << ' ' << game_id << '\n';
+    out << "end\n";
+    return out.str();
+}
+
+/*
+{
+  "責務": { "build_decision_frame": "V2 の think または inspect の frame を作る" },
+  "処理": [
+    "ヘッダに command・request ID・game ID を載せる",
+    "deadline_ms に応答の制限時間を載せる（AI が時間を見積もるための情報）",
+    "状態は CoreState v2 で送る"
+  ],
+  "引数": {
+    "command": "think または inspect",
+    "request_id": "応答と照合する要求の ID",
+    "game_id": "対局の識別子",
+    "deadline": "この判断に許される制限時間",
+    "input": "送る盤面の状態"
+  },
+  "戻り値": { "string": "frame の全行" },
+  "例外": { "std::invalid_argument": "盤面が無い場合" }
+}
+*/
+std::string build_decision_frame(
+    std::string_view command,
+    std::size_t request_id,
+    std::string_view game_id,
+    std::chrono::milliseconds deadline,
+    const AIInput& input) {
+    if (input.board == nullptr) {
+        throw std::invalid_argument("external AI session requires board input");
+    }
+
+    std::ostringstream out;
+    out << command << ' ' << request_id << ' ' << game_id << '\n';
+    out << "deadline_ms " << deadline.count() << '\n';
+    out << "state " << core_state_v2_to_json(input) << '\n';
+    out << "end\n";
+    return out.str();
+}
+
+/*
+{
+  "責務": { "expect_ack": "ACK の応答が要求の ID と一致し、余計な行が無いかを検査する" },
+  "処理": ["最初の行が ack と要求の ID であることを確かめる", "ACK は ack 行だけで、他の行を持たないことを確かめる"],
+  "引数": {
+    "lines": "読み切った応答の行（end を含まない）",
+    "request_id": "期待する要求の ID"
+  },
+  "例外": { "ExternalAIProtocolError": "ACK の内容が規約に合わない場合" }
+}
+*/
+void expect_ack(const std::vector<std::string>& lines, std::size_t request_id) {
+    if (lines.size() != 1 || lines.front() != "ack " + std::to_string(request_id)) {
+        throw ExternalAIProtocolError("external AI did not acknowledge the lifecycle command");
+    }
 }
 
 AIInspection parse_response(
@@ -207,21 +337,59 @@ public:
         write_all(request);
     }
 
-    std::vector<std::string> read_response(std::size_t request_id) {
+    /*
+    {
+      "責務": { "read_response": "期待するヘッダの行で始まる応答を end まで読み切る" },
+      "処理": [
+        "最初の行がヘッダと一致しなければ protocol error にする",
+        "end まで行を集める。行数が上限を超えたら protocol error にする"
+      ],
+      "引数": { "expected_header": "期待するヘッダ行（例: result 3、ack 2）" },
+      "戻り値": { "vector<string>": "ヘッダを含む応答の行（end は含まない）" },
+      "例外": {
+        "ExternalAITimeoutError": "制限時間内に読み切れなかった場合",
+        "ExternalAIProcessExitError": "読み切る前に子プロセスが終了した場合",
+        "ExternalAIProtocolError": "ヘッダが違う、または行数が上限を超えた場合"
+      }
+    }
+    */
+    std::vector<std::string> read_response(const std::string& expected_header) {
         std::vector<std::string> lines;
-        const std::string expected = "result " + std::to_string(request_id);
         const std::string first = read_line(config_.response_timeout);
-        if (first != expected) {
-            throw ExternalAIProtocolError("external AI response does not begin with expected result frame");
+        if (first != expected_header) {
+            throw ExternalAIProtocolError("external AI response does not begin with expected frame");
         }
         lines.push_back(first);
 
         while (true) {
             const std::string line = read_line(config_.response_timeout);
             if (line == "end") break;
+            if (lines.size() >= kMaxResponseLines) {
+                throw ExternalAIProtocolError("external AI response has too many lines");
+            }
             lines.push_back(line);
         }
         return lines;
+    }
+
+    /*
+    {
+      "責務": { "response_timeout": "1回の応答の制限時間を返す。V2 の deadline_ms に使う" },
+      "戻り値": { "milliseconds": "設定された制限時間" }
+    }
+    */
+    std::chrono::milliseconds response_timeout() const {
+        return config_.response_timeout;
+    }
+
+    /*
+    {
+      "責務": { "close_child": "子プロセスの入力を閉じ、終了を待つ（ProcessPerMatch の end_game 用）" },
+      "副作用": "stdin と stdout を閉じ、子プロセスを終了させる"
+    }
+    */
+    void close_child() noexcept {
+        stop();
     }
 
 private:
@@ -406,7 +574,7 @@ private:
             const ssize_t written = write_without_sigpipe(stdin_fd_, data.data() + offset, data.size() - offset);
             if (written < 0) {
                 if (errno == EINTR) continue;
-                if (errno == EPIPE) throw std::runtime_error("external AI process closed stdin");
+                if (errno == EPIPE) throw ExternalAIProcessExitError("external AI process closed stdin");
                 throw std::runtime_error("failed to write external AI request");
             }
             if (written == 0) throw std::runtime_error("external AI stdin closed");
@@ -426,6 +594,10 @@ private:
                 return line;
             }
 
+            // 改行の無い行が大きくなりすぎたら、壊れた応答として打ち切る
+            if (read_buffer_.size() > kMaxLineBytes) {
+                throw ExternalAIProtocolError("external AI response line is too long");
+            }
             const auto now = std::chrono::steady_clock::now();
             if (now >= deadline) {
                 throw ExternalAITimeoutError();
@@ -438,7 +610,7 @@ private:
             }
             if (available == 0) {
                 if (WaitForSingleObject(process_, 0) == WAIT_OBJECT_0) {
-                    throw std::runtime_error("external AI process exited before response completed");
+                    throw ExternalAIProcessExitError("external AI process exited before response completed");
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
@@ -469,8 +641,9 @@ private:
                 if (errno == EINTR) continue;
                 throw std::runtime_error("failed to read external AI response");
             }
+            // 読み込みが 0 のときは子プロセスが stdout を閉じた（終了した）ことを表す
             if (read == 0) {
-                throw std::runtime_error("external AI process exited before response completed");
+                throw ExternalAIProcessExitError("external AI process exited before response completed");
             }
             read_buffer_.append(buffer, static_cast<std::size_t>(read));
 #endif
@@ -491,16 +664,81 @@ private:
 };
 
 ExternalAISession::ExternalAISession(ExternalAISessionConfig config)
-    : impl_(std::make_unique<Impl>(std::move(config))) {}
+    : protocol_(config.protocol),
+      session_mode_(config.session_mode),
+      impl_(std::make_unique<Impl>(validate_session_config(config))) {}
 
 ExternalAISession::~ExternalAISession() = default;
 ExternalAISession::ExternalAISession(ExternalAISession&&) noexcept = default;
 ExternalAISession& ExternalAISession::operator=(ExternalAISession&&) noexcept = default;
 
+void ExternalAISession::start_game(std::string_view game_id) {
+    // V1 には lifecycle が無いので、何もしない（従来の AI の挙動を変えない）
+    if (protocol_ != ExternalAIProtocolVersion::V2) return;
+    if (game_state_ == ExternalAIGameState::Active) {
+        throw std::logic_error("external AI game is already active");
+    }
+    if (game_state_ == ExternalAIGameState::Finished) {
+        throw std::logic_error("process_per_match session cannot start another game");
+    }
+    validate_game_id(game_id);
+
+    const std::size_t request_id = next_request_id_++;
+    impl_->write_request(build_lifecycle_frame("start_game", request_id, game_id));
+    // 再利用する子プロセスでも、リセットの ACK を受けてから対局を始める
+    expect_ack(impl_->read_response("ack " + std::to_string(request_id)), request_id);
+
+    game_id_ = std::string(game_id);
+    game_state_ = ExternalAIGameState::Active;
+}
+
+void ExternalAISession::end_game() {
+    if (protocol_ != ExternalAIProtocolVersion::V2) return;
+    if (game_state_ != ExternalAIGameState::Active) return;
+
+    if (session_mode_ == ExternalAISessionMode::ProcessPerMatch) {
+        // 1対局1プロセスなので、stdin を閉じて子プロセスを終わらせる
+        impl_->close_child();
+        game_state_ = ExternalAIGameState::Finished;
+        return;
+    }
+
+    const std::size_t request_id = next_request_id_++;
+    impl_->write_request(build_lifecycle_frame("end_game", request_id, game_id_));
+    expect_ack(impl_->read_response("ack " + std::to_string(request_id)), request_id);
+    game_id_.clear();
+    game_state_ = ExternalAIGameState::NotStarted;
+}
+
+AIOutput ExternalAISession::think(const AIInput& input) {
+    if (protocol_ == ExternalAIProtocolVersion::V1) {
+        return exchange_v1(input).output;
+    }
+    // 候補と診断は think では受け取らない（軽い応答）。標準の計測値と判断だけを返す
+    return exchange_v2("think", input).output;
+}
+
 AIInspection ExternalAISession::inspect(const AIInput& input) {
+    if (protocol_ == ExternalAIProtocolVersion::V1) {
+        return exchange_v1(input);
+    }
+    return exchange_v2("inspect", input);
+}
+
+AIInspection ExternalAISession::exchange_v1(const AIInput& input) {
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_request(request_id, input));
-    return parse_response(request_id, impl_->read_response(request_id));
+    return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id)));
+}
+
+AIInspection ExternalAISession::exchange_v2(std::string_view command, const AIInput& input) {
+    if (game_state_ != ExternalAIGameState::Active) {
+        throw std::logic_error("start_game must be called before think or inspect");
+    }
+    const std::size_t request_id = next_request_id_++;
+    impl_->write_request(build_decision_frame(
+        command, request_id, game_id_, impl_->response_timeout(), input));
+    return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id)));
 }
 
 }  // namespace kadoka::othello

@@ -19,6 +19,7 @@ enum class Mode {
     Error,
     BadPolicy,
     BadMetric,
+    NoAck,
 };
 
 Mode parse_mode(int argc, char** argv) {
@@ -32,6 +33,7 @@ Mode parse_mode(int argc, char** argv) {
         if (arg == "--mode=error") return Mode::Error;
         if (arg == "--mode=badpolicy") return Mode::BadPolicy;
         if (arg == "--mode=badmetric") return Mode::BadMetric;
+        if (arg == "--mode=noack") return Mode::NoAck;
     }
     return Mode::Normal;
 }
@@ -46,11 +48,17 @@ int main(int argc, char** argv) {
     std::string line;
 
     while (std::getline(std::cin, line)) {
-        if (line.rfind("request ", 0) != 0) continue;
+        // ヘッダ行: request（V1）、think・inspect（V2）、start_game・end_game（V2 の lifecycle）
+        const bool lifecycle = line.rfind("start_game ", 0) == 0 || line.rfind("end_game ", 0) == 0;
+        const bool decision = line.rfind("request ", 0) == 0 || line.rfind("think ", 0) == 0 ||
+                              line.rfind("inspect ", 0) == 0;
+        if (!lifecycle && !decision) continue;
 
+        // 本文の読み込みで line が変わるので、ヘッダは先に写しておく
+        const std::string header = line;
         std::size_t request_id = 0;
         {
-            std::istringstream parser(line);
+            std::istringstream parser(header);
             std::string kind;
             parser >> kind >> request_id;
         }
@@ -61,8 +69,14 @@ int main(int argc, char** argv) {
                 state_json = line.substr(6);
             }
         }
-        if (state_json.empty()) return 18;
 
+        if (lifecycle) {
+            // NoAck は start_game に ACK を返さない（ACK 必須の検査用）
+            if (mode == Mode::NoAck && header.rfind("start_game ", 0) == 0) continue;
+            std::cout << "ack " << request_id << "\nend\n" << std::flush;
+            continue;
+        }
+        if (state_json.empty()) return 18;
         const CoreState state = parse_core_state_json(state_json);
         const Board board = board_from_core_state(state);
         const auto legal_moves = rules::legal_moves(board, state.side_to_move);
