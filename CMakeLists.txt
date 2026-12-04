@@ -124,6 +124,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/dataset_pool.cpp
         src/confidence.cpp
         src/calibration_eval.cpp
+        src/risk_calibration.cpp
         src/relabel.cpp
         src/teacher_label.cpp
         src/kadoka_othello/candidate_coverage.cpp
@@ -833,6 +834,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_calibration_eval_tests
             COMMAND kadoka_calibration_eval_tests
+        )
+
+        add_executable(kadoka_risk_calibration_tests
+            src/tests/risk_calibration_tests.cpp
+        )
+
+        target_link_libraries(kadoka_risk_calibration_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_risk_calibration_tests
+            COMMAND kadoka_risk_calibration_tests
         )
 
         add_executable(kadoka_model_record_tests

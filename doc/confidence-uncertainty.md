@@ -253,7 +253,7 @@ raw factors
 - `LogisticCalibrator(slope, intercept)`: Platt scaling。logit空間で線形変換します。
 - `TemperatureCalibrator(temperature)`: temperature scaling。logitを温度で割ります。温度が1より大きいと0.5側へ寄ります。
 
-isotonic・board-size/phase bucketは未実装です。追加時は同じI/Fを実装します。`version()` には校正parameterを含め、設定変更がhashへ反映されるようにします。
+routing用の `IScoreCalibrator` へのisotonic・board-size/phase bucketの追加は未実装です。isotonic・bucketの校正器は、確率的riskの校正（後述の「リスク校正と閾値profile」）で実装しています。追加時は同じI/Fを実装します。`version()` には校正parameterを含め、設定変更がhashへ反映されるようにします。
 
 ### 必須metadata
 
@@ -350,8 +350,101 @@ exact solverまたはstrong searchを教師にしたholdoutで、校正済みの
 ### 残件
 
 - holdoutの生成（exact solver・strong search の結果を sample へ変換する処理）は、Multi-engine Relabelingの実装後に接続します。
-- isotonic・board-size/phase別のcalibratorの比較は、calibrator を追加する時に同じ gate へかけます。
+- routing用の `IScoreCalibrator` へ isotonic・board-size/phase別の校正器を追加する場合は、同じ gate へかけます（確率的riskの校正側は #280 で実装済みです）。
 - 6x6 / 8x8 / 10x10 と phase の全組み合わせを回す実データの評価は、holdout の生成後に行います。
+
+## リスク校正と閾値profile（#280）
+
+確率的なrisk出力（壊滅的な手の確率と、regret閾値内の安全な手の確率）を、教師の正解に合わせて校正し、hard reject・soft penalty・信頼ガードの閾値判定へ使えるようにします。実装は `src/kadoka_othello/risk_calibration.hpp` と `src/risk_calibration.cpp` にあります。総合信頼度の校正（前節）とは別の経路で、既存の `LogisticCalibrator`・`TemperatureCalibrator`・`evaluate_calibration_holdout()` を再利用します。
+
+```text
+raw risk（未校正）     校正用dataset（training と分離）
+  -> fit_risk_calibration_model()   Platt・温度・isotonic の校正器（targetごと、bucket別も可）
+  -> calibrate_risk_score()         RiskScoreRecord（raw と calibrated を別フィールドで保存）
+  -> decide_risk_filter()           CalibratedRiskScore と CalibratedRoutingScore だけを受け取る
+  -> evaluate_risk_calibration()    holdoutでの指標と reliability artifact
+```
+
+### 出力と型
+
+- `RiskRawScore` は未校正の `p_catastrophic` と `p_safe_within_regret` を持ちます。
+- `CalibratedRiskScore` は校正済みの値だけを持つ別の型で、未校正の値から直接作れません。閾値判定の入力は、この型と `CalibratedRoutingScore` だけです。
+- `RiskScoreRecord` は raw と calibrated を別フィールドで保存し、target ごとに使った bucket 名（`board=8;phase=midgame`、無ければ `global`）も残します。
+- 任意項目の「expected regret 区間」は未実装です（残件）。
+
+### 校正器
+
+| 方式 | 内容 | fit |
+| --- | --- | --- |
+| Platt | logit空間の傾きと切片 | Newton法（正則化つき、傾き・切片は±50で挟む） |
+| temperature | logitを温度で割る | 黄金分割探索（温度の対数を0.05〜20で探す） |
+| isotonic | 単調増加の階段関数 | pool adjacent violators |
+
+`RiskCalibrationOptions::use_buckets` が真なら、board_size と phase の bucket ごとに別の校正器を作ります。bucket の件数が `min_bucket_samples`（既定30）未満、または正誤の片方しか無い時は、その bucket を作らず global の校正器へ落とします。Platt と温度は既存の校正器クラスへ委譲し、式を二重実装しません。
+
+### 校正 dataset と training dataset の分離
+
+`fit_risk_calibration_model()` は次を拒否します。
+
+- 校正 dataset と training dataset の版が同じ
+- 学習に使った `sample_id`（`RiskFitContext::training_sample_ids`）が校正 sample に含まれる
+- `sample_id` の重複
+- 版・識別子の空
+
+未校正の score で hard reject しないため、閾値判定は校正済みの型だけを受け取ります。
+
+### Threshold profile
+
+`RiskThresholdProfile` の項目と既定値（すべて差替え可能な初期値であり、正しい定義ではありません）は次の通りです。
+
+| 項目 | 既定 | 意味 |
+| --- | --- | --- |
+| `hard_reject_threshold` | 0.9 | 校正済み `p_catastrophic` がこれ以上で hard reject の候補 |
+| `soft_penalty_threshold` | 0.5 | 校正済み `p_catastrophic` がこれ以上で soft penalty（hard 以下であること） |
+| `minimum_confidence` | 0.5 | routingの校正済み総合信頼度がこれ未満なら hard reject せず soft penalty に留める |
+| `safe_probability_threshold` | 0.5 | 校正済み `p_safe_within_regret` がこれ以上の手を安全手とする |
+| `minimum_safe_moves` | 1 | hard reject 後に残すべき安全手の最低数 |
+| `least_bad_fallback` | `lowest_catastrophic` | 安全手が足りない時、全候補の中で `p_catastrophic` が最小の手を選ぶ |
+
+`RiskThresholdProfileSet` は既定 profile と上書きを持ちます。上書きのキーは `board=8;phase=midgame`・`board=8`・`phase=endgame` の形式で、選択は両方一致、盤面のみ、段階のみ、既定の順に最も具体的なものを使います。
+
+`decide_risk_filter()` の規則は次の通りです。
+
+1. 総合信頼度が `minimum_confidence` 以上の候補だけ hard reject の判定を信頼する。
+2. 信頼済みで `p_catastrophic` が `hard_reject_threshold` 以上の候補を hard reject する。
+3. hard reject されず `p_safe_within_regret` が閾値以上の候補を安全手とする。
+4. 安全手が `minimum_safe_moves` 以上あれば、残りから安全手を優先して選ぶ。
+5. 足りなければ least_bad fallback として、全候補の中で `p_catastrophic` が最小の手を選ぶ。
+
+### 評価指標と reliability artifact
+
+`evaluate_risk_calibration()` は、壊滅的 target と安全 target のそれぞれについて、校正前後の指標を `CalibrationEvalReport` で作ります。指標は Brier・ECE・NLL・reliability bin を含みます。壊滅的 target は「安全である」を正解にして信頼度 `1 - p_catastrophic` で評価します。
+
+hard reject の指標（`RiskHardMetrics`）は次を数えます。
+
+- precision と recall（壊滅的な手を基準にする）
+- coverage（hard filter された手の割合）
+- false-safe（壊滅的なのに hard reject されず残った件数と割合。最も危険な誤り）
+- false-risk（hard reject されたのに壊滅的でなかった件数と割合）
+
+`risk_calibration_report_to_json()` は `kadoka.risk_calibration_report.v1` を書き、校正前後の `CalibrationEvalReport` を既存の `calibration_report_to_json()` の出力のまま埋め込みます。reliability artifact は bin を含みます。
+
+### 方式の比較と決定性
+
+`compare_risk_calibration_methods()` は同じ calibration と holdout で Platt・温度・isotonic を fit し、校正後の Brier・ECE・NLL を方式ごとに並べます。同じ入力からは同じモデルと報告を返します。
+
+### JSON の往復
+
+- `risk_calibration_model_to_json()` と `parse_risk_calibration_model()`（`kadoka.risk_calibration_model.v1`）
+- `risk_threshold_profiles_to_json()` と `parse_risk_threshold_profiles()`（`kadoka.risk_threshold_profile.v1`）
+
+数値は17桁で書き、読み直して書き直すと同じ文字列になります。非有限の数値は書き出しを拒否します。
+
+### 残件
+
+- expected regret 区間の校正（任意項目）は未実装です。
+- 実データの holdout（exact・strong search を教師にした sample）への接続と、6x6・8x8・10x10 の全 phase での評価は、holdout の生成後に行います。
+- 既定の閾値（0.9・0.5 など）は実データで決めるまでの初期値です。
 
 ## 盤面size別parameter
 
