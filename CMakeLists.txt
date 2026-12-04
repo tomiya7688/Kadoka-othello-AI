@@ -121,6 +121,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/conversion.cpp
         src/dataset_pool.cpp
         src/confidence.cpp
+        src/calibration_eval.cpp
         src/relabel.cpp
     )
 
@@ -782,6 +783,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_confidence_tests
             COMMAND kadoka_confidence_tests
+        )
+
+        add_executable(kadoka_calibration_eval_tests
+            src/tests/calibration_eval_tests.cpp
+        )
+
+        target_link_libraries(kadoka_calibration_eval_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_calibration_eval_tests
+            COMMAND kadoka_calibration_eval_tests
         )
 
         add_executable(kadoka_model_record_tests

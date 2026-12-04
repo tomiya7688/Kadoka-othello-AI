@@ -287,6 +287,72 @@ isotonic・board-size/phase bucketは未実装です。追加時は同じI/Fを�
 - 校正は総合値だけに適用します。他の出力は未校正のまま診断に出します。
 - 評価器の不一致factor（`eval_model_disagreement`）が無いsampleは、epistemic_uncertaintyが1（不明）になり、総合値は0になります。多評価器のデータが無いsampleを信頼レーンへ入れないための安全側の既定値です。
 
+## 校正評価（holdout）と regression gate
+
+exact solverまたはstrong searchを教師にしたholdoutで、校正済みの総合信頼度が本当に「高いほど正しい」かを定量検証します（#202）。実装は `src/kadoka_othello/calibration_eval.hpp` と `src/calibration_eval.cpp` にあります。
+
+```text
+教師付き holdout（exact・strong search）
+  -> evaluate_calibration_holdout()   全体と slice 別の指標（CalibrationEvalReport）
+  -> calibration_report_to_json()     artifact（kadoka.calibration_report.v1）
+  -> compare_calibration_reports()    候補 calibrator と基準の regression gate
+```
+
+### 教師と holdout
+
+`TeacherLevel` は教師の品質を低い順に表します（game_result・single_engine・multi_engine_agreement・strong_search・exact）。holdout評価は `CalibrationEvalContext::min_teacher_level` 以上の教師だけを使い、既定は strong_search です。下限未満のsampleは捨てずに `excluded_low_teacher_count` へ件数を残します。
+
+教師条件を満たすsampleが1件も無い時は報告を作りません。校正を評価しないまま信頼レーンへ進めないための安全側の既定値です。`sample_id` の重複も拒否します。
+
+### 指標
+
+`compute_calibration_metrics()` は1群の指標を計算します。群は全体・`board_size=8`・`phase=midgame`・`teacher=exact`・`tag=exact_endgame` などの slice です。
+
+| 指標 | 意味 |
+| --- | --- |
+| ECE | 信頼度の区間（既定10）ごとに、正答率と平均confidenceの差の絶対値を件数で重み付けした平均 |
+| Brier | confidence と正誤（1・0）の二乗誤差の平均 |
+| NLL | 負の対数尤度の平均。確率は1e-6〜1-1e-6に丸める |
+| AUROC | 信頼度の低さで誤りを検出する能力。正誤の両方が無い群では無し |
+| 高confidence誤り率 | confidence が `high_confidence_threshold` 以上の中の誤りの割合 |
+| false-safe | 信頼レーン（confidence が `trust_threshold` 以上）へ入ったのに誤っていた件数と、全件数に対する割合 |
+| false-risk | 信頼レーン外へ回ったのに正しかった件数と、全件数に対する割合（再評価の無駄） |
+| reliability bins | 区間ごとの件数・誤りの件数・平均confidence・正答率 |
+
+件数0の群は指標を0にします（AUROCは無し）。slice には同じ `tag` を重ねて持つsampleを1回だけ入れます。
+
+### Artifact
+
+`calibration_report_to_json()` は次を書き出します。
+
+- format（`kadoka.calibration_report.v1`）、calibrator の識別子と版、dataset の版、教師の下限
+- 分割数と閾値、入力件数、除外件数
+- 全体と各sliceの指標（reliability bin を含む）
+
+ファイルの保存先は呼び出し側が決めます。計算自体は副作用を持ちません。同じholdoutからは同じJSONを返すように、sampleは `sample_id` 順に集計します。
+
+### Regression gate
+
+`compare_calibration_reports(candidate, baseline, profile)` は、新しいcalibratorや policy を旧版と比べ、次のどれかが起きたら失敗にします。
+
+1. dataset の版・分割数・閾値が基準と違う（比べられないため失敗）
+2. 必須 slice（既定は `teacher=exact`）が候補に件数を満たして無い
+3. 全体の高confidence誤り率、または全体のECEが基準より悪化した
+4. 基準で件数を満たす各sliceで、ECEが基準より増えた（既定 +0.01 まで）
+5. 基準で件数を満たす各sliceで、候補のECEが絶対上限（既定 0.15）を超えた
+6. 基準で件数を満たす各sliceで、高confidence誤り率が基準より増えた（既定は増加を許さない）
+7. 基準にあるsliceが候補に無い、または候補の件数が足りない
+
+基準の件数が `min_slice_count`（既定30）未満のsliceは比較せず `skipped_slice_count` に数えます。基準に高confidenceのsampleが無いsliceでは誤り率の比較を行いません。候補に高confidenceのsampleが無いことは、基準にある時だけ失敗にします。
+
+閾値は `CalibrationGateProfile` で管理する差替え可能な初期値であり、正しい定義ではありません。テストは既定値を固定して、閾値が変わった時に気付けるようにします。
+
+### 残件
+
+- holdoutの生成（exact solver・strong search の結果を sample へ変換する処理）は、Multi-engine Relabelingの実装後に接続します。
+- isotonic・board-size/phase別のcalibratorの比較は、calibrator を追加する時に同じ gate へかけます。
+- 6x6 / 8x8 / 10x10 と phase の全組み合わせを回す実データの評価は、holdout の生成後に行います。
+
 ## 盤面size別parameter
 
 `ConfidenceBoardParameters` を6x6 / 8x8 / 10x10で別設定できる。
