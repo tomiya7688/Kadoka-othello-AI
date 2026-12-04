@@ -21,6 +21,12 @@
 
 GPUのあるマシンは、Remote Controlで接続できる場合だけ使います。接続できない間は、CPUで回せる範囲に限ります。
 
+## デバイス選択（GPU優先）
+
+- 導入: `python3 tools/setup_torch.py` を使う。`nvidia-smi` でGPUを検出し、あればCUDA版（cu126）、無ければCPU版を入れる。公式インデックスに届かない場合は、PyPIの既定版へフォールバックする。
+- 実行: 学習コードは `tools/torch_device.py` の `select_device()` で device を決める。GPUが使えれば `cuda`、使えなければ `cpu` を返す。
+- GPUの有無は、導入時と実行時の両方で判定する。導入後にGPUを追加した場合は、`--device cuda` で導入し直す。
+
 ## 提案
 
 1. **資源予算**: 1回の学習の上限を、CPU 4コア、メモリ 8GiB、ディスク 10GB とします。上限を超える学習は、設定を縮小するか、GPUのあるマシンで実行します。
