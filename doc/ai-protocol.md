@@ -77,7 +77,21 @@ Headless は判断結果で手を適用する。Move は手を指し、Pass は�
 
 外部AIの応答の内容が規約に合わない場合（手・候補・診断の書式が不正、要求番号の不一致、未知の記録、手の無い応答など）は `ExternalAIProtocolError` を送出する。persistent の外部AIはこれを安定したコード `invalid_response` の Error として返す。応答1行は読み切っているため、同じ子プロセスとの以後のやり取りは続けられる。通信の失敗（パイプの切断・プロセスの終了）は従来どおり例外のままである。
 
-標準の計測値（`nodes`・`simulations`・`depth`・`search_effort`）は、数として完全に読めた時だけ受理する。符号・空白・接頭辞・nan・inf は拒否する（#450）。未知の診断は、key と value をそのまま保持する。
+標準の計測値（`nodes`・`simulations`・`depth`・`search_effort`）は、数として完全に読めた時だけ受理する。符号・空白・接頭辞・nan・inf は拒否する（#450）。`search_effort` は負の値も拒否する。未知の診断は、key と value をそのまま保持する。
+
+### 計測値の単位と移行（#451）
+
+`search_effort` は単位が AI ごとに未定義だったため、経過時間と混ぜて使っていた。次の対応に分ける。
+
+| 項目 | 由来 | 単位 | 用途 |
+| --- | --- | --- | --- |
+| `nodes` / `simulations` / `depth` | AI の報告 | 個数・回数・手数 | 探索量の比較 |
+| `search_effort` | AI の報告（診断 `search_effort`） | 未定義 | AI が報告した値を見るだけ。比較に使わない |
+| `elapsed_ms` | Runtime が外側で測定 | ミリ秒 | 経過時間。Relabel の engine 結果に入る |
+
+- Relabel の JSON は、`search_effort` に AI の報告だけを出す（従来は未報告時に経過時間を入れていた）。経過時間は新しいキー `elapsed_ms` に出す。
+- Headless・League の集計（`total_search_effort`）は従来どおり AI の報告の合計で、キー名は変えない。
+- 単位の付いた拡張計測値は、`elapsed_ms` のように単位を名前に含めて表す。
 
 `think()` は手だけを返し、候補一覧を作らない。`inspect()` だけが候補と診断を作る（#450）。Evaluator は `think()` と `inspect()` が同じ評価の本体（`evaluate`）を使い、候補一覧の作成だけを切り替える。`think()` の候補の省略は公開の戻り値からは見えないが、作業量を減らす。
 

@@ -17,11 +17,25 @@ namespace kadoka::othello {
 
 using AIInput = CoreStateView;
 
+/*
+{
+  "責務": { "AIMoveMetrics": "1手の計測値を保持する（#451）" },
+  "フィールド": {
+    "nodes": "探索ノード数（個数）",
+    "simulations": "シミュレーション数（回数）",
+    "depth": "完了した探索の深さ（手数）",
+    "search_effort": "AI が報告した作業量。単位は AI ごとに未定義のため、比較に使わない",
+    "elapsed_ms": "Runtime が外側で測った経過時間（ミリ秒）。AI の報告は使わない"
+  },
+  "補足": ["search_effort と elapsed_ms は別の意味。混ぜて書かない"]
+}
+*/
 struct AIMoveMetrics {
     std::optional<std::uint64_t> nodes;
     std::optional<std::uint64_t> simulations;
     std::optional<std::size_t> depth;
     std::optional<double> search_effort;
+    std::optional<double> elapsed_ms;
 };
 
 /*

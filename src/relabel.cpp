@@ -168,6 +168,8 @@ void write_metrics(
     write_optional_size(out, metrics.depth);
     out << ",\"search_effort\":";
     write_optional_double(out, metrics.search_effort);
+    out << ",\"elapsed_ms\":";
+    write_optional_double(out, metrics.elapsed_ms);
     out << '}';
 }
 
@@ -1092,12 +1094,11 @@ RelabelBatchResult relabel_positions(
                     legal_moves);
             engine_result.metrics =
                 inspection.output.metrics;
-            if (!engine_result.metrics.search_effort) {
-                engine_result.metrics.search_effort =
-                    std::chrono::duration<double, std::milli>(
-                        engine_end -
-                        engine_start).count();
-            }
+            // 経過時間は Runtime が測る。AI の報告した search_effort とは混ぜない（#451）
+            engine_result.metrics.elapsed_ms =
+                std::chrono::duration<double, std::milli>(
+                    engine_end -
+                    engine_start).count();
             engine_result.candidates =
                 filter_engine_candidates(
                     inspection,

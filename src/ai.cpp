@@ -65,8 +65,11 @@ void apply_standard_ai_metric(
         }
         output.metrics.depth = static_cast<std::size_t>(depth);
     } else if (key == "search_effort") {
-        output.metrics.search_effort =
-            parse_double_metric(key, value);
+        const double effort = parse_double_metric(key, value);
+        if (effort < 0.0) {
+            throw std::invalid_argument("AI metric search_effort must not be negative");
+        }
+        output.metrics.search_effort = effort;
     }
 }
 

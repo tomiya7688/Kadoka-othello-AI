@@ -220,7 +220,7 @@ void test_standard_metric_parsing_is_strict() {
         KADOKA_REQUIRE(threw);
     }
 
-    const char* bad_double[] = {"nan", "inf", "1.5x", ""};
+    const char* bad_double[] = {"nan", "inf", "1.5x", "", "-1"};
     for (const char* value : bad_double) {
         AIOutput rejected;
         bool threw = false;

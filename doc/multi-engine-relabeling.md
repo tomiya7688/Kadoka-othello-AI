@@ -106,7 +106,8 @@ engine seedは、
   - nodes
   - simulations
   - depth
-  - search_effort
+  - search_effort（AI の報告。単位未定義）
+  - elapsed_ms（Runtime が測った経過時間、ミリ秒）
 - candidate evaluation
   - move
   - value
