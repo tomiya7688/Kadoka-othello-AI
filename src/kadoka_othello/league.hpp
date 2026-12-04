@@ -47,14 +47,15 @@ struct LeagueParticipantConfig {
 
 /*
 {
-  "責務": { "RatingPoolKey": "Rating を比べてよい単位を表す。盤面・勝敗規則・役割・規則の版が違えば別の pool になる（#447）" },
-  "フィールド": {
-    "board_size": "盤面の一辺",
-    "variant": "勝敗規則の種類",
-    "role": "AI の役割。リーグは評価の役割（Benchmark）で対局する",
-    "rules_version": "規則の版。既定は1"
+  "責務": { "RatingPoolKey": "Rating を比べてよい単位を表す。盤面・勝敗規則・役割・規則の版が違えば別の pool
+になる（#447）" }, "フィールド": { "board_size": "盤面の一辺", "variant": "勝敗規則の種類", "role": "AI
+の役割。リーグは評価の役割（Benchmark）で対局する", "rules_version": "規則の版。既定は1", "time_profile":
+"時間制御プロファイル（例: 5sec・1min）。空は未指定で、空の時は pool の文字列に含めない（#195）"
   },
-  "補足": ["pool が違う対局の結果は、同じ Rating に混ぜない"]
+  "補足": [
+    "pool が違う対局の結果は、同じ Rating に混ぜない",
+    "time_profile が空の時は従来の文字列と同じ。既存の Rating の key と記録の形式は変わらない"
+  ]
 }
 */
 struct RatingPoolKey {
@@ -62,6 +63,10 @@ struct RatingPoolKey {
     GameVariant variant{GameVariant::Standard};
     AIRole role{AIRole::Benchmark};
     std::uint32_t rules_version{1};
+
+    // 時間制御プロファイル。空は未指定を表す。
+    // 空でない時は canonical text に ":time-<profile>" を付けて別の pool にする（#195）。
+    std::string time_profile;
 };
 
 /*
@@ -356,8 +361,9 @@ struct LeagueRunOutputs {
 {
   "責務": { "rating_pool_key_text": "RatingPoolKey を比較と記録に使う canonical な文字列にする（#447）" },
   "引数": { "key": "文字列にする pool の鍵" },
-  "戻り値": { "string": "pool.v1:b<盤面>:<規則名>:<役割名>:r<規則の版>（例: pool.v1:b8:standard:benchmark:r1）" },
-  "エラー": { "invalid_argument": "役割が Benchmark 以外の時（リーグの対象外）" }
+  "戻り値": { "string": "pool.v1:b<盤面>:<規則名>:<役割名>:r<規則の版>。時間制御があれば末尾に :time-<profile>（例:
+pool.v1:b8:standard:benchmark:r1:time-5sec）" }, "エラー": { "invalid_argument": "役割が Benchmark
+以外、または時間制御が英数字・._- 以外を含む時（区切り文字と JSON を壊すため）" }
 }
 */
 [[nodiscard]] std::string rating_pool_key_text(const RatingPoolKey& key);

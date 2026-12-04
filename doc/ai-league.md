@@ -68,8 +68,15 @@ Rating を比べてよい単位を `RatingPoolKey` で表します。
 - variant（勝敗規則。現在は `standard` のみ）
 - role（リーグは評価の役割 `benchmark`）
 - rules_version（既定は 1）
+- time_profile（任意。#195）。時間制御（例: `5sec`・`1min`）。空は未指定
 
-canonical text は `pool.v1:b8:standard:benchmark:r1` です。pool が違う対局の結果は、同じ Rating に混ぜません。現在のリーグは board size ごとに1つの pool を使います。
+canonical text は `pool.v1:b8:standard:benchmark:r1` です。時間制御がある参加者の pool は、末尾に `:time-<profile>` を付けた `pool.v1:b8:standard:benchmark:r1:time-5sec` になります。time_profile に使えるのは英数字と `.`・`_`・`-` だけで、それ以外（空白・`:`・`|`・引用符）は pool の文字列を作らずに拒否します。pool が違う対局の結果は、同じ Rating に混ぜません。
+
+- 未指定（空）の pool の文字列は従来と同じです。既存の Rating の key と対局記録の `rating_pool` は変わりません。
+- 対局記録は、時間制御がある時だけ任意項目 `rating_time_profile` を書きます。読み直すと、同じ pool に戻ります（v1 の記録は未指定）。
+- 対局の pool は黒の参加者の時間制御から作ります。黒と白の時間制御が違う対局は、対局の前に `invalid_argument` で拒否します。
+
+現在のリーグは board size ごとに1つの pool を使い、時間制御の pool は参加者の時間制御で分けます。
 
 ## Persistent League Registry
 
@@ -176,7 +183,7 @@ CandidateとHall of Fameを組み合わせる。
 - `time_profile` は Registry の行に任意項目として保存する。未指定の行には項目を書かず、読み込み時は空として扱う。
 - 対局の `time_profile_fingerprint` は呼び出し側の `LeagueRunConfig.time_profile` から作るため、pairing の時間制御と実行時の設定が一致するかは呼び出し側の責任である。
 
-未実装（残件）: `RatingPoolKey` に時間制御を入れることは、Rating の比較単位を変える設計変更になる。現時点では pool は盤面・variant・role・規則版だけで分けるため、時間制御が違う参加者の Rating は同じ pool に入る。pool への追加は設計を決めてから別に行う（[Rating](#rating) を参照）。CLI から `time_profile` を指定する口は未追加。
+Rating の単位（#195 で実装）: `RatingPoolKey` に任意項目 `time_profile` を加えました。時間制御が違う参加者の Rating は、別の pool（key）に入ります。pool の決め方と文字列は [RatingPool](#ratingpool) を参照してください。参加者 ID は変えていないため、registry の既存の行と ID はそのまま使えます。CLI から `time_profile` を指定する口は未追加です。
 
 ## 色交換
 
@@ -239,11 +246,10 @@ Glicko-2（#195）。公式の手順（glicko.net）で、rating・RD（deviatio
 - NaN・Inf・RD/σの非正値・得点の範囲外・τの非正値は例外で拒否する
 - `replay_league_ratings` が対局記録だけから、実行結果の rating・RD・σ・対局数を再計算する
 - 盤面（pool）が違う対局は別の Rating の key に入り、混ざらない
+- 時間制御が違う対局は別の Rating の key に入り、混ざらない（`rating_pool_key_text` の `:time-<profile>`、#195）
+- 時間制御が違う二人の対局は、対局の前に拒否する（#195）
 
-残件（#195 のまま open）:
-
-- 時間制御（5sec / 1min 等）の pool 分離。`RatingPoolKey` に時間の項目は無いため、設計変更として別に決める（「時間制御プロファイルの分離（#193）」の節を参照。pairing の分離は #193 で実装済み）
-- board size・time profile別の rating view（表示）。現在の Registry と対局記録に表示用の集計は無い
+表示（#195）: `league_rating_views` は Registry の参加者を盤面と時間制御ごとの表（`LeagueRatingView`）に分けます。各表は pool の文字列と、rating の高い順の行（rating・RD・σ・対局数・勝ち・負け・引き分け）を持ちます。`write_league_rating_view_text` はタブ区切りで書きます。表は読み取りだけで Registry を変えません。CLI からの表示の入口は未追加です。
 
 board sizeはparticipant identityに含まれ、schedulerもboard sizeを明示するため6x6 / 8x8 / 10x10 ratingが混在しない。
 

@@ -1612,6 +1612,121 @@ void test_schedule_time_profile_separation(const std::string& manifest_path) {
     KADOKA_REQUIRE(legacy.participant.config.time_profile.empty());
 }
 
+/*
+{
+  "責務": { "test_time_profile_rating_pool": "時間制御プロファイルで Rating
+の単位（pool）と表示の表が分かれることを確かめる（#195）" }, "処理": [ "pool の文字列:
+未指定は従来と同じ文字列、時間制御があれば末尾に :time-<profile> を付ける", "不正な時間制御（空白・':'・引用符）は pool
+の文字列を作らず拒否する", "同じ時間制御の対局は記録に時間制御を書き、読み直しても同じ pool になる",
+    "時間制御が違う二人の対局は、対局の前に拒否する",
+    "記録から作った Rating は、時間制御の違う pool の key に混ざらない",
+    "Registry の表は盤面と時間制御ごとに分かれ、rating の高い順に並ぶ"
+  ],
+  "引数": { "manifest_path": "テスト用 manifest の場所" }
+}
+*/
+void test_time_profile_rating_pool(const std::string& manifest_path) {
+    // 未指定の pool の文字列は従来と同じ（既存の Rating の key を変えない）
+    const RatingPoolKey untimed{6, GameVariant::Standard, AIRole::Benchmark, 1};
+    KADOKA_REQUIRE(rating_pool_key_text(untimed) == "pool.v1:b6:standard:benchmark:r1");
+    RatingPoolKey timed = untimed;
+    timed.time_profile = "5sec";
+    KADOKA_REQUIRE(rating_pool_key_text(timed) == "pool.v1:b6:standard:benchmark:r1:time-5sec");
+    KADOKA_REQUIRE(rating_pool_key_text(timed) != rating_pool_key_text(untimed));
+
+    // 区切り文字や引用符を含む時間制御は、pool の文字列にせず拒否する
+    for (const std::string bad : {std::string("5 sec"), std::string("a:b"), std::string("a\"b"), std::string("a|b")}) {
+        RatingPoolKey broken = untimed;
+        broken.time_profile = bad;
+        bool rejected = false;
+        try {
+            (void)rating_pool_key_text(broken);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        KADOKA_REQUIRE(rejected);
+    }
+
+    LeagueParticipantConfig config;
+    config.manifest_path = manifest_path;
+    config.board_size = 6;
+    config.seed = 4101;
+    config.config_hash = "timed-a";
+    config.time_profile = "5sec";
+    const LeagueParticipant first = load_league_participant(config);
+    config.seed = 4102;
+    config.config_hash = "timed-b";
+    const LeagueParticipant second = load_league_participant(config);
+    LeagueParticipantConfig untimed_config = config;
+    untimed_config.seed = 4103;
+    untimed_config.time_profile.clear();
+    const LeagueParticipant untimed_player = load_league_participant(untimed_config);
+
+    // 時間制御が違う二人は、対局の前に拒否される
+    LeagueRunConfig run_config;
+    run_config.games_per_color = 1;
+    run_config.seed = 4104;
+    bool mixed_rejected = false;
+    try {
+        (void)run_round_robin_league(std::vector<LeagueParticipant>{first, untimed_player}, run_config);
+    } catch (const std::invalid_argument&) {
+        mixed_rejected = true;
+    }
+    KADOKA_REQUIRE(mixed_rejected);
+
+    // 同じ時間制御の対局は pool に時間制御を持ち、記録を読み直しても同じ pool になる
+    std::ostringstream game_log;
+    const LeagueRunResult result =
+        run_round_robin_league(std::vector<LeagueParticipant>{first, second}, run_config, &game_log, nullptr);
+    KADOKA_REQUIRE(result.games.size() == 2);
+    for (const LeagueGameRecord& game : result.games) {
+        KADOKA_REQUIRE(game.rating_pool.time_profile == "5sec");
+        KADOKA_REQUIRE(rating_pool_key_text(game.rating_pool) == "pool.v1:b6:standard:benchmark:r1:time-5sec");
+    }
+    std::string line;
+    std::istringstream lines(game_log.str());
+    std::getline(lines, line);
+    const LeagueGameRecord parsed = parse_league_game_record(line);
+    KADOKA_REQUIRE(parsed.rating_pool.time_profile == "5sec");
+    KADOKA_REQUIRE(rating_pool_key_text(parsed.rating_pool) == rating_pool_key_text(result.games.front().rating_pool));
+
+    // 記録から作った Rating は、時間制御つきの pool の key にだけ入る
+    const std::map<std::string, LeagueRating> replayed = replay_league_ratings({}, result.games);
+    KADOKA_REQUIRE(replayed.count(league_rating_key(timed, first.participant_id)) == 1);
+    KADOKA_REQUIRE(replayed.count(league_rating_key(untimed, first.participant_id)) == 0);
+    KADOKA_REQUIRE(replayed.size() == 2);
+
+    // Registry の表は盤面と時間制御ごとに分け、rating の高い順に並べる
+    LeagueRegistry registry;
+    registry.register_entry(make_timed_entry(manifest_path, 7101, "5sec", LeagueParticipantRole::Candidate, 6));
+    registry.register_entry(make_timed_entry(manifest_path, 7102, "5sec", LeagueParticipantRole::Champion, 6));
+    registry.register_entry(make_timed_entry(manifest_path, 7103, "1min", LeagueParticipantRole::Candidate, 6));
+    registry.register_entry(make_timed_entry(manifest_path, 7104, "", LeagueParticipantRole::Candidate, 6));
+    registry.register_entry(make_timed_entry(manifest_path, 7105, "5sec", LeagueParticipantRole::Candidate, 8));
+    registry.entries()[0].rating.rating = 1600.0;
+    registry.entries()[1].rating.rating = 1500.0;
+    registry.entries()[4].rating.rating = 1450.0;
+
+    const std::vector<LeagueRatingView> views = league_rating_views(registry);
+    KADOKA_REQUIRE(views.size() == 4);
+    // 並びは盤面の昇順、同じ盤面は時間制御の文字列の昇順（未指定が先）
+    KADOKA_REQUIRE(views[0].board_size == 6 && views[0].time_profile.empty());
+    KADOKA_REQUIRE(views[0].pool == "pool.v1:b6:standard:benchmark:r1");
+    KADOKA_REQUIRE(views[1].board_size == 6 && views[1].time_profile == "1min");
+    KADOKA_REQUIRE(views[2].board_size == 6 && views[2].time_profile == "5sec");
+    KADOKA_REQUIRE(views[2].pool == "pool.v1:b6:standard:benchmark:r1:time-5sec");
+    KADOKA_REQUIRE(views[3].board_size == 8 && views[3].time_profile == "5sec");
+    KADOKA_REQUIRE(views[2].rows.size() == 2);
+    KADOKA_REQUIRE(views[2].rows[0].participant_id == registry.entries()[0].participant.participant_id);
+    KADOKA_REQUIRE(views[2].rows[0].rating.rating == 1600.0);
+    KADOKA_REQUIRE(views[2].rows[1].rating.rating == 1500.0);
+
+    std::ostringstream text;
+    write_league_rating_view_text(views[2], text);
+    KADOKA_REQUIRE(text.str().find("# pool=pool.v1:b6:standard:benchmark:r1:time-5sec\n") == 0);
+    KADOKA_REQUIRE(text.str().find("participant_id\trole\trating") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 2);
     const std::string manifest_path = argv[1];
@@ -1624,6 +1739,7 @@ int main(int argc, char** argv) {
     test_identity_registry_validation_and_round_trip(manifest_path);
     test_schedule_board_sizes_duplicates_and_balance(manifest_path);
     test_schedule_time_profile_separation(manifest_path);
+    test_time_profile_rating_pool(manifest_path);
     test_paired_color_swap_and_fixed_seed_replay(manifest_path);
     test_glicko2_reference_and_properties();
     test_league_replay_and_pool_separation(manifest_path);

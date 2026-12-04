@@ -397,23 +397,20 @@ void write_game_log(std::ostream& output, const LeagueGameRecord& record) {
            << ",\"white_rating_after\":" << record.white_rating_after
            << ",\"black_deviation_after\":" << record.black_deviation_after
            << ",\"white_deviation_after\":" << record.white_deviation_after
-           << ",\"schema_version\":" << record.schema_version
-           << ",\"rating_pool\":\"" << rating_pool_key_text(record.rating_pool) << "\""
-           << ",\"variant\":\"" << game_variant_name(record.rating_pool.variant) << "\""
-           << ",\"role\":\"benchmark\""
-           << ",\"rules_version\":" << record.rating_pool.rules_version
-           << ",\"black_participant_fingerprint\":\""
-           << escape_json(record.black_participant_fingerprint) << "\""
-           << ",\"white_participant_fingerprint\":\""
-           << escape_json(record.white_participant_fingerprint) << "\""
-           << ",\"time_profile_fingerprint\":\""
-           << escape_json(record.time_profile_fingerprint) << "\""
-           << ",\"opening_set_fingerprint\":\""
-           << escape_json(record.opening_set_fingerprint) << "\""
-           << ",\"execution_environment_fingerprint\":\""
-           << escape_json(record.execution_environment_fingerprint) << "\""
-           << ",\"failure_reason\":\""
-           << league_failure_reason_name(record.failure_reason) << "\"";
+           << ",\"schema_version\":" << record.schema_version << ",\"rating_pool\":\""
+           << rating_pool_key_text(record.rating_pool) << "\"" << ",\"variant\":\""
+           << game_variant_name(record.rating_pool.variant) << "\"" << ",\"role\":\"benchmark\""
+           << ",\"rules_version\":" << record.rating_pool.rules_version;
+    // 時間制御は未指定の時は書かない。既存の記録の形式を変えないため（#195）
+    if (!record.rating_pool.time_profile.empty()) {
+        output << ",\"rating_time_profile\":\"" << escape_json(record.rating_pool.time_profile) << "\"";
+    }
+    output << ",\"black_participant_fingerprint\":\"" << escape_json(record.black_participant_fingerprint) << "\""
+           << ",\"white_participant_fingerprint\":\"" << escape_json(record.white_participant_fingerprint) << "\""
+           << ",\"time_profile_fingerprint\":\"" << escape_json(record.time_profile_fingerprint) << "\""
+           << ",\"opening_set_fingerprint\":\"" << escape_json(record.opening_set_fingerprint) << "\""
+           << ",\"execution_environment_fingerprint\":\"" << escape_json(record.execution_environment_fingerprint)
+           << "\"" << ",\"failure_reason\":\"" << league_failure_reason_name(record.failure_reason) << "\"";
     if (record.metrics_ref.has_value()) {
         const LeagueMetricsRef& ref = *record.metrics_ref;
         output << ",\"metrics_ref\":{\"type\":\"" << escape_json(ref.type)
@@ -493,7 +490,8 @@ void require_league_compatibility(
     "config": "リーグの実行設定",
     "outputs": "出力先"
   },
-  "戻り値": { "LeagueGameRecord": "対局の記録" }
+  "戻り値": { "LeagueGameRecord": "対局の記録" },
+  "エラー": { "invalid_argument": "盤面、または時間制御が黒と白で違う時。対局の前に拒否する（#195）" }
 }
 */
 LeagueGameRecord run_league_game(
@@ -508,6 +506,10 @@ LeagueGameRecord run_league_game(
     const LeagueRunOutputs& outputs) {
     if (black.config.board_size != white.config.board_size) {
         throw std::invalid_argument("league participants must use the same board size");
+    }
+    // 時間制御が違う二人は同じ Rating の pool に入れない。対局の前に拒否する（#195）
+    if (black.config.time_profile != white.config.time_profile) {
+        throw std::invalid_argument("league participants must use the same time profile");
     }
 
     const std::uint64_t black_seed = game_seed(
@@ -575,11 +577,9 @@ LeagueGameRecord run_league_game(
         record.black_ai_metrics = summary.black_ai_metrics;
         record.white_ai_metrics = summary.white_ai_metrics;
     }
+    // Rating の単位は参加者の時間制御で分ける。白と黒は対局前に同じ値だと確かめてある（#195）
     record.rating_pool = RatingPoolKey{
-        black.config.board_size,
-        GameVariant::Standard,
-        AIRole::Benchmark,
-        1,
+        black.config.board_size, GameVariant::Standard, AIRole::Benchmark, 1, black.config.time_profile,
     };
     record.black_participant_fingerprint = black.fingerprints.participant;
     record.white_participant_fingerprint = white.fingerprints.participant;
@@ -801,17 +801,30 @@ LeagueRunResult run_round_robin_league(
 {
   "責務": { "rating_pool_key_text": "RatingPoolKey を比較と記録に使う canonical な文字列にする（#447）" },
   "引数": { "key": "文字列にする pool の鍵" },
-  "戻り値": { "string": "pool.v1:b<盤面>:<規則名>:<役割名>:r<規則の版>" },
-  "エラー": { "invalid_argument": "役割が Benchmark 以外の時（リーグの対象外）" }
+  "戻り値": { "string": "pool.v1:b<盤面>:<規則名>:<役割名>:r<規則の版>。時間制御があれば末尾に :time-<profile>" },
+  "エラー": { "invalid_argument": "役割が Benchmark 以外、または時間制御に英数字・._- 以外が含まれる時" }
 }
 */
 std::string rating_pool_key_text(const RatingPoolKey& key) {
     if (key.role != AIRole::Benchmark) {
         throw std::invalid_argument("league rating pool supports only the benchmark role");
     }
-    return "pool.v1:b" + std::to_string(key.board_size) +
-        ":" + std::string(game_variant_name(key.variant)) +
-        ":benchmark:r" + std::to_string(key.rules_version);
+    std::string text = "pool.v1:b" + std::to_string(key.board_size) + ":" +
+                       std::string(game_variant_name(key.variant)) + ":benchmark:r" + std::to_string(key.rules_version);
+    // 時間制御は未指定（空）の時だけ項目を書かない。既存の pool の文字列を変えないため（#195）
+    if (!key.time_profile.empty()) {
+        // 区切り文字（: と |）と JSON の引用符を壊す文字は、canonical text に入れない
+        for (const char c : key.time_profile) {
+            const bool allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                                 c == '.' || c == '_' || c == '-';
+            if (!allowed) {
+                throw std::invalid_argument(
+                    "league rating pool time_profile must use only letters, digits, '.', '_' or '-'");
+            }
+        }
+        text += ":time-" + key.time_profile;
+    }
+    return text;
 }
 
 /*
@@ -1128,6 +1141,7 @@ LeagueGameRecord parse_league_game_record(std::string_view line) {
         parse_game_variant(read_text(json, "variant")),
         AIRole::Benchmark,
         static_cast<std::uint32_t>(read_count(json, "rules_version")),
+        read_optional_text(json, "rating_time_profile"),
     };
     // 盤面・規則の項目と pool の文字列が食い違う記録は壊れているとして拒否する
     if (read_text(json, "rating_pool") != rating_pool_key_text(record.rating_pool)) {
