@@ -106,7 +106,7 @@ ModelRecord make_model_record(
     record.board_size = game.board().size();
     record.player = game.current_player();
     record.legal_moves = game.legal_moves();
-    record.selected_move = inspection.output.move;
+    record.selected_move = ai_output_selected_move(inspection.output).value_or(Position{});
     record.diagnostics = inspection.diagnostics;
     for (const auto& candidate : inspection.candidates) {
         record.candidates.push_back({

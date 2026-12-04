@@ -181,9 +181,10 @@ public:
             std::string kind;
             parser >> kind;
             if (kind == "move") {
-                parser >> inspection.output.move.row >> inspection.output.move.col;
-                // 手を読んだら判断結果も Move に同期する（#443 の移行）
-                inspection.output.decision = decision_from_move(inspection.output.move);
+                Position move{};
+                parser >> move.row >> move.col;
+                // 手は判断結果の Move として持つ
+                inspection.output.decision = decision_from_move(move);
                 has_move = true;
             } else if (kind == "diag") {
                 std::string pair;

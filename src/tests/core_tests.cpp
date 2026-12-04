@@ -146,9 +146,11 @@ void test_random_ai_protocol() {
         AIPackage{&random_ai},
         AIInput{&game.board(), game.current_player(), {}});
 
+    const auto selected = ai_output_selected_move(output);
+    KADOKA_REQUIRE(selected.has_value());
     bool found = false;
     for (const Position move : legal_moves) {
-        if (move == output.move) {
+        if (move == *selected) {
             found = true;
             break;
         }
@@ -164,7 +166,9 @@ void test_obake_kadoka_protocol() {
         AIPackage{&kadoka},
         AIInput{&game.board(), game.current_player(), {}});
 
-    KADOKA_REQUIRE(game.board().at(inspection.output.move) == Cell::Empty);
+    const auto selected = ai_output_selected_move(inspection.output);
+    KADOKA_REQUIRE(selected.has_value());
+    KADOKA_REQUIRE(game.board().at(*selected) == Cell::Empty);
     KADOKA_REQUIRE(inspection.candidates.size() == 60);
 }
 

@@ -71,7 +71,7 @@ AIの判断結果は `AIDecision`（`src/kadoka_othello/ai_decision.hpp`）で�
 
 `validate_ai_decision` で上の不変条件を検査する。従来の「手だけ」の出力は `decision_from_move` で `Move` に変換する（標準規則の手の提案専用の互換変換）。
 
-`AIOutput` は `move`（従来の手）と `decision`（AIDecision）を併せて持つ。手から作ると両者は一致し、`ai_output_is_consistent` で検査できる。外部プロトコルとパッケージ読込は手を読んだ時点で `decision` も Move に同期する。未設定の出力は『未設定』のエラー判断結果になる。
+`AIOutput` は判断結果（`decision`）と計測値（`metrics`）を持つ。手は `decision` の Move から、`ai_output_selected_move` で取り出す。従来の `move` フィールドは削除した。外部プロトコルとパッケージ読込は手を読んだ時点で `decision` を Move にする。未設定の出力は『未設定』のエラー判断結果になる。
 
 Headless は判断結果で手を適用する。Move は手を指し、Pass は合法手が無くパスできる時だけ行う。Error・Timeout・Cancelled は適用せず、従来の無効な試行として再試行上限に数える。
 
@@ -83,7 +83,7 @@ Headless は判断結果で手を適用する。Move は手を指し、Pass は�
 
 適用は `try_apply_decision`（`kadoka_othello/headless.hpp`）で行う。Pass は、合法手が無くパスできる局面でだけ成功し、それ以外は拒否する。テストは `kadoka_ai_decision_tests` で、盤外の手・失敗系の判断が対局を変えないこと、固定の種で見つけたパス局面で手番が進むことを確認する。
 
-残りの移行（League の方針、timeout と error の型付き処理、`move` の削除、外部プロトコル v2）は後続で段階的に行う（#443 の残り）。
+残りの移行（League の方針、外部プロトコル v2）は後続で段階的に行う（#443 の残り）。timeout・不正な応答の型付き処理と `move` の削除は完了した。
 
 ## Invalid move
 

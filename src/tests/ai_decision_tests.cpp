@@ -71,19 +71,13 @@ void test_legacy_move_adapter() {
 void test_ai_output_pairs_move_with_decision() {
     const Position move{3, 4};
     const AIOutput output{move};
-    KADOKA_REQUIRE(output.move == move);
     KADOKA_REQUIRE(output.decision.kind == AIDecisionKind::Move);
-    KADOKA_REQUIRE(ai_output_is_consistent(output));
+    KADOKA_REQUIRE(ai_output_selected_move(output) == std::optional<Position>(move));
 
-    // 設定されていない出力は未設定のエラーになり、一致とはみなさない
+    // 設定されていない出力は未設定のエラーになり、手を持たない
     const AIOutput unset;
     KADOKA_REQUIRE(unset.decision.kind == AIDecisionKind::Error);
-    KADOKA_REQUIRE(!ai_output_is_consistent(unset));
-
-    // 手を後から書き換えて食い違うと検出できる
-    AIOutput diverged{move};
-    diverged.move = Position{5, 5};
-    KADOKA_REQUIRE(!ai_output_is_consistent(diverged));
+    KADOKA_REQUIRE(!ai_output_selected_move(unset).has_value());
 }
 
 // 判断結果から手を取り出すのは Move だけで、他の種類は手を返さないことを確認する（#443）

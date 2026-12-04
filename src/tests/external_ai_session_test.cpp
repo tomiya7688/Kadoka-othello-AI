@@ -57,8 +57,10 @@ int main(int argc, char** argv) {
 
         const AIInspection first = session.inspect(input_for(game));
         const AIInspection second = session.inspect(input_for(game));
-        KADOKA_REQUIRE(is_legal(first.output.move, legal_moves));
-        KADOKA_REQUIRE(is_legal(second.output.move, legal_moves));
+        KADOKA_REQUIRE(ai_output_selected_move(first.output).has_value());
+        KADOKA_REQUIRE(ai_output_selected_move(second.output).has_value());
+        KADOKA_REQUIRE(is_legal(*ai_output_selected_move(first.output), legal_moves));
+        KADOKA_REQUIRE(is_legal(*ai_output_selected_move(second.output), legal_moves));
         KADOKA_REQUIRE(diagnostic_value(first, "request_count") == "1");
         KADOKA_REQUIRE(diagnostic_value(second, "request_count") == "2");
         KADOKA_REQUIRE(first.output.metrics.nodes == 1234);
@@ -86,7 +88,8 @@ int main(int argc, char** argv) {
         const std::string before = snapshot_to_json(make_snapshot(game));
         const std::size_t ply_before = game.ply();
         const AIInspection result = session.inspect(input_for(game));
-        KADOKA_REQUIRE(!game.play(result.output.move));
+        KADOKA_REQUIRE(ai_output_selected_move(result.output).has_value());
+        KADOKA_REQUIRE(!game.play(*ai_output_selected_move(result.output)));
         const std::string after = snapshot_to_json(make_snapshot(game));
         KADOKA_REQUIRE(before == after);
         KADOKA_REQUIRE(game.ply() == ply_before);

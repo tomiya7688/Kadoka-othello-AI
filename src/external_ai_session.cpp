@@ -65,11 +65,12 @@ AIInspection parse_response(
         if (kind.empty()) continue;
 
         if (kind == "move") {
-            if (!(parser >> inspection.output.move.row >> inspection.output.move.col)) {
+            Position move{};
+            if (!(parser >> move.row >> move.col)) {
                 throw ExternalAIProtocolError("external AI response contains malformed move");
             }
-            // 手を読んだら判断結果も Move に同期する（#443 の移行）
-            inspection.output.decision = decision_from_move(inspection.output.move);
+            // 手は判断結果の Move として持つ
+            inspection.output.decision = decision_from_move(move);
             has_move = true;
         } else if (kind == "diag") {
             std::string pair;

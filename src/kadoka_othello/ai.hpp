@@ -27,23 +27,21 @@ struct AIMoveMetrics {
 {
   "責務": { "AIOutput": "AI の出力（判断結果と計測値）を保持する" },
   "フィールド": {
-    "move": "従来の手（互換用）。decision の Move と一致する",
-    "decision": "判断結果（AIDecision）。新しい経路はこちらを見る",
+    "decision": "判断結果（AIDecision）。手は decision の Move から読む",
     "metrics": "計測値"
   },
   "補足": [
     "既定値は『未設定』のエラー判断結果で、設定漏れを検出できる",
-    "手だけから作ると decision は Move になり、move と一致する",
-    "move は移行完了まで残す"
+    "手から作ると decision は Move になる",
+    "手は ai_output_selected_move で取り出す"
   ]
 }
 */
 struct AIOutput {
     AIOutput() = default;
-    // 手から作る。decision は Move の判断結果になり、move と一致する
-    AIOutput(Position chosen) : move(chosen), decision(decision_from_move(chosen)) {}
+    // 手から作る。decision は Move の判断結果になる
+    AIOutput(Position chosen) : decision(decision_from_move(chosen)) {}
 
-    Position move{};
     AIDecision decision{decision_error("not_set", "AI decision was not set")};
     AIMoveMetrics metrics;
 };
@@ -60,20 +58,6 @@ struct AIOutput {
 inline std::optional<Position> ai_output_selected_move(const AIOutput& output) noexcept {
     if (output.decision.kind != AIDecisionKind::Move) return std::nullopt;
     return output.decision.move;
-}
-
-/*
-{
-  "責務": { "ai_output_is_consistent": "AIOutput の従来の手と判断結果が一致するかを検査する" },
-  "処理": ["decision が Move で、その手が move と一致するかを確認する"],
-  "引数": { "output": "検査する AI 出力" },
-  "戻り値": { "bool": "一致していれば true" }
-}
-*/
-inline bool ai_output_is_consistent(const AIOutput& output) noexcept {
-    return output.decision.kind == AIDecisionKind::Move &&
-           output.decision.move.has_value() &&
-           *output.decision.move == output.move;
 }
 
 void apply_standard_ai_metric(
