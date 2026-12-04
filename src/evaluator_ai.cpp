@@ -128,7 +128,11 @@ AIInspection EvaluatorAI::inspect(const AIInput& input) {
         const double policy = result.value_or(
             "policy",
             result.value_or("confidence", 0.0));
-        inspection.candidates.push_back({legal_moves[index], value, policy});
+        const AICandidate candidate{legal_moves[index], value, policy};
+        if (!validate_ai_candidate(candidate)) {
+            throw std::runtime_error("evaluator AI returned invalid candidate score");
+        }
+        inspection.candidates.push_back(candidate);
 
         if (!selected || value > selected_value) {
             selected = true;

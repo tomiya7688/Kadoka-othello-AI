@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -91,6 +92,26 @@ struct AICandidate {
     ScoreSemantic value_semantic{ScoreSemantic::Heuristic};
     ScorePerspective value_perspective{ScorePerspective::SideToMove};
 };
+
+/*
+{
+  "責務": { "validate_ai_candidate": "AI が返した候補の数値が契約を満たすかを検査する（#450）" },
+  "処理": [
+    "value と q が有限数であることを確認する",
+    "policy が有限で、0 以上 1 以下の確率であることを確認する"
+  ],
+  "引数": { "candidate": "検査する候補" },
+  "戻り値": { "bool": "契約を満たせば true" },
+  "補足": ["value の値域は意味によって違うため、ここでは検査しない（尺度の検査は ScoreValue が行う）"]
+}
+*/
+inline bool validate_ai_candidate(const AICandidate& candidate) noexcept {
+    if (!std::isfinite(candidate.value)) return false;
+    if (!std::isfinite(candidate.policy)) return false;
+    if (candidate.policy < 0.0 || candidate.policy > 1.0) return false;
+    if (candidate.q && !std::isfinite(*candidate.q)) return false;
+    return true;
+}
 
 struct AIDiagnostic {
     std::string key;

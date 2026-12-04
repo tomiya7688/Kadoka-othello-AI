@@ -154,6 +154,32 @@ void test_ai_candidate_default_contract() {
     KADOKA_REQUIRE(!legacy.q.has_value());
 }
 
+// 候補の数値の契約（有限数・policy は 0〜1）を確認する（#450）
+void test_ai_candidate_validation() {
+    AICandidate ok{Position{2, 3}, 0.4, 0.5};
+    KADOKA_REQUIRE(validate_ai_candidate(ok));
+    ok.policy = 0.0;
+    KADOKA_REQUIRE(validate_ai_candidate(ok));
+    ok.policy = 1.0;
+    KADOKA_REQUIRE(validate_ai_candidate(ok));
+    ok.q = -3.0;  // Q の値域は意味に依存するため、ここでは有限数であれば受理する
+    KADOKA_REQUIRE(validate_ai_candidate(ok));
+
+    AICandidate bad_policy{Position{2, 3}, 0.4, 1.0001};
+    KADOKA_REQUIRE(!validate_ai_candidate(bad_policy));
+    bad_policy.policy = -0.1;
+    KADOKA_REQUIRE(!validate_ai_candidate(bad_policy));
+    bad_policy.policy = std::nan("");
+    KADOKA_REQUIRE(!validate_ai_candidate(bad_policy));
+
+    AICandidate bad_value{Position{2, 3}, HUGE_VAL, 0.5};
+    KADOKA_REQUIRE(!validate_ai_candidate(bad_value));
+
+    AICandidate bad_q{Position{2, 3}, 0.1, 0.5};
+    bad_q.q = std::nan("");
+    KADOKA_REQUIRE(!validate_ai_candidate(bad_q));
+}
+
 }  // namespace
 
 int main() {
@@ -167,6 +193,7 @@ int main() {
         test_convert_perspective_is_involutive();
         test_negate_for_negamax();
         test_ai_candidate_default_contract();
+        test_ai_candidate_validation();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

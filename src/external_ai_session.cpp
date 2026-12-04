@@ -105,6 +105,9 @@ AIInspection parse_response(
             }
             double q = 0.0;
             if (parser >> q) candidate.q = q;
+            if (!validate_ai_candidate(candidate)) {
+                throw ExternalAIProtocolError("external AI response contains invalid candidate score");
+            }
             inspection.candidates.push_back(candidate);
         } else {
             throw ExternalAIProtocolError("external AI response contains unknown record: " + kind);

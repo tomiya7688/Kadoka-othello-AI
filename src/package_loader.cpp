@@ -201,6 +201,9 @@ public:
                 parser >> candidate.move.row >> candidate.move.col >> candidate.value >> candidate.policy;
                 double q = 0.0;
                 if (parser >> q) candidate.q = q;
+                if (!validate_ai_candidate(candidate)) {
+                    throw std::runtime_error("legacy external AI response contains invalid candidate score");
+                }
                 inspection.candidates.push_back(candidate);
             }
         }

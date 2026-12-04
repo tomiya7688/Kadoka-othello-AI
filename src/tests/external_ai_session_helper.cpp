@@ -17,6 +17,7 @@ enum class Mode {
     Timeout,
     Pass,
     Error,
+    BadPolicy,
 };
 
 Mode parse_mode(int argc, char** argv) {
@@ -28,6 +29,7 @@ Mode parse_mode(int argc, char** argv) {
         if (arg == "--mode=timeout") return Mode::Timeout;
         if (arg == "--mode=pass") return Mode::Pass;
         if (arg == "--mode=error") return Mode::Error;
+        if (arg == "--mode=badpolicy") return Mode::BadPolicy;
     }
     return Mode::Normal;
 }
@@ -88,10 +90,12 @@ int main(int argc, char** argv) {
         } else {
             std::cout << "move " << legal_moves.front().row << ' '
                       << legal_moves.front().col << '\n';
+            // BadPolicy は確率の範囲外の policy（候補の4番目の数値）を返す（契約違反の検査用）
+            const char* policy = mode == Mode::BadPolicy ? "1.5" : "0.60";
             std::cout << "candidate "
                       << legal_moves.front().row << ' '
                       << legal_moves.front().col
-                      << " 0.75 0.60 0.55\n";
+                      << " 0.75 " << policy << " 0.55\n";
         }
         std::cout << "diag request_count=" << request_count << '\n';
         std::cout << "diag nodes=1234\n";

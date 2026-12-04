@@ -68,7 +68,7 @@ end
 
 optional:
 
-- `candidate row col value policy [q]`
+- `candidate row col value policy [q]`（`value`・`policy`・`q` は有限数。`policy` は 0 以上 1 以下の確率。違反は不正な応答）
 - `diag key=value`
 
 末尾 `q` はoptional。従来の4数値candidateも有効。

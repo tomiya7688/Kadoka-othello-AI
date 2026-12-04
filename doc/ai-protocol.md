@@ -77,6 +77,8 @@ Headless は判断結果で手を適用する。Move は手を指し、Pass は�
 
 外部AIの応答の内容が規約に合わない場合（手・候補・診断の書式が不正、要求番号の不一致、未知の記録、手の無い応答など）は `ExternalAIProtocolError` を送出する。persistent の外部AIはこれを安定したコード `invalid_response` の Error として返す。応答1行は読み切っているため、同じ子プロセスとの以後のやり取りは続けられる。通信の失敗（パイプの切断・プロセスの終了）は従来どおり例外のままである。
 
+候補の数値は `validate_ai_candidate` で検査する（#450）。`value` と `q` は有限数、`policy` は有限で 0 以上 1 以下の確率である。外部AIの違反は不正な応答（`invalid_response`）、Evaluator の違反は例外として扱う。`value` の意味（尺度・視点）は producer ごとに別途確定する（#450 の残り）。
+
 手の読み取りは `ai_output_selected_move` を通す。Move 以外（Pass・Error・Timeout・Cancelled）は手を返さないので、既定値の手を誤って使わない。Relabel の engine 経路はこれを使い、手の無い判断は合法手として数えない。
 
 常駐型の外部AI（persistent）は、応答が制限時間内に来なかった場合に `ExternalAITimeoutError` を送出し、判断結果を Timeout として返す。例外で対局を止めず、Headless は再試行の対象にする。手の無い判断結果なので、手を読む経路は `ai_output_selected_move` で確認する。遅れて届いた応答は要求番号の不一致として扱われる想定だが、この挙動は未検証である。
