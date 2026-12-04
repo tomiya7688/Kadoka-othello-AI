@@ -1,6 +1,7 @@
 #include "kadoka_othello/capability.hpp"
 
 #include <algorithm>
+#include <array>
 
 namespace kadoka::othello {
 
@@ -11,7 +12,21 @@ bool contains(const std::vector<T>& values, const T& value) {
     return std::find(values.begin(), values.end(), value) != values.end();
 }
 
+// 10x10 でプレイヤーが選べる AI の id（#153）。ここに無い AI は 10x10 のプレイヤーに出さない
+// Evaluate Learning・Simple Learning は package 化された時点で追加する
+constexpr std::array<std::string_view, 2> kTenByTenPlayerAllowlist{
+    "kadoka.obake_kadoka",
+    "kadoka.obake_maru",
+};
+
 }  // namespace
+
+bool is_ten_by_ten_player_allowed(std::string_view ai_id) noexcept {
+    for (const std::string_view allowed : kTenByTenPlayerAllowlist) {
+        if (allowed == ai_id) return true;
+    }
+    return false;
+}
 
 CapabilityCheck check_compatibility(
     const CapabilityDescriptor& capability,
@@ -36,6 +51,12 @@ CapabilityCheck check_compatibility(
         !contains(capability.player_selectable_board_sizes, request.board_size)) {
         return {false, CapabilityError::NotPlayerSelectable};
     }
+    // 10x10 のプレイヤーは標準規則だけ（#153）。別規則は内部用途の役割で扱う
+    if (request.role == AIRole::Player &&
+        request.board_size == kTenByTenBoardSize &&
+        request.variant != GameVariant::Standard) {
+        return {false, CapabilityError::NotPlayerSelectableVariant};
+    }
     return {true, CapabilityError::None};
 }
 
@@ -55,6 +76,8 @@ std::string_view capability_error_name(CapabilityError error) noexcept {
             return "unsupported_board_size";
         case CapabilityError::NotPlayerSelectable:
             return "not_player_selectable";
+        case CapabilityError::NotPlayerSelectableVariant:
+            return "not_player_selectable_variant";
         case CapabilityError::UnsupportedVariant:
             return "unsupported_variant";
         case CapabilityError::UnsupportedRole:

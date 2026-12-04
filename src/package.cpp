@@ -185,20 +185,58 @@ void validate_capability(const CapabilityDescriptor& capability) {
 
 /*
 {
-  "責務": { "migrate_v1_capability": "v1 の board_sizes から v2 の宣言を作る（#445 の移行規則）" },
+  "責務": { "validate_player_allowlist": "10x10 をプレイヤーの選択可能盤面に宣言できるのは許可一覧の AI だけであることを確かめる（#153）" },
   "処理": [
-    "対応盤面と選択可能盤面は board_sizes と同じにする",
+    "選択可能盤面に 10x10 が無ければ何もしない",
+    "10x10 があれば、AI の id が許可一覧（is_ten_by_ten_player_allowed）に入っていることを確かめる"
+  ],
+  "引数": {
+    "ai_id": "AI package の id",
+    "capability": "確かめる宣言"
+  },
+  "エラー": { "invalid_argument": "許可一覧に無い AI が 10x10 を選択可能にした時" },
+  "補足": ["対応盤面（Benchmark などの内部用途）に 10x10 を入れることは、この検査の対象外"]
+}
+*/
+void validate_player_allowlist(std::string_view ai_id, const CapabilityDescriptor& capability) {
+    const auto& selectable = capability.player_selectable_board_sizes;
+    if (std::find(selectable.begin(), selectable.end(), kTenByTenBoardSize) == selectable.end()) {
+        return;
+    }
+    if (!is_ten_by_ten_player_allowed(ai_id)) {
+        throw std::invalid_argument(
+            "10x10 player selection is not allowed for AI: " + std::string(ai_id));
+    }
+}
+
+/*
+{
+  "責務": { "migrate_v1_capability": "v1 の board_sizes から v2 の宣言を作る（#445 の移行規則・#153 の許可一覧）" },
+  "処理": [
+    "対応盤面は board_sizes と同じにする",
+    "選択可能盤面は board_sizes と同じにし、ただし許可一覧に無い AI からは 10x10 を外す",
     "対応規則は標準規則だけにする",
     "役割は全役割を許可する（v1 には役割の宣言が無いため）"
   ],
-  "引数": { "board_sizes": "v1 の盤面一覧" },
+  "引数": {
+    "ai_id": "AI package の id（許可一覧の判定に使う）",
+    "board_sizes": "v1 の盤面一覧"
+  },
   "戻り値": { "CapabilityDescriptor": "移行後の宣言" }
 }
 */
-CapabilityDescriptor migrate_v1_capability(const std::vector<std::size_t>& board_sizes) {
+CapabilityDescriptor migrate_v1_capability(
+    std::string_view ai_id,
+    const std::vector<std::size_t>& board_sizes) {
     CapabilityDescriptor capability;
     capability.supported_board_sizes = board_sizes;
     capability.player_selectable_board_sizes = board_sizes;
+    // 許可一覧に無い AI は 10x10 をプレイヤーに選ばせない（安全側の既定値）
+    if (!is_ten_by_ten_player_allowed(ai_id)) {
+        auto& selectable = capability.player_selectable_board_sizes;
+        selectable.erase(std::remove(selectable.begin(), selectable.end(), kTenByTenBoardSize),
+                         selectable.end());
+    }
     capability.supported_variants = {GameVariant::Standard};
     capability.roles = {
         AIRole::Player,
@@ -259,8 +297,9 @@ void parse_v1(const JsonValue& root, AIPackageManifest& manifest) {
     if (const JsonValue* value = root.find("board_sizes")) {
         manifest.board_sizes = read_size_array(*value, "board_sizes");
     }
-    manifest.capability = migrate_v1_capability(manifest.board_sizes);
+    manifest.capability = migrate_v1_capability(manifest.id, manifest.board_sizes);
     validate_capability(manifest.capability);
+    validate_player_allowlist(manifest.id, manifest.capability);
 }
 
 /*
@@ -352,6 +391,7 @@ void parse_v2(const JsonValue& root, AIPackageManifest& manifest) {
         capability.roles.push_back(parse_role(role));
     }
     validate_capability(capability);
+    validate_player_allowlist(manifest.id, capability);
 
     manifest.capability = capability;
     manifest.board_sizes = capability.supported_board_sizes;

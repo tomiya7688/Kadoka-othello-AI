@@ -76,10 +76,30 @@ void test_v1_is_migrated_to_standard_all_roles() {
     KADOKA_REQUIRE(manifest.source_directory == "dir");
     KADOKA_REQUIRE(manifest.board_sizes == (std::vector<std::size_t>{6, 8, 10}));
     KADOKA_REQUIRE(manifest.capability.supported_board_sizes == manifest.board_sizes);
-    KADOKA_REQUIRE(manifest.capability.player_selectable_board_sizes == manifest.board_sizes);
+    // kadoka.random は 10x10 の許可一覧に無いので、プレイヤーには 10x10 を選ばせない（#153）
+    KADOKA_REQUIRE(manifest.capability.player_selectable_board_sizes == (std::vector<std::size_t>{6, 8}));
     KADOKA_REQUIRE(manifest.capability.supported_variants == (std::vector<GameVariant>{GameVariant::Standard}));
     KADOKA_REQUIRE(manifest.capability.roles.size() == 5);
     KADOKA_REQUIRE(manifest.capability.capability_version == 1);
+}
+
+// 許可一覧の AI（Obake Kadoka）は v1 でも 10x10 をプレイヤーに選べる。内部用途の 10x10 対応は残る
+void test_v1_allowlisted_ai_keeps_ten_by_ten_player() {
+    const std::string json = replace_once(kV1Random, "\"kadoka.random\"", "\"kadoka.obake_kadoka\"");
+    const AIPackageManifest manifest = parse_ai_manifest(json, "");
+    KADOKA_REQUIRE(manifest.capability.player_selectable_board_sizes == (std::vector<std::size_t>{6, 8, 10}));
+    KADOKA_REQUIRE(manifest.capability.supported_board_sizes == (std::vector<std::size_t>{6, 8, 10}));
+}
+
+// v2 で許可一覧に無い AI が 10x10 を選択可能にすると、読み込みで拒否する（fail closed）
+void test_v2_ten_by_ten_player_requires_allowlist() {
+    const std::string json = replace_once(
+        kV2Sample, "\"player_selectable_board_sizes\": [8]", "\"player_selectable_board_sizes\": [8, 10]");
+    expect_rejected([&] { (void)parse_ai_manifest(json, ""); });
+
+    const std::string listed = replace_once(json, "\"kadoka.sample\"", "\"kadoka.obake_maru\"");
+    const AIPackageManifest manifest = parse_ai_manifest(listed, "");
+    KADOKA_REQUIRE(manifest.capability.player_selectable_board_sizes == (std::vector<std::size_t>{8, 10}));
 }
 
 // v2 は構造化された capability を読み、未知の拡張は型だけ確かめて無視することを確認する
@@ -327,6 +347,8 @@ void test_effective_identity_follows_declared_behavior() {
 int main() {
     try {
         test_v1_is_migrated_to_standard_all_roles();
+        test_v1_allowlisted_ai_keeps_ten_by_ten_player();
+        test_v2_ten_by_ten_player_requires_allowlist();
         test_v2_reads_structured_capability();
         test_v2_rejects_unknown_top_level_key();
         test_duplicate_key_is_rejected();

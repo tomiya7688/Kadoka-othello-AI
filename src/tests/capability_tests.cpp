@@ -55,6 +55,26 @@ void test_each_refusal_has_a_structured_reason() {
     KADOKA_REQUIRE(check_compatibility(descriptor, MatchRequest{10, GameVariant::Standard, AIRole::Benchmark}).ok);
 }
 
+// 10x10 のプレイヤーは標準規則だけ。ミゼールは拒否し、内部用途の役割では通す（#153）
+void test_ten_by_ten_player_is_standard_only() {
+    CapabilityDescriptor ten_player = full_descriptor();
+    ten_player.player_selectable_board_sizes = {8, 10};
+    KADOKA_REQUIRE(check_compatibility(ten_player, MatchRequest{10, GameVariant::Standard, AIRole::Player}).ok);
+    KADOKA_REQUIRE(check_compatibility(ten_player, MatchRequest{10, GameVariant::Misere, AIRole::Player})
+                       .error == CapabilityError::NotPlayerSelectableVariant);
+    KADOKA_REQUIRE(check_compatibility(ten_player, MatchRequest{10, GameVariant::Misere, AIRole::Benchmark}).ok);
+    KADOKA_REQUIRE(capability_error_name(CapabilityError::NotPlayerSelectableVariant)
+                   == "not_player_selectable_variant");
+}
+
+// 10x10 の許可一覧は AI の id で決まる。一覧に無い id は既定で拒否される
+void test_ten_by_ten_allowlist_by_id() {
+    KADOKA_REQUIRE(is_ten_by_ten_player_allowed("kadoka.obake_kadoka"));
+    KADOKA_REQUIRE(is_ten_by_ten_player_allowed("kadoka.obake_maru"));
+    KADOKA_REQUIRE(!is_ten_by_ten_player_allowed("kadoka.random"));
+    KADOKA_REQUIRE(!is_ten_by_ten_player_allowed(""));
+}
+
 // 未知の宣言の版は、盤面や規則に関係なく拒否する
 void test_unknown_capability_version_is_rejected() {
     CapabilityDescriptor future = full_descriptor();
@@ -76,6 +96,8 @@ int main() {
     try {
         test_compatible_request_passes();
         test_each_refusal_has_a_structured_reason();
+        test_ten_by_ten_player_is_standard_only();
+        test_ten_by_ten_allowlist_by_id();
         test_unknown_capability_version_is_rejected();
         test_check_role_and_names();
     } catch (const std::exception& error) {

@@ -62,6 +62,7 @@ enum class CapabilityError {
     InvalidBoardSize,
     UnsupportedBoardSize,
     NotPlayerSelectable,
+    NotPlayerSelectableVariant,
     UnsupportedVariant,
     UnsupportedRole,
 };
@@ -87,7 +88,8 @@ struct CapabilityCheck {
     "宣言の版が 1 であることを確かめる",
     "盤面の一辺が偶数で4以上であることを確かめる（リーグの盤面の制約と同じ）",
     "盤面の一辺・規則・役割の順に対応を確かめる",
-    "役割が Player の時は、盤面の一辺がプレイヤーの選択可能な一覧に入っていることも確かめる"
+    "役割が Player の時は、盤面の一辺がプレイヤーの選択可能な一覧に入っていることも確かめる",
+    "役割が Player で盤面が 10x10 の時は、規則が標準であることも確かめる（10x10 のプレイヤーは標準規則だけ）"
   ],
   "引数": {
     "capability": "AI の宣言",
@@ -99,6 +101,26 @@ struct CapabilityCheck {
 [[nodiscard]] CapabilityCheck check_compatibility(
     const CapabilityDescriptor& capability,
     const MatchRequest& request);
+
+// 10x10 の対局でプレイヤーが選べるのは標準規則だけ（#153・#456）
+inline constexpr std::size_t kTenByTenBoardSize = 10;
+
+/*
+{
+  "責務": { "is_ten_by_ten_player_allowed": "10x10 をプレイヤーに選ばせてよい AI かを、AI の id で判定する（#153）" },
+  "処理": [
+    "10x10 の許可一覧（Obake Kadoka・Obake Maru）に id が入っているかを調べる",
+    "一覧に無い AI は、宣言で 10x10 を選択可能にしても拒否する（安全側の既定値）"
+  ],
+  "引数": { "ai_id": "AI package の id（manifest の id）" },
+  "戻り値": { "bool": "許可一覧に入っていれば true" },
+  "補足": [
+    "一覧は capability.cpp の内部に持つ。役割 Benchmark・Teacher などの内部用途は、この一覧に関係なく対応盤面で使える",
+    "読み込み時（migrate_v1_capability・validate_player_allowlist）に適用し、check_compatibility は id を見ない"
+  ]
+}
+*/
+[[nodiscard]] bool is_ten_by_ten_player_allowed(std::string_view ai_id) noexcept;
 
 /*
 {
