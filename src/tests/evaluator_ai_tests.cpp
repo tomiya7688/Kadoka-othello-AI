@@ -20,7 +20,7 @@ void test_think_and_inspect_agree(const char* module_path) {
     EvaluatorAI ai("test.evaluator", ScriptEvaluator(config));
 
     Game game(8);
-    const AIInput input{&game.board(), game.current_player(), {}, game.rules()};
+    const AIInput input{&game.board(), game.current_player(), {}, game.ruleset()};
     const std::vector<Position> legal = game.legal_moves();
     KADOKA_REQUIRE(!legal.empty());
 

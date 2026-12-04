@@ -43,7 +43,7 @@ Game::Game(std::size_t board_size, RulesetIdentity rules)
 Game::Game(GameConfig config)
     : Game(config.board_size, config.rules) {}
 
-RulesetIdentity Game::rules() const noexcept {
+RulesetIdentity Game::ruleset() const noexcept {
     return rules_;
 }
 

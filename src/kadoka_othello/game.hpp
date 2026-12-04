@@ -90,7 +90,7 @@ public:
     }
     */
     Game(std::size_t board_size, RulesetIdentity rules);
-    [[nodiscard]] RulesetIdentity rules() const noexcept;
+    [[nodiscard]] RulesetIdentity ruleset() const noexcept;
     [[nodiscard]] const Board& board() const noexcept;
     [[nodiscard]] Player current_player() const noexcept;
     [[nodiscard]] GameStatus status() const noexcept;

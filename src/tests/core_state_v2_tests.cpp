@@ -122,10 +122,10 @@ void test_unknown_variant_is_rejected() {
 // Game は既定で標準規則になり、ミゼールも構築できることを確認する（#449）
 void test_game_rules_contract() {
     const Game standard(6);
-    KADOKA_REQUIRE(standard.rules().variant == GameVariant::Standard);
+    KADOKA_REQUIRE(standard.ruleset().variant == GameVariant::Standard);
 
     const Game misere(6, RulesetIdentity{GameVariant::Misere, 1});
-    KADOKA_REQUIRE(misere.rules().variant == GameVariant::Misere);
+    KADOKA_REQUIRE(misere.ruleset().variant == GameVariant::Misere);
 }
 
 // 勝者は規則によって変わることを確認する（ミゼールは石数の少ない側が勝つ）
@@ -133,7 +133,7 @@ void test_game_rules_contract() {
 void test_game_config_survives_reset() {
     Game game(GameConfig{6, RulesetIdentity{GameVariant::Misere}});
     KADOKA_REQUIRE(game.board().size() == 6);
-    KADOKA_REQUIRE(game.rules().variant == GameVariant::Misere);
+    KADOKA_REQUIRE(game.ruleset().variant == GameVariant::Misere);
 
     const auto moves = game.legal_moves();
     KADOKA_REQUIRE(!moves.empty());
@@ -144,8 +144,8 @@ void test_game_config_survives_reset() {
     KADOKA_REQUIRE(game.ply() == 0);
     KADOKA_REQUIRE(game.current_player() == Player::Black);
     KADOKA_REQUIRE(game.board().size() == 6);
-    KADOKA_REQUIRE(game.rules().variant == GameVariant::Misere);
-    KADOKA_REQUIRE(game.rules().rules_version == 1);
+    KADOKA_REQUIRE(game.ruleset().variant == GameVariant::Misere);
+    KADOKA_REQUIRE(game.ruleset().rules_version == 1);
 }
 
 void test_decide_winner_by_variant() {

@@ -187,7 +187,7 @@ HeadlessSummary run_games(
                 continue;
             }
 
-            const AIInput input{&game.board(), game.current_player(), {}, game.rules()};
+            const AIInput input{&game.board(), game.current_player(), {}, game.ruleset()};
             const AIPackage current = package_for_player(
                 game.current_player(),
                 black,
