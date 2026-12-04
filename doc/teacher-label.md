@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し）。exact holdout 評価、budget と resume、危険手の hard negative は未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計）。exact holdout 評価、budget と resume、危険手の hard negative、派生ラベルの書き出しは未実装。
 - 最終確認日: 2026-12-04
 - 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
@@ -179,7 +179,7 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 - 記録: `family_split_to_json()` が `kadoka.family_split.v1` の1行 JSON を返す。規則（seed を文字列で、validation_permille）、決め方、ラベル数・family 数、train/validation それぞれの件数、`cross_split_families`（検査結果、正常なら 0）を含む。
 - 撹拌式（`splitmix64`）を変えると分割が変わるため、変える時は分割の版を上げて扱う。
 - 検査（`src/tests/family_split_tests.cpp`、`kadoka_family_split_tests`）: 6/8/10 の局面の8対称形が同じ側に入ること、seed 固定で再現し seed が違えば変わること、validation の比率が family 数の床と一致すること（同じ family_id の重複を含む場合も含む）、跨がりを検出し拒否すること、比率の範囲外と空の入力、JSON の形式名と件数。
-- 第5単位で `TeacherLabel` への接続（`assign_teacher_label_splits()`）を実装した。Dataset Pool の書き出しへの接続は未実装。
+- 第5単位で `TeacherLabel` への接続（`assign_teacher_label_splits()`）を実装した。Dataset Pool への接続点は後述の「Dataset Pool への接続点」に設計した。
 
 ## family_id のラベルへの持たせ方
 
@@ -255,6 +255,39 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 - `history`
 
 値が無い項目は `null` にする。NaN や無限大は書かない。
+
+## Dataset Pool への接続点
+
+Dataset Pool（[dataset-pool.md](dataset-pool.md)）の現状と、family 単位の分割をどこで使うかを決める。
+
+### 現状
+
+- Dataset Pool の train/validation は Dataset Entry の `usage`（entry 単位）で決まる。局面やラベル単位で振り分ける仕組みは無い。
+- 重複防止は `game_id` 単位の global dedupe（`DatasetRegistry::resolve()`）で行う。同じ局面が別の対局に現れる場合や、8対称形が別の局面として現れる場合は防げない。
+- 局面単位の出力は `write_relabel_jsonl()`（`RelabelRecord` の1行 JSON）と `make_relabelled_dataset_entry()`（派生 Entry）にある。`TeacherLabel` を局面単位で書き出す経路は無い。
+
+### 決めたこと
+
+- 接続点は「局面単位の学習サンプルを書き出す時」とする。書き出し前に `assign_teacher_label_splits()` で側を決め、`require_no_cross_split_families()` で跨がりが無いことを確認する。跨がりがあれば例外で拒否し、ファイルを書かない。
+- 既定は family 単位の分割とする。理由: 8対称形や同一局面を含む別対局は、entry 単位の `game_id` 重複除去では train と validation に跨がりうる。Issue #3 の「同一 family を train と validation へ跨がせない」に従う安全側の既定値である。
+- entry 単位の `usage` による既存の挙動は変えない。局面単位の分割は派生 Entry の中で使い、Recipe の `usage` 検査は従来どおり行う。
+- 分割の記録（manifest）は、`family_split_to_json()` の1行（`kadoka.family_split.v1`）を書き出し artifact として保存する。派生 Entry の `relabel_history` には次の形式で1行残す。
+
+```text
+family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;train_families=<n>;validation_families=<n>;cross_split_families=0
+```
+
+### 順序
+
+1. 局面単位のラベルを family_id で分けるため、`assign_teacher_label_splits()` で側を得る。
+2. `require_no_cross_split_families()` で跨がりを検査する。失敗時は書き出さずに拒否する。
+3. 学習サンプルの artifact と `family_split` の1行を保存し、派生 Entry の `relabel_history` に上の1行を追加する。
+
+### 未決（残件）
+
+- 局面単位のラベルを書き出す関数と artifact の形式（JSON Lines か、学習用のバイナリか）。
+- 派生 Entry の `usage`（training か validation か）の決め方。現状は親の usage を継承する想定で、学習用 Recipe に固定評価 Dataset を混ぜない規則（用途分離）と合わせて決める。
+- 今回は接続点の設計だけを行い、書き出し経路は作らなかった。書き出し経路を作る時に、この順序を実装して検査を追加する。
 
 ## 未実装（残件）
 
