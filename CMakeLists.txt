@@ -29,6 +29,7 @@ add_library(kadoka_othello_runtime
     src/game.cpp
     src/state.cpp
     src/score_value.cpp
+    src/search_budget.cpp
     src/position_identity.cpp
     src/capability.cpp
     src/json_reader.cpp
@@ -309,6 +310,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_score_value_tests
         COMMAND kadoka_score_value_tests
+    )
+
+    add_executable(kadoka_search_budget_tests
+        src/tests/search_budget_tests.cpp
+    )
+
+    target_link_libraries(kadoka_search_budget_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_search_budget_tests
+        COMMAND kadoka_search_budget_tests
     )
 
     add_executable(kadoka_core_state_v2_tests
