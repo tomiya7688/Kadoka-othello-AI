@@ -170,6 +170,11 @@ void test_obake_kadoka_protocol() {
     const auto selected = ai_output_selected_move(inspection.output);
     KADOKA_REQUIRE(selected.has_value());
     KADOKA_REQUIRE(game.board().at(*selected) == Cell::Empty);
+    // Obake Kadoka の候補は、色対称の局所評価として符号の基準を持たない（#450）
+    for (const auto& candidate : inspection.candidates) {
+        KADOKA_REQUIRE(candidate.value_semantic == ScoreSemantic::Heuristic);
+        KADOKA_REQUIRE(candidate.value_perspective == ScorePerspective::None);
+    }
     KADOKA_REQUIRE(inspection.candidates.size() == 60);
 }
 

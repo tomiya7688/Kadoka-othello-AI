@@ -1,6 +1,7 @@
 #include "kadoka_othello/score_value.hpp"
 
 #include <cmath>
+#include <stdexcept>
 
 namespace kadoka::othello {
 
@@ -15,10 +16,11 @@ Player resolve_player(ScorePerspective perspective, Player side_to_move, Player 
             return Player::White;
         case ScorePerspective::RootPlayer:
             return root_player;
+        case ScorePerspective::None:
         case ScorePerspective::SideToMove:
             break;
     }
-    // SideToMove の場合は局面の手番を使う
+    // SideToMove の場合は局面の手番を使う（None は呼び出し側で除外する）
     return side_to_move;
 }
 
@@ -50,6 +52,8 @@ std::string_view to_string(ScorePerspective perspective) noexcept {
             return "White";
         case ScorePerspective::RootPlayer:
             return "RootPlayer";
+        case ScorePerspective::None:
+            return "None";
     }
     return "SideToMove";
 }
@@ -79,6 +83,7 @@ std::optional<ScorePerspective> parse_score_perspective(std::string_view text) n
     if (text == "Black") return ScorePerspective::Black;
     if (text == "White") return ScorePerspective::White;
     if (text == "RootPlayer") return ScorePerspective::RootPlayer;
+    if (text == "None") return ScorePerspective::None;
     return std::nullopt;
 }
 
@@ -114,6 +119,13 @@ ScoreValue convert_perspective(
     ScorePerspective target,
     Player side_to_move,
     Player root_player) {
+    // None は基準を持たないので、同じ None への変換だけを許す
+    if (score.perspective == ScorePerspective::None ||
+        target == ScorePerspective::None) {
+        if (score.perspective == target) return score;
+        throw std::invalid_argument("a score without perspective cannot be converted");
+    }
+
     // 変換前後の視点を絶対的なプレイヤーに解決する
     const Player from = resolve_player(score.perspective, side_to_move, root_player);
     const Player to = resolve_player(target, side_to_move, root_player);

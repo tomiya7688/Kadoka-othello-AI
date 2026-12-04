@@ -1,6 +1,7 @@
 #include <cmath>
 #include <exception>
 #include <iostream>
+#include <stdexcept>
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/score_value.hpp"
@@ -155,6 +156,38 @@ void test_ai_candidate_default_contract() {
 }
 
 // 候補の数値の契約（有限数・policy は 0〜1）を確認する（#450）
+// None は符号の基準を持たず、他の視点へ変換できないことを確認する（#450）
+void test_none_perspective_contract() {
+    const auto parsed = parse_score_perspective(to_string(ScorePerspective::None));
+    KADOKA_REQUIRE(parsed.has_value());
+    KADOKA_REQUIRE(*parsed == ScorePerspective::None);
+
+    const auto none_score = make_score(0.4, ScoreSemantic::Heuristic, ScorePerspective::None);
+    KADOKA_REQUIRE(validate_score(none_score));
+
+    // 同じ None への変換は値を変えない
+    const auto same = convert_perspective(none_score, ScorePerspective::None, Player::Black, Player::Black);
+    KADOKA_REQUIRE(std::abs(same.value - 0.4) < 1e-12);
+
+    // None と他の視点の間の変換は拒否する
+    bool threw_to_black = false;
+    try {
+        static_cast<void>(convert_perspective(none_score, ScorePerspective::Black, Player::Black, Player::Black));
+    } catch (const std::invalid_argument&) {
+        threw_to_black = true;
+    }
+    KADOKA_REQUIRE(threw_to_black);
+
+    bool threw_from_black = false;
+    const auto black_score = make_score(0.4, ScoreSemantic::Value, ScorePerspective::Black);
+    try {
+        static_cast<void>(convert_perspective(black_score, ScorePerspective::None, Player::Black, Player::Black));
+    } catch (const std::invalid_argument&) {
+        threw_from_black = true;
+    }
+    KADOKA_REQUIRE(threw_from_black);
+}
+
 void test_ai_candidate_validation() {
     AICandidate ok{Position{2, 3}, 0.4, 0.5};
     KADOKA_REQUIRE(validate_ai_candidate(ok));
@@ -194,6 +227,7 @@ int main() {
         test_negate_for_negamax();
         test_ai_candidate_default_contract();
         test_ai_candidate_validation();
+        test_none_perspective_contract();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

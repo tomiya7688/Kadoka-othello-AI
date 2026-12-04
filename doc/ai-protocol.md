@@ -48,13 +48,13 @@ value_semantic / value_perspective の既定値は、既存producerの実際の�
 
 | producer | value の意味 | 視点 | 根拠 |
 | --- | --- | --- | --- |
-| Obake Maru（局所ヒューリスティック） | Heuristic | SideToMove | 手ごとの局所評価で、手番が選ぶ想定（`doc/obake-maru.md`） |
-| Obake Kadoka（局所パターン） | Heuristic | SideToMove | 置きたそうな場所の評価（`doc/obake-kadoka.md`） |
+| Obake Maru（局所ヒューリスティック） | Heuristic | None | 占有数と色の混在だけで決まり、手番に依存しない（色対称。`doc/obake-maru.md`）。符号の基準を持たない |
+| Obake Kadoka（局所パターン） | Heuristic | None | 局所石配置の特徴だけで決まり、手番に依存しない（色対称。`doc/obake-kadoka.md`）。符号の基準を持たない |
 | 外部 AI プロトコル（`candidate` 行） | 未確定 | 未確定 | プロトコル仕様が `value` の意味を定義していない。既定値のまま |
 | パッケージ読込（manifest 由来の候補） | 未確定 | 未確定 | 同上。既定値のまま |
 | script evaluator | 未確定 | 未確定 | `score` の意味は仕様で定義していない。既定値のまま |
 
-「未確定」の行は、仕様で意味を定めるまで既定値（Heuristic / SideToMove）を仮定として使う。推測で意味を決めない。
+「未確定」の行は、仕様で意味を定めるまで既定値（Heuristic / SideToMove）を仮定として使う。推測で意味を決めない。Obake の2つは、コードの特徴量が手番や色の符号に依存しないことを確認したうえで None にした。
 
 Qを提供しない既存AIは空のままでよい。
 

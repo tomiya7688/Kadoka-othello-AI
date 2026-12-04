@@ -15,7 +15,7 @@ value / Q / 勝敗 / 石差を裸の `double` で渡すと、符号の基準や�
 | 型 | 値 |
 | --- | --- |
 | `ScoreSemantic` | `Heuristic` / `Value` / `Q` / `WinDrawLoss` / `DiscDifference` |
-| `ScorePerspective` | `SideToMove` / `Black` / `White` / `RootPlayer` |
+| `ScorePerspective` | `SideToMove` / `Black` / `White` / `RootPlayer` / `None` |
 | `ScoreCertainty` | `Estimated` / `Exact` |
 
 `ScoreValue` のフィールドは `value`、`semantic`、`perspective`、`certainty`、`scale_id` の 5 つである。
@@ -27,13 +27,14 @@ value / Q / 勝敗 / 石差を裸の `double` で渡すと、符号の基準や�
 - `DiscDifference`（石数差）は整数値である。盤面サイズに依存する値域は検査しない。
 - 石数差を正規化された値へ暗黙に変換しない。
 - `scale_id` は空にしない。
+- `None` は符号の基準を持たない値（手番やプレイヤーに依存しない値）を表す。他の視点への変換は拒否する（同じ `None` への変換だけ許す）。Obake の2つの producer は、色対称の評価なので `None` を使う（#450）。
 
 ## 操作
 
 | 関数 | 役割 |
 | --- | --- |
 | `validate_score` | 有限性・値域・整数性・`scale_id` の空でないことを検査する |
-| `convert_perspective` | 視点を付け替える。解決後の絶対プレイヤーが異なる時だけ符号を反転する |
+| `convert_perspective` | 視点を付け替える。解決後の絶対プレイヤーが異なる時だけ符号を反転する。`None` と他の視点の間は `invalid_argument` にする |
 | `negate_for_negamax` | ネガマックス探索で値の符号だけを反転する。視点は変えない |
 | `to_string` / `parse_*` | 列挙値と文字列を相互変換する。文字列は artifact・inspect の境界だけで使う |
 
@@ -51,6 +52,8 @@ Issue #453 の完了条件のうち、次は未対応である。
 - `AICandidate` の producer ごとの意味の確定（#450）
 
 ## テスト
+
+- `None` の文字列往復、`None` と他の視点の間の変換の拒否（`test_none_perspective_contract`）。
 
 `src/tests/score_value_tests.cpp`（CTest 名 `kadoka_score_value_tests`）で次を検査する。
 

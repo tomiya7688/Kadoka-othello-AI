@@ -30,7 +30,8 @@ enum class ScoreSemantic {
   "責務": { "ScorePerspective": "スコアの符号がどの手番・プレイヤー基準かを表す" },
   "補足": [
     "RootPlayerは探索の根のプレイヤーを指し、root identityと一緒に解釈する",
-    "SideToMoveは局面ごとの手番を指す"
+    "SideToMoveは局面ごとの手番を指す",
+    "Noneは符号の基準を持たない値を指す。None と他の視点の間の変換は拒否する（#450）"
   ]
 }
 */
@@ -39,6 +40,8 @@ enum class ScorePerspective {
     Black,
     White,
     RootPlayer,
+    // 符号の基準を持たない（手番やプレイヤーに依存しない値）。他の視点へは変換できない
+    None,
 };
 
 /*
@@ -162,8 +165,10 @@ bool validate_score(const ScoreValue& score) noexcept;
   },
   "戻り値": { "ScoreValue": "視点だけを変えたスコア（semantic・certainty・scale_id は保持）" },
   "補足": [
-    "RootPlayer は root_player を通して解決する"
-  ]
+    "RootPlayer は root_player を通して解決する",
+    "None は他の視点へ変換できない。同じ None への変換だけ許す"
+  ],
+  "エラー": { "invalid_argument": "None と他の視点の間の変換を要求した時" }
 }
 */
 ScoreValue convert_perspective(

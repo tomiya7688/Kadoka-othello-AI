@@ -95,9 +95,9 @@ AIInspection ObakeMaruAI::inspect(const AIInput& input) {
             candidates[i].score,
             total > 0.0 ? candidates[i].weight / total : 0.0,
         };
-        // 局所ヒューリスティックの評価。手番視点の値として記録する（doc/ai-protocol.md の producer 表）
+        // 局所評価は占有と色の混在だけで決まり、手番に依存しない（色対称）。符号の基準は持たない（doc/ai-protocol.md の producer 表）
         candidate.value_semantic = ScoreSemantic::Heuristic;
-        candidate.value_perspective = ScorePerspective::SideToMove;
+        candidate.value_perspective = ScorePerspective::None;
         inspection.candidates.push_back(candidate);
     }
     inspection.diagnostics.push_back({"engine", id()});

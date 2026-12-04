@@ -126,9 +126,9 @@ AIInspection ObakeKadokaAI::inspect(const AIInput& input) {
             candidates[i].evaluation.score,
             total_weight > 0.0 ? candidates[i].weight / total_weight : 0.0,
         };
-        // 局所パターンの評価。手番視点のヒューリスティックとして記録する（doc/ai-protocol.md の producer 表）
+        // 局所パターンの評価は色対称で、手番に依存しない。符号の基準は持たない（doc/ai-protocol.md の producer 表）
         candidate.value_semantic = ScoreSemantic::Heuristic;
-        candidate.value_perspective = ScorePerspective::SideToMove;
+        candidate.value_perspective = ScorePerspective::None;
         inspection.candidates.push_back(candidate);
         if (candidates[i].move == selected) selected_candidate = &candidates[i];
     }
