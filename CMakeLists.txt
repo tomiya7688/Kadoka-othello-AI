@@ -91,6 +91,7 @@ add_library(kadoka_othello_league_support
     src/league.cpp
     src/league_registry.cpp
     src/league_scheduler.cpp
+    src/league_metrics.cpp
 )
 
 target_link_libraries(kadoka_othello_league_support
@@ -423,6 +424,31 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
     )
+
+    # 集計の成果物（#196）は、同じ game log から同じバイト列になることを確かめる
+    set(kadoka_league_summary_first "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_summary_first.json")
+    set(kadoka_league_summary_second "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_summary_second.json")
+    add_test(
+        NAME kadoka_league_summary_first
+        COMMAND kadoka_ai_league summarize
+            "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_games.jsonl"
+            "${kadoka_league_summary_first}"
+    )
+    add_test(
+        NAME kadoka_league_summary_second
+        COMMAND kadoka_ai_league summarize
+            "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_games.jsonl"
+            "${kadoka_league_summary_second}"
+    )
+    add_test(
+        NAME kadoka_league_summary_reproducible
+        COMMAND ${CMAKE_COMMAND} -E compare_files
+            "${kadoka_league_summary_first}"
+            "${kadoka_league_summary_second}"
+    )
+    set_tests_properties(kadoka_league_summary_first PROPERTIES DEPENDS kadoka_ai_league_smoke)
+    set_tests_properties(kadoka_league_summary_second PROPERTIES DEPENDS kadoka_ai_league_smoke)
+    set_tests_properties(kadoka_league_summary_reproducible PROPERTIES DEPENDS "kadoka_league_summary_first;kadoka_league_summary_second")
 
     add_test(
         NAME kadoka_league_registry_reset

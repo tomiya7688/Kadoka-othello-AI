@@ -275,6 +275,56 @@ diag search_effort=...
 
 を返すとstandard Runtime metricsへ変換される。
 
+## 集計と成果物（#196）
+
+対局の記録から、参加者ごとの勝敗・石差・失敗率・AI の集計と、組ごとの直接対決を作ります。実装は `src/kadoka_othello/league_metrics.hpp` と `src/league_metrics.cpp` です。
+
+### 入力と絞り込み
+
+- 入力は `kadoka.league_game.v1` と `v2` の対局記録です。
+- 絞り込みは盤面（`board_size`）と時間設定の fingerprint（`time_profile_fingerprint`）で行います。未指定の条件は絞りません。
+- 結果は、記録の順に依りません。参加者と組は ID の順に並べます。
+
+### 勝敗と失敗の帰属
+
+- 勝敗は参加者の側から数えます。投了扱いの対局も勝敗に含めます（[失敗の扱い（#194）](#失敗の扱い194)）。
+- 失敗（`timeout`・`ai_error`・`ai_cancelled`・`retry_limit_forfeit`）は、失敗で負けた側に数えます。引き分けの失敗は負けた側が決まらないため、両者の `unattributed` に数えます。
+- v1 の記録は失敗の理由が `unknown` です。pool の `unknown_reason` に数えます。
+- 不正な提案（illegal）は、対局全体（pool）の `invalid_attempts_per_ai_call`（不正な提案数÷AI 呼び出し数）でだけ出します。手番ごとの記録が無いため、参加者ごとには分けません（後続）。
+
+### AI の集計（手番側）
+
+- v2 の記録は、手番側ごとの AI 集計を `black_ai`・`white_ai` に持ちます（#196）。旧形式や metrics 無効の対局では `null` で、集計では未報告として扱います。
+- 呼び出し数・思考時間（合計・最大・平均）と、nodes・simulations・search_effort は、報告の件数（`reports`）と合計を持ちます。報告が無い時の合計は `null` です。
+- 0 の合計（報告あり）と未報告を区別するため、件数を必ず出します。
+- latency の p50・p95 は、1 呼び出しごとの思考時間の標本が記録に無いため、現在は `null` です（後続）。
+- モデルサイズと最大メモリは記録に無いため、`LeagueMetricsOptions::resources` で外から渡します。渡さない時は `null` です。
+
+### 組の直接対決（paired）
+
+色を入れ替えた2局を同じ組として合算します。勝敗と石差は、ID の小さい方（`first`）の側から数えます。
+
+### 成果物（`kadoka.league_summary.v1`）
+
+```text
+kadoka_ai_league summarize <game-log.jsonl> <summary.json|-> [--board <n>] [--time-profile <fingerprint>]
+```
+
+- `input`: 絞り込み前後の対局数と、入力の game log 全体の fingerprint（`fnv1a64:`。取り違えの検出が目的で、改ざんへの保証はありません）。
+- `filter`・`pool`・`participants`（ID の順）・`pairs`（ID の順）を持ちます。
+- 同じ game log と条件からは同じバイト列になります。数値は小数 6 桁、未設定は `null` です。
+- 検査は次で行います。
+  - `src/tests/league_tests.cpp` の `test_league_metrics_aggregation`: 手で計算した期待値と、絞り込み・未報告の扱い・記録の順に依らないことを確かめます。
+  - `test_league_metrics_end_to_end`: 実際の対局の game log から集計し、同じ入力で同じ成果物になることを確かめます。
+  - CTest の `kadoka_league_summary_reproducible`: CLI の出力が同じ入力から同じバイト列になることを確かめます。
+
+### 残件（#196 の後続）
+
+- opening・mid・end の slice 集計: 手番ごとの局面の情報が記録に無いため、記録の拡張が必要です。
+- latency の p50・p95: 1 呼び出しごとの標本の記録が必要です。
+- 手番ごとの不正な提案の参加者別の帰属: 手番側の不正な提案数の記録が必要です。
+- blunder rate: 基準となる評価（oracle）との比較が必要で、別の作業とします。
+
 ## Game log
 
 ```text
@@ -300,6 +350,7 @@ schema_version = 2
 - execution environment fingerprint（既定は `unspecified`。実行する側が `LeagueRunConfig::execution_environment` で指定する）
 - failure reason（`none`・`retry_limit_forfeit`・`timeout`・`ai_error`・`ai_cancelled`・`unknown`）
 - metrics_ref（Runtime metrics の保存先は未実装のため、現在は `null`）
+- black_ai・white_ai（手番側ごとの AI 集計。記録に無い時は `null`。#196）
 
 time profile・opening set・実行環境は、中身を解釈せず文字列として fingerprint にします。領域名つきの fingerprint なので、同じ値でも領域が違えば別の値になります。
 
@@ -399,6 +450,8 @@ v2 は記録の版と参加者 ID の計算を変えます。移行の扱いは�
 - `schedule_candidate_champion()`
 - `schedule_candidate_hall_of_fame()`
 - `run_registry_schedule()`
+- `summarize_league_games()`: 対局記録から集計を作る（#196）
+- `write_league_summary_json()`: 集計の成果物を書く（#196）
 
 ## CLI
 
@@ -436,6 +489,12 @@ kadoka_ai_league registry-run <registry.jsonl> \
 ```
 
 run完了後、更新rating/RDをRegistryへ保存する。
+
+### 集計の成果物（#196）
+
+```text
+kadoka_ai_league summarize <game-log.jsonl> <summary.json|-> [--board <n>] [--time-profile <fingerprint>]
+```
 
 ## 境界
 

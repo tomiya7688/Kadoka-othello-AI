@@ -306,6 +306,39 @@ void update_ratings(
 
 /*
 {
+  "責務": { "write_side_ai_metrics": "手番側ごとの AI 呼び出しの集計を JSON のオブジェクトとして書く（#196）" },
+  "処理": [
+    "値が無い時は null を書く。0 の集計と未記録を区別するため",
+    "項目名は HeadlessAIMetrics の名前と同じにする"
+  ],
+  "引数": { "output": "書き出し先", "metrics": "手番側の集計。未記録なら未設定" },
+  "副作用": "output へ JSON の値を書く。キーは呼び出し側が書く"
+}
+*/
+void write_side_ai_metrics(
+    std::ostream& output,
+    const std::optional<HeadlessAIMetrics>& metrics) {
+    if (!metrics.has_value()) {
+        output << "null";
+        return;
+    }
+    const HeadlessAIMetrics& m = *metrics;
+    output << "{\"calls\":" << m.calls
+           << ",\"total_think_us\":" << m.total_think_us
+           << ",\"max_think_us\":" << m.max_think_us
+           << ",\"total_nodes\":" << m.total_nodes
+           << ",\"node_reports\":" << m.node_reports
+           << ",\"total_simulations\":" << m.total_simulations
+           << ",\"simulation_reports\":" << m.simulation_reports
+           << ",\"max_depth\":" << m.max_depth
+           << ",\"depth_reports\":" << m.depth_reports
+           << ",\"total_search_effort\":" << m.total_search_effort
+           << ",\"search_effort_reports\":" << m.search_effort_reports
+           << "}";
+}
+
+/*
+{
   "責務": { "write_game_log": "対局の記録を kadoka.league_game.v2 の1行の JSON として書く（#447）" },
   "処理": [
     "v1 の項目（対局の結果・Rating・metrics）は同じ名前で書く",
@@ -347,7 +380,11 @@ void write_game_log(std::ostream& output, const LeagueGameRecord& record) {
            << ",\"depth_reports\":" << record.metrics.depth_reports
            << ",\"total_search_effort\":" << record.metrics.total_search_effort
            << ",\"search_effort_reports\":" << record.metrics.search_effort_reports
-           << ",\"black_rating_before\":" << record.black_rating_before
+           << ",\"black_ai\":";
+    write_side_ai_metrics(output, record.black_ai_metrics);
+    output << ",\"white_ai\":";
+    write_side_ai_metrics(output, record.white_ai_metrics);
+    output << ",\"black_rating_before\":" << record.black_rating_before
            << ",\"white_rating_before\":" << record.white_rating_before
            << ",\"black_deviation_before\":" << record.black_deviation_before
            << ",\"white_deviation_before\":" << record.white_deviation_before
@@ -529,6 +566,10 @@ LeagueGameRecord run_league_game(
     record.white_discs = summary.total_white_discs;
     record.elapsed_us = std::chrono::duration<double, std::micro>(end - start).count();
     record.metrics = summary;
+    if (config.collect_metrics) {
+        record.black_ai_metrics = summary.black_ai_metrics;
+        record.white_ai_metrics = summary.white_ai_metrics;
+    }
     record.rating_pool = RatingPoolKey{
         black.config.board_size,
         GameVariant::Standard,
@@ -984,6 +1025,43 @@ HeadlessSummary read_metrics(
     return summary;
 }
 
+/*
+{
+  "責務": { "read_side_ai_metrics": "手番側の AI 集計を記録から読む。無い・null は未記録として nullopt にする（#196）" },
+  "処理": [
+    "項目が無い、または null の時は未設定を返す。旧形式の記録はここに当たる",
+    "項目がある時は HeadlessAIMetrics の各項目を読む"
+  ],
+  "引数": { "json": "対局記録の JSON オブジェクト", "key": "black_ai または white_ai" },
+  "戻り値": { "optional<HeadlessAIMetrics>": "手番側の集計。未記録の時は未設定" },
+  "エラー": { "invalid_argument": "項目があるが形式が違う、または数値が不正な時" }
+}
+*/
+std::optional<HeadlessAIMetrics> read_side_ai_metrics(
+    const JsonValue& json,
+    std::string_view key) {
+    const JsonValue* side = json.find(key);
+    if (side == nullptr || side->kind == JsonValue::Kind::Null) {
+        return std::nullopt;
+    }
+    if (side->kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("league game record " + std::string(key) + " must be an object or null");
+    }
+    HeadlessAIMetrics metrics;
+    metrics.calls = static_cast<std::size_t>(read_count(*side, "calls"));
+    metrics.total_think_us = read_number(*side, "total_think_us");
+    metrics.max_think_us = read_number(*side, "max_think_us");
+    metrics.total_nodes = read_count(*side, "total_nodes");
+    metrics.node_reports = static_cast<std::size_t>(read_count(*side, "node_reports"));
+    metrics.total_simulations = read_count(*side, "total_simulations");
+    metrics.simulation_reports = static_cast<std::size_t>(read_count(*side, "simulation_reports"));
+    metrics.max_depth = static_cast<std::size_t>(read_count(*side, "max_depth"));
+    metrics.depth_reports = static_cast<std::size_t>(read_count(*side, "depth_reports"));
+    metrics.total_search_effort = read_number(*side, "total_search_effort");
+    metrics.search_effort_reports = static_cast<std::size_t>(read_count(*side, "search_effort_reports"));
+    return metrics;
+}
+
 }  // namespace
 
 LeagueGameRecord parse_league_game_record(std::string_view line) {
@@ -1075,6 +1153,8 @@ LeagueGameRecord parse_league_game_record(std::string_view line) {
         json,
         record,
         is_forfeit_reason(record.failure_reason) ? 1 : 0);
+    record.black_ai_metrics = read_side_ai_metrics(json, "black_ai");
+    record.white_ai_metrics = read_side_ai_metrics(json, "white_ai");
     return record;
 }
 

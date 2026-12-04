@@ -6,12 +6,15 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "kadoka_othello/league.hpp"
 #include "kadoka_othello/league_registry.hpp"
+#include "kadoka_othello/artifact_fingerprint.hpp"
+#include "kadoka_othello/league_metrics.hpp"
 #include "kadoka_othello/league_scheduler.hpp"
 
 namespace {
@@ -35,7 +38,10 @@ void print_usage() {
         << "<round_robin|random|rating_band|candidate_champion|candidate_hof> "
         << "<board-size> <games-per-color> <seed> "
         << "<game-log.jsonl|-> <board-state.jsonl|-> <game-aux.jsonl|-> "
-        << "[pair-count] [max-rating-gap]\n";
+        << "[pair-count] [max-rating-gap]\n"
+        << "Summary artifact:\n"
+        << "  kadoka_ai_league summarize <game-log.jsonl> <summary.json|-> "
+        << "[--board <n>] [--time-profile <fingerprint>]\n";
 }
 
 LeagueRegistry load_registry_file(
@@ -140,6 +146,76 @@ int command_registry_add(int argc, char** argv) {
     std::cout << "registered participant="
               << participant_id
               << " registry=" << registry_path << '\n';
+    return 0;
+}
+
+/*
+{
+  "責務": { "command_summarize": "game log から集計の成果物（kadoka.league_summary.v1）を作る（#196）" },
+  "処理": [
+    "game log を1行ずつ読み、絞り込みに合う対局だけを集計する",
+    "入力ファイル全体の fingerprint を成果物に書き、同じ入力から同じ成果物を作れるようにする"
+  ],
+  "引数": { "argv": "summarize と入力・出力の場所、任意の --board と --time-profile" },
+  "戻り値": "終了コード。使い方の誤りは 2、読み書きの失敗は例外で 1",
+  "補足": ["出力が - の時は標準出力へ書く"]
+}
+*/
+int command_summarize(int argc, char** argv) {
+    if (argc < 4) {
+        print_usage();
+        return 2;
+    }
+
+    LeagueMetricsOptions options;
+    for (int index = 4; index < argc; index += 2) {
+        const std::string option = argv[index];
+        if (index + 1 >= argc) {
+            print_usage();
+            return 2;
+        }
+        if (option == "--board") {
+            options.filter.board_size =
+                static_cast<std::size_t>(std::strtoull(argv[index + 1], nullptr, 10));
+        } else if (option == "--time-profile") {
+            options.filter.time_profile_fingerprint = argv[index + 1];
+        } else {
+            print_usage();
+            return 2;
+        }
+    }
+
+    std::ifstream input(argv[2], std::ios::binary);
+    if (!input) {
+        throw std::runtime_error("cannot open game log: " + std::string(argv[2]));
+    }
+    const std::string content(
+        (std::istreambuf_iterator<char>(input)),
+        std::istreambuf_iterator<char>());
+    const std::string input_fingerprint = fingerprint_bytes(content);
+
+    std::vector<LeagueGameRecord> games;
+    std::size_t start = 0;
+    while (start < content.size()) {
+        std::size_t end = content.find('\n', start);
+        if (end == std::string::npos) end = content.size();
+        const std::string line = content.substr(start, end - start);
+        if (!line.empty()) {
+            games.push_back(parse_league_game_record(line));
+        }
+        start = end + 1;
+    }
+
+    const LeagueMetricsSummary summary = summarize_league_games(games, options);
+    if (std::string(argv[3]) == "-") {
+        write_league_summary_json(std::cout, summary, input_fingerprint);
+    } else {
+        std::ofstream output(argv[3], std::ios::binary);
+        if (!output) {
+            throw std::runtime_error("cannot write summary: " + std::string(argv[3]));
+        }
+        write_league_summary_json(output, summary, input_fingerprint);
+    }
     return 0;
 }
 
@@ -400,6 +476,9 @@ int main(int argc, char** argv) {
         const std::string command = argv[1];
         if (command == "registry-add") {
             return command_registry_add(argc, argv);
+        }
+        if (command == "summarize") {
+            return command_summarize(argc, argv);
         }
         if (command == "registry-table") {
             return command_registry_table(argc, argv);

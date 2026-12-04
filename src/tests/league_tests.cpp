@@ -14,6 +14,7 @@
 
 #include "kadoka_othello/glicko2.hpp"
 #include "kadoka_othello/league.hpp"
+#include "kadoka_othello/league_metrics.hpp"
 #include "kadoka_othello/league_registry.hpp"
 #include "kadoka_othello/league_scheduler.hpp"
 #include "test_support.hpp"
@@ -1076,6 +1077,284 @@ void test_registry_rating_versioning(const std::string& manifest_path) {
     KADOKA_REQUIRE(rejected);
 }
 
+/*
+{
+  "責務": { "make_metrics_record": "集計の検査用に、必要な項目だけを持つ対局の記録を作る（#196）" },
+  "引数": {
+    "black・white": "参加者 ID",
+    "outcome": "対局の結果",
+    "black_discs・white_discs": "最終の石数",
+    "reason": "失敗理由",
+    "board_size": "盤面",
+    "time_profile": "時間設定の fingerprint"
+  },
+  "戻り値": "集計検査用の対局記録（AI 集計は未設定）"
+}
+*/
+LeagueGameRecord make_metrics_record(
+    const std::string& black,
+    const std::string& white,
+    LeagueGameOutcome outcome,
+    std::size_t black_discs,
+    std::size_t white_discs,
+    LeagueFailureReason reason,
+    std::size_t board_size,
+    const std::string& time_profile) {
+    LeagueGameRecord record;
+    record.game_id = black + "-" + white;
+    record.black_participant_id = black;
+    record.white_participant_id = white;
+    record.board_size = board_size;
+    record.outcome = outcome;
+    record.black_discs = black_discs;
+    record.white_discs = white_discs;
+    record.failure_reason = reason;
+    record.time_profile_fingerprint = time_profile;
+    return record;
+}
+
+/*
+{
+  "責務": { "make_side_metrics": "手番側の AI 集計の検査用の値を作る（#196）" },
+  "引数": { "calls": "呼び出し数", "think_us": "思考時間の合計", "nodes": "nodes": "nodes の合計", "node_reports": "nodes を報告した回数" }
+}
+*/
+HeadlessAIMetrics make_side_metrics(
+    std::size_t calls,
+    double think_us,
+    std::uint64_t nodes,
+    std::size_t node_reports) {
+    HeadlessAIMetrics metrics;
+    metrics.calls = calls;
+    metrics.total_think_us = think_us;
+    metrics.max_think_us = think_us;
+    metrics.total_nodes = nodes;
+    metrics.node_reports = node_reports;
+    return metrics;
+}
+
+/*
+{
+  "責務": { "test_league_metrics_aggregation": "対局の記録から勝敗・石差・失敗の帰属・AI 集計・絞り込みを検査する（#196）" },
+  "処理": [
+    "手で計算した期待値と集計の値を比べる",
+    "報告の無い指標は未設定、件数 0 として出すことを確かめる",
+    "絞り込みで対象の対局だけが数えられることを確かめる"
+  ]
+}
+*/
+void test_league_metrics_aggregation() {
+    constexpr double kEpsilon = 1e-9;
+    const std::string tp1 = "tp1";
+    const std::string tp2 = "tp2";
+
+    std::vector<LeagueGameRecord> games;
+    // G1: A の黒勝ち。黒 A の AI 集計と白 B の集計（報告なし）を持つ
+    LeagueGameRecord g1 = make_metrics_record(
+        "A", "B", LeagueGameOutcome::BlackWin, 40, 24, LeagueFailureReason::None, 6, tp1);
+    g1.black_ai_metrics = make_side_metrics(10, 100.0, 500, 10);
+    g1.white_ai_metrics = make_side_metrics(3, 30.0, 0, 0);
+    g1.metrics.ai_calls = 13;
+    g1.metrics.invalid_move_attempts = 2;
+    g1.metrics.turns = 20;
+    games.push_back(g1);
+    // G2: B が黒、A が白で白勝ち。AI 集計は無い（旧形式を想定）
+    games.push_back(make_metrics_record(
+        "B", "A", LeagueGameOutcome::WhiteWin, 20, 44, LeagueFailureReason::None, 6, tp1));
+    // G3: A が黒で負け。時間切れなので A の負けとして数える
+    LeagueGameRecord g3 = make_metrics_record(
+        "A", "C", LeagueGameOutcome::WhiteWin, 10, 30, LeagueFailureReason::Timeout, 6, tp1);
+    g3.black_ai_metrics = make_side_metrics(3, 300.0, 0, 0);
+    games.push_back(g3);
+    // G4: 引き分けの AI エラー。失敗は帰属できないため両者の unattributed に数える
+    games.push_back(make_metrics_record(
+        "C", "B", LeagueGameOutcome::Draw, 32, 32, LeagueFailureReason::AiError, 6, tp1));
+    // G5: 盤面 8・時間設定 tp2 の対局。盤面 6 の絞り込みからは外れる
+    games.push_back(make_metrics_record(
+        "A", "B", LeagueGameOutcome::BlackWin, 33, 31, LeagueFailureReason::RetryLimitForfeit, 8, tp2));
+    // G6: v1 の記録を想定し、失敗の理由が Unknown。黒 C が勝つ
+    games.push_back(make_metrics_record(
+        "C", "A", LeagueGameOutcome::BlackWin, 30, 34, LeagueFailureReason::Unknown, 6, tp1));
+
+    // 盤面 6 と時間設定 tp1 で絞る（G1-G4, G6）
+    LeagueMetricsOptions options;
+    options.filter.board_size = 6;
+    options.filter.time_profile_fingerprint = tp1;
+    options.resources["A"].model_bytes = 4096;
+    const LeagueMetricsSummary summary = summarize_league_games(games, options);
+
+    KADOKA_REQUIRE(summary.input_games == 6);
+    KADOKA_REQUIRE(summary.used_games == 5);
+    KADOKA_REQUIRE(summary.pool.games == 5);
+    KADOKA_REQUIRE(summary.pool.black_wins == 2);
+    KADOKA_REQUIRE(summary.pool.white_wins == 2);
+    KADOKA_REQUIRE(summary.pool.draws == 1);
+    KADOKA_REQUIRE(summary.pool.timeouts == 1);
+    KADOKA_REQUIRE(summary.pool.ai_errors == 1);
+    KADOKA_REQUIRE(summary.pool.unknown_failure_games == 1);
+    KADOKA_REQUIRE(summary.pool.total_black_discs == 132);
+    KADOKA_REQUIRE(summary.pool.total_white_discs == 164);
+    KADOKA_REQUIRE(summary.pool.invalid_attempts_per_ai_call.has_value());
+    KADOKA_REQUIRE(std::fabs(*summary.pool.invalid_attempts_per_ai_call - 2.0 / 13.0) < kEpsilon);
+
+    // 参加者は ID の順。A は 4 局、B は 3 局、C は 3 局
+    KADOKA_REQUIRE(summary.participants.size() == 3);
+    const LeagueParticipantMetrics& a = summary.participants[0];
+    const LeagueParticipantMetrics& b = summary.participants[1];
+    const LeagueParticipantMetrics& c = summary.participants[2];
+    KADOKA_REQUIRE(a.participant_id == "A" && b.participant_id == "B" && c.participant_id == "C");
+
+    // A: 勝ち 2・負け 2。色別は黒 1-1、白 1-1。石差 16+24-20+4 = 24
+    KADOKA_REQUIRE(a.games == 4);
+    KADOKA_REQUIRE(a.overall.wins == 2 && a.overall.losses == 2 && a.overall.draws == 0);
+    KADOKA_REQUIRE(a.as_black.wins == 1 && a.as_black.losses == 1);
+    KADOKA_REQUIRE(a.as_white.wins == 1 && a.as_white.losses == 1);
+    KADOKA_REQUIRE(std::fabs(a.score - 0.5) < kEpsilon);
+    KADOKA_REQUIRE(a.disc_difference == 24);
+    KADOKA_REQUIRE(std::fabs(a.mean_disc_difference - 6.0) < kEpsilon);
+    KADOKA_REQUIRE(a.timeouts == 1);
+    KADOKA_REQUIRE(std::fabs(a.timeout_rate - 0.25) < kEpsilon);
+    KADOKA_REQUIRE(a.games_with_ai_metrics == 2);
+    KADOKA_REQUIRE(a.ai_calls == 13);
+    KADOKA_REQUIRE(std::fabs(a.think_total_us - 400.0) < kEpsilon);
+    KADOKA_REQUIRE(a.think_mean_us.has_value());
+    KADOKA_REQUIRE(std::fabs(*a.think_mean_us - 400.0 / 13.0) < kEpsilon);
+    KADOKA_REQUIRE(a.nodes.reports == 10);
+    KADOKA_REQUIRE(std::fabs(a.nodes.total - 500.0) < kEpsilon);
+    KADOKA_REQUIRE(a.resources.model_bytes.has_value() && *a.resources.model_bytes == 4096);
+    KADOKA_REQUIRE(!a.resources.peak_memory_bytes.has_value());
+    // 報告の無い指標は未設定として残す（0 とは区別する）
+    KADOKA_REQUIRE(!a.latency_p50_us.has_value() && !a.latency_p95_us.has_value());
+
+    // B: 負け 2・引き分け 1。石差 -16-24+0 = -40。引き分けの失敗は unattributed に入る
+    KADOKA_REQUIRE(b.games == 3);
+    KADOKA_REQUIRE(b.overall.wins == 0 && b.overall.losses == 2 && b.overall.draws == 1);
+    KADOKA_REQUIRE(b.disc_difference == -40);
+    KADOKA_REQUIRE(b.unattributed_failures == 1);
+    KADOKA_REQUIRE(b.ai_errors == 0);
+    // B の AI 集計は白の 1 局だけ。平均は報告から出し、nodes は報告なしで未設定
+    KADOKA_REQUIRE(b.games_with_ai_metrics == 1);
+    KADOKA_REQUIRE(b.think_mean_us.has_value() && std::fabs(*b.think_mean_us - 10.0) < kEpsilon);
+    KADOKA_REQUIRE(b.nodes.reports == 0);
+    KADOKA_REQUIRE(!b.max_depth.has_value());
+
+    // C: 勝ち 2・引き分け 1。AI 集計は無し、平均は未設定
+    KADOKA_REQUIRE(c.overall.wins == 2 && c.overall.draws == 1);
+    KADOKA_REQUIRE(c.disc_difference == 16);
+    KADOKA_REQUIRE(c.unattributed_failures == 1);
+    KADOKA_REQUIRE(c.games_with_ai_metrics == 0);
+    KADOKA_REQUIRE(!c.think_mean_us.has_value());
+
+    // 組: A-B は 2 局とも A の勝ち、A-C は 2 局とも A の負け、B-C は引き分け 1 局
+    KADOKA_REQUIRE(summary.pairs.size() == 3);
+    KADOKA_REQUIRE(summary.pairs[0].first_participant_id == "A" && summary.pairs[0].second_participant_id == "B");
+    KADOKA_REQUIRE(summary.pairs[0].games == 2 && summary.pairs[0].first.wins == 2 && summary.pairs[0].first.losses == 0);
+    KADOKA_REQUIRE(summary.pairs[0].first_disc_difference == 40);
+    KADOKA_REQUIRE(summary.pairs[1].first.wins == 0 && summary.pairs[1].first.losses == 2);
+    KADOKA_REQUIRE(summary.pairs[1].first_disc_difference == -16);
+    KADOKA_REQUIRE(summary.pairs[2].first.draws == 1 && summary.pairs[2].games == 1);
+
+    // 盤面 8 だけで絞ると、再試行の上限による投了 1 局だけになる
+    LeagueMetricsOptions board8;
+    board8.filter.board_size = 8;
+    const LeagueMetricsSummary eight = summarize_league_games(games, board8);
+    KADOKA_REQUIRE(eight.used_games == 1);
+    KADOKA_REQUIRE(eight.pool.retry_limit_forfeits == 1);
+    KADOKA_REQUIRE(!eight.pool.invalid_attempts_per_ai_call.has_value());
+    const LeagueParticipantMetrics& b8 = eight.participants[1];
+    KADOKA_REQUIRE(b8.retry_limit_forfeits == 1);
+    KADOKA_REQUIRE(std::fabs(b8.forfeit_rate - 1.0) < kEpsilon);
+
+    // 時間設定 tp2 も同じ 1 局。どちらの絞り込みにも合わない条件では 0 局になる
+    LeagueMetricsOptions none;
+    none.filter.time_profile_fingerprint = "missing";
+    const LeagueMetricsSummary empty = summarize_league_games(games, none);
+    KADOKA_REQUIRE(empty.used_games == 0);
+    KADOKA_REQUIRE(empty.participants.empty());
+    KADOKA_REQUIRE(empty.pairs.empty());
+
+    // 成果物は同じ集計から同じバイト列になり、記録の順に依らない
+    std::ostringstream first_json;
+    std::ostringstream second_json;
+    write_league_summary_json(first_json, summary, "fnv1a64:0000000000000001");
+    std::vector<LeagueGameRecord> reversed(games.rbegin(), games.rend());
+    write_league_summary_json(
+        second_json,
+        summarize_league_games(reversed, options),
+        "fnv1a64:0000000000000001");
+    KADOKA_REQUIRE(first_json.str() == second_json.str());
+    KADOKA_REQUIRE(first_json.str().find("\"format\":\"kadoka.league_summary.v1\"") != std::string::npos);
+    KADOKA_REQUIRE(first_json.str().find("\"invalid_attempts_per_ai_call\":0.153846") != std::string::npos);
+    KADOKA_REQUIRE(first_json.str().find("\"think_us\":{\"total\":0.000000,\"max\":0.000000,\"mean\":null") != std::string::npos);
+    KADOKA_REQUIRE(first_json.str().find("\"nodes\":{\"reports\":0,\"total\":null}") != std::string::npos);
+}
+
+/*
+{
+  "責務": { "test_league_metrics_end_to_end": "実際の対局の game log から集計の成果物を作り、同じ入力から同じ成果物になることを確かめる（#196）" },
+  "処理": [
+    "round robin で対局し、game log を読み直す。v2 の手番側の AI 集計が読めることを確かめる",
+    "同じ game log からもう一度作った成果物が、バイト単位で同じことを確かめる"
+  ],
+  "引数": { "manifest_path": "テスト用 manifest の場所" }
+}
+*/
+void test_league_metrics_end_to_end(const std::string& manifest_path) {
+    LeagueParticipantConfig first_config;
+    first_config.manifest_path = manifest_path;
+    first_config.board_size = 6;
+    first_config.seed = 3101;
+    first_config.config_hash = "metrics-a";
+    LeagueParticipantConfig second_config = first_config;
+    second_config.seed = 3102;
+    second_config.config_hash = "metrics-b";
+
+    const std::vector<LeagueParticipant> participants{
+        load_league_participant(first_config),
+        load_league_participant(second_config)};
+
+    LeagueRunConfig run_config;
+    run_config.games_per_color = 1;
+    run_config.seed = 3103;
+    run_config.collect_metrics = true;
+
+    std::ostringstream game_log;
+    static_cast<void>(run_round_robin_league(participants, run_config, &game_log, nullptr));
+
+    std::vector<LeagueGameRecord> games;
+    std::istringstream lines(game_log.str());
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty()) games.push_back(parse_league_game_record(line));
+    }
+    KADOKA_REQUIRE(games.size() == 2);
+    for (const LeagueGameRecord& game : games) {
+        // 両手番とも集計を持つ（collect_metrics が有効な実行）
+        KADOKA_REQUIRE(game.black_ai_metrics.has_value());
+        KADOKA_REQUIRE(game.white_ai_metrics.has_value());
+    }
+
+    const LeagueMetricsSummary summary = summarize_league_games(games);
+    KADOKA_REQUIRE(summary.pool.games == 2);
+    KADOKA_REQUIRE(summary.participants.size() == 2);
+    for (const LeagueParticipantMetrics& p : summary.participants) {
+        KADOKA_REQUIRE(p.games == 2);
+        KADOKA_REQUIRE(p.games_with_ai_metrics == 2);
+        KADOKA_REQUIRE(p.ai_calls > 0);
+        KADOKA_REQUIRE(p.think_mean_us.has_value());
+    }
+
+    std::ostringstream first_json;
+    std::ostringstream second_json;
+    write_league_summary_json(first_json, summary, "fnv1a64:0000000000000002");
+    write_league_summary_json(
+        second_json,
+        summarize_league_games(
+            std::vector<LeagueGameRecord>(games.begin(), games.end())),
+        "fnv1a64:0000000000000002");
+    KADOKA_REQUIRE(first_json.str() == second_json.str());
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 2);
     const std::string manifest_path = argv[1];
@@ -1091,5 +1370,7 @@ int main(int argc, char** argv) {
     test_glicko2_reference_and_properties();
     test_league_replay_and_pool_separation(manifest_path);
     test_registry_rating_versioning(manifest_path);
+    test_league_metrics_aggregation();
+    test_league_metrics_end_to_end(manifest_path);
     return 0;
 }

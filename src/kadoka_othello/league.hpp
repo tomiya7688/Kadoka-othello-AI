@@ -179,7 +179,8 @@ struct LeagueMetricsRef {
     "opening_set_fingerprint": "定石・開始局面の集合の fingerprint",
     "execution_environment_fingerprint": "実行環境の fingerprint",
     "failure_reason": "通常の終局か、投了扱いか",
-    "metrics_ref": "Runtime metrics の成果物への参照。現在は保存先が無く常に省略する（後続）"
+    "metrics_ref": "Runtime metrics の成果物への参照。現在は保存先が無く常に省略する（後続）",
+    "black_ai_metrics・white_ai_metrics": "手番側ごとの AI 呼び出しの集計（#196）。旧形式や metrics 無効の対局では未設定"
   },
   "補足": ["v1 から移行した記録は、v2 の fingerprint が空のまま。参加者の同一性の照合には使わない"]
 }
@@ -221,6 +222,9 @@ struct LeagueGameRecord {
     std::string execution_environment_fingerprint;
     LeagueFailureReason failure_reason{LeagueFailureReason::None};
     std::optional<LeagueMetricsRef> metrics_ref;
+    // 手番側ごとの AI 呼び出しの集計（#196）。記録に無い（旧形式・metrics 無効）時は未設定
+    std::optional<HeadlessAIMetrics> black_ai_metrics;
+    std::optional<HeadlessAIMetrics> white_ai_metrics;
 };
 
 /*
