@@ -1,8 +1,12 @@
 # AI League
 
-AI LeagueはAI Runtime / Headlessの上にあるorchestration層。
+## 要約
 
-rating、scheduler、世代管理、League logを `kadoka_othello_runtime` へ混ぜず、`kadoka_othello_league_support` として分離する。
+AI LeagueはAI Runtime / Headlessの上にあるorchestration層です。リーグの役割は評価（Benchmark）、規則は Standard で対局します。
+
+v2（#447）では、参加者の同一性を manifest の場所ではなく内容の fingerprint から作り、Rating を比べてよい単位を `RatingPoolKey` で表します。対局記録は `kadoka.league_game.v2` で書き、v1 の記録も読めます。参加者 ID の計算を変えたため、既存の registry は再登録が必要です（[v2 への移行](#v2-への移行447) を参照）。
+
+AI Leagueは `kadoka_othello_league_support` として分離し、rating、scheduler、世代管理、League logを `kadoka_othello_runtime` へ混ぜません。
 
 ## Core API境界
 
@@ -25,26 +29,27 @@ illegal proposalではboard / side / ply不変 + `InvalidMove` event。
 
 ## Participant identity
 
-League participantはAI表示名だけでは識別しない。
+League participantはAI表示名だけでは識別しません。v2（#447）では、manifest の場所ではなく内容の fingerprint から同一性を作ります。
 
 `LeagueParticipantConfig`:
 
-- package manifest path
+- package manifest path（場所を示すだけで、同一性には使わない）
 - board size
 - deterministic participant seed
-- package assetでまだ表現していない設定用 `config_hash`
+- caller-owned `config_hash`。v2 では fingerprint に含めるが、中身は解釈しない
 
-participant IDは次をfingerprintする。
+`LeagueParticipantFingerprints`（同一性の内訳）:
 
-- package ID / version
-- package interface / entry
-- manifest内容
-- model descriptor内容
-- model asset内容
-- 有効な設定の同一性（`effective_manifest_identity`。既定値適用後の宣言。[ai-package.md](ai-package.md) 参照）
-- board size
-- seed
-- config hash
+- `package`: package ID / version / interface / entry / model、manifest と model asset の内容。配置場所には依らない
+- `effective_config`: 既定値を適用した後の宣言（`effective_manifest_identity`。[ai-package.md](ai-package.md) 参照）
+- `league_config`: board size・seed・`config_hash`・RatingPoolKey
+- `participant`: 上の3つと package ID / version から作る。participant ID の末尾に使う
+
+participant IDは次の形です。末尾の16桁は `participant` の fingerprint です。
+
+```text
+<id>@<version>:b<board size>:s<seed>:h<participant fingerprint 16桁>
+```
 
 例:
 
@@ -52,7 +57,18 @@ participant IDは次をfingerprintする。
 kadoka.obake_kadoka@0.1.0:b8:s12345:h0123456789abcdef
 ```
 
-同じAI名でもcheckpoint/configが異なれば別競技個体。
+同じAI名でもcheckpoint/configが異なれば別競技個体です。fingerprint は FNV-1a 64 bit で、取り違えと変更の検出だけが目的です。改ざんに対する暗号学的な保証はありません（[artifact-envelope.md](artifact-envelope.md) の fingerprint と同じ算法）。
+
+## RatingPool
+
+Rating を比べてよい単位を `RatingPoolKey` で表します。
+
+- board size
+- variant（勝敗規則。現在は `standard` のみ）
+- role（リーグは評価の役割 `benchmark`）
+- rules_version（既定は 1）
+
+canonical text は `pool.v1:b8:standard:benchmark:r1` です。pool が違う対局の結果は、同じ Rating に混ぜません。現在のリーグは board size ごとに1つの pool を使います。
 
 ## Persistent League Registry
 
@@ -210,7 +226,8 @@ diag search_effort=...
 ## Game log
 
 ```text
-format = kadoka.league_game.v1
+format = kadoka.league_game.v2
+schema_version = 2
 ```
 
 保存:
@@ -224,6 +241,17 @@ format = kadoka.league_game.v1
 - elapsed game time
 - Runtime metrics
 - rating/RD before/after
+- RatingPool（`rating_pool` 文字列と `variant`・`role`・`rules_version`）
+- black/white participant fingerprint（`participant`）
+- time profile fingerprint（既定は `unlimited`）
+- opening set fingerprint（既定は `none`）
+- execution environment fingerprint（既定は `unspecified`。実行する側が `LeagueRunConfig::execution_environment` で指定する）
+- failure reason（`none`・`retry_limit_forfeit`・`unknown`）
+- metrics_ref（Runtime metrics の保存先は未実装のため、現在は `null`）
+
+time profile・opening set・実行環境は、中身を解釈せず文字列として fingerprint にします。領域名つきの fingerprint なので、同じ値でも領域が違えば別の値になります。
+
+`parse_league_game_record` は v1 と v2 の両方を読みます。
 
 ## 再試行上限の扱い（#443）
 
@@ -232,6 +260,7 @@ AIが再試行の上限（`max_invalid_attempts_per_turn`）まで有効な判�
 - Headless の `forfeit_on_retry_limit` を true にして実行する。単独の Headless 実行は、従来どおり例外で止める（既定値は false）。
 - 投了扱いの対局は、勝敗と石数（投了時点の盤面）に含め、`HeadlessSummary::forfeits` で数える。
 - 投了扱いの対局は、GameAux の `forfeit` と `terminal` として Game Record に残る（#448）。勝敗はリーグのゲームログにも残る。
+- リーグのゲームログ（v2）では、`failure_reason` が `retry_limit_forfeit` になる（#447）。どちらの手番が投了したかは、現在の集計では区別していない。
 - 投了になった手番の試行回数は、再試行の集計（invalid attempt histogram）に含めない。
 
 ## 学習データ
@@ -266,6 +295,18 @@ League provenance
 旧 `kadoka.league_position.v1` はcompatibility用として残す。
 
 新しいDataset pipelineはGame Record v1 + Dataset Poolを優先する。
+
+## v2 への移行（#447）
+
+v2 は記録の版と参加者 ID の計算を変えます。移行の扱いは次のとおりです。
+
+- 記録の版: v1 は `kadoka.league_game.v1`、v2 は `kadoka.league_game.v2`。書き出しは v2 だけ。読み込みは両方を受け付ける。
+- v1 から読んだ記録は `schema_version = 1`、`failure_reason = unknown`（投了を v1 では記録していない）とし、RatingPool は盤面から作る（Standard・Benchmark・r1）。
+- v1 の記録は参加者 fingerprint・時間・定石・実行環境の fingerprint を持たない。空のまま読み、同一性の照合には使わない。
+- v2 の読み込みは、`rating_pool` 文字列と盤面・規則の項目が食い違う記録を拒否する。
+- 参加者 ID は fingerprint の内容が変わったため、既存の参加者の ID と一致しなくなる。registry は読み込み時に保存された ID と再計算した ID を比べるので、旧 ID の registry は読み込みで拒否される。自動では書き換えない（決定）。同じ manifest・seed・config_hash で参加者を登録し直せば、新しい ID が得られる。
+- 数値は JSON の double として読むため、2^53 を超える seed は v2 の reader でも正確に戻らない。
+- 既存の v1 ログを一括で変換する CLI は未実装。
 
 ## API
 

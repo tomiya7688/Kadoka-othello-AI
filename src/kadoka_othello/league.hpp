@@ -3,9 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "kadoka_othello/capability.hpp"
+#include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/headless.hpp"
 #include "kadoka_othello/package.hpp"
 
@@ -18,13 +22,64 @@ struct LeagueParticipantConfig {
 
     // Caller-owned hash/string for settings that are not represented by the
     // current manifest/model files (time limits, search overrides, etc.).
+    // v2 では内容の一部として fingerprint に含まれるが、意味は解釈しない（#447）。
     std::string config_hash;
 };
 
+/*
+{
+  "責務": { "RatingPoolKey": "Rating を比べてよい単位を表す。盤面・勝敗規則・役割・規則の版が違えば別の pool になる（#447）" },
+  "フィールド": {
+    "board_size": "盤面の一辺",
+    "variant": "勝敗規則の種類",
+    "role": "AI の役割。リーグは評価の役割（Benchmark）で対局する",
+    "rules_version": "規則の版。既定は1"
+  },
+  "補足": ["pool が違う対局の結果は、同じ Rating に混ぜない"]
+}
+*/
+struct RatingPoolKey {
+    std::size_t board_size{8};
+    GameVariant variant{GameVariant::Standard};
+    AIRole role{AIRole::Benchmark};
+    std::uint32_t rules_version{1};
+};
+
+/*
+{
+  "責務": { "LeagueParticipantFingerprints": "参加者の同一性を構成する fingerprint の内訳を保持する（#447）" },
+  "フィールド": {
+    "package": "manifest・model・model asset の内容の fingerprint。配置場所には依らない",
+    "effective_config": "既定値を適用した後の宣言の同一性（effective_manifest_identity）",
+    "league_config": "リーグ側の設定（盤面・seed・config_hash・RatingPoolKey）の fingerprint",
+    "participant": "上の3つと宣言の id・版から作る参加者の fingerprint。participant_id の末尾に使う"
+  },
+  "補足": ["fingerprint は FNV-1a 64 bit で、取り違えと変更の検出だけに使う。改ざんへの保証はない"]
+}
+*/
+struct LeagueParticipantFingerprints {
+    std::string package;
+    std::string effective_config;
+    std::string league_config;
+    std::string participant;
+};
+
+/*
+{
+  "責務": { "LeagueParticipant": "リーグに参加する AI の宣言・設定・同一性を表す（#444, #447）" },
+  "フィールド": {
+    "config": "リーグ側の設定。manifest の場所を含むが、同一性には場所を使わない",
+    "manifest": "読み込み済みの宣言",
+    "participant_id": "v2 の同一性。id@version:b<盤面>:s<seed>:h<participant fingerprint の16桁>",
+    "fingerprints": "同一性の内訳"
+  }
+}
+*/
 struct LeagueParticipant {
     LeagueParticipantConfig config;
     AIPackageManifest manifest;
     std::string participant_id;
+    LeagueParticipantFingerprints fingerprints;
 };
 
 struct LeagueRating {
@@ -42,6 +97,59 @@ enum class LeagueGameOutcome {
     Draw,
 };
 
+/*
+{
+  "責務": { "LeagueFailureReason": "対局が通常の終局以外で決まった理由を表す（#447）" },
+  "値": {
+    "None": "通常の終局",
+    "RetryLimitForfeit": "再試行の上限を超えたため、その手番の側の投了として扱った",
+    "Unknown": "v1 の記録。投了の有無が記録されていない"
+  }
+}
+*/
+enum class LeagueFailureReason {
+    None,
+    RetryLimitForfeit,
+    Unknown,
+};
+
+/*
+{
+  "責務": { "LeagueMetricsRef": "Runtime metrics の成果物への参照。ArtifactRef と同じ形を、名前の衝突を避けて文字列で持つ（#447）" },
+  "フィールド": {
+    "type": "成果物の種類の名前（artifact_envelope の ArtifactType の名前）",
+    "fingerprint": "成果物の fingerprint（fnv1a64:<16桁>）",
+    "locator": "省略可能な場所。fingerprint の計算には含めない"
+  },
+  "補足": ["package.hpp の ArtifactRef（path を持つ）と同名のため、この型は使わない。統合は後続の作業とする"]
+}
+*/
+struct LeagueMetricsRef {
+    std::string type;
+    std::string fingerprint;
+    std::optional<std::string> locator;
+};
+
+/*
+{
+  "責務": { "LeagueGameRecord": "1 対局の記録。v2 で RatingPool・variant・各 fingerprint・失敗理由を加えた（#447）" },
+  "処理": [
+    "v1 の記録は parse_league_game_record で読み、v2 の項目を既定値（Unknown など）で埋める",
+    "書き出しは常に v2。schema_version が 1 の値は v1 から移行した記録を表す"
+  ],
+  "フィールド": {
+    "schema_version": "記録の版。新しく作った記録は 2",
+    "rating_pool": "この対局の Rating の単位（RatingPoolKey）",
+    "black_participant_fingerprint・white_participant_fingerprint": "対局した参加者の fingerprint（participant）",
+    "time_profile_fingerprint": "時間の設定の fingerprint",
+    "opening_set_fingerprint": "定石・開始局面の集合の fingerprint",
+    "execution_environment_fingerprint": "実行環境の fingerprint",
+    "failure_reason": "通常の終局か、投了扱いか",
+    "metrics_ref": "Runtime metrics の成果物への参照。現在は保存先が無く常に省略する（後続）"
+  },
+  "補足": ["v1 から移行した記録は、v2 の fingerprint が空のまま。参加者の同一性の照合には使わない"]
+}
+*/
 struct LeagueGameRecord {
     // ULID shared with Game Record v1 when BoardState/GameAux output is enabled.
     std::string game_id;
@@ -68,14 +176,43 @@ struct LeagueGameRecord {
     double white_rating_after{};
     double black_deviation_after{};
     double white_deviation_after{};
+
+    // v2 の項目（#447）。v1 から読んだ記録では既定値になる
+    std::uint32_t schema_version{2};
+    RatingPoolKey rating_pool;
+    std::string black_participant_fingerprint;
+    std::string white_participant_fingerprint;
+    std::string time_profile_fingerprint;
+    std::string opening_set_fingerprint;
+    std::string execution_environment_fingerprint;
+    LeagueFailureReason failure_reason{LeagueFailureReason::None};
+    std::optional<LeagueMetricsRef> metrics_ref;
 };
 
+/*
+{
+  "責務": { "LeagueRunConfig": "リーグの実行設定。対局の結果に影響する設定は fingerprint の対象にする（#447）" },
+  "フィールド": {
+    "games_per_color": "1 組の対戦で、色を入れ替えて対局する回数",
+    "seed": "リーグ全体の seed",
+    "max_invalid_attempts_per_turn": "1 手番で許す不正な提案の数",
+    "collect_metrics": "Runtime metrics を集計するか",
+    "time_profile": "時間の設定を表す文字列。既定は unlimited（制限なし）",
+    "opening_set": "開始局面の集合を表す文字列。既定は none（定石なし）",
+    "execution_environment": "実行環境を表す文字列。既定は unspecified。実行する側が指定する"
+  },
+  "補足": ["time_profile・opening_set・execution_environment は、中身の解釈をせず文字列として fingerprint にする"]
+}
+*/
 struct LeagueRunConfig {
     // One means each scheduled pair plays both colors once.
     std::size_t games_per_color{1};
     std::uint64_t seed{1};
     std::size_t max_invalid_attempts_per_turn{1024};
     bool collect_metrics{true};
+    std::string time_profile{"unlimited"};
+    std::string opening_set{"none"};
+    std::string execution_environment{"unspecified"};
 };
 
 struct LeagueTableEntry {
@@ -122,5 +259,41 @@ struct LeagueRunOutputs {
 
 [[nodiscard]] const char* league_outcome_name(
     LeagueGameOutcome outcome) noexcept;
+
+/*
+{
+  "責務": { "rating_pool_key_text": "RatingPoolKey を比較と記録に使う canonical な文字列にする（#447）" },
+  "引数": { "key": "文字列にする pool の鍵" },
+  "戻り値": { "string": "pool.v1:b<盤面>:<規則名>:<役割名>:r<規則の版>（例: pool.v1:b8:standard:benchmark:r1）" },
+  "エラー": { "invalid_argument": "役割が Benchmark 以外の時（リーグの対象外）" }
+}
+*/
+[[nodiscard]] std::string rating_pool_key_text(const RatingPoolKey& key);
+
+/*
+{
+  "責務": { "league_failure_reason_name": "失敗理由を JSON 用の文字列にする（#447）" },
+  "引数": { "reason": "変換する失敗理由" },
+  "戻り値": { "string_view": "none・retry_limit_forfeit・unknown のいずれか" }
+}
+*/
+[[nodiscard]] std::string_view league_failure_reason_name(
+    LeagueFailureReason reason) noexcept;
+
+/*
+{
+  "責務": { "parse_league_game_record": "対局の記録を1行の JSON から読む。v1 と v2 の両方を受け付ける（#447）" },
+  "処理": [
+    "format が kadoka.league_game.v2 なら全項目を読む",
+    "format が kadoka.league_game.v1 なら既存の項目だけを読み、v2 の項目は既定値で埋める（schema_version は 1、失敗理由は Unknown、RatingPool は盤面から作る Standard・Benchmark）",
+    "数値は double として読むため、2^53 を超える seed は v2 でも正確に戻らない"
+  ],
+  "引数": { "line": "1行の JSON 文字列（1 対局分）" },
+  "戻り値": { "LeagueGameRecord": "読んだ記録" },
+  "エラー": { "invalid_argument": "JSON として不正・未知の format・必要な項目が無い時" },
+  "補足": ["v1 の記録は参加者の fingerprint を持たないため、同一性の照合には使えない"]
+}
+*/
+[[nodiscard]] LeagueGameRecord parse_league_game_record(std::string_view line);
 
 }  // namespace kadoka::othello

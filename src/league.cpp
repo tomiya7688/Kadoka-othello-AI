@@ -11,8 +11,10 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/capability.hpp"
 #include "kadoka_othello/game_record.hpp"
+#include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/model_descriptor.hpp"
 #include "kadoka_othello/package_loader.hpp"
 
@@ -59,8 +61,41 @@ std::string to_hex(std::uint64_t value) {
     return out.str();
 }
 
-std::uint64_t participant_content_hash(
-    const LeagueParticipantConfig& config,
+/*
+{
+  "責務": { "append_field": "canonical な文字列に、長さを付けた1項目を追加する（#447）" },
+  "処理": ["値の長さと区切りを先に書くので、項目の中身が区切り文字を含んでも別の並びと衝突しない"],
+  "引数": {
+    "out": "項目を追加する文字列",
+    "value": "追加する値"
+  }
+}
+*/
+void append_field(std::string& out, std::string_view value) {
+    out += std::to_string(value.size());
+    out += ':';
+    out.append(value.data(), value.size());
+    out += '\n';
+}
+
+/*
+{
+  "責務": { "package_content_fingerprint": "manifest・model・model asset の内容から package の fingerprint を作る（#447）" },
+  "処理": [
+    "宣言の id・版・interface・entry・model と、manifest ファイルの内容を読む",
+    "model descriptor の asset の id・種類・必須・内容を読む",
+    "配置場所（絶対パス）と、リーグ側の設定（seed・盤面・config_hash）は含めない"
+  ],
+  "引数": {
+    "manifest_path": "読み込んだ manifest ファイルのパス",
+    "manifest": "読み込み済みの宣言"
+  },
+  "戻り値": { "string": "fnv1a64:<16桁の16進数>" },
+  "エラー": { "runtime_error": "ファイルを読めない時" }
+}
+*/
+std::string package_content_fingerprint(
+    const std::string& manifest_path,
     const AIPackageManifest& manifest) {
     namespace fs = std::filesystem;
 
@@ -70,13 +105,8 @@ std::uint64_t participant_content_hash(
     hash_text(hash, package_interface_name(manifest.interface_type));
     hash_text(hash, manifest.entry);
     hash_text(hash, manifest.model);
-    // 宣言の既定値を適用した後の設定（#445）。配置場所に依らない同一性
-    hash_text(hash, effective_manifest_identity(manifest));
-    hash_text(hash, config.config_hash);
-    hash_text(hash, std::to_string(config.board_size));
-    hash_text(hash, std::to_string(config.seed));
 
-    hash_file(hash, fs::absolute(config.manifest_path));
+    hash_file(hash, fs::absolute(manifest_path));
 
     if (!manifest.model.empty()) {
         fs::path model_path(manifest.model);
@@ -97,7 +127,70 @@ std::uint64_t participant_content_hash(
         }
     }
 
-    return hash;
+    return std::string(kFingerprintPrefix) + to_hex(hash);
+}
+
+/*
+{
+  "責務": { "setting_fingerprint": "時間・定石・実行環境などの設定の値を、領域名つきの fingerprint にする（#447）" },
+  "処理": ["領域名と値を canonical な文字列にして fingerprint する。領域名が違えば同じ値でも別の fingerprint になる"],
+  "引数": {
+    "domain": "設定の領域名（例: time-profile.v1）",
+    "value": "設定の値"
+  },
+  "戻り値": { "string": "fnv1a64:<16桁の16進数>" }
+}
+*/
+std::string setting_fingerprint(std::string_view domain, std::string_view value) {
+    std::string text;
+    append_field(text, domain);
+    append_field(text, value);
+    return fingerprint_bytes(text);
+}
+
+/*
+{
+  "責務": { "participant_fingerprints":"参加者の同一性を、内容の fingerprint の内訳と合成した値で表す（#447）" },
+  "処理": [
+    "package: 配置場所に依らない package の内容の fingerprint",
+    "effective_config: 既定値適用後の宣言の同一性（effective_manifest_identity）",
+    "league_config: 盤面・seed・config_hash・RatingPoolKey を canonical な文字列にして fingerprint する",
+    "participant: 宣言の id・版と上の3つを canonical な文字列にして fingerprint する",
+    "参加者 ID の末尾の16桁は participant の値を使う"
+  ],
+  "引数": {
+    "config": "リーグ側の設定",
+    "manifest": "読み込み済みの宣言"
+  },
+  "戻り値": { "LeagueParticipantFingerprints": "内訳と合成値" },
+  "補足": ["設定の値が変わると league_config と participant が変わるため、既存の参加者 ID とは一致しなくなる（#447 の移行を参照）"]
+}
+*/
+LeagueParticipantFingerprints participant_fingerprints(
+    const LeagueParticipantConfig& config,
+    const AIPackageManifest& manifest) {
+    LeagueParticipantFingerprints fingerprints;
+    fingerprints.package = package_content_fingerprint(config.manifest_path, manifest);
+    fingerprints.effective_config = effective_manifest_identity(manifest);
+
+    const RatingPoolKey pool{config.board_size, GameVariant::Standard, AIRole::Benchmark, 1};
+    std::string league_text;
+    append_field(league_text, "league-config.v2");
+    append_field(league_text, std::to_string(config.board_size));
+    append_field(league_text, std::to_string(config.seed));
+    append_field(league_text, config.config_hash);
+    append_field(league_text, rating_pool_key_text(pool));
+    fingerprints.league_config = fingerprint_bytes(league_text);
+
+    std::string participant_text;
+    append_field(participant_text, "participant.v2");
+    append_field(participant_text, manifest.id);
+    append_field(participant_text, manifest.version);
+    append_field(participant_text, fingerprints.package);
+    append_field(participant_text, fingerprints.effective_config);
+    append_field(participant_text, fingerprints.league_config);
+    fingerprints.participant = fingerprint_bytes(participant_text);
+    return fingerprints;
 }
 
 std::string escape_json(std::string_view value) {
@@ -217,8 +310,24 @@ void update_ratings(
     white = updated_glicko(white_before, black_before, white_score);
 }
 
+/*
+{
+  "責務": { "write_game_log": "対局の記録を kadoka.league_game.v2 の1行の JSON として書く（#447）" },
+  "処理": [
+    "v1 の項目（対局の結果・Rating・metrics）は同じ名前で書く",
+    "v2 の項目（RatingPool・variant・各 fingerprint・失敗理由・metrics_ref）を加える",
+    "metrics_ref が無ければ null を書く"
+  ],
+  "引数": {
+    "output": "書き出す先",
+    "record": "書く対局の記録"
+  },
+  "副作用": "output に1行を追加する",
+  "補足": ["v1 の読み手は、未知の項目を無視すれば従来どおり読める"]
+}
+*/
 void write_game_log(std::ostream& output, const LeagueGameRecord& record) {
-    output << "{\"format\":\"kadoka.league_game.v1\""
+    output << "{\"format\":\"kadoka.league_game.v2\""
            << ",\"game_id\":\"" << escape_json(record.game_id) << "\""
            << ",\"reproducibility_key\":\""
            << escape_json(record.reproducibility_key) << "\""
@@ -252,7 +361,35 @@ void write_game_log(std::ostream& output, const LeagueGameRecord& record) {
            << ",\"white_rating_after\":" << record.white_rating_after
            << ",\"black_deviation_after\":" << record.black_deviation_after
            << ",\"white_deviation_after\":" << record.white_deviation_after
-           << "}\n";
+           << ",\"schema_version\":" << record.schema_version
+           << ",\"rating_pool\":\"" << rating_pool_key_text(record.rating_pool) << "\""
+           << ",\"variant\":\"" << game_variant_name(record.rating_pool.variant) << "\""
+           << ",\"role\":\"benchmark\""
+           << ",\"rules_version\":" << record.rating_pool.rules_version
+           << ",\"black_participant_fingerprint\":\""
+           << escape_json(record.black_participant_fingerprint) << "\""
+           << ",\"white_participant_fingerprint\":\""
+           << escape_json(record.white_participant_fingerprint) << "\""
+           << ",\"time_profile_fingerprint\":\""
+           << escape_json(record.time_profile_fingerprint) << "\""
+           << ",\"opening_set_fingerprint\":\""
+           << escape_json(record.opening_set_fingerprint) << "\""
+           << ",\"execution_environment_fingerprint\":\""
+           << escape_json(record.execution_environment_fingerprint) << "\""
+           << ",\"failure_reason\":\""
+           << league_failure_reason_name(record.failure_reason) << "\"";
+    if (record.metrics_ref.has_value()) {
+        const LeagueMetricsRef& ref = *record.metrics_ref;
+        output << ",\"metrics_ref\":{\"type\":\"" << escape_json(ref.type)
+               << "\",\"fingerprint\":\"" << escape_json(ref.fingerprint) << "\"";
+        if (ref.locator.has_value()) {
+            output << ",\"locator\":\"" << escape_json(*ref.locator) << "\"";
+        }
+        output << "}";
+    } else {
+        output << ",\"metrics_ref\":null";
+    }
+    output << "}\n";
 }
 
 void write_position_dataset(
@@ -398,6 +535,24 @@ LeagueGameRecord run_league_game(
     record.white_discs = summary.total_white_discs;
     record.elapsed_us = std::chrono::duration<double, std::micro>(end - start).count();
     record.metrics = summary;
+    record.rating_pool = RatingPoolKey{
+        black.config.board_size,
+        GameVariant::Standard,
+        AIRole::Benchmark,
+        1,
+    };
+    record.black_participant_fingerprint = black.fingerprints.participant;
+    record.white_participant_fingerprint = white.fingerprints.participant;
+    record.time_profile_fingerprint =
+        setting_fingerprint("time-profile.v1", config.time_profile);
+    record.opening_set_fingerprint =
+        setting_fingerprint("opening-set.v1", config.opening_set);
+    record.execution_environment_fingerprint =
+        setting_fingerprint("execution-environment.v1", config.execution_environment);
+    // 投了扱いは1対局に1回まで。失敗理由として記録する
+    record.failure_reason = summary.forfeits > 0
+        ? LeagueFailureReason::RetryLimitForfeit
+        : LeagueFailureReason::None;
     record.black_rating_before = black_rating.rating;
     record.white_rating_before = white_rating.rating;
     record.black_deviation_before = black_rating.deviation;
@@ -449,14 +604,18 @@ LeagueParticipant load_league_participant(LeagueParticipantConfig config) {
         participant.manifest,
         participant.config.board_size);
 
-    const std::uint64_t content_hash = participant_content_hash(
+    participant.fingerprints = participant_fingerprints(
         participant.config,
         participant.manifest);
+    // 末尾の16桁は参加者の fingerprint。プレフィックスは ID に含めない
+    const std::string_view participant_hex =
+        std::string_view(participant.fingerprints.participant)
+            .substr(kFingerprintPrefix.size());
     participant.participant_id =
         participant.manifest.id + "@" + participant.manifest.version +
         ":b" + std::to_string(participant.config.board_size) +
         ":s" + std::to_string(participant.config.seed) +
-        ":h" + to_hex(content_hash);
+        ":h" + std::string(participant_hex);
     return participant;
 }
 
@@ -598,6 +757,293 @@ LeagueRunResult run_round_robin_league(
             nullptr,
             nullptr,
         });
+}
+
+/*
+{
+  "責務": { "rating_pool_key_text": "RatingPoolKey を比較と記録に使う canonical な文字列にする（#447）" },
+  "引数": { "key": "文字列にする pool の鍵" },
+  "戻り値": { "string": "pool.v1:b<盤面>:<規則名>:<役割名>:r<規則の版>" },
+  "エラー": { "invalid_argument": "役割が Benchmark 以外の時（リーグの対象外）" }
+}
+*/
+std::string rating_pool_key_text(const RatingPoolKey& key) {
+    if (key.role != AIRole::Benchmark) {
+        throw std::invalid_argument("league rating pool supports only the benchmark role");
+    }
+    return "pool.v1:b" + std::to_string(key.board_size) +
+        ":" + std::string(game_variant_name(key.variant)) +
+        ":benchmark:r" + std::to_string(key.rules_version);
+}
+
+/*
+{
+  "責務": { "league_failure_reason_name": "失敗理由を JSON 用の文字列にする（#447）" },
+  "引数": { "reason": "変換する失敗理由" },
+  "戻り値": { "string_view": "none・retry_limit_forfeit・unknown のいずれか" }
+}
+*/
+std::string_view league_failure_reason_name(LeagueFailureReason reason) noexcept {
+    switch (reason) {
+        case LeagueFailureReason::None: return "none";
+        case LeagueFailureReason::RetryLimitForfeit: return "retry_limit_forfeit";
+        case LeagueFailureReason::Unknown: return "unknown";
+    }
+    return "unknown";
+}
+
+namespace {
+
+/*
+{
+  "責務": { "require_member": "JSON オブジェクトの必須の項目を取り出す（#447）" },
+  "引数": { "object": "読む JSON オブジェクト", "key": "項目名" },
+  "戻り値": { "JsonValue": "項目の値への参照" },
+  "エラー": { "invalid_argument": "項目が無い時" }
+}
+*/
+const JsonValue& require_member(const JsonValue& object, std::string_view key) {
+    const JsonValue* value = object.find(key);
+    if (value == nullptr) {
+        throw std::invalid_argument(
+            "league game record is missing field: " + std::string(key));
+    }
+    return *value;
+}
+
+/*
+{
+  "責務": { "read_text": "必須の文字列の項目を読む（#447）" },
+  "引数": { "object": "読む JSON オブジェクト", "key": "項目名" },
+  "戻り値": { "string": "項目の文字列" },
+  "エラー": { "invalid_argument": "項目が無い、または文字列でない時" }
+}
+*/
+std::string read_text(const JsonValue& object, std::string_view key) {
+    const JsonValue& value = require_member(object, key);
+    if (value.kind != JsonValue::Kind::String) {
+        throw std::invalid_argument(
+            "league game record field must be a string: " + std::string(key));
+    }
+    return value.string;
+}
+
+/*
+{
+  "責務": { "read_optional_text": "省略できる文字列の項目を読む。無ければ空文字（#447）" },
+  "引数": { "object": "読む JSON オブジェクト", "key": "項目名" },
+  "戻り値": { "string": "項目の文字列。無い時は空" },
+  "エラー": { "invalid_argument": "項目はあるが文字列でない時" }
+}
+*/
+std::string read_optional_text(const JsonValue& object, std::string_view key) {
+    if (object.find(key) == nullptr) return {};
+    return read_text(object, key);
+}
+
+/*
+{
+  "責務": { "read_number": "必須の数値の項目を読む（#447）" },
+  "引数": { "object": "読む JSON オブジェクト", "key": "項目名" },
+  "戻り値": { "double": "項目の数値" },
+  "エラー": { "invalid_argument": "項目が無い、または数値でない時" }
+}
+*/
+double read_number(const JsonValue& object, std::string_view key) {
+    const JsonValue& value = require_member(object, key);
+    if (value.kind != JsonValue::Kind::Number) {
+        throw std::invalid_argument(
+            "league game record field must be a number: " + std::string(key));
+    }
+    return value.number;
+}
+
+/*
+{
+  "責務": { "read_count": "必須の非負の整数の項目を読む（#447）" },
+  "引数": { "object": "読む JSON オブジェクト", "key": "項目名" },
+  "戻り値": { "uint64_t": "項目の整数" },
+  "エラー": { "invalid_argument": "整数でない、または負の時" }
+}
+*/
+std::uint64_t read_count(const JsonValue& object, std::string_view key) {
+    const double value = read_number(object, key);
+    if (value < 0.0 || std::floor(value) != value) {
+        throw std::invalid_argument(
+            "league game record field must be a non-negative integer: " + std::string(key));
+    }
+    return static_cast<std::uint64_t>(value);
+}
+
+/*
+{
+  "責務": { "parse_outcome_name": "対局の結果の名前を enum に戻す（#447）" },
+  "引数": { "value": "black_win・white_win・draw のいずれか" },
+  "戻り値": { "LeagueGameOutcome": "対局の結果" },
+  "エラー": { "invalid_argument": "未知の結果名の時" }
+}
+*/
+LeagueGameOutcome parse_outcome_name(std::string_view value) {
+    if (value == "black_win") return LeagueGameOutcome::BlackWin;
+    if (value == "white_win") return LeagueGameOutcome::WhiteWin;
+    if (value == "draw") return LeagueGameOutcome::Draw;
+    throw std::invalid_argument("unsupported league game outcome: " + std::string(value));
+}
+
+/*
+{
+  "責務": { "parse_failure_reason_name": "失敗理由の名前を enum に戻す（#447）" },
+  "引数": { "value": "none・retry_limit_forfeit・unknown のいずれか" },
+  "戻り値": { "LeagueFailureReason": "失敗理由" },
+  "エラー": { "invalid_argument": "未知の名前の時" }
+}
+*/
+LeagueFailureReason parse_failure_reason_name(std::string_view value) {
+    if (value == "none") return LeagueFailureReason::None;
+    if (value == "retry_limit_forfeit") return LeagueFailureReason::RetryLimitForfeit;
+    if (value == "unknown") return LeagueFailureReason::Unknown;
+    throw std::invalid_argument("unsupported league failure reason: " + std::string(value));
+}
+
+/*
+{
+  "責務": { "read_metrics": "記録の metrics 項目から HeadlessSummary を組み立てる（#447）" },
+  "処理": [
+    "対局の結果と石数は記録の本体から組み立て、metrics の項目は同じ名前で読む",
+    "v1 は投了を記録していないため forfeits は 0 にする"
+  ],
+  "引数": {
+    "json": "読む JSON オブジェクト",
+    "record": "結果と石数を読み終えた記録",
+    "forfeits": "投了扱いの対局数"
+  },
+  "戻り値": { "HeadlessSummary": "対局1件の集計" },
+  "補足": ["writer の名前（invalid_attempts など）と HeadlessSummary の項目名の対応をここに閉じ込める"]
+}
+*/
+HeadlessSummary read_metrics(
+    const JsonValue& json,
+    const LeagueGameRecord& record,
+    std::size_t forfeits) {
+    HeadlessSummary summary;
+    summary.games = 1;
+    summary.black_wins = record.outcome == LeagueGameOutcome::BlackWin ? 1 : 0;
+    summary.white_wins = record.outcome == LeagueGameOutcome::WhiteWin ? 1 : 0;
+    summary.draws = record.outcome == LeagueGameOutcome::Draw ? 1 : 0;
+    summary.forfeits = forfeits;
+    summary.total_black_discs = record.black_discs;
+    summary.total_white_discs = record.white_discs;
+    summary.total_disc_difference =
+        static_cast<std::int64_t>(record.black_discs) -
+        static_cast<std::int64_t>(record.white_discs);
+    summary.turns = read_count(json, "turns");
+    summary.ai_calls = read_count(json, "ai_calls");
+    summary.invalid_move_attempts = read_count(json, "invalid_attempts");
+    summary.total_ai_think_us = read_number(json, "total_ai_think_us");
+    summary.max_ai_think_us = read_number(json, "max_ai_think_us");
+    summary.total_nodes = read_count(json, "total_nodes");
+    summary.node_reports = read_count(json, "node_reports");
+    summary.total_simulations = read_count(json, "total_simulations");
+    summary.simulation_reports = read_count(json, "simulation_reports");
+    summary.max_depth = read_count(json, "max_depth");
+    summary.depth_reports = read_count(json, "depth_reports");
+    summary.total_search_effort = read_number(json, "total_search_effort");
+    summary.search_effort_reports = read_count(json, "search_effort_reports");
+    return summary;
+}
+
+}  // namespace
+
+LeagueGameRecord parse_league_game_record(std::string_view line) {
+    const JsonValue json = parse_json_strict(line);
+    if (json.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("league game record must be a JSON object");
+    }
+
+    const std::string format = read_text(json, "format");
+    const bool is_v1 = format == "kadoka.league_game.v1";
+    if (!is_v1 && format != "kadoka.league_game.v2") {
+        throw std::invalid_argument("unsupported league game record format: " + format);
+    }
+
+    LeagueGameRecord record;
+    record.game_id = read_text(json, "game_id");
+    record.reproducibility_key = read_text(json, "reproducibility_key");
+    record.black_participant_id = read_text(json, "black");
+    record.white_participant_id = read_text(json, "white");
+    record.board_size = static_cast<std::size_t>(read_count(json, "board_size"));
+    record.black_seed = read_count(json, "black_seed");
+    record.white_seed = read_count(json, "white_seed");
+    record.outcome = parse_outcome_name(read_text(json, "outcome"));
+    record.black_discs = static_cast<std::size_t>(read_count(json, "black_discs"));
+    record.white_discs = static_cast<std::size_t>(read_count(json, "white_discs"));
+    record.elapsed_us = read_number(json, "elapsed_us");
+    record.black_rating_before = read_number(json, "black_rating_before");
+    record.white_rating_before = read_number(json, "white_rating_before");
+    record.black_deviation_before = read_number(json, "black_deviation_before");
+    record.white_deviation_before = read_number(json, "white_deviation_before");
+    record.black_rating_after = read_number(json, "black_rating_after");
+    record.white_rating_after = read_number(json, "white_rating_after");
+    record.black_deviation_after = read_number(json, "black_deviation_after");
+    record.white_deviation_after = read_number(json, "white_deviation_after");
+
+    if (is_v1) {
+        // v1 には pool・fingerprint・失敗理由が無い。読めた項目だけで埋め、未知は Unknown にする
+        record.schema_version = 1;
+        record.rating_pool = RatingPoolKey{
+            record.board_size,
+            GameVariant::Standard,
+            AIRole::Benchmark,
+            1,
+        };
+        record.failure_reason = LeagueFailureReason::Unknown;
+        record.metrics = read_metrics(json, record, 0);
+        return record;
+    }
+
+    record.schema_version = static_cast<std::uint32_t>(read_count(json, "schema_version"));
+    if (record.schema_version != 2) {
+        throw std::invalid_argument("unsupported league game record schema_version");
+    }
+    if (read_text(json, "role") != "benchmark") {
+        throw std::invalid_argument("league game record role must be benchmark");
+    }
+    record.rating_pool = RatingPoolKey{
+        record.board_size,
+        parse_game_variant(read_text(json, "variant")),
+        AIRole::Benchmark,
+        static_cast<std::uint32_t>(read_count(json, "rules_version")),
+    };
+    // 盤面・規則の項目と pool の文字列が食い違う記録は壊れているとして拒否する
+    if (read_text(json, "rating_pool") != rating_pool_key_text(record.rating_pool)) {
+        throw std::invalid_argument("league game record rating_pool does not match its fields");
+    }
+    record.black_participant_fingerprint = read_optional_text(json, "black_participant_fingerprint");
+    record.white_participant_fingerprint = read_optional_text(json, "white_participant_fingerprint");
+    record.time_profile_fingerprint = read_optional_text(json, "time_profile_fingerprint");
+    record.opening_set_fingerprint = read_optional_text(json, "opening_set_fingerprint");
+    record.execution_environment_fingerprint =
+        read_optional_text(json, "execution_environment_fingerprint");
+    record.failure_reason = parse_failure_reason_name(read_text(json, "failure_reason"));
+
+    const JsonValue& ref_json = require_member(json, "metrics_ref");
+    if (ref_json.kind == JsonValue::Kind::Object) {
+        LeagueMetricsRef ref;
+        ref.type = read_text(ref_json, "type");
+        ref.fingerprint = read_text(ref_json, "fingerprint");
+        if (ref_json.find("locator") != nullptr) {
+            ref.locator = read_text(ref_json, "locator");
+        }
+        record.metrics_ref = std::move(ref);
+    } else if (ref_json.kind != JsonValue::Kind::Null) {
+        throw std::invalid_argument("league game record metrics_ref must be an object or null");
+    }
+
+    record.metrics = read_metrics(
+        json,
+        record,
+        record.failure_reason == LeagueFailureReason::RetryLimitForfeit ? 1 : 0);
+    return record;
 }
 
 }  // namespace kadoka::othello

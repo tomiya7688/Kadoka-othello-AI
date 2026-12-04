@@ -99,7 +99,7 @@ void test_round_robin_compatibility(
     }
 
     KADOKA_REQUIRE(
-        game_log.str().find("kadoka.league_game.v1") !=
+        game_log.str().find("kadoka.league_game.v2") !=
         std::string::npos);
     KADOKA_REQUIRE(
         game_log.str().find("\"total_nodes\"") !=
@@ -302,6 +302,94 @@ void test_incompatible_capability_is_rejected_before_play(
     KADOKA_REQUIRE(rejected);
 }
 
+// v2 の記録の読み書き・v1 の移行・fingerprint の感度を確かめる（#447）
+void test_game_record_v2_and_legacy(
+    const std::string& manifest_path) {
+    LeagueParticipantConfig config;
+    config.manifest_path = manifest_path;
+    config.board_size = 6;
+    config.seed = 2001;
+    config.config_hash = "v2-a";
+    const LeagueParticipant first = load_league_participant(config);
+    config.config_hash = "v2-b";
+    const LeagueParticipant changed = load_league_participant(config);
+
+    // 設定が違えば参加者の fingerprint も ID も変わる
+    KADOKA_REQUIRE(first.fingerprints.participant != changed.fingerprints.participant);
+    KADOKA_REQUIRE(first.participant_id != changed.participant_id);
+    // 同じ宣言なら package と effective_config は変わらない
+    KADOKA_REQUIRE(first.fingerprints.package == changed.fingerprints.package);
+    KADOKA_REQUIRE(first.fingerprints.effective_config == changed.fingerprints.effective_config);
+    KADOKA_REQUIRE(first.fingerprints.league_config != changed.fingerprints.league_config);
+    KADOKA_REQUIRE(first.participant_id.find(":h") != std::string::npos);
+
+    LeagueRunConfig run_config;
+    run_config.seed = 99;
+    run_config.time_profile = "fixed-1s";
+    run_config.opening_set = "book-a";
+    run_config.execution_environment = "test-host";
+
+    std::ostringstream game_log;
+    const LeagueRunResult result = run_round_robin_league(
+        std::vector<LeagueParticipant>{first, changed},
+        run_config,
+        &game_log,
+        nullptr);
+    KADOKA_REQUIRE(!result.games.empty());
+
+    const LeagueGameRecord& game = result.games.front();
+    KADOKA_REQUIRE(game.schema_version == 2);
+    KADOKA_REQUIRE(rating_pool_key_text(game.rating_pool) == "pool.v1:b6:standard:benchmark:r1");
+    KADOKA_REQUIRE(game.black_participant_fingerprint == first.fingerprints.participant);
+    KADOKA_REQUIRE(game.white_participant_fingerprint == changed.fingerprints.participant);
+    KADOKA_REQUIRE(game.time_profile_fingerprint.rfind("fnv1a64:", 0) == 0);
+    KADOKA_REQUIRE(game.opening_set_fingerprint != game.time_profile_fingerprint);
+    KADOKA_REQUIRE(game.failure_reason == LeagueFailureReason::None);
+    KADOKA_REQUIRE(!game.metrics_ref.has_value());
+
+    // 書いた行を読み直すと、同じ項目に戻る
+    std::string line;
+    std::istringstream lines(game_log.str());
+    std::getline(lines, line);
+    const LeagueGameRecord parsed = parse_league_game_record(line);
+    KADOKA_REQUIRE(parsed.schema_version == 2);
+    KADOKA_REQUIRE(parsed.game_id == game.game_id);
+    KADOKA_REQUIRE(parsed.rating_pool.board_size == 6);
+    KADOKA_REQUIRE(parsed.black_participant_fingerprint == game.black_participant_fingerprint);
+    KADOKA_REQUIRE(parsed.execution_environment_fingerprint == game.execution_environment_fingerprint);
+    KADOKA_REQUIRE(parsed.failure_reason == LeagueFailureReason::None);
+    KADOKA_REQUIRE(parsed.metrics.games == 1);
+
+    // v1 の行は既定値で埋め、失敗理由は Unknown にする
+    const std::string legacy_line =
+        "{\"format\":\"kadoka.league_game.v1\",\"game_id\":\"01TESTGAMEID000000000000000\","
+        "\"reproducibility_key\":\"run-0\",\"black\":\"a\",\"white\":\"b\",\"board_size\":8,"
+        "\"black_seed\":5,\"white_seed\":6,\"outcome\":\"white_win\",\"black_discs\":20,"
+        "\"white_discs\":44,\"elapsed_us\":1.5,\"turns\":60,\"ai_calls\":60,\"invalid_attempts\":0,"
+        "\"total_ai_think_us\":10,\"max_ai_think_us\":2,\"total_nodes\":0,\"node_reports\":0,"
+        "\"total_simulations\":0,\"simulation_reports\":0,\"max_depth\":0,\"depth_reports\":0,"
+        "\"total_search_effort\":0,\"search_effort_reports\":0,\"black_rating_before\":1500,"
+        "\"white_rating_before\":1500,\"black_deviation_before\":350,\"white_deviation_before\":350,"
+        "\"black_rating_after\":1484,\"white_rating_after\":1516,\"black_deviation_after\":349,"
+        "\"white_deviation_after\":349}";
+    const LeagueGameRecord legacy = parse_league_game_record(legacy_line);
+    KADOKA_REQUIRE(legacy.schema_version == 1);
+    KADOKA_REQUIRE(legacy.outcome == LeagueGameOutcome::WhiteWin);
+    KADOKA_REQUIRE(legacy.rating_pool.board_size == 8);
+    KADOKA_REQUIRE(legacy.failure_reason == LeagueFailureReason::Unknown);
+    KADOKA_REQUIRE(legacy.black_participant_fingerprint.empty());
+    KADOKA_REQUIRE(legacy.metrics.total_black_discs == 20);
+
+    // 壊れた記録は拒否する
+    bool rejected = false;
+    try {
+        static_cast<void>(parse_league_game_record("{\"format\":\"kadoka.league_game.v9\"}"));
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -309,6 +397,7 @@ int main(int argc, char** argv) {
     const std::string manifest_path = argv[1];
 
     test_round_robin_compatibility(manifest_path);
+    test_game_record_v2_and_legacy(manifest_path);
     test_registry_schedulers_and_persistence(manifest_path);
     test_incompatible_capability_is_rejected_before_play(manifest_path);
     return 0;
