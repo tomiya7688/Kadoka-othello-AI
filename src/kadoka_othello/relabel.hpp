@@ -14,6 +14,7 @@
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/dataset_pool.hpp"
 #include "kadoka_othello/game_record.hpp"
+#include "kadoka_othello/relabel_checkpoint.hpp"
 
 namespace kadoka::othello {
 
@@ -32,6 +33,29 @@ struct RelabelBoardParameters {
     std::size_t exact_endgame_empty_threshold{12};
 };
 
+/*
+{
+  "責務": { "RelabelCheckpointOptions": "中断再開の設定を保持する。checkpoint_path が空なら無効（既定の挙動は従来どおり）" },
+  "フィールド": {
+    "checkpoint_path": "checkpoint ファイルのパス。空なら無効。有効な時は work item ごとの上限確認・記録・書き出しを行う",
+    "position_limits": "1局面単位の上限（nodes・時間・エンジン数・full-legal の合法手数・exact ノード）",
+    "run_limits": "run 単位の上限。既定は kDefaultRunMax* を使う"
+  },
+  "補足": ["上限値は checkpoint の再開時に変えてよい。run_id は上限値を含まない"]
+}
+*/
+struct RelabelCheckpointOptions {
+    std::string checkpoint_path;
+    WorkBudgetLimits position_limits{};
+    WorkBudgetLimits run_limits{
+        kDefaultRunMaxNodes,
+        kDefaultRunMaxElapsedMs,
+        kDefaultRunMaxEngines,
+        kDefaultRunFullLegalCap,
+        kDefaultRunExactNodes,
+    };
+};
+
 struct RelabelBudget {
     std::size_t max_positions{100};
     std::size_t max_engine_calls{1000};
@@ -42,6 +66,8 @@ struct RelabelBudget {
     // Coverage モードの選択に使う budget。既定の AllLegal・TopK では使わない
     CandidateCoverageBudget coverage_budget{};
     bool enable_exact_endgame{true};
+    // 中断再開の設定。既定では無効で、従来どおり動く
+    RelabelCheckpointOptions checkpoint{};
 };
 
 struct RelabelEngineSpec {
@@ -151,6 +177,32 @@ struct RelabelInput {
     ConfidenceSample confidence;
 };
 
+/*
+{
+  "責務": {
+    "RelabelBatchResult": "再ラベルの結果。記録・上限の到達状況と、checkpoint の状態を保持する"
+  },
+  "フィールド": {
+    "records": "今回の run で出力する記録",
+    "selected_positions": "選ばれた局面数",
+    "engine_calls": "エンジンの呼び出し回数",
+    "exact_nodes": "exact に使ったノード数",
+    "engine_budget_exhausted": "エンジン呼び出しの上限に達したか",
+    "elapsed_budget_exhausted": "経過時間の上限に達したか",
+    "exact_node_budget_exhausted": "exact ノードの上限に達したか",
+    "checkpoint_status": "disabled・fresh・resumed・restarted_after_invalid_checkpoint のいずれか",
+    "checkpoint_run_id": "今回の run の識別子",
+    "checkpoint_rejection": "旧 checkpoint を読めなかった理由",
+    "skipped_work_items": "再実行しなかった完了済みの work item 数",
+    "completed_work_items": "今回完了し記録した work item 数",
+    "work_usage": "再開前からの分を含む run 全体の消費量（checkpoint 有効時のみ）",
+    "budget_stop_reason": "run 全体の上限で打ち切った時の超過した上限名。無ければ空"
+  },
+  "補足": [
+    "checkpoint が無効な時、checkpoint_status は disabled で、他の checkpoint 関連の欄は空または 0"
+  ]
+}
+*/
 struct RelabelBatchResult {
     std::vector<RelabelRecord> records;
     std::size_t selected_positions{};
@@ -159,6 +211,20 @@ struct RelabelBatchResult {
     bool engine_budget_exhausted{false};
     bool elapsed_budget_exhausted{false};
     bool exact_node_budget_exhausted{false};
+    // 以下は checkpoint が有効な時だけ意味を持つ
+    // checkpoint の状態: disabled・fresh・resumed・restarted_after_invalid_checkpoint のいずれか
+    std::string checkpoint_status{"disabled"};
+    std::string checkpoint_run_id;
+    // 旧 checkpoint を読めなかった理由（restarted の時のみ）
+    std::string checkpoint_rejection;
+    // checkpoint に完了として残っていたため、今回は再実行しなかった work item の数
+    std::size_t skipped_work_items{};
+    // 今回の run で完了し記録した work item の数
+    std::size_t completed_work_items{};
+    // 再開前からの分を含む、run 全体の消費量
+    BudgetUsage work_usage;
+    // run 全体の上限に達して打ち切った時の超過した上限名（budget_verdict_name）。打ち切りが無ければ空
+    std::string budget_stop_reason;
 };
 
 [[nodiscard]] RelabelPosition make_relabel_position(

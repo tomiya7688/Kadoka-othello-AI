@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -10,6 +12,8 @@
 #include "kadoka_othello/game.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/relabel.hpp"
+#include "kadoka_othello/relabel_checkpoint.hpp"
+#include "kadoka_othello/relabel_checkpoint_file.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -541,6 +545,451 @@ void test_6_8_10_common_interface(
 
 }  // namespace
 
+// 空きマス数が互いに異なる終盤局面を count 件作る（盤面の石数が違うので family も異なる）
+/*
+{
+  "責務": {
+    "make_distinct_late_6x6_inputs": "空きマス数が互いに異なる6x6の終盤局面を count 件作る（盤面が異なるので family も異なる）"
+  },
+  "引数": {
+    "count": "作る件数"
+  },
+  "戻り値": {
+    "vector<RelabelInput>": "exact の対象になる入力の並び"
+  },
+  "副作用": "なし"
+}
+*/
+std::vector<RelabelInput> make_distinct_late_6x6_inputs(
+    std::size_t count) {
+    Game game(6);
+    std::vector<RelabelInput> inputs;
+    std::vector<std::size_t> used_empty_counts;
+    while (game.status() == GameStatus::Playing &&
+           inputs.size() < count) {
+        const std::size_t empty =
+            game.board().count(Cell::Empty);
+        const bool used =
+            std::find(
+                used_empty_counts.begin(),
+                used_empty_counts.end(),
+                empty) != used_empty_counts.end();
+        if (empty <= 8 && !used &&
+            !game.can_pass() &&
+            !game.legal_moves().empty()) {
+            BoardStateRecord board_state;
+            board_state.game_id =
+                "01ARZ3NDEKTSV4RRFFQ69G5FA" +
+                std::to_string(inputs.size());
+            board_state.ply = game.ply();
+            board_state.state = make_core_state(CoreStateView{
+                &game.board(),
+                game.current_player(),
+                {},
+            });
+            RelabelInput input;
+            input.position = make_relabel_position(
+                board_state,
+                {},
+                "checkpoint-6x6");
+            input.confidence.game_id = board_state.game_id;
+            input.confidence.ply = board_state.ply;
+            input.confidence.board_size = 6;
+            input.confidence.factors.set(
+                confidence_factor::kEmptyCount,
+                static_cast<double>(empty));
+            input.confidence.factors.set(
+                confidence_factor::kExactEndgameAvailable,
+                1.0);
+            input.confidence.factors.set(
+                confidence_factor::kMultiAiMoveDisagreement,
+                1.0);
+            inputs.push_back(std::move(input));
+            used_empty_counts.push_back(empty);
+        }
+
+        if (game.can_pass()) {
+            KADOKA_REQUIRE(game.pass());
+            continue;
+        }
+        const auto legal = game.legal_moves();
+        if (legal.empty()) break;
+        KADOKA_REQUIRE(game.play(legal.front()));
+    }
+    KADOKA_REQUIRE(inputs.size() == count);
+    return inputs;
+}
+
+// checkpoint の試験用の予算（exact だけを使う。エンジンは使わない）
+/*
+{
+  "責務": {
+    "make_checkpoint_test_budget": "checkpoint の試験に使う予算を作る（exact だけを使い、エンジンは使わない）"
+  },
+  "引数": {
+    "checkpoint_path": "checkpoint のパス（空なら無効）"
+  },
+  "戻り値": {
+    "RelabelBudget": "試験用の予算"
+  },
+  "副作用": "なし"
+}
+*/
+RelabelBudget make_checkpoint_test_budget(
+    const std::string& checkpoint_path) {
+    RelabelBudget budget;
+    budget.max_positions = 3;
+    budget.max_engine_calls = 0;
+    budget.max_exact_nodes = 2000000;
+    budget.max_elapsed_ms = 60000;
+    budget.enable_exact_endgame = true;
+    budget.checkpoint.checkpoint_path = checkpoint_path;
+    return budget;
+}
+
+/*
+{
+  "責務": {
+    "read_text_file": "ファイルの内容を文字列で読む"
+  },
+  "引数": {
+    "path": "読むファイル"
+  },
+  "戻り値": {
+    "string": "ファイルの内容"
+  },
+  "副作用": "なし"
+}
+*/
+std::string read_text_file(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::in | std::ios::binary);
+    std::ostringstream text;
+    text << input.rdbuf();
+    return text.str();
+}
+
+// 中断（上限超過で打ち切り）→ 再開で、完了済みを再実行せず二重計上もしないことを確かめる
+/*
+{
+  "責務": {
+    "test_checkpoint_interrupt_and_resume": "上限超過で打ち切った run を再開すると、完了済みを再実行せず消費量を二重計上しないことを検査する"
+  },
+  "処理": [
+    "通し実行の exact ノード数を求める",
+    "2件目の完了で run 上限を超える設定で中断する",
+    "上限を戻して再開し、完了済み2件が再実行されず、記録が通し実行と一致することを確かめる",
+    "全件完了後の再実行で何も実行されず消費量が変わらないことを確かめる"
+  ],
+  "引数": {
+    "directory": "checkpoint を置く作業ディレクトリ"
+  },
+  "副作用": "作業ディレクトリに checkpoint ファイルを作って消す"
+}
+*/
+void test_checkpoint_interrupt_and_resume(
+    const std::filesystem::path& directory) {
+    BaselineConfidenceCalculator calculator;
+    const auto inputs = make_distinct_late_6x6_inputs(3);
+    const std::uint64_t sampler_seed = 7;
+
+    const auto baseline = relabel_positions(
+        inputs,
+        {},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        make_checkpoint_test_budget(""),
+        sampler_seed);
+    KADOKA_REQUIRE(baseline.records.size() == 3);
+    KADOKA_REQUIRE(baseline.checkpoint_status == "disabled");
+    const std::uint64_t n1 = baseline.records[0].exact.nodes;
+    const std::uint64_t n2 = baseline.records[1].exact.nodes;
+    const std::uint64_t n3 = baseline.records[2].exact.nodes;
+    KADOKA_REQUIRE(n1 > 0 && n2 > 0 && n3 > 0);
+    KADOKA_REQUIRE(n1 + n2 + n3 == baseline.exact_nodes);
+
+    const std::string path = (directory / "interrupt.json").string();
+    std::filesystem::remove(path);
+
+    // 1回目: 2件目の完了で exact の run 上限を超えるように設定する。3件目は実行されない
+    RelabelBudget interrupted = make_checkpoint_test_budget(path);
+    interrupted.checkpoint.run_limits.exact_nodes = n1 + n2 - 1;
+    const auto first_run = relabel_positions(
+        inputs,
+        {},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        interrupted,
+        sampler_seed);
+    KADOKA_REQUIRE(first_run.checkpoint_status == "fresh");
+    KADOKA_REQUIRE(
+        first_run.budget_stop_reason ==
+        budget_verdict_name(BudgetVerdict::ExactNodesExceeded));
+    KADOKA_REQUIRE(first_run.records.size() == 2);
+    KADOKA_REQUIRE(first_run.completed_work_items == 2);
+    KADOKA_REQUIRE(first_run.work_usage.exact_nodes == n1 + n2);
+    KADOKA_REQUIRE(std::filesystem::exists(path));
+    KADOKA_REQUIRE(!std::filesystem::exists(path + ".tmp"));
+
+    // 2回目: 上限を戻して再開する。完了済みの2件は再実行せず、消費量も加えない
+    const auto resumed = relabel_positions(
+        inputs,
+        {},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        make_checkpoint_test_budget(path),
+        sampler_seed);
+    KADOKA_REQUIRE(resumed.checkpoint_status == "resumed");
+    KADOKA_REQUIRE(
+        resumed.checkpoint_run_id == first_run.checkpoint_run_id);
+    KADOKA_REQUIRE(resumed.skipped_work_items == 2);
+    KADOKA_REQUIRE(resumed.completed_work_items == 1);
+    KADOKA_REQUIRE(resumed.records.size() == 1);
+    KADOKA_REQUIRE(
+        resumed.records[0].game_id ==
+        baseline.records[2].game_id);
+    KADOKA_REQUIRE(resumed.records[0].exact.nodes == n3);
+    // 再開後の記録は、通し実行の同じ局面の記録と一致する
+    KADOKA_REQUIRE(
+        relabel_record_to_json(resumed.records[0]) ==
+        relabel_record_to_json(baseline.records[2]));
+    KADOKA_REQUIRE(resumed.budget_stop_reason.empty());
+    KADOKA_REQUIRE(
+        resumed.work_usage.exact_nodes == n1 + n2 + n3);
+
+    // 3回目: 全件が完了済み。何も実行せず、消費量は変わらない
+    const auto again = relabel_positions(
+        inputs,
+        {},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        make_checkpoint_test_budget(path),
+        sampler_seed);
+    KADOKA_REQUIRE(again.records.empty());
+    KADOKA_REQUIRE(again.skipped_work_items == 3);
+    KADOKA_REQUIRE(again.completed_work_items == 0);
+    KADOKA_REQUIRE(
+        again.work_usage.exact_nodes == n1 + n2 + n3);
+
+    std::filesystem::remove(path);
+}
+
+// 破損・旧形式の checkpoint は使わず、最初から実行する
+/*
+{
+  "責務": {
+    "test_corrupt_checkpoint_restarts_from_scratch": "破損・旧形式の checkpoint は使わず、最初から実行されることを検査する"
+  },
+  "引数": {
+    "directory": "checkpoint を置く作業ディレクトリ"
+  },
+  "副作用": "作業ディレクトリに checkpoint ファイルを作って消す"
+}
+*/
+void test_corrupt_checkpoint_restarts_from_scratch(
+    const std::filesystem::path& directory) {
+    BaselineConfidenceCalculator calculator;
+    const auto inputs = make_distinct_late_6x6_inputs(3);
+    const std::uint64_t sampler_seed = 7;
+    const auto baseline = relabel_positions(
+        inputs,
+        {},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        make_checkpoint_test_budget(""),
+        sampler_seed);
+
+    const std::vector<std::string> broken_texts{
+        "{broken",
+        R"({"format":"kadoka.relabel_checkpoint.v0","run_id":"old","completed":[]})",
+    };
+    for (const auto& text : broken_texts) {
+        const std::string path =
+            (directory / "corrupt.json").string();
+        {
+            std::ofstream output(path, std::ios::trunc);
+            output << text;
+        }
+
+        const auto run = relabel_positions(
+            inputs,
+            {},
+            calculator,
+            default_confidence_board_parameters(),
+            default_relabel_board_parameters(),
+            make_checkpoint_test_budget(path),
+            sampler_seed);
+        KADOKA_REQUIRE(
+            run.checkpoint_status ==
+            "restarted_after_invalid_checkpoint");
+        KADOKA_REQUIRE(!run.checkpoint_rejection.empty());
+        KADOKA_REQUIRE(run.skipped_work_items == 0);
+        KADOKA_REQUIRE(run.records.size() == 3);
+        // 破損した内容の消費は加えず、全件分だけを数える
+        KADOKA_REQUIRE(
+            run.work_usage.exact_nodes == baseline.exact_nodes);
+
+        // 置き換えられた checkpoint は正しく読める
+        const auto loaded = load_relabel_checkpoint_file(path);
+        KADOKA_REQUIRE(
+            loaded.status == CheckpointFileStatus::Loaded);
+        KADOKA_REQUIRE(loaded.checkpoint.completed.size() == 3);
+        std::filesystem::remove(path);
+    }
+}
+
+// 別の run の checkpoint は上書きせず、拒否する
+/*
+{
+  "責務": {
+    "test_other_run_checkpoint_is_refused": "別の run の checkpoint を拒否し、上書きしないことを検査する"
+  },
+  "引数": {
+    "directory": "checkpoint を置く作業ディレクトリ"
+  },
+  "副作用": "作業ディレクトリに checkpoint ファイルを作って消す"
+}
+*/
+void test_other_run_checkpoint_is_refused(
+    const std::filesystem::path& directory) {
+    BaselineConfidenceCalculator calculator;
+    const auto inputs = make_distinct_late_6x6_inputs(3);
+    const std::string path =
+        (directory / "other_run.json").string();
+    std::filesystem::remove(path);
+
+    (void)relabel_positions(
+        inputs,
+        {},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        make_checkpoint_test_budget(path),
+        7);
+    const std::string before = read_text_file(path);
+
+    bool refused = false;
+    try {
+        (void)relabel_positions(
+            inputs,
+            {},
+            calculator,
+            default_confidence_board_parameters(),
+            default_relabel_board_parameters(),
+            make_checkpoint_test_budget(path),
+            8);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    KADOKA_REQUIRE(refused);
+    KADOKA_REQUIRE(read_text_file(path) == before);
+    std::filesystem::remove(path);
+}
+
+// 同じ family の局面を1つの checkpoint 付きの run に入れると拒否する
+/*
+{
+  "責務": {
+    "test_duplicate_family_is_refused_with_checkpoint": "checkpoint 付きの run で、同じ family の局面を拒否することを検査する"
+  },
+  "引数": {
+    "directory": "checkpoint を置く作業ディレクトリ"
+  },
+  "副作用": "なし"
+}
+*/
+void test_duplicate_family_is_refused_with_checkpoint(
+    const std::filesystem::path& directory) {
+    BaselineConfidenceCalculator calculator;
+    auto inputs = make_distinct_late_6x6_inputs(2);
+    inputs[1] = inputs[0];
+    inputs[1].position.game_id =
+        "01ARZ3NDEKTSV4RRFFQ69G5FB";
+    inputs[1].confidence.game_id = inputs[1].position.game_id;
+
+    bool refused = false;
+    try {
+        (void)relabel_positions(
+            inputs,
+            {},
+            calculator,
+            default_confidence_board_parameters(),
+            default_relabel_board_parameters(),
+            make_checkpoint_test_budget(
+                (directory / "duplicate.json").string()),
+            7);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    KADOKA_REQUIRE(refused);
+}
+
+// checkpoint が無効（既定）の時は、従来どおりの結果と状態になる
+/*
+{
+  "責務": {
+    "test_checkpoint_disabled_keeps_default_behavior": "checkpoint が無効な時、結果と状態が従来どおりであることを検査する"
+  },
+  "副作用": "なし"
+}
+*/
+void test_checkpoint_disabled_keeps_default_behavior() {
+    BaselineConfidenceCalculator calculator;
+    const auto inputs = make_distinct_late_6x6_inputs(3);
+    const auto first = relabel_positions(
+        inputs,
+        {},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        make_checkpoint_test_budget(""),
+        7);
+    const auto second = relabel_positions(
+        inputs,
+        {},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        make_checkpoint_test_budget(""),
+        7);
+
+    KADOKA_REQUIRE(first.checkpoint_status == "disabled");
+    KADOKA_REQUIRE(first.skipped_work_items == 0);
+    KADOKA_REQUIRE(first.completed_work_items == 0);
+    KADOKA_REQUIRE(first.budget_stop_reason.empty());
+    KADOKA_REQUIRE(first.records.size() == 3);
+    KADOKA_REQUIRE(first.records.size() == second.records.size());
+    for (std::size_t i = 0; i < first.records.size(); ++i) {
+        KADOKA_REQUIRE(
+            relabel_record_to_json(first.records[i]) ==
+            relabel_record_to_json(second.records[i]));
+    }
+}
+
+/*
+{
+  "責務": {
+    "test_checkpoint_resume_suite": "checkpoint と再開に関する試験をまとめて実行する"
+  },
+  "副作用": "作業ディレクトリを作り、終了時に消す"
+}
+*/
+void test_checkpoint_resume_suite() {
+    const std::filesystem::path directory =
+        "relabel_checkpoint_test_work";
+    std::filesystem::create_directories(directory);
+    test_checkpoint_disabled_keeps_default_behavior();
+    test_checkpoint_interrupt_and_resume(directory);
+    test_corrupt_checkpoint_restarts_from_scratch(directory);
+    test_other_run_checkpoint_is_refused(directory);
+    test_duplicate_family_is_refused_with_checkpoint(directory);
+    std::filesystem::remove_all(directory);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 3);
     const std::string random_manifest = argv[1];
@@ -558,5 +1007,6 @@ int main(int argc, char** argv) {
     test_exact_endgame_and_node_budget();
     test_6_8_10_common_interface(
         random_manifest);
+    test_checkpoint_resume_suite();
     return 0;
 }

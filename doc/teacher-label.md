@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続。第11単位: work item の識別・budget 判定・checkpoint と再開の純粋規則）。exact holdout 評価、budget と checkpoint の relabel runner への接続、派生ラベルの書き出しは未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続。第11単位: work item の識別・budget 判定・checkpoint と再開の純粋規則。第12単位: relabel runner への budget・checkpoint の接続、checkpoint のファイル書き出しと読み込み、run_id の採番）。exact holdout 評価、派生ラベルの書き出し、探索側の深さごとの書き出しは未実装。
 - 最終確認日: 2026-12-04
 - 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
@@ -267,7 +267,7 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 
 ### 目的と範囲
 
-再ラベルは局面単位の作業（work item）の集まりである。中断後に再開すると、同じ作業を二重に実行・計上しうる。この節は、work item を一意に識別し、完了済みの消費量を checkpoint に残し、再開時に二重計上しない規則と、上限の判定を純粋関数として定める（実装: `src/kadoka_othello/relabel_checkpoint.hpp` / `.cpp`）。探索の実行、checkpoint のファイル書き出し、relabel runner への接続は含めない。
+再ラベルは局面単位の作業（work item）の集まりである。中断後に再開すると、同じ作業を二重に実行・計上しうる。この節は、work item を一意に識別し、完了済みの消費量を checkpoint に残し、再開時に二重計上しない規則と、上限の判定を純粋関数として定める（実装: `src/kadoka_othello/relabel_checkpoint.hpp` / `.cpp`）。探索エンジンの実行そのものは含めない。relabel runner への接続・checkpoint のファイル書き出し・run_id の採番は後の節で定める。
 
 ### work item の識別（`work_item_key()`）
 
@@ -315,13 +315,45 @@ position 単位（1局面）と run 単位（relabel の1回の実行）で、�
 
 ### 拒否された時の扱い
 
-checkpoint が拒否された時（旧形式・run_id 不一致・壊れた値）、呼び出し側は checkpoint を使わず、新しい `run_id` で最初から実行する。拒否された checkpoint の消費量は、新しい run の予算に含めない。
+- 旧形式・破損・読めない checkpoint は使わない。完了集合は空にし、run_id は「入力の指紋（後述）」に「-」と破損した内容の FNV-1a 64 bit の hex 16桁を付けた新しい値にして、最初から実行する。拒否された checkpoint の消費量は、新しい run の予算に含めない。
+- 読めた checkpoint の run_id が今回の入力の指紋と一致しない時は、別の run の checkpoint として拒否する。この時は上書きせずエラーで止まる（別の run の消費量を失わないため）。
+
+### run_id の採番
+
+- 既定は決定的な採番とする。乱数は使わない。同じ入力と同じ設定から、同じ run_id が得られる。
+- 指紋は次の内容を1行ずつ並べた文字列の FNV-1a 64 bit（16桁の小文字 hex）とする。`sampler_seed`、候補モード・`top_k`・coverage 予算・exact の有効設定、盤面サイズごとの閾値、各 engine の manifest の id と version・seed・rating・rating deviation・search_config、選ばれた局面の入力番号・game_id・ply・family_id・source。
+- 上限値（`max_*`、checkpoint の上限）は指紋に含めない。含めると、上限を上げてから再開できなくなるため。
+- 再開時は、checkpoint の run_id が指紋で始まり、その後ろが空か「-」で続くことを確かめる。
+
+### runner への接続（`relabel_positions()`）
+
+- 有効化: `RelabelBudget::checkpoint.checkpoint_path` が空でない時だけ有効になる。既定は無効で、従来の挙動と出力は変わらない。CLI（`kadoka_relabel_tool`）は、engine の指定と並べて `--checkpoint=<path>` を受け付ける。
+- 計画: 選ばれた局面ごとに、エンジンの work item（入力順）と、exact 候補の時は exact の work item を並べ、`plan_resume()` に渡す。exact 候補は既存の判定と同じ式で決める。同じ family の局面が2件以上あると、key が重複するため拒否する。
+- 順序（局面ごと）: (1) 全合法手を使う局面（AllLegal、または Coverage で合法手が上限以下）で、未完了があり完了済みが無い時だけ、`check_full_legal_admission()` で確かめる。超過した時は別の候補モードへ落とさず run を打ち切る。(2) work item ごとに「完了済みなら飛ばす」→「実行前に上限を確かめる」→「実行」→「消費を charge する」→「checkpoint に記録し、ファイルへ書き出す」→「上限を確かめる」の順で行う。
+- 打ち切り: run 全体の超過は run を止める。局面単位の超過は、その局面の残りの work item だけを止め、次の局面へ進む（記録の provenance に `checkpoint_budget=<上限名>` を残す）。exact が途中で `max_exact_nodes` の予算切れになった時は、その exact を完了として記録せず run を止める（理由 `exact_budget_exhausted`）。止まった時の残りは、次の再開で実行される。
+- 消費量: engine は、AI が報告した nodes（無ければ 0）と Runtime が測った経過時間。exact は探索のノード数と、Runtime が測った経過時間。
+- 出力: 今回実行した work item の結果だけを records に入れる。計画に項目があるのに今回1件も実行しなかった局面（前の run で完了済み、または実行前に打ち切られた）は出力しない。計画が空の局面（エンジンも exact も無い）は従来どおり出力する。checkpoint は結果の本体を持たないため、完了済みの結果は前の run の出力に残っている前提とする。
+- 結果の欄（`RelabelBatchResult`）: `checkpoint_status`（disabled・fresh・resumed・restarted_after_invalid_checkpoint）、`checkpoint_run_id`、`checkpoint_rejection`、`skipped_work_items`、`completed_work_items`、`work_usage`（再開前の分を含む run 全体の消費量）、`budget_stop_reason`。
+- CLI の表示: `checkpoint_status`・`run_id`・`skipped_work_items`・`completed_work_items`・`budget_stop` を1行で標準出力へ出す（checkpoint が有効な時だけ）。
+
+### checkpoint のファイル
+
+- 書き出し: JSON と改行を `<path>.tmp` に書いて flush し、状態を確かめてから `std::filesystem::rename()` で `<path>` へ置き換える。同じ親ディレクトリ内の置き換えなので、読む側は古いか新しいかのどちらかの完全な内容を見る。work item を1件記録するたびに書き出す。
+- fsync は行わない。対象はプロセスの中断に対する耐性だけで、電源断への耐性は対象外とする。
+- 読み込み: ファイルが無ければ fresh。読めて検証が通れば resumed。読めない・旧形式・破損は restarted（前述）。
+
+### 既知の制限
+
+- 同じ family の局面を、checkpoint 付きの1回の run に入れられない。重複する局面は事前に取り除く。
+- 全合法手を使う局面で合法手数が局面の `full_legal_cap`（既定 32）を超えると、run を打ち切る。別の候補モードへは落とさない。
+- CLI は上限値の個別指定を持たず、既定値を使う。ただし `max_engines` だけは、指定された engine の数にする。
+- engine の work item の識別は manifest の id を使う。同じ id の engine を2つ指定すると、key が重複して拒否される。
+- checkpoint ファイルの排他（ロック）は行わない。同じ checkpoint を複数のプロセスで同時に使うことは対象外とする。
 
 ### 残件
 
-- relabel runner の実行ループへの接続（pending を実行し、記録し、上限を確かめる順序）。
-- checkpoint のファイルへの書き出しと、途中で壊れないための置き換え方法。
-- `run_id` の採番規則。
+- 上限値を CLI から指定する手段（現在は既定値のみ）。
+- 電源断に備えた fsync。
 
 ## JSON
 
@@ -396,6 +428,9 @@ family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;t
 - `src/kadoka_othello/family_label_merge.hpp` / `src/kadoka_othello/family_label_merge.cpp`（同一 family の重複ラベルの統合）
 - `src/tests/family_label_merge_tests.cpp`（`kadoka_family_label_merge_tests`）
 - `src/kadoka_othello/relabel_checkpoint.hpp` / `src/kadoka_othello/relabel_checkpoint.cpp`（work item key・budget 判定・checkpoint と再開の規則）
+- `src/kadoka_othello/relabel_checkpoint_file.hpp` / `src/kadoka_othello/relabel_checkpoint_file.cpp`（checkpoint のファイルの読み込み・原子的な書き出し・FNV-1a の hash）
+- `src/relabel.cpp` の `relabel_positions()`（checkpoint 付きの計画・上限確認・記録。`prepare_resumable_run()`・`decide_stop()`・`record_completed_work()` などの補助関数）
+- `src/tests/relabel_tests.cpp` の `test_checkpoint_resume_suite()`（中断と再開・破損 checkpoint・別 run の拒否・重複 family の拒否・無効時の従来どおりの結果）
 - `src/tests/relabel_checkpoint_tests.cpp`（`kadoka_relabel_checkpoint_tests`。key の一意性・checkpoint の JSON 往復・完了済みの再実行の抑止と二重計上の防止・上限超過の拒否・旧形式と不正入力の拒否を検査する）
 - 正準化の土台: `src/kadoka_othello/position_identity.hpp`（`map_position_under_symmetry()` を含む）
 - 入力: `src/kadoka_othello/relabel.hpp` の `RelabelRecord`

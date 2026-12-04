@@ -130,6 +130,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/kadoka_othello/hard_negative.cpp
         src/kadoka_othello/family_label_merge.cpp
         src/kadoka_othello/relabel_checkpoint.cpp
+        src/kadoka_othello/relabel_checkpoint_file.cpp
     )
 
     target_include_directories(kadoka_othello_creator_support

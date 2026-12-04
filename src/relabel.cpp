@@ -9,6 +9,7 @@
 #include <limits>
 #include <optional>
 #include <ostream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -17,7 +18,9 @@
 
 #include "kadoka_othello/hard_negative.hpp"
 #include "kadoka_othello/package_loader.hpp"
+#include "kadoka_othello/relabel_checkpoint_file.hpp"
 #include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/teacher_label.hpp"
 
 namespace kadoka::othello {
 namespace {
@@ -920,6 +923,649 @@ std::string provenance_engine(
     return out.str();
 }
 
+// 中断再開に使う exact の work item の engine_id（種類は WorkKind::Exact で表す）
+constexpr const char* kExactWorkEngineId = "exact-endgame";
+
+// 選ばれた1局面の計画。work item の key と、上限確認に使う情報を持つ
+/*
+{
+  "責務": {
+    "SelectionPlan": "選ばれた1局面の計画（work item の key と、上限確認に使う判定材料）を保持する"
+  },
+  "フィールド": {
+    "family_id": "局面の正準 family_id",
+    "legal_count": "合法手数",
+    "full_mode": "全合法手を使う局面か（AllLegal、または Coverage で合法手が上限以下）",
+    "exact_candidate": "exact を計画に入れるか",
+    "engine_keys": "エンジンの番号順の work item key",
+    "exact_key": "exact の work item key（exact_candidate の時だけ空でない）",
+    "has_pending": "未完了の work item を含むか",
+    "has_skipped": "完了済みの work item を含むか"
+  }
+}
+*/
+struct SelectionPlan {
+    std::uint64_t family_id{};
+    std::size_t legal_count{};
+    // 全合法手を使う局面か（AllLegal、または Coverage で合法手が上限以下）
+    bool full_mode{false};
+    bool exact_candidate{false};
+    // エンジンの番号順の key
+    std::vector<std::string> engine_keys;
+    // exact の key（exact_candidate の時だけ空でない）
+    std::string exact_key;
+    bool has_pending{false};
+    bool has_skipped{false};
+};
+
+// checkpoint 付きの run の実行状態。上限の消費量と未完了の key を持つ
+/*
+{
+  "責務": {
+    "ResumableRun": "checkpoint 付きの run の実行状態を保持する。上限の消費量と未完了の key を管理する"
+  },
+  "フィールド": {
+    "path": "checkpoint ファイルのパス",
+    "run_id": "今回の run の識別子",
+    "checkpoint": "記録中の checkpoint",
+    "pending_keys": "今回実行する work item の key の集合",
+    "run_usage": "run 全体の消費量（完了済みを含む）",
+    "position_usage": "選ばれた局面ごとの消費量（完了済みを含む）",
+    "position_limits": "局面単位の上限",
+    "run_limits": "run 単位の上限"
+  }
+}
+*/
+struct ResumableRun {
+    std::string path;
+    std::string run_id;
+    RelabelCheckpoint checkpoint;
+    std::set<std::string> pending_keys;
+    BudgetUsage run_usage;
+    // 選ばれた局面ごとの消費量（checkpoint の完了済み分を含む）
+    std::vector<BudgetUsage> position_usage;
+    WorkBudgetLimits position_limits;
+    WorkBudgetLimits run_limits;
+};
+
+// 上限超過による打ち切りの範囲。Run は run 全体、Position はその局面だけを止める
+/*
+{
+  "責務": {
+    "StopScope": "上限超過による打ち切りの範囲を表す"
+  },
+  "補足": [
+    "Run は run 全体を止める。Position はその局面の残りだけを止め、次の局面へ進む"
+  ]
+}
+*/
+enum class StopScope {
+    None,
+    Position,
+    Run,
+};
+
+/*
+{
+  "責務": {
+    "StopDecision": "上限確認の結果。打ち切りの範囲と、超過した上限を保持する"
+  },
+  "フィールド": {
+    "scope": "打ち切りの範囲（None なら続行できる）",
+    "verdict": "超過した上限（None の時は Allowed）"
+  }
+}
+*/
+struct StopDecision {
+    StopScope scope{StopScope::None};
+    BudgetVerdict verdict{BudgetVerdict::Allowed};
+};
+
+/*
+{
+  "責務": {
+    "to_whole_ms": "経過時間（ミリ秒・小数）を消費量の整数ミリ秒に変換する"
+  },
+  "引数": {
+    "ms": "変換する経過時間（ミリ秒）"
+  },
+  "戻り値": {
+    "uint64_t": "四捨五入した整数ミリ秒。0 以下と NaN は 0"
+  },
+  "副作用": "なし"
+}
+*/
+std::uint64_t to_whole_ms(double ms) noexcept {
+    if (!(ms > 0.0)) {
+        return 0;
+    }
+    return static_cast<std::uint64_t>(std::llround(ms));
+}
+
+/*
+{
+  "責務": {
+    "uses_full_candidates": "局面が全合法手を評価する（full）かを判定する"
+  },
+  "引数": {
+    "budget": "候補モードと coverage の上限",
+    "legal_count": "合法手数"
+  },
+  "戻り値": {
+    "bool": "AllLegal なら true、Coverage で合法手数が上限以下なら true、それ以外は false"
+  },
+  "副作用": "なし"
+}
+*/
+bool uses_full_candidates(
+    const RelabelBudget& budget,
+    std::size_t legal_count) noexcept {
+    if (budget.candidate_mode ==
+        RelabelCandidateMode::AllLegal) {
+        return true;
+    }
+    if (budget.candidate_mode ==
+        RelabelCandidateMode::Coverage) {
+        return legal_count <=
+            budget.coverage_budget.max_candidates;
+    }
+    return false;
+}
+
+/*
+{
+  "責務": {
+    "exact_candidate_for": "局面を exact 完全読みの対象にするかを、既存の判定と同じ式で決める"
+  },
+  "引数": {
+    "budget": "exact の有効設定を含む budget",
+    "relabel_parameters": "盤面サイズごとの閾値",
+    "board_size": "盤面サイズ",
+    "empty_count": "空きマス数"
+  },
+  "戻り値": {
+    "bool": "enable_exact_endgame が真で、空きマス数が閾値以下なら true"
+  },
+  "副作用": "なし"
+}
+*/
+bool exact_candidate_for(
+    const RelabelBudget& budget,
+    const std::vector<RelabelBoardParameters>&
+        relabel_parameters,
+    std::size_t board_size,
+    std::size_t empty_count) {
+    const auto& board_parameters =
+        find_relabel_parameters(
+            relabel_parameters,
+            board_size);
+    return budget.enable_exact_endgame &&
+        empty_count <=
+            board_parameters.exact_endgame_empty_threshold;
+}
+
+// run_id の元になる入力の指紋を作る。上限値（max_* や checkpoint の上限）は含めない。
+// 含めると、上限を上げて再開できなくなるため
+/*
+{
+  "責務": {
+    "relabel_run_fingerprint": "run_id の元になる入力の指紋（16桁の hex）を作る。同じ入力なら同じ値になる"
+  },
+  "処理": [
+    "sampler_seed・候補モード・top_k・coverage・exact の有効設定を書く",
+    "盤面サイズごとの閾値とエンジンの識別・設定を書く",
+    "選ばれた局面の入力番号・game_id・ply・family_id・source を書く",
+    "全体を FNV-1a 64 bit の hex にする"
+  ],
+  "引数": {
+    "inputs": "入力局面",
+    "selected_indices": "選ばれた入力の番号（選択順）",
+    "plans": "選ばれた局面の計画（family_id を使う）",
+    "manifests": "エンジンの manifest",
+    "engines": "エンジンの指定",
+    "relabel_parameters": "盤面サイズごとの閾値",
+    "budget": "候補モードなど作業に効く設定",
+    "sampler_seed": "選択の seed"
+  },
+  "戻り値": {
+    "string": "16桁の小文字 hex の run_id の元"
+  },
+  "副作用": "なし",
+  "補足": [
+    "上限値（max_* や checkpoint の上限）は含めない。含めると、上限を上げて再開できなくなるため"
+  ]
+}
+*/
+std::string relabel_run_fingerprint(
+    const std::vector<RelabelInput>& inputs,
+    const std::vector<std::size_t>& selected_indices,
+    const std::vector<SelectionPlan>& plans,
+    const std::vector<AIPackageManifest>& manifests,
+    const std::vector<RelabelEngineSpec>& engines,
+    const std::vector<RelabelBoardParameters>&
+        relabel_parameters,
+    const RelabelBudget& budget,
+    std::uint64_t sampler_seed) {
+    std::ostringstream out;
+    out << "kadoka.relabel_run.v1\n";
+    out << "sampler_seed=" << sampler_seed << '\n';
+    out << "candidate_mode="
+        << static_cast<int>(budget.candidate_mode) << '\n';
+    out << "top_k=" << budget.top_k << '\n';
+    const auto& coverage = budget.coverage_budget;
+    out << "coverage="
+        << coverage.max_candidates << ','
+        << coverage.top_k << ','
+        << coverage.policy_top_k << ','
+        << coverage.negative_ratio_percent << ','
+        << coverage.hard_negative_ratio_percent << '\n';
+    out << "exact_endgame="
+        << (budget.enable_exact_endgame ? 1 : 0) << '\n';
+    for (const auto& parameters : relabel_parameters) {
+        out << "board=" << parameters.board_size << ','
+            << parameters.exact_endgame_empty_threshold
+            << '\n';
+    }
+    for (std::size_t i = 0; i < engines.size(); ++i) {
+        const auto& spec = engines[i];
+        out << "engine=" << manifests[i].id << '@'
+            << manifests[i].version
+            << ",seed=" << spec.seed
+            << ",rating=" << spec.rating
+            << ",rd=" << spec.rating_deviation
+            << ",config=" << spec.search_config << '\n';
+    }
+    for (std::size_t k = 0; k < selected_indices.size(); ++k) {
+        const auto& position =
+            inputs[selected_indices[k]].position;
+        out << "selected=" << selected_indices[k] << ','
+            << position.game_id << ','
+            << position.ply << ','
+            << plans[k].family_id << ','
+            << position.source_dataset_id << '\n';
+    }
+    return fnv1a64_hex(out.str());
+}
+
+// checkpoint ファイルを読み、今回の run に使うものを決める
+// 戻り値の status は disabled 以外の resumed・fresh・restarted_after_invalid_checkpoint
+/*
+{
+  "責務": {
+    "ResolvedCheckpoint": "checkpoint ファイルを読んだ後に、今回の run で使う checkpoint と状態を保持する"
+  },
+  "フィールド": {
+    "checkpoint": "今回の run が使う checkpoint（完了集合は空のこともある）",
+    "status": "resumed・fresh・restarted_after_invalid_checkpoint のいずれか",
+    "rejection": "旧 checkpoint を読めなかった理由（restarted の時だけ）"
+  }
+}
+*/
+struct ResolvedCheckpoint {
+    RelabelCheckpoint checkpoint;
+    std::string status;
+    std::string rejection;
+};
+
+/*
+{
+  "責務": {
+    "resolve_checkpoint": "checkpoint ファイルの状態から、今回の run が使う checkpoint を決める"
+  },
+  "処理": [
+    "無ければ、完了集合が空の fresh として base_run_id を使う",
+    "読めて今回の入力の run なら resumed として使う",
+    "読めて別の run なら、上書きしないよう拒否する",
+    "旧形式・破損なら使わず、破損内容の識別子を付けた新しい run_id で最初から実行する"
+  ],
+  "引数": {
+    "path": "checkpoint ファイルのパス",
+    "base_run_id": "入力の指紋から作った run_id"
+  },
+  "戻り値": {
+    "ResolvedCheckpoint": "使う checkpoint と状態"
+  },
+  "エラー": {
+    "std::invalid_argument": "読めた checkpoint の run_id が今回の入力と一致しない時"
+  },
+  "副作用": "ファイルを読むだけで書き換えない"
+}
+*/
+ResolvedCheckpoint resolve_checkpoint(
+    const std::string& path,
+    const std::string& base_run_id) {
+    CheckpointFileLoad load =
+        load_relabel_checkpoint_file(path);
+    if (load.status == CheckpointFileStatus::Loaded) {
+        // 今回の入力の run（base_run_id、または再開世代を付けた識別子）だけを受け入れる
+        const std::string& found = load.checkpoint.run_id;
+        const bool same_run =
+            found == base_run_id ||
+            (found.size() > base_run_id.size() &&
+             found.compare(
+                 0,
+                 base_run_id.size(),
+                 base_run_id) == 0 &&
+             found[base_run_id.size()] == '-');
+        if (!same_run) {
+            throw std::invalid_argument(
+                "checkpoint の run_id が今回の入力と一致しません。"
+                "別の run の checkpoint を上書きしないため中止します: " +
+                path);
+        }
+        return {
+            std::move(load.checkpoint),
+            "resumed",
+            std::string{},
+        };
+    }
+    if (load.status == CheckpointFileStatus::Missing) {
+        return {
+            RelabelCheckpoint{base_run_id, {}},
+            "fresh",
+            std::string{},
+        };
+    }
+    // 旧形式・破損は読み替えない。完了集合は空にし、破損内容の識別子を付けた新しい run_id で最初から実行する
+    return {
+        RelabelCheckpoint{
+            base_run_id + "-" +
+                fnv1a64_hex(load.raw_text),
+            {},
+        },
+        "restarted_after_invalid_checkpoint",
+        load.rejection_reason,
+    };
+}
+
+// 計画を作り、checkpoint から再開の状態を組み立てる
+/*
+{
+  "責務": {
+    "prepare_resumable_run": "選ばれた局面の work item を計画し、checkpoint から再開する run の状態を組み立てる"
+  },
+  "処理": [
+    "各局面の family_id・合法手数・full の判定・exact の判定を求める",
+    "エンジンごとと exact の work item を計画の順に並べる",
+    "run_id を決めて checkpoint を解決し、plan_resume で pending と skipped を分ける",
+    "完了済みの消費量を局面ごとに再計算し、run 全体の消費量には carried_usage を使う",
+    "batch に checkpoint の状態と skipped の数を書く"
+  ],
+  "引数": {
+    "budget": "checkpoint の設定を含む budget",
+    "inputs": "入力局面",
+    "selected_indices": "選ばれた入力の番号（選択順）",
+    "manifests": "エンジンの manifest",
+    "engines": "エンジンの指定",
+    "relabel_parameters": "盤面サイズごとの閾値",
+    "sampler_seed": "選択の seed",
+    "plans": "局面ごとの計画（出力）",
+    "batch": "結果（状態の欄を書く）"
+  },
+  "戻り値": {
+    "ResumableRun": "この run の実行状態"
+  },
+  "エラー": {
+    "std::invalid_argument": "同じ family の局面が入力に2件以上ある時、上限が不正な時、checkpoint の run_id が合わない時"
+  },
+  "副作用": "batch の checkpoint 関連の欄を書く"
+}
+*/
+ResumableRun prepare_resumable_run(
+    const RelabelBudget& budget,
+    const std::vector<RelabelInput>& inputs,
+    const std::vector<std::size_t>& selected_indices,
+    const std::vector<AIPackageManifest>& manifests,
+    const std::vector<RelabelEngineSpec>& engines,
+    const std::vector<RelabelBoardParameters>&
+        relabel_parameters,
+    std::uint64_t sampler_seed,
+    std::vector<SelectionPlan>& plans,
+    RelabelBatchResult& batch) {
+    const RelabelCheckpointOptions& options =
+        budget.checkpoint;
+    validate_work_budget_limits(options.position_limits);
+    validate_work_budget_limits(options.run_limits);
+
+    plans.assign(selected_indices.size(), SelectionPlan{});
+    std::vector<WorkItem> planned;
+    std::set<std::uint64_t> families;
+    for (std::size_t k = 0; k < selected_indices.size(); ++k) {
+        const RelabelInput& input =
+            inputs[selected_indices[k]];
+        const Board board =
+            board_from_core_state(input.position.state);
+        const Player side =
+            input.position.state.side_to_move;
+        SelectionPlan& plan = plans[k];
+
+        plan.family_id = teacher_label_family_id(
+            board,
+            side,
+            input.position.state.rules);
+        // 同じ family は同じ work item の key になるため、1つの run に入れない
+        if (!families.insert(plan.family_id).second) {
+            throw std::invalid_argument(
+                "checkpoint を使う run では、同じ family の局面を入力に含められません");
+        }
+        plan.legal_count =
+            rules::legal_moves(board, side).size();
+        plan.full_mode =
+            uses_full_candidates(budget, plan.legal_count);
+        const auto analysis =
+            analyze_relabel_position(input.position.state);
+        plan.exact_candidate = exact_candidate_for(
+            budget,
+            relabel_parameters,
+            input.position.state.board_size,
+            analysis.empty_count);
+
+        for (const auto& manifest : manifests) {
+            WorkItem item{
+                plan.family_id,
+                manifest.id,
+                WorkKind::Engine,
+            };
+            plan.engine_keys.push_back(work_item_key(item));
+            planned.push_back(std::move(item));
+        }
+        if (plan.exact_candidate) {
+            WorkItem item{
+                plan.family_id,
+                kExactWorkEngineId,
+                WorkKind::Exact,
+            };
+            plan.exact_key = work_item_key(item);
+            planned.push_back(std::move(item));
+        }
+    }
+
+    const std::string base_run_id =
+        relabel_run_fingerprint(
+            inputs,
+            selected_indices,
+            plans,
+            manifests,
+            engines,
+            relabel_parameters,
+            budget,
+            sampler_seed);
+    ResolvedCheckpoint resolved =
+        resolve_checkpoint(
+            options.checkpoint_path,
+            base_run_id);
+    const ResumePlan resume = plan_resume(
+        resolved.checkpoint,
+        resolved.checkpoint.run_id,
+        planned);
+
+    ResumableRun run;
+    run.path = options.checkpoint_path;
+    run.run_id = resolved.checkpoint.run_id;
+    run.checkpoint = std::move(resolved.checkpoint);
+    run.position_limits = options.position_limits;
+    run.run_limits = options.run_limits;
+    run.run_usage = resume.carried_usage;
+
+    std::set<std::string> skipped_keys;
+    for (const auto& item : resume.skipped) {
+        skipped_keys.insert(work_item_key(item));
+    }
+    for (const auto& item : resume.pending) {
+        run.pending_keys.insert(work_item_key(item));
+    }
+
+    // 局面単位の消費量は、完了済みの分を同じ family から再計算する
+    run.position_usage.assign(plans.size(), BudgetUsage{});
+    std::size_t carried_full_legal = 0;
+    for (std::size_t k = 0; k < plans.size(); ++k) {
+        SelectionPlan& plan = plans[k];
+        for (const auto& done : run.checkpoint.completed) {
+            if (done.item.family_id == plan.family_id) {
+                run.position_usage[k] = charge_work_item(
+                    run.position_usage[k],
+                    done.item,
+                    done.usage);
+            }
+        }
+        const auto contains =
+            [](const std::set<std::string>& keys,
+               const std::vector<std::string>& list,
+               const std::string& exact) {
+                for (const auto& key : list) {
+                    if (keys.count(key) != 0) return true;
+                }
+                return !exact.empty() &&
+                    keys.count(exact) != 0;
+            };
+        plan.has_skipped = contains(
+            skipped_keys,
+            plan.engine_keys,
+            plan.exact_key);
+        plan.has_pending = contains(
+            run.pending_keys,
+            plan.engine_keys,
+            plan.exact_key);
+        // 完了済みの局面は前の run で full-legal を使用済みとして数える（二重計上しない）
+        if (plan.full_mode && plan.has_skipped) {
+            ++carried_full_legal;
+        }
+    }
+    run.run_usage.full_legal_uses = carried_full_legal;
+
+    batch.checkpoint_status = resolved.status;
+    batch.checkpoint_run_id = run.run_id;
+    batch.checkpoint_rejection = resolved.rejection;
+    batch.skipped_work_items = resume.skipped.size();
+    return run;
+}
+
+/*
+{
+  "責務": {
+    "is_pending": "work item が今回の run で実行すべき（未完了の）ものかを判定する"
+  },
+  "引数": {
+    "run": "この run の実行状態",
+    "key": "判定する work item の key"
+  },
+  "戻り値": {
+    "bool": "pending の集合に含まれれば true"
+  },
+  "副作用": "なし"
+}
+*/
+bool is_pending(
+    const ResumableRun& run,
+    const std::string& key) {
+    return run.pending_keys.count(key) != 0;
+}
+
+// 上限を確かめる。run 全体の超過を先に見て、次に局面単位を見る
+/*
+{
+  "責務": {
+    "decide_stop": "現在の消費量で続行してよいかを、run 全体と局面単位の上限から判定する"
+  },
+  "処理": [
+    "run 全体の消費量を上限と比べ、超えていれば Run を返す",
+    "次に、選ばれた局面の消費量を局面単位の上限と比べ、超えていれば Position を返す"
+  ],
+  "引数": {
+    "run": "この run の実行状態",
+    "selection_index": "局面の番号（選択順）"
+  },
+  "戻り値": {
+    "StopDecision": "打ち切りの範囲と超過した上限。超えていなければ scope は None"
+  },
+  "副作用": "なし"
+}
+*/
+StopDecision decide_stop(
+    const ResumableRun& run,
+    std::size_t selection_index) {
+    const BudgetVerdict run_verdict = check_budget_usage(
+        run.run_limits,
+        run.run_usage);
+    if (run_verdict != BudgetVerdict::Allowed) {
+        return {StopScope::Run, run_verdict};
+    }
+    const BudgetVerdict position_verdict =
+        check_budget_usage(
+            run.position_limits,
+            run.position_usage[selection_index]);
+    if (position_verdict != BudgetVerdict::Allowed) {
+        return {StopScope::Position, position_verdict};
+    }
+    return {};
+}
+
+// 完了した1件の消費量を加え（charge）、checkpoint に記録し、ファイルへ書き出す
+/*
+{
+  "責務": {
+    "record_completed_work": "完了した1件の消費量を加え、checkpoint に記録し、ファイルへ書き出す"
+  },
+  "処理": [
+    "run 全体の消費量と局面の消費量に charge_work_item で加える",
+    "checkpoint に record_completed_work_item で記録する",
+    "write_relabel_checkpoint_file で一時ファイル経由で書き出す"
+  ],
+  "引数": {
+    "run": "この run の実行状態（更新する）",
+    "selection_index": "局面の番号（選択順）",
+    "item": "完了した work item",
+    "usage": "その消費量"
+  },
+  "副作用": "checkpoint ファイルを置き換える",
+  "エラー": {
+    "std::invalid_argument": "記録できない（重複・run_id の不一致）時",
+    "std::runtime_error": "ファイルへ書けない時"
+  }
+}
+*/
+void record_completed_work(
+    ResumableRun& run,
+    std::size_t selection_index,
+    const WorkItem& item,
+    const WorkItemUsage& usage) {
+    run.run_usage =
+        charge_work_item(run.run_usage, item, usage);
+    run.position_usage[selection_index] =
+        charge_work_item(
+            run.position_usage[selection_index],
+            item,
+            usage);
+    run.checkpoint = record_completed_work_item(
+        run.checkpoint,
+        run.run_id,
+        item,
+        usage);
+    write_relabel_checkpoint_file(
+        run.path,
+        run.checkpoint);
+}
+
 void validate_relabel_input(
     const RelabelInput& input) {
     if (input.position.game_id.empty()) {
@@ -1026,6 +1672,36 @@ RelabelBoardAnalysis analyze_relabel_position(
     return analysis;
 }
 
+/*
+{
+  "責務": {
+    "relabel_positions": "選ばれた局面を教師に変換する。checkpoint が無効なら従来どおり、有効なら pending の work item だけを実行して記録する"
+  },
+  "処理": [
+    "選択と manifest の読み込みを行う",
+    "checkpoint が有効なら計画と再開の状態を準備する",
+    "局面ごとに full-legal の上限を確かめてから、エンジン・exact を work item 単位で実行する",
+    "各 work item は、実行前に上限を確かめ、実行後に消費を加えて記録し、再び上限を確かめる",
+    "上限を超えたら、局面の残りか run 全体を止め、理由を batch に残す"
+  ],
+  "引数": {
+    "inputs": "入力局面",
+    "engines": "エンジンの指定",
+    "confidence_calculator": "信頼度の計算器",
+    "confidence_parameters": "信頼度の盤面パラメータ",
+    "relabel_parameters": "盤面サイズごとの閾値",
+    "budget": "上限と候補モード・checkpoint の設定",
+    "sampler_seed": "選択の seed"
+  },
+  "戻り値": {
+    "RelabelBatchResult": "記録・上限の結果と checkpoint の状態"
+  },
+  "エラー": {
+    "std::invalid_argument": "入力・予算が不正な時、または checkpoint が別の run のものな時"
+  },
+  "副作用": "checkpoint が有効な時は checkpoint ファイルを書き換える"
+}
+*/
 RelabelBatchResult relabel_positions(
     const std::vector<RelabelInput>& inputs,
     const std::vector<RelabelEngineSpec>& engines,
@@ -1090,6 +1766,31 @@ RelabelBatchResult relabel_positions(
     batch.records.reserve(
         selections.size());
 
+    // checkpoint が無効（既定）の時は従来どおり動く。有効な時だけ計画と上限確認を行う
+    const bool checkpoint_enabled =
+        !budget.checkpoint.checkpoint_path.empty();
+    std::vector<SelectionPlan> plans;
+    ResumableRun resumable;
+    if (checkpoint_enabled) {
+        std::vector<std::size_t> selected_indices;
+        selected_indices.reserve(selections.size());
+        for (const auto& selection : selections) {
+            selected_indices.push_back(
+                selection.sample_index);
+        }
+        resumable = prepare_resumable_run(
+            budget,
+            inputs,
+            selected_indices,
+            manifests,
+            engines,
+            relabel_parameters,
+            sampler_seed,
+            plans,
+            batch);
+        batch.work_usage = resumable.run_usage;
+    }
+
     const auto start =
         std::chrono::steady_clock::now();
     const auto deadline =
@@ -1097,11 +1798,28 @@ RelabelBatchResult relabel_positions(
         std::chrono::milliseconds(
             budget.max_elapsed_ms);
 
-    for (const auto& selection : selections) {
+    for (std::size_t sel_index = 0;
+         sel_index < selections.size();
+         ++sel_index) {
+        const auto& selection = selections[sel_index];
         if (std::chrono::steady_clock::now() >= deadline) {
             batch.elapsed_budget_exhausted = true;
             break;
         }
+        if (checkpoint_enabled) {
+            // 前の run から持ち越した消費量が既に上限を超えていれば、何も実行せず打ち切る
+            const BudgetVerdict carried_verdict =
+                check_budget_usage(
+                    resumable.run_limits,
+                    resumable.run_usage);
+            if (carried_verdict != BudgetVerdict::Allowed) {
+                batch.budget_stop_reason =
+                    budget_verdict_name(carried_verdict);
+                break;
+            }
+        }
+        const SelectionPlan* plan =
+            checkpoint_enabled ? &plans[sel_index] : nullptr;
 
         const RelabelInput& input =
             inputs[selection.sample_index];
@@ -1144,9 +1862,52 @@ RelabelBatchResult relabel_positions(
                 "selection=priority");
         }
 
+        bool stop_run = false;
+        bool stop_position = false;
+        std::string position_stop_reason;
+        const auto apply_stop =
+            [&](const StopDecision& decision) {
+                if (decision.scope == StopScope::Run) {
+                    stop_run = true;
+                    batch.budget_stop_reason =
+                        budget_verdict_name(decision.verdict);
+                } else if (
+                    decision.scope == StopScope::Position) {
+                    stop_position = true;
+                    position_stop_reason =
+                        budget_verdict_name(decision.verdict);
+                }
+            };
+
+        if (checkpoint_enabled &&
+            plan->full_mode &&
+            plan->has_pending &&
+            !plan->has_skipped) {
+            // full-legal は局面単位で一度だけ確かめる。超過時は別の候補モードへ落とさず打ち切る
+            const BudgetVerdict admission =
+                check_full_legal_admission(
+                    resumable.position_limits,
+                    resumable.run_limits,
+                    resumable.run_usage,
+                    plan->legal_count);
+            if (admission != BudgetVerdict::Allowed) {
+                batch.budget_stop_reason =
+                    budget_verdict_name(admission);
+                break;
+            }
+            ++resumable.run_usage.full_legal_uses;
+        }
+
         for (std::size_t engine_index = 0;
              engine_index < engines.size();
              ++engine_index) {
+            // 完了済みの work item は再実行せず、消費量も加えない
+            if (checkpoint_enabled &&
+                !is_pending(
+                    resumable,
+                    plan->engine_keys[engine_index])) {
+                continue;
+            }
             if (batch.engine_calls >=
                 budget.max_engine_calls) {
                 batch.engine_budget_exhausted = true;
@@ -1156,6 +1917,16 @@ RelabelBatchResult relabel_positions(
                 deadline) {
                 batch.elapsed_budget_exhausted = true;
                 break;
+            }
+
+            if (checkpoint_enabled) {
+                // 実行前に上限を確かめる。超過していれば、この work item は実行しない
+                const StopDecision decision =
+                    decide_stop(resumable, sel_index);
+                if (decision.scope != StopScope::None) {
+                    apply_stop(decision);
+                    break;
+                }
             }
 
             const auto& spec =
@@ -1222,6 +1993,13 @@ RelabelBatchResult relabel_positions(
                 std::chrono::duration<double, std::milli>(
                     engine_end -
                     engine_start).count();
+            // 消費量は nodes（AI が報告した場合のみ）と Runtime が測った経過時間
+            const WorkItemUsage engine_usage{
+                engine_result.metrics.nodes.value_or(0),
+                to_whole_ms(
+                    engine_result.metrics.elapsed_ms
+                        .value_or(0.0)),
+            };
             const CoverageSelectionContext
                 coverage_context{
                     &board,
@@ -1261,6 +2039,26 @@ RelabelBatchResult relabel_positions(
             record.engines.push_back(
                 std::move(
                     engine_result));
+            if (checkpoint_enabled) {
+                // 消費を加えてから記録し、その後で上限を確かめる
+                const WorkItem item{
+                    plan->family_id,
+                    manifests[engine_index].id,
+                    WorkKind::Engine,
+                };
+                record_completed_work(
+                    resumable,
+                    sel_index,
+                    item,
+                    engine_usage);
+                ++batch.completed_work_items;
+                const StopDecision decision =
+                    decide_stop(resumable, sel_index);
+                if (decision.scope != StopScope::None) {
+                    apply_stop(decision);
+                    break;
+                }
+            }
         }
 
         record.disagreement =
@@ -1277,20 +2075,42 @@ RelabelBatchResult relabel_positions(
                 board_parameters
                     .exact_endgame_empty_threshold;
 
-        if (exact_candidate &&
-            !batch.elapsed_budget_exhausted) {
+        // exact の候補判定は計画と同じ式。checkpoint が有効な時は pending の exact だけを実行する
+        bool exact_run =
+            exact_candidate &&
+            !batch.elapsed_budget_exhausted &&
+            !stop_run &&
+            !stop_position;
+        if (checkpoint_enabled && exact_run) {
+            if (!is_pending(resumable, plan->exact_key)) {
+                exact_run = false;
+            } else {
+                const StopDecision decision =
+                    decide_stop(resumable, sel_index);
+                if (decision.scope != StopScope::None) {
+                    apply_stop(decision);
+                    exact_run = false;
+                }
+            }
+        }
+
+        if (exact_run) {
             const std::uint64_t remaining_nodes =
                 batch.exact_nodes >=
                         budget.max_exact_nodes
                     ? 0
                     : budget.max_exact_nodes -
                         batch.exact_nodes;
+            const auto exact_start =
+                std::chrono::steady_clock::now();
             record.exact =
                 run_exact_relabel(
                     input.position.state,
                     legal_moves,
                     remaining_nodes,
                     deadline);
+            const auto exact_end =
+                std::chrono::steady_clock::now();
             batch.exact_nodes +=
                 record.exact.nodes;
             if (record.exact.budget_exhausted) {
@@ -1309,18 +2129,73 @@ RelabelBatchResult relabel_positions(
                         ? "exact_endgame=completed"
                         : "exact_endgame=incomplete");
             }
+            if (checkpoint_enabled) {
+                if (record.exact.budget_exhausted) {
+                    // 途中で止まった exact は完了として記録しない（再開時にやり直す）
+                    stop_run = true;
+                    batch.budget_stop_reason =
+                        "exact_budget_exhausted";
+                } else {
+                    const WorkItem item{
+                        plan->family_id,
+                        kExactWorkEngineId,
+                        WorkKind::Exact,
+                    };
+                    record_completed_work(
+                        resumable,
+                        sel_index,
+                        item,
+                        WorkItemUsage{
+                            record.exact.nodes,
+                            to_whole_ms(
+                                std::chrono::duration<
+                                    double,
+                                    std::milli>(
+                                    exact_end -
+                                    exact_start)
+                                    .count()),
+                        });
+                    ++batch.completed_work_items;
+                    const StopDecision decision =
+                        decide_stop(resumable, sel_index);
+                    apply_stop(decision);
+                }
+            }
         }
 
         record.after =
             derive_after_label(
                 record.exact,
                 record.engines);
-        batch.records.push_back(
-            std::move(record));
+        if (stop_position) {
+            record.provenance.push_back(
+                "checkpoint_budget=" +
+                position_stop_reason);
+        }
+        // checkpoint が有効で、計画に work item があるのに今回1件も実行しなかった局面は出力しない
+        // （前の run で完了済み、または上限で実行前に打ち切られた）。計画が空の局面は従来どおり出力する
+        const bool executed_now =
+            !record.engines.empty() ||
+            record.exact.attempted;
+        const bool has_planned_work =
+            checkpoint_enabled &&
+            (plan->has_skipped || plan->has_pending);
+        const bool skip_record =
+            has_planned_work && !executed_now;
+        if (!skip_record) {
+            batch.records.push_back(
+                std::move(record));
+        }
 
-        if (batch.elapsed_budget_exhausted) break;
+        if (batch.elapsed_budget_exhausted ||
+            stop_run) {
+            break;
+        }
     }
 
+    if (checkpoint_enabled) {
+        batch.work_usage = resumable.run_usage;
+    }
     return batch;
 }
 

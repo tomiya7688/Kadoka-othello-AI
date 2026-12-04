@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -6,6 +7,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -173,7 +175,10 @@ void print_usage() {
         << "<max-positions> <max-engine-calls> "
         << "<max-exact-nodes> <max-elapsed-ms> "
         << "<all|top-k|coverage> <top-k> <sampler-seed> "
-        << "[manifest[,rating,rd,seed,search-config] ...]\n";
+        << "[--checkpoint=<path>] "
+        << "[manifest[,rating,rd,seed,search-config] ...]\n"
+        << "  --checkpoint=<path> は中断再開を有効にする（既定は無効）。"
+        << "既存の checkpoint は再開に使い、完了済みの work item は再実行しない\n";
 }
 
 }  // namespace
@@ -276,9 +281,35 @@ int main(int argc, char** argv) {
                 argv[12], nullptr, 10);
 
         std::vector<RelabelEngineSpec> engines;
+        std::string checkpoint_path;
+        constexpr std::string_view kCheckpointOption =
+            "--checkpoint=";
         for (int i = 13; i < argc; ++i) {
+            const std::string_view arg = argv[i];
+            // --checkpoint= は引数の一覧の中でも受け付ける。エンジン指定ではない
+            if (arg.substr(0, kCheckpointOption.size()) ==
+                kCheckpointOption) {
+                checkpoint_path = std::string(
+                    arg.substr(kCheckpointOption.size()));
+                if (checkpoint_path.empty()) {
+                    throw std::invalid_argument(
+                        "--checkpoint= の後にパスが必要です");
+                }
+                continue;
+            }
             engines.push_back(
                 parse_engine_spec(argv[i]));
+        }
+        if (!checkpoint_path.empty()) {
+            budget.checkpoint.checkpoint_path =
+                checkpoint_path;
+            // CLI ではエンジン数の上限を、指定された engine の数にする
+            const std::size_t engine_count =
+                std::max<std::size_t>(1, engines.size());
+            budget.checkpoint.position_limits.max_engines =
+                engine_count;
+            budget.checkpoint.run_limits.max_engines =
+                engine_count;
         }
 
         BaselineConfidenceCalculator calculator;
@@ -302,6 +333,22 @@ int main(int argc, char** argv) {
         write_relabel_jsonl(
             result,
             output);
+
+        if (result.checkpoint_status != "disabled") {
+            std::cout
+                << "checkpoint_status="
+                << result.checkpoint_status
+                << " run_id=" << result.checkpoint_run_id
+                << " skipped_work_items="
+                << result.skipped_work_items
+                << " completed_work_items="
+                << result.completed_work_items
+                << " budget_stop="
+                << (result.budget_stop_reason.empty()
+                        ? "none"
+                        : result.budget_stop_reason)
+                << "\n";
+        }
 
         std::cout
             << "matched_inputs=" << inputs.size()
