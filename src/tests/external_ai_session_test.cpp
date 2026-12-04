@@ -123,5 +123,20 @@ int main(int argc, char** argv) {
         KADOKA_REQUIRE(typed_protocol == (mode == "malformed"));
     }
 
+    // v2 の応答: pass は判断結果の Pass、error は安定したコードの Error になる
+    {
+        Game game(8);
+        ExternalAISession pass_session(make_config(helper, "pass"));
+        const AIInspection passed = pass_session.inspect(input_for(game));
+        KADOKA_REQUIRE(passed.output.decision.kind == AIDecisionKind::Pass);
+        KADOKA_REQUIRE(!ai_output_selected_move(passed.output).has_value());
+
+        ExternalAISession error_session(make_config(helper, "error"));
+        const AIInspection failed = error_session.inspect(input_for(game));
+        KADOKA_REQUIRE(failed.output.decision.kind == AIDecisionKind::Error);
+        KADOKA_REQUIRE(failed.output.decision.error.has_value());
+        KADOKA_REQUIRE(failed.output.decision.error->code == "model_unavailable");
+    }
+
     return 0;
 }

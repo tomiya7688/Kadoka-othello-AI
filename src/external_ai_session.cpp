@@ -57,7 +57,15 @@ AIInspection parse_response(
     }
 
     AIInspection inspection;
-    bool has_move = false;
+    // 判断は move・pass・error のどれか1つだけを許す（v2 の応答の決まり）
+    bool has_decision = false;
+    const auto set_decision = [&inspection, &has_decision](AIDecision decision) {
+        if (has_decision) {
+            throw ExternalAIProtocolError("external AI response contains more than one decision");
+        }
+        inspection.output.decision = std::move(decision);
+        has_decision = true;
+    };
     for (std::size_t index = 1; index < lines.size(); ++index) {
         std::istringstream parser(lines[index]);
         std::string kind;
@@ -70,8 +78,15 @@ AIInspection parse_response(
                 throw ExternalAIProtocolError("external AI response contains malformed move");
             }
             // 手は判断結果の Move として持つ
-            inspection.output.decision = decision_from_move(move);
-            has_move = true;
+            set_decision(decision_from_move(move));
+        } else if (kind == "pass") {
+            set_decision(decision_pass());
+        } else if (kind == "error") {
+            std::string code;
+            if (!(parser >> code)) {
+                throw ExternalAIProtocolError("external AI response contains malformed error");
+            }
+            set_decision(decision_error(code, "external AI reported error: " + code));
         } else if (kind == "diag") {
             std::string pair;
             parser >> pair;
@@ -96,8 +111,8 @@ AIInspection parse_response(
         }
     }
 
-    if (!has_move) {
-        throw ExternalAIProtocolError("external AI response does not contain move");
+    if (!has_decision) {
+        throw ExternalAIProtocolError("external AI response does not contain decision");
     }
     return inspection;
 }

@@ -83,7 +83,7 @@ Headless は判断結果で手を適用する。Move は手を指し、Pass は�
 
 適用は `try_apply_decision`（`kadoka_othello/headless.hpp`）で行う。Pass は、合法手が無くパスできる局面でだけ成功し、それ以外は拒否する。テストは `kadoka_ai_decision_tests` で、盤外の手・失敗系の判断が対局を変えないこと、固定の種で見つけたパス局面で手番が進むことを確認する。
 
-残りの移行（League の方針、外部プロトコル v2）は後続で段階的に行う（#443 の残り）。timeout・不正な応答の型付き処理と `move` の削除は完了した。
+#443 の移行は完了した。timeout・不正な応答の型付き処理、`move` の削除、リーグの再試行上限の扱い（投了扱い）、外部プロトコル v2（応答の `pass` と `error`）を含む。
 
 ## Invalid move
 

@@ -15,6 +15,8 @@ enum class Mode {
     Malformed,
     Exit,
     Timeout,
+    Pass,
+    Error,
 };
 
 Mode parse_mode(int argc, char** argv) {
@@ -24,6 +26,8 @@ Mode parse_mode(int argc, char** argv) {
         if (arg == "--mode=malformed") return Mode::Malformed;
         if (arg == "--mode=exit") return Mode::Exit;
         if (arg == "--mode=timeout") return Mode::Timeout;
+        if (arg == "--mode=pass") return Mode::Pass;
+        if (arg == "--mode=error") return Mode::Error;
     }
     return Mode::Normal;
 }
@@ -66,6 +70,14 @@ int main(int argc, char** argv) {
         }
 
         std::cout << "result " << request_id << '\n';
+        if (mode == Mode::Pass) {
+            std::cout << "pass\nend\n" << std::flush;
+            continue;
+        }
+        if (mode == Mode::Error) {
+            std::cout << "error model_unavailable\nend\n" << std::flush;
+            continue;
+        }
         if (mode == Mode::Malformed) {
             std::cout << "this_is_not_valid\nend\n" << std::flush;
             continue;

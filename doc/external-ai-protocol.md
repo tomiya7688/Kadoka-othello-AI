@@ -58,8 +58,13 @@ end
 必須:
 
 - request IDと一致する `result <id>`
-- `move <row> <col>`
+- 判断（次のどれか1つだけ）
+  - `move <row> <col>`: 手を指す
+  - `pass`: パスを指す（合法手が無く、パスできる時だけ有効）
+  - `error <code>`: 安定した失敗コードで、手を指せないことを伝える。`code` は空白を含まない1語
 - `end`
+
+判断の種類の追加（`pass` と `error`）は v2 の応答である。版の番号は応答に持たせない。`move` だけを返す従来の AI は、そのまま有効である。判断が2つ以上ある応答と、判断の無い応答は不正な応答として扱う。
 
 optional:
 
@@ -101,9 +106,13 @@ Runtimeは次をerrorとして扱う。
 - response完了前のprocess exit
 - request ID mismatch
 - malformed/unknown response record
-- move欠落
+- 判断欠落、または判断が2つ以上
 
-illegal move proposalはtransport errorではない。
+illegal move proposalはtransport errorではない。`error` の判断は、AI が自分で手を指せないと申告したものなので、transport errorではない。
+
+Runtime は `error` を Error の判断結果として返し、Headless は再試行の対象にする。不正な応答は `invalid_response` の Error として返す（時間切れは Timeout）。
+
+legacy_oneshot は `move` だけを扱う。`pass` と `error` は persistent の応答にだけ使える。
 
 Game Coreがrejectし、board / side / plyを変えず `InvalidMove` eventを発行する。
 
