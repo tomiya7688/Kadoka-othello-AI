@@ -195,6 +195,39 @@ public:
 };
 
 // 再試行の上限を超えた時、投了扱いで対局を終えて次へ進み、例外で止めないことを確認する（#443）
+// 標準の計測値は、数として完全に読めた時だけ受理することを確認する（#450）
+void test_standard_metric_parsing_is_strict() {
+    AIOutput output;
+    apply_standard_ai_metric(output, "nodes", "42");
+    KADOKA_REQUIRE(output.metrics.nodes == std::optional<std::uint64_t>(42));
+    apply_standard_ai_metric(output, "search_effort", "1.5");
+    KADOKA_REQUIRE(output.metrics.search_effort.has_value());
+
+    const char* bad_u64[] = {"-1", "+1", " 1", "12abc", "", "99999999999999999999999"};
+    for (const char* value : bad_u64) {
+        AIOutput rejected;
+        bool threw = false;
+        try {
+            apply_standard_ai_metric(rejected, "nodes", value);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        KADOKA_REQUIRE(threw);
+    }
+
+    const char* bad_double[] = {"nan", "inf", "1.5x", ""};
+    for (const char* value : bad_double) {
+        AIOutput rejected;
+        bool threw = false;
+        try {
+            apply_standard_ai_metric(rejected, "search_effort", value);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        KADOKA_REQUIRE(threw);
+    }
+}
+
 void test_headless_forfeit_policy() {
     RandomAI random_ai(7);
     AlwaysIllegalAI illegal_ai;
@@ -267,6 +300,7 @@ int main() {
     test_random_ai_protocol();
     test_obake_kadoka_protocol();
     test_headless_runner();
+    test_standard_metric_parsing_is_strict();
     test_headless_forfeit_policy();
     test_headless_search_metrics();
     return 0;

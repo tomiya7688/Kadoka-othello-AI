@@ -1,6 +1,9 @@
 #include "kadoka_othello/ai.hpp"
 
+#include <charconv>
+#include <cmath>
 #include <limits>
+#include <system_error>
 #include <stdexcept>
 
 #include "kadoka_othello/rules.hpp"
@@ -8,30 +11,39 @@
 namespace kadoka::othello {
 namespace {
 
+// 符号・空白・接頭辞を許さず、桁の並びだけを受理する（stoull は "-1" を折り返すため使わない）
 std::uint64_t parse_u64_metric(
     std::string_view key,
     std::string_view value) {
-    std::size_t consumed = 0;
-    const unsigned long long parsed =
-        std::stoull(std::string(value), &consumed, 10);
-    if (consumed != value.size()) {
+    std::uint64_t parsed = 0;
+    const char* first = value.data();
+    const char* last = value.data() + value.size();
+    const auto result = std::from_chars(first, last, parsed, 10);
+    if (value.empty() || result.ec != std::errc{} || result.ptr != last) {
         throw std::invalid_argument(
             "AI metric " + std::string(key) +
             " must be an unsigned integer");
     }
-    return static_cast<std::uint64_t>(parsed);
+    return parsed;
 }
 
+// 有限の数だけを受理する（nan・inf は計測値として扱わない）
 double parse_double_metric(
     std::string_view key,
     std::string_view value) {
     std::size_t consumed = 0;
-    const double parsed =
-        std::stod(std::string(value), &consumed);
-    if (consumed != value.size()) {
+    double parsed = 0.0;
+    try {
+        parsed = std::stod(std::string(value), &consumed);
+    } catch (const std::logic_error&) {
         throw std::invalid_argument(
             "AI metric " + std::string(key) +
             " must be numeric");
+    }
+    if (consumed != value.size() || !std::isfinite(parsed)) {
+        throw std::invalid_argument(
+            "AI metric " + std::string(key) +
+            " must be a finite number");
     }
     return parsed;
 }

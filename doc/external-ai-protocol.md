@@ -69,7 +69,7 @@ end
 optional:
 
 - `candidate row col value policy [q]`（`value`・`policy`・`q` は有限数。`policy` は 0 以上 1 以下の確率。違反は不正な応答）
-- `diag key=value`
+- `diag key=value`（標準の計測値 `nodes`・`simulations`・`depth` は非負の整数、`search_effort` は有限の数。値が読めなければ不正な応答。それ以外の key は保持するだけで、意味は解釈しない）
 
 末尾 `q` はoptional。従来の4数値candidateも有効。
 

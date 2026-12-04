@@ -97,7 +97,12 @@ AIInspection parse_response(
             const std::string key = pair.substr(0, equals);
             const std::string value = pair.substr(equals + 1);
             inspection.diagnostics.push_back({key, value});
-            apply_standard_ai_metric(inspection.output, key, value);
+            // 標準の計測値の値が不正なら、応答の内容の違反として扱う（未知の診断は保持するだけ）
+            try {
+                apply_standard_ai_metric(inspection.output, key, value);
+            } catch (const std::logic_error&) {
+                throw ExternalAIProtocolError("external AI response contains malformed metric: " + key);
+            }
         } else if (kind == "candidate") {
             AICandidate candidate;
             if (!(parser >> candidate.move.row >> candidate.move.col >> candidate.value >> candidate.policy)) {

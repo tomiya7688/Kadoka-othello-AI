@@ -18,6 +18,7 @@ enum class Mode {
     Pass,
     Error,
     BadPolicy,
+    BadMetric,
 };
 
 Mode parse_mode(int argc, char** argv) {
@@ -30,6 +31,7 @@ Mode parse_mode(int argc, char** argv) {
         if (arg == "--mode=pass") return Mode::Pass;
         if (arg == "--mode=error") return Mode::Error;
         if (arg == "--mode=badpolicy") return Mode::BadPolicy;
+        if (arg == "--mode=badmetric") return Mode::BadMetric;
     }
     return Mode::Normal;
 }
@@ -98,7 +100,8 @@ int main(int argc, char** argv) {
                       << " 0.75 " << policy << " 0.55\n";
         }
         std::cout << "diag request_count=" << request_count << '\n';
-        std::cout << "diag nodes=1234\n";
+        // BadMetric は標準の計測値に数として読めない値を返す（契約違反の検査用）
+        std::cout << "diag nodes=" << (mode == Mode::BadMetric ? "-1" : "1234") << '\n';
         std::cout << "diag simulations=56\n";
         std::cout << "diag depth=7\n";
         std::cout << "diag search_effort=1.5\n";

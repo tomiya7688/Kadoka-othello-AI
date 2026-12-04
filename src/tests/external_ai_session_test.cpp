@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
         KADOKA_REQUIRE(invalid_events == 1);
     }
 
-    for (const std::string mode : {"malformed", "exit", "timeout", "badpolicy"}) {
+    for (const std::string mode : {"malformed", "exit", "timeout", "badpolicy", "badmetric"}) {
         Game game(8);
         ExternalAISessionConfig config = make_config(helper, mode);
         if (mode == "timeout") {
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
         KADOKA_REQUIRE(failed);
         // 時間切れと応答の不正は、それぞれ専用の型で伝わることを確認する（判断結果への変換の入力）
         KADOKA_REQUIRE(typed_timeout == (mode == "timeout"));
-        KADOKA_REQUIRE(typed_protocol == (mode == "malformed" || mode == "badpolicy"));
+        KADOKA_REQUIRE(typed_protocol == (mode == "malformed" || mode == "badpolicy" || mode == "badmetric"));
     }
 
     // v2 の応答: pass は判断結果の Pass、error は安定したコードの Error になる
