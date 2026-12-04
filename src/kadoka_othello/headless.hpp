@@ -48,6 +48,34 @@ struct HeadlessConfig {
     std::string record_game_id;
 };
 
+/*
+{
+  "責務": { "HeadlessAICallSample": "AI の1呼び出しの標本。思考時間と、呼び出し時点の石数を持つ（#196 の後続）" },
+  "フィールド": {
+    "think_us": "この呼び出しの思考時間（マイクロ秒）",
+    "discs": "呼び出し時点で盤面にある石の数（黒と白の合計）。局面の段階（slice）を決める"
+  },
+  "補足": ["標本は1手の試行ごとに作る。不正な提案も呼び出しに含める"]
+}
+*/
+struct HeadlessAICallSample {
+    double think_us{};
+    std::size_t discs{};
+};
+
+/*
+{
+  "責務": { "HeadlessAIMetrics": "手番側ごとの AI 呼び出しの集計と、標本・不正な提案の記録を表す（#196, #197）" },
+  "フィールド": {
+    "calls": "AI を呼び出した回数（不正な提案も含む）",
+    "total_think_us・max_think_us": "思考時間の合計と最大",
+    "call_samples": "呼び出しごとの標本。p50・p95 と slice 集計の元になる",
+    "invalid_discs": "Core が受理しなかった提案ごとに、その時点の石数を並べたもの。件数は不正な提案の数",
+    "detail_recorded": "標本と不正な提案の記録を取った集計なら true。旧形式の記録は false"
+  },
+  "補足": ["detail_recorded が false の集計では、標本から作る指標（p50・p95・slice・帰属）を未設定にする"]
+}
+*/
 struct HeadlessAIMetrics {
     std::size_t calls{};
     double total_think_us{};
@@ -60,6 +88,13 @@ struct HeadlessAIMetrics {
     std::size_t simulation_reports{};
     std::size_t depth_reports{};
     std::size_t search_effort_reports{};
+
+    // 呼び出しごとの標本（#197）。collect_metrics が有効な時だけ作る
+    std::vector<HeadlessAICallSample> call_samples;
+    // 不正な提案ごとの石数（#197）。手番側への帰属に使う
+    std::vector<std::size_t> invalid_discs;
+    // 標本と不正な提案の記録を取った集計か（#197）
+    bool detail_recorded{};
 };
 
 /*

@@ -328,18 +328,27 @@ void write_side_ai_metrics(
         return;
     }
     const HeadlessAIMetrics& m = *metrics;
-    output << "{\"calls\":" << m.calls
-           << ",\"total_think_us\":" << m.total_think_us
-           << ",\"max_think_us\":" << m.max_think_us
-           << ",\"total_nodes\":" << m.total_nodes
-           << ",\"node_reports\":" << m.node_reports
-           << ",\"total_simulations\":" << m.total_simulations
-           << ",\"simulation_reports\":" << m.simulation_reports
-           << ",\"max_depth\":" << m.max_depth
-           << ",\"depth_reports\":" << m.depth_reports
-           << ",\"total_search_effort\":" << m.total_search_effort
-           << ",\"search_effort_reports\":" << m.search_effort_reports
-           << "}";
+    output << "{\"calls\":" << m.calls << ",\"total_think_us\":" << m.total_think_us
+           << ",\"max_think_us\":" << m.max_think_us << ",\"total_nodes\":" << m.total_nodes
+           << ",\"node_reports\":" << m.node_reports << ",\"total_simulations\":" << m.total_simulations
+           << ",\"simulation_reports\":" << m.simulation_reports << ",\"max_depth\":" << m.max_depth
+           << ",\"depth_reports\":" << m.depth_reports << ",\"total_search_effort\":" << m.total_search_effort
+           << ",\"search_effort_reports\":"
+           << m.search_effort_reports
+           // 呼び出しごとの標本と、不正な提案の石数（#197）。p50・p95 と slice 帰属の元になる
+           << ",\"samples\":[";
+    for (std::size_t i = 0; i < m.call_samples.size(); ++i) {
+        if (i > 0)
+            output << ',';
+        output << "{\"us\":" << m.call_samples[i].think_us << ",\"discs\":" << m.call_samples[i].discs << "}";
+    }
+    output << "],\"invalid\":[";
+    for (std::size_t i = 0; i < m.invalid_discs.size(); ++i) {
+        if (i > 0)
+            output << ',';
+        output << m.invalid_discs[i];
+    }
+    output << "]}";
 }
 
 /*
@@ -1045,6 +1054,62 @@ HeadlessSummary read_metrics(
 
 /*
 {
+  "責務": { "read_call_samples": "手番側の呼び出しごとの標本を記録から読む（#197）" },
+  "処理": [
+    "samples の各要素から思考時間（us）と石数（discs）を読む",
+    "samples が無い、または配列でない時は例外にする。標本だけ無い形式は作らない"
+  ],
+  "引数": { "side": "手番側の集計の JSON オブジェクト", "key": "black_ai または white_ai（エラー表示用）" },
+  "戻り値": { "vector<HeadlessAICallSample>": "読んだ標本の列（記録の順）" },
+  "エラー": { "invalid_argument": "samples が無い、配列でない、または要素の形式が違う時" }
+}
+*/
+std::vector<HeadlessAICallSample> read_call_samples(const JsonValue& side, std::string_view key) {
+    const JsonValue* samples = side.find("samples");
+    if (samples == nullptr || samples->kind != JsonValue::Kind::Array) {
+        throw std::invalid_argument("league game record " + std::string(key) + ".samples must be an array");
+    }
+    std::vector<HeadlessAICallSample> out;
+    out.reserve(samples->array.size());
+    for (const JsonValue& item : samples->array) {
+        if (item.kind != JsonValue::Kind::Object) {
+            throw std::invalid_argument("league game record " + std::string(key) + ".samples must hold objects");
+        }
+        HeadlessAICallSample sample;
+        sample.think_us = read_number(item, "us");
+        sample.discs = static_cast<std::size_t>(read_count(item, "discs"));
+        out.push_back(sample);
+    }
+    return out;
+}
+
+/*
+{
+  "責務": { "read_invalid_discs": "手番側の不正な提案ごとの石数を記録から読む（#197）" },
+  "処理": ["invalid の各要素を石数として読む", "invalid が無い、または配列でない時は例外にする"],
+  "引数": { "side": "手番側の集計の JSON オブジェクト", "key": "black_ai または white_ai（エラー表示用）" },
+  "戻り値": { "vector<size_t>": "不正な提案ごとの石数（記録の順）" },
+  "エラー": { "invalid_argument": "invalid が無い、配列でない、または要素が整数でない時" }
+}
+*/
+std::vector<std::size_t> read_invalid_discs(const JsonValue& side, std::string_view key) {
+    const JsonValue* invalid = side.find("invalid");
+    if (invalid == nullptr || invalid->kind != JsonValue::Kind::Array) {
+        throw std::invalid_argument("league game record " + std::string(key) + ".invalid must be an array");
+    }
+    std::vector<std::size_t> out;
+    out.reserve(invalid->array.size());
+    for (const JsonValue& item : invalid->array) {
+        if (item.kind != JsonValue::Kind::Number || item.number < 0.0) {
+            throw std::invalid_argument("league game record " + std::string(key) + ".invalid must hold counts");
+        }
+        out.push_back(static_cast<std::size_t>(item.number));
+    }
+    return out;
+}
+
+/*
+{
   "責務": { "read_side_ai_metrics": "手番側の AI 集計を記録から読む。無い・null は未記録として nullopt にする（#196）" },
   "処理": [
     "項目が無い、または null の時は未設定を返す。旧形式の記録はここに当たる",
@@ -1077,6 +1142,12 @@ std::optional<HeadlessAIMetrics> read_side_ai_metrics(
     metrics.depth_reports = static_cast<std::size_t>(read_count(*side, "depth_reports"));
     metrics.total_search_effort = read_number(*side, "total_search_effort");
     metrics.search_effort_reports = static_cast<std::size_t>(read_count(*side, "search_effort_reports"));
+    // 標本と不正な提案の記録は新しい形式だけが持つ。無い旧形式は detail_recorded を false のままにする（#197）
+    if (side->find("samples") != nullptr || side->find("invalid") != nullptr) {
+        metrics.call_samples = read_call_samples(*side, key);
+        metrics.invalid_discs = read_invalid_discs(*side, key);
+        metrics.detail_recorded = true;
+    }
     return metrics;
 }
 

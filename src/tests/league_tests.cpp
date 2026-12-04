@@ -1292,6 +1292,112 @@ void test_league_metrics_aggregation() {
 
 /*
 {
+  "責務": { "test_league_metrics_detail": "標本からの p50・p95、局面の段階（slice）、手番側への不正な提案の帰属を手計算と比べて検査する（#197）" },
+  "処理": [
+    "最近傍順位のパーセンタイルと、石数から段階への割り当ての境界を確かめる",
+    "標本と帰属の記録がある対局から、p50・p95・段階別の件数・平均・不正の割合を手で計算した値と比べる",
+    "旧形式（標本の記録なし）の対局は、標本から作る指標を増やさず、件数だけに含めないことを確かめる"
+  ]
+}
+*/
+void test_league_metrics_detail() {
+    constexpr double kEpsilon = 1e-9;
+
+    // 最近傍順位。空は未設定、1 件は常にその値、10 件の 50% は 5 番目
+    KADOKA_REQUIRE(!nearest_rank_percentile({}, 50).has_value());
+    KADOKA_REQUIRE(*nearest_rank_percentile({5.0}, 95) == 5.0);
+    std::vector<double> ten;
+    for (int i = 10; i >= 1; --i) {
+        ten.push_back(static_cast<double>(i));
+    }
+    KADOKA_REQUIRE(*nearest_rank_percentile(ten, 50) == 5.0);
+    KADOKA_REQUIRE(*nearest_rank_percentile(ten, 95) == 10.0);
+    KADOKA_REQUIRE(*nearest_rank_percentile({1.0, 2.0, 3.0, 4.0}, 50) == 2.0);
+
+    // 段階の境界。8 の盤面は 64 マス: 21 石まで Opening、22 から Middle、43 から Ending
+    KADOKA_REQUIRE(league_slice_for_discs(21, 8) == LeagueSlice::Opening);
+    KADOKA_REQUIRE(league_slice_for_discs(22, 8) == LeagueSlice::Middle);
+    KADOKA_REQUIRE(league_slice_for_discs(42, 8) == LeagueSlice::Middle);
+    KADOKA_REQUIRE(league_slice_for_discs(43, 8) == LeagueSlice::Ending);
+
+    // 黒 A の1局目: 思考時間 10・20・30・40 us。石数 4・10・20・30（6 の盤面で段階は Opening・Opening・Middle・Ending）
+    // 不正な提案は石数 4（Opening）と 15（Middle）の2回
+    LeagueGameRecord with_detail = make_metrics_record(
+        "A", "B", LeagueGameOutcome::BlackWin, 40, 24, LeagueFailureReason::None, 6, "tp");
+    HeadlessAIMetrics black = make_side_metrics(4, 100.0, 0, 0);
+    black.detail_recorded = true;
+    black.call_samples = {{10.0, 4}, {20.0, 10}, {30.0, 20}, {40.0, 30}};
+    black.invalid_discs = {4, 15};
+    with_detail.black_ai_metrics = black;
+    with_detail.white_ai_metrics = make_side_metrics(0, 0.0, 0, 0);
+
+    // 同じ参加者の旧形式の1局。標本も帰属も無いので、件数に入らない
+    LeagueGameRecord legacy = make_metrics_record(
+        "A", "C", LeagueGameOutcome::WhiteWin, 20, 44, LeagueFailureReason::None, 6, "tp");
+    legacy.black_ai_metrics = make_side_metrics(3, 300.0, 0, 0);
+
+    const LeagueMetricsSummary summary = summarize_league_games({with_detail, legacy});
+    const LeagueParticipantMetrics* a = nullptr;
+    for (const LeagueParticipantMetrics& p : summary.participants) {
+        if (p.participant_id == "A") {
+            a = &p;
+        }
+    }
+    KADOKA_REQUIRE(a != nullptr);
+    KADOKA_REQUIRE(a->games_with_ai_metrics == 2);
+    KADOKA_REQUIRE(a->detail_games == 1);
+    KADOKA_REQUIRE(a->latency_samples == 4);
+    // p50 は順位 2（20 us）、p95 は順位 4（40 us）
+    KADOKA_REQUIRE(a->latency_p50_us.has_value() && std::fabs(*a->latency_p50_us - 20.0) < kEpsilon);
+    KADOKA_REQUIRE(a->latency_p95_us.has_value() && std::fabs(*a->latency_p95_us - 40.0) < kEpsilon);
+    // 不正な提案 2 件、標本 4 件（0.5）
+    KADOKA_REQUIRE(a->invalid_attempts == 2);
+    KADOKA_REQUIRE(a->invalid_attempts_per_ai_call.has_value());
+    KADOKA_REQUIRE(std::fabs(*a->invalid_attempts_per_ai_call - 0.5) < kEpsilon);
+    // 段階別: Opening は呼び出し 2（平均 15 us）と不正 1、Middle は呼び出し 1（30 us）と不正 1、Ending は呼び出し 1（40 us）
+    KADOKA_REQUIRE(a->slices.has_value());
+    KADOKA_REQUIRE(a->slices->opening.calls == 2);
+    KADOKA_REQUIRE(a->slices->opening.invalid_attempts == 1);
+    KADOKA_REQUIRE(a->slices->opening.think_mean_us.has_value() &&
+                   std::fabs(*a->slices->opening.think_mean_us - 15.0) < kEpsilon);
+    KADOKA_REQUIRE(a->slices->middle.calls == 1);
+    KADOKA_REQUIRE(a->slices->middle.invalid_attempts == 1);
+    KADOKA_REQUIRE(a->slices->ending.calls == 1);
+    KADOKA_REQUIRE(a->slices->ending.invalid_attempts == 0);
+    KADOKA_REQUIRE(a->slices->ending.think_mean_us.has_value() &&
+                   std::fabs(*a->slices->ending.think_mean_us - 40.0) < kEpsilon);
+
+    // 標本が無い参加者（旧形式だけの B）は、p50・p95・段階・割合を未設定にし、件数は 0 にする
+    LeagueGameRecord legacy_only = make_metrics_record(
+        "B", "C", LeagueGameOutcome::Draw, 32, 32, LeagueFailureReason::None, 6, "tp");
+    legacy_only.black_ai_metrics = make_side_metrics(3, 30.0, 0, 0);
+    const LeagueMetricsSummary old_only = summarize_league_games({legacy_only});
+    KADOKA_REQUIRE(old_only.participants.size() == 2);
+    for (const LeagueParticipantMetrics& p : old_only.participants) {
+        if (p.participant_id != "B") {
+            continue;
+        }
+        KADOKA_REQUIRE(p.detail_games == 0);
+        KADOKA_REQUIRE(!p.latency_p50_us.has_value());
+        KADOKA_REQUIRE(!p.latency_p95_us.has_value());
+        KADOKA_REQUIRE(!p.slices.has_value());
+        KADOKA_REQUIRE(!p.invalid_attempts_per_ai_call.has_value());
+        KADOKA_REQUIRE(p.invalid_attempts == 0);
+    }
+
+    // 成果物には新しい項目が入り、未設定は null で書かれる
+    std::ostringstream json;
+    write_league_summary_json(json, old_only, "fnv1a64:0000000000000001");
+    KADOKA_REQUIRE(json.str().find("\"detail_games\":0") != std::string::npos);
+    KADOKA_REQUIRE(json.str().find("\"slices\":null") != std::string::npos);
+    std::ostringstream detail_json;
+    write_league_summary_json(detail_json, summary, "fnv1a64:0000000000000001");
+    KADOKA_REQUIRE(detail_json.str().find("\"latency_samples\":4") != std::string::npos);
+    KADOKA_REQUIRE(detail_json.str().find("\"opening\":{\"calls\":2,\"invalid_attempts\":1") != std::string::npos);
+}
+
+/*
+{
   "責務": { "test_league_metrics_end_to_end": "実際の対局の game log から集計の成果物を作り、同じ入力から同じ成果物になることを確かめる（#196）" },
   "処理": [
     "round robin で対局し、game log を読み直す。v2 の手番側の AI 集計が読めることを確かめる",
@@ -1343,6 +1449,13 @@ void test_league_metrics_end_to_end(const std::string& manifest_path) {
         KADOKA_REQUIRE(p.games_with_ai_metrics == 2);
         KADOKA_REQUIRE(p.ai_calls > 0);
         KADOKA_REQUIRE(p.think_mean_us.has_value());
+        // 実対局の標本は呼び出しごとに残り、p50・p95 と slice の合計が呼び出し数と一致する（#197）
+        KADOKA_REQUIRE(p.detail_games == 2);
+        KADOKA_REQUIRE(p.latency_samples == p.ai_calls);
+        KADOKA_REQUIRE(p.latency_p50_us.has_value() && p.latency_p95_us.has_value());
+        KADOKA_REQUIRE(*p.latency_p50_us <= *p.latency_p95_us);
+        KADOKA_REQUIRE(p.slices.has_value());
+        KADOKA_REQUIRE(p.slices->opening.calls + p.slices->middle.calls + p.slices->ending.calls == p.ai_calls);
     }
 
     std::ostringstream first_json;
@@ -1756,6 +1869,7 @@ int main(int argc, char** argv) {
     test_league_replay_and_pool_separation(manifest_path);
     test_registry_rating_versioning(manifest_path);
     test_league_metrics_aggregation();
+    test_league_metrics_detail();
     test_league_metrics_end_to_end(manifest_path);
     test_champion_hall_of_fame_regression(manifest_path);
     return 0;

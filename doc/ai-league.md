@@ -306,15 +306,26 @@ diag search_effort=...
 - 勝敗は参加者の側から数えます。投了扱いの対局も勝敗に含めます（[失敗の扱い（#194）](#失敗の扱い194)）。
 - 失敗（`timeout`・`ai_error`・`ai_cancelled`・`retry_limit_forfeit`）は、失敗で負けた側に数えます。引き分けの失敗は負けた側が決まらないため、両者の `unattributed` に数えます。
 - v1 の記録は失敗の理由が `unknown` です。pool の `unknown_reason` に数えます。
-- 不正な提案（illegal）は、対局全体（pool）の `invalid_attempts_per_ai_call`（不正な提案数÷AI 呼び出し数）でだけ出します。手番ごとの記録が無いため、参加者ごとには分けません（後続）。
+- 不正な提案（illegal）は、対局全体（pool）の `invalid_attempts_per_ai_call`（不正な提案数÷AI 呼び出し数）に加えて、提案した側の参加者ごとに `invalid_attempts` と `invalid_attempts_per_ai_call` を出します（#197）。帰属は手番側の記録（`invalid`）から作るため、記録のある対局（`detail_games`）だけを数えます。
 
 ### AI の集計（手番側）
 
 - v2 の記録は、手番側ごとの AI 集計を `black_ai`・`white_ai` に持ちます（#196）。旧形式や metrics 無効の対局では `null` で、集計では未報告として扱います。
 - 呼び出し数・思考時間（合計・最大・平均）と、nodes・simulations・search_effort は、報告の件数（`reports`）と合計を持ちます。報告が無い時の合計は `null` です。
 - 0 の合計（報告あり）と未報告を区別するため、件数を必ず出します。
-- latency の p50・p95 は、1 呼び出しごとの思考時間の標本が記録に無いため、現在は `null` です（後続）。
+- latency の p50・p95 は、1 呼び出しごとの思考時間の標本（[標本と局面の段階（#197）](#標本と局面の段階197)）から、最近傍順位で求めます。標本が無い参加者は `null` です。
 - モデルサイズと最大メモリは記録に無いため、`LeagueMetricsOptions::resources` で外から渡します。渡さない時は `null` です。
+
+### 標本と局面の段階（#197）
+
+- 手番側の記録（`black_ai`・`white_ai`）は、呼び出しごとの標本 `samples`（思考時間 `us` と、呼び出し時点の石数 `discs`）と、不正な提案ごとの石数 `invalid` を持ちます。標本は不正な提案の呼び出しも含みます。
+- p50・p95 は、参加者の全標本を昇順に並べ、順位 `ceil(百分率 × n ÷ 100)` の値を使います（補間しません）。同じ標本からは同じ値になります。
+- 局面の段階（slice）は、石数がマス数に占める割合で決めます。盤面の大きさに依らず比べられるようにするためです。
+  - `opening`: 石数 × 3 がマス数未満（8 の盤面なら 21 石まで）
+  - `middle`: 石数 × 3 がマス数の 2 倍未満（8 の盤面なら 42 石まで）
+  - `ending`: それ以外
+- 段階ごとに、呼び出し数（`calls`）・不正な提案の数（`invalid_attempts`）・思考時間の合計と平均を出します。
+- 標本と帰属の記録（`detail_recorded`）が無い旧形式の手番側は、p50・p95・段階・帰属に数えません。参加者の `detail_games` で、その対局数を示します。`detail_games` が 0 の時は `slices` を `null` にします。
 
 ### 組の直接対決（paired）
 
@@ -331,14 +342,14 @@ kadoka_ai_league summarize <game-log.jsonl> <summary.json|-> [--board <n>] [--ti
 - 同じ game log と条件からは同じバイト列になります。数値は小数 6 桁、未設定は `null` です。
 - 検査は次で行います。
   - `src/tests/league_tests.cpp` の `test_league_metrics_aggregation`: 手で計算した期待値と、絞り込み・未報告の扱い・記録の順に依らないことを確かめます。
-  - `test_league_metrics_end_to_end`: 実際の対局の game log から集計し、同じ入力で同じ成果物になることを確かめます。
+  - `test_league_metrics_detail`: 最近傍順位、段階の境界、手番側への不正な提案の帰属、旧形式の未設定を手計算と比べます（#197）。
+  - `test_league_metrics_end_to_end`: 実際の対局の game log から集計し、同じ入力で同じ成果物になることを確かめます。標本の数が呼び出し数と一致し、段階の合計も一致することを確かめます（#197）。
   - CTest の `kadoka_league_summary_reproducible`: CLI の出力が同じ入力から同じバイト列になることを確かめます。
 
 ### 残件（#196 の後続）
 
-- opening・mid・end の slice 集計: 手番ごとの局面の情報が記録に無いため、記録の拡張が必要です。
-- latency の p50・p95: 1 呼び出しごとの標本の記録が必要です。
-- 手番ごとの不正な提案の参加者別の帰属: 手番側の不正な提案数の記録が必要です。
+- opening・mid・end の slice 集計、latency の p50・p95、手番ごとの不正な提案の参加者別の帰属は、#197 で記録を拡張して実装しました（[標本と局面の段階（#197）](#標本と局面の段階197)）。
+- 旧形式の記録（標本が無い対局）は、これらを数えません。古い game log を再集計しても増えません。
 - blunder rate: 基準となる評価（oracle）との比較が必要で、別の作業とします。
 
 ## Regression / Hall of Fame（#197）
@@ -432,7 +443,7 @@ schema_version = 2
 - execution environment fingerprint（既定は `unspecified`。実行する側が `LeagueRunConfig::execution_environment` で指定する）
 - failure reason（`none`・`retry_limit_forfeit`・`timeout`・`ai_error`・`ai_cancelled`・`unknown`）
 - metrics_ref（Runtime metrics の保存先は未実装のため、現在は `null`）
-- black_ai・white_ai（手番側ごとの AI 集計。記録に無い時は `null`。#196）
+- black_ai・white_ai（手番側ごとの AI 集計。記録に無い時は `null`。#196）。その中の `samples`（呼び出しごとの `us`・`discs`）と `invalid`（不正な提案ごとの石数）は、#197 で追加した項目です。標本が無い旧形式は、これらの項目を持ちません。
 
 time profile・opening set・実行環境は、中身を解釈せず文字列として fingerprint にします。領域名つきの fingerprint なので、同じ値でも領域が違えば別の値になります。
 

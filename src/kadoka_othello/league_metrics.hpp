@@ -85,6 +85,55 @@ struct LeagueMetricTotal {
 
 /*
 {
+  "責務": { "LeagueSlice": "局面の段階。盤面の石数の割合で決める（#197）" },
+  "値": {
+    "Opening": "石数が盤面のマスの 1/3 未満",
+    "Middle": "1/3 以上 2/3 未満",
+    "Ending": "2/3 以上"
+  },
+  "補足": ["盤面の大きさに依らず同じ割合で分けるため、6・8・10 の盤面を同じ基準で比べられる"]
+}
+*/
+enum class LeagueSlice {
+    Opening,
+    Middle,
+    Ending,
+};
+
+/*
+{
+  "責務": { "LeagueSliceMetrics": "局面の段階 1 つ分の AI 呼び出しと不正な提案の集計を表す（#197）" },
+  "フィールド": {
+    "calls": "この段階で呼び出した回数（不正な提案を含む）",
+    "invalid_attempts": "この段階で不正と判定された提案の数",
+    "think_total_us": "この段階の思考時間の合計",
+    "think_mean_us": "思考時間の平均。呼び出しが 0 の時は未設定"
+  }
+}
+*/
+struct LeagueSliceMetrics {
+    std::size_t calls{};
+    std::size_t invalid_attempts{};
+    double think_total_us{};
+    std::optional<double> think_mean_us;
+};
+
+/*
+{
+  "責務": { "LeaguePhaseSlices": "opening・middle・ending の3段階の集計を並べて持つ（#197）" },
+  "フィールド": {
+    "opening・middle・ending": "LeagueSlice の各段階の集計"
+  }
+}
+*/
+struct LeaguePhaseSlices {
+    LeagueSliceMetrics opening;
+    LeagueSliceMetrics middle;
+    LeagueSliceMetrics ending;
+};
+
+/*
+{
   "責務": { "LeagueParticipantMetrics": "1 参加者の勝敗・石差・失敗率・AI の集計を表す（#196）" },
   "処理": [
     "勝敗は参加者の側から数える。失敗は負けた側に帰属させ、引き分けの失敗は unattributed_failures に数える",
@@ -93,8 +142,12 @@ struct LeagueMetricTotal {
   "フィールド": {
     "score": "勝ち 1・引き分け 0.5 の平均",
     "timeout_rate・ai_error_rate・forfeit_rate": "対局数に対する割合。投了の内訳は failure の理由ごと",
-    "latency_p50_us・latency_p95_us": "1 呼び出しごとの標本が記録に無いため、現在は常に未設定（後続）",
-    "max_depth": "報告された最大の深さ。報告が無ければ未設定"
+    "latency_p50_us・latency_p95_us": "1 呼び出しごとの思考時間の標本から最近傍順位で求める。標本が無ければ未設定（#197）",
+    "max_depth": "報告された最大の深さ。報告が無ければ未設定",
+    "detail_games": "標本と不正な提案の記録がある手番側の対局数。旧形式の記録は数えない（#197）",
+    "invalid_attempts": "手番側の不正な提案の数（detail_games の対局に限る）",
+    "invalid_attempts_per_ai_call": "不正な提案を標本の呼び出し数で割った値。呼び出しが 0 の時は未設定",
+    "slices": "局面の段階（opening・middle・ending）ごとの集計。detail_games が 0 の時は未設定"
   }
 }
 */
@@ -126,6 +179,11 @@ struct LeagueParticipantMetrics {
     std::optional<std::size_t> max_depth;
     std::optional<double> latency_p50_us;
     std::optional<double> latency_p95_us;
+    std::size_t detail_games{};
+    std::size_t latency_samples{};
+    std::size_t invalid_attempts{};
+    std::optional<double> invalid_attempts_per_ai_call;
+    std::optional<LeaguePhaseSlices> slices;
     LeagueResourceHint resources;
 };
 
@@ -200,6 +258,32 @@ struct LeagueMetricsSummary {
 }
 */
 [[nodiscard]] bool league_record_matches(const LeagueGameRecord& game, const LeagueMetricsFilter& filter) noexcept;
+
+/*
+{
+  "責務": { "league_slice_for_discs": "石数から局面の段階を決める（#197）" },
+  "処理": [
+    "盤面のマス数に対する石数の割合を、3 倍して比べる（整数の比較で割り切れない誤差を避ける）",
+    "1/3 未満は Opening、2/3 未満は Middle、それ以外は Ending"
+  ],
+  "引数": { "discs": "呼び出し時点の石数（黒と白の合計）", "board_size": "盤面の一辺" },
+  "戻り値": { "LeagueSlice": "局面の段階" }
+}
+*/
+[[nodiscard]] LeagueSlice league_slice_for_discs(std::size_t discs, std::size_t board_size) noexcept;
+
+/*
+{
+  "責務": { "nearest_rank_percentile": "標本の最近傍順位のパーセンタイルを返す（#197）" },
+  "処理": [
+    "標本を昇順に並べ、順位 ceil(percent * n / 100) の値を返す（1 始まり）",
+    "補間はしないため、同じ標本からは常に同じ値になる"
+  ],
+  "引数": { "samples": "標本の列（並びは問わない）", "percent": "0 より大きく 100 以下の百分率" },
+  "戻り値": { "optional<double>": "標本が 1 つ以上ある時の値。空なら未設定" }
+}
+*/
+[[nodiscard]] std::optional<double> nearest_rank_percentile(std::vector<double> samples, std::size_t percent);
 
 /*
 {

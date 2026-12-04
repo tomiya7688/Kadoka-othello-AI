@@ -40,16 +40,42 @@ void add_wdl(LeagueWdl& wdl, int result) noexcept {
 
 /*
 {
-  "責務": { "add_side_ai": "手番側の AI 集計を参加者の集計へ足す（#196）" },
+  "責務": { "slice_for": "段階の値に対応する集計の場所を返す（#197）" },
+  "引数": { "slices": "3 段階の集計", "slice": "段階" },
+  "戻り値": { "LeagueSliceMetrics&": "段階に対応する集計への参照" }
+}
+*/
+LeagueSliceMetrics& slice_for(LeaguePhaseSlices& slices, LeagueSlice slice) noexcept {
+    switch (slice) {
+    case LeagueSlice::Opening:
+        return slices.opening;
+    case LeagueSlice::Middle:
+        return slices.middle;
+    case LeagueSlice::Ending:
+        return slices.ending;
+    }
+    return slices.ending;
+}
+
+/*
+{
+  "責務": { "add_side_ai": "手番側の AI 集計を参加者の集計へ足す（#196。標本と帰属は #197）" },
+  "引数": {
+    "target": "足す先の参加者の集計",
+    "side": "手番側の AI 集計",
+    "board_size": "対局の盤面の一辺。段階の判定に使う",
+    "latencies": "参加者の思考時間の標本の列。標本の記録がある時だけ足す"
+  },
   "処理": [
     "呼び出し数・思考時間は合計と最大を持つ",
     "nodes・simulations・search_effort は報告の件数と合計を別々に持つ",
-    "深さは報告があった時だけ最大を取る"
-  ],
-  "引数": { "target": "足す先の参加者の集計", "side": "手番側の AI 集計" }
+    "深さは報告があった時だけ最大を取る",
+    "標本と帰属の記録がある時だけ、p50・p95 の元と段階別の集計を足す"
+  ]
 }
 */
-void add_side_ai(LeagueParticipantMetrics& target, const HeadlessAIMetrics& side) {
+void add_side_ai(LeagueParticipantMetrics& target, const HeadlessAIMetrics& side, std::size_t board_size,
+                 std::vector<double>& latencies) {
     ++target.games_with_ai_metrics;
     target.ai_calls += side.calls;
     target.think_total_us += side.total_think_us;
@@ -66,6 +92,29 @@ void add_side_ai(LeagueParticipantMetrics& target, const HeadlessAIMetrics& side
         if (!target.max_depth.has_value() || *target.max_depth < side.max_depth) {
             target.max_depth = side.max_depth;
         }
+    }
+
+    // 標本と不正な提案の記録が無い旧形式は、ここで数えない（p50・p95 と slice を未設定のままにする）
+    if (!side.detail_recorded) {
+        return;
+    }
+    ++target.detail_games;
+    if (!target.slices.has_value()) {
+        target.slices.emplace();
+    }
+    // 呼び出しごとの標本を、思考時間の列と段階ごとの集計へ足す
+    for (const HeadlessAICallSample& sample : side.call_samples) {
+        latencies.push_back(sample.think_us);
+        ++target.latency_samples;
+        LeagueSliceMetrics& slice = slice_for(*target.slices, league_slice_for_discs(sample.discs, board_size));
+        ++slice.calls;
+        slice.think_total_us += sample.think_us;
+    }
+    // 不正な提案は、提案した側の参加者と、その時点の段階へ帰属させる
+    for (const std::size_t discs : side.invalid_discs) {
+        ++target.invalid_attempts;
+        LeagueSliceMetrics& slice = slice_for(*target.slices, league_slice_for_discs(discs, board_size));
+        ++slice.invalid_attempts;
     }
 }
 
@@ -90,6 +139,18 @@ void finish_participant(LeagueParticipantMetrics& metrics) {
     metrics.forfeit_rate = static_cast<double>(metrics.retry_limit_forfeits) / games;
     if (metrics.ai_calls > 0) {
         metrics.think_mean_us = metrics.think_total_us / static_cast<double>(metrics.ai_calls);
+    }
+    // 不正の割合は、標本のある呼び出し数で割る（標本が無い時は未設定）（#197）
+    if (metrics.latency_samples > 0) {
+        metrics.invalid_attempts_per_ai_call =
+            static_cast<double>(metrics.invalid_attempts) / static_cast<double>(metrics.latency_samples);
+    }
+    if (metrics.slices.has_value()) {
+        for (LeagueSliceMetrics* slice : {&metrics.slices->opening, &metrics.slices->middle, &metrics.slices->ending}) {
+            if (slice->calls > 0) {
+                slice->think_mean_us = slice->think_total_us / static_cast<double>(slice->calls);
+            }
+        }
     }
 }
 
@@ -176,6 +237,36 @@ std::string json_wdl(const LeagueWdl& wdl) {
   "戻り値": { "string": "{\"reports\":..,\"total\":..}" }
 }
 */
+/*
+{
+  "責務": { "json_slice": "段階 1 つ分の集計を JSON のオブジェクトにする（#197）" },
+  "引数": { "slice": "段階の集計" },
+  "戻り値": { "string": "{calls・invalid_attempts・think_us} の JSON 文字列" }
+}
+*/
+std::string json_slice(const LeagueSliceMetrics& slice) {
+    std::ostringstream out;
+    out << "{\"calls\":" << slice.calls << ",\"invalid_attempts\":" << slice.invalid_attempts
+        << ",\"think_us\":{\"total\":" << json_number(slice.think_total_us)
+        << ",\"mean\":" << json_optional(slice.think_mean_us) << "}}";
+    return out.str();
+}
+
+/*
+{
+  "責務": { "json_slices": "参加者の段階別の集計を JSON にする。記録が無い時は null（#197）" },
+  "引数": { "slices": "段階別の集計。未設定なら記録が無い" },
+  "戻り値": { "string": "{opening・middle・ending} の JSON 文字列、または null" }
+}
+*/
+std::string json_slices(const std::optional<LeaguePhaseSlices>& slices) {
+    if (!slices.has_value()) {
+        return "null";
+    }
+    return "{\"opening\":" + json_slice(slices->opening) + ",\"middle\":" + json_slice(slices->middle) +
+           ",\"ending\":" + json_slice(slices->ending) + "}";
+}
+
 std::string json_total(const LeagueMetricTotal& total) {
     return "{\"reports\":" + std::to_string(total.reports) +
            ",\"total\":" + (total.reports > 0 ? json_number(total.total) : std::string("null")) + "}";
@@ -194,6 +285,52 @@ bool league_record_matches(const LeagueGameRecord& game, const LeagueMetricsFilt
     return true;
 }
 
+/*
+{
+  "責務": { "league_slice_for_discs": "石数から局面の段階を決める（#197）" },
+  "処理": [
+    "盤面のマス数に対する石数の割合を、3 倍して比べる（整数の比較で割り切れない誤差を避ける）",
+    "1/3 未満は Opening、2/3 未満は Middle、それ以外は Ending"
+  ],
+  "引数": { "discs": "呼び出し時点の石数（黒と白の合計）", "board_size": "盤面の一辺" },
+  "戻り値": { "LeagueSlice": "局面の段階" }
+}
+*/
+LeagueSlice league_slice_for_discs(std::size_t discs, std::size_t board_size) noexcept {
+    const std::size_t cells = board_size * board_size;
+    // 石数の 3 倍と、マス数の 1 倍・2 倍を比べる
+    if (discs * 3 < cells) {
+        return LeagueSlice::Opening;
+    }
+    if (discs * 3 < cells * 2) {
+        return LeagueSlice::Middle;
+    }
+    return LeagueSlice::Ending;
+}
+
+/*
+{
+  "責務": { "nearest_rank_percentile": "標本の最近傍順位のパーセンタイルを返す（#197）" },
+  "処理": [
+    "標本を昇順に並べ、順位 ceil(percent * n / 100) の値を返す（1 始まり）",
+    "補間はしないため、同じ標本からは常に同じ値になる"
+  ],
+  "引数": { "samples": "標本の列（並びは問わない）", "percent": "0 より大きく 100 以下の百分率" },
+  "戻り値": { "optional<double>": "標本が 1 つ以上ある時の値。空なら未設定" }
+}
+*/
+std::optional<double> nearest_rank_percentile(std::vector<double> samples, std::size_t percent) {
+    if (samples.empty()) {
+        return std::nullopt;
+    }
+    std::sort(samples.begin(), samples.end());
+    // 整数の切り上げで順位を求める。浮動小数の誤差を避けるため
+    const std::size_t n = samples.size();
+    std::size_t rank = (percent * n + 99) / 100;
+    rank = std::clamp<std::size_t>(rank, 1, n);
+    return samples[rank - 1];
+}
+
 LeagueMetricsSummary summarize_league_games(const std::vector<LeagueGameRecord>& games,
                                             const LeagueMetricsOptions& options) {
     LeagueMetricsSummary summary;
@@ -202,6 +339,8 @@ LeagueMetricsSummary summarize_league_games(const std::vector<LeagueGameRecord>&
 
     std::map<std::string, LeagueParticipantMetrics> participants;
     std::map<std::pair<std::string, std::string>, LeaguePairMetrics> pairs;
+    // 参加者ごとの思考時間の標本（p50・p95 の元。#197）
+    std::map<std::string, std::vector<double>> latencies;
 
     for (const LeagueGameRecord& game : games) {
         if (!league_record_matches(game, options.filter))
@@ -290,7 +429,7 @@ LeagueMetricsSummary summarize_league_games(const std::vector<LeagueGameRecord>&
         if (unattributed)
             ++black.unattributed_failures;
         if (game.black_ai_metrics.has_value())
-            add_side_ai(black, *game.black_ai_metrics);
+            add_side_ai(black, *game.black_ai_metrics, game.board_size, latencies[black.participant_id]);
 
         // 白の側
         ++white.games;
@@ -304,7 +443,7 @@ LeagueMetricsSummary summarize_league_games(const std::vector<LeagueGameRecord>&
         if (unattributed)
             ++white.unattributed_failures;
         if (game.white_ai_metrics.has_value())
-            add_side_ai(white, *game.white_ai_metrics);
+            add_side_ai(white, *game.white_ai_metrics, game.board_size, latencies[white.participant_id]);
 
         // 組の直接対決。id の小さい方を first とし、結果と石差を first の側から数える
         const bool black_is_first = game.black_participant_id < game.white_participant_id;
@@ -327,6 +466,12 @@ LeagueMetricsSummary summarize_league_games(const std::vector<LeagueGameRecord>&
     }
 
     for (auto& [id, metrics] : participants) {
+        // 標本が無ければ p50・p95 は未設定のまま（#197）
+        const auto found = latencies.find(id);
+        if (found != latencies.end()) {
+            metrics.latency_p50_us = nearest_rank_percentile(found->second, 50);
+            metrics.latency_p95_us = nearest_rank_percentile(found->second, 95);
+        }
         finish_participant(metrics);
         const auto resource = options.resources.find(id);
         if (resource != options.resources.end()) {
@@ -386,9 +531,14 @@ void write_league_summary_json(std::ostream& output, const LeagueMetricsSummary&
             << ",\"max\":" << json_number(p.think_max_us) << ",\"mean\":" << json_optional(p.think_mean_us)
             << ",\"p50\":" << json_optional(p.latency_p50_us) << ",\"p95\":" << json_optional(p.latency_p95_us) << "}"
             << ",\"nodes\":" << json_total(p.nodes) << ",\"simulations\":" << json_total(p.simulations)
-            << ",\"search_effort\":" << json_total(p.search_effort)
-            << ",\"max_depth\":" << (p.max_depth.has_value() ? std::to_string(*p.max_depth) : std::string("null"))
-            << "}" << ",\"resources\":{\"model_bytes\":" << json_optional_uint(p.resources.model_bytes)
+            << ",\"search_effort\":" << json_total(p.search_effort) << ",\"max_depth\":"
+            << (p.max_depth.has_value() ? std::to_string(*p.max_depth) : std::string("null"))
+            // 標本と帰属の記録に基づく項目（#197）。記録が無い時は件数 0 と未設定で示す
+            << ",\"detail_games\":" << p.detail_games << ",\"latency_samples\":" << p.latency_samples
+            << ",\"invalid_attempts\":" << p.invalid_attempts
+            << ",\"invalid_attempts_per_ai_call\":" << json_optional(p.invalid_attempts_per_ai_call)
+            << ",\"slices\":" << json_slices(p.slices) << "}"
+            << ",\"resources\":{\"model_bytes\":" << json_optional_uint(p.resources.model_bytes)
             << ",\"peak_memory_bytes\":" << json_optional_uint(p.resources.peak_memory_bytes) << "}}";
     }
     out << "]";

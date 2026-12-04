@@ -20,13 +20,39 @@ AIPackage package_for_player(
     return player == Player::Black ? black : white;
 }
 
+/*
+{
+  "責務": { "count_discs": "盤面にある石の数（黒と白の合計）を数える（#197）" },
+  "引数": { "board": "数える盤面" },
+  "戻り値": { "size_t": "黒と白の石の合計" }
+}
+*/
+std::size_t count_discs(const Board& board) {
+    return board.count(Cell::Black) + board.count(Cell::White);
+}
 
-AIOutput invoke_with_optional_timing(
-    const HeadlessConfig& config,
-    HeadlessSummary& summary,
-    Player player,
-    AIPackage package,
-    const AIInput& input) {
+/*
+{
+  "責務": { "invoke_with_optional_timing": "AI を1回呼び、集計が有効な時は思考時間と標本・集計を残す（#196, #197）" },
+  "処理": [
+    "集計が無効なら AI を呼ぶだけで返す",
+    "集計が有効なら前後の時刻から思考時間を測り、全体と手番側の集計へ足す",
+    "手番側の集計に、呼び出し時点の石数を持つ標本を追加する",
+    "報告された nodes・simulations・depth・search_effort を手番側と全体へ足す"
+  ],
+  "引数": {
+    "config": "対局の設定（集計の有効・無効を見る）",
+    "summary": "集計の先",
+    "player": "呼び出す手番",
+    "package": "呼び出す AI",
+    "input": "AI へ渡す局面",
+    "discs": "呼び出し時点の石数"
+  },
+  "戻り値": { "AIOutput": "AI の出力。集計の有無によらず同じ" }
+}
+*/
+AIOutput invoke_with_optional_timing(const HeadlessConfig& config, HeadlessSummary& summary, Player player,
+                                     AIPackage package, const AIInput& input, std::size_t discs) {
     if (!config.collect_metrics) {
         return invoke_ai(package, input);
     }
@@ -50,6 +76,8 @@ AIOutput invoke_with_optional_timing(
     player_metrics.total_think_us += elapsed_us;
     player_metrics.max_think_us =
         std::max(player_metrics.max_think_us, elapsed_us);
+    // 呼び出しごとの標本を残す。p50・p95 と slice 集計の元になる（#197）
+    player_metrics.call_samples.push_back(HeadlessAICallSample{elapsed_us, discs});
 
     if (output.metrics.nodes) {
         summary.total_nodes += *output.metrics.nodes;
@@ -197,11 +225,22 @@ HeadlessSummary run_games(
 
     for (std::size_t game_index = 0; game_index < config.games; ++game_index) {
         Game game(config.board_size);
-        static_cast<void>(game.add_event_listener([&summary](const GameEvent& event) {
+        static_cast<void>(game.add_event_listener([&summary, &game, &config](const GameEvent& event) {
             if (event.type == GameEventType::InvalidMove) {
                 ++summary.invalid_move_attempts;
+                // 不正な提案は、提案した手番の側へ帰属させる（#197）。石数は呼び出し時の局面と同じ
+                if (config.collect_metrics) {
+                    HeadlessAIMetrics& side =
+                        game.current_player() == Player::Black ? summary.black_ai_metrics : summary.white_ai_metrics;
+                    side.invalid_discs.push_back(count_discs(game.board()));
+                }
             }
         }));
+        // 集計を取る時は、両方の側が標本と帰属の記録を持つ（#197）
+        if (config.collect_metrics) {
+            summary.black_ai_metrics.detail_recorded = true;
+            summary.white_ai_metrics.detail_recorded = true;
+        }
 
         std::unique_ptr<GameRecordRecorder> recorder;
         if (board_state_output != nullptr) {
@@ -235,12 +274,8 @@ HeadlessSummary run_games(
             for (std::size_t attempt = 0;
                  attempt < config.max_invalid_attempts_per_turn;
                  ++attempt) {
-                const AIOutput output = invoke_with_optional_timing(
-                    config,
-                    summary,
-                    game.current_player(),
-                    current,
-                    input);
+                const AIOutput output = invoke_with_optional_timing(config, summary, game.current_player(), current,
+                                                                    input, count_discs(game.board()));
                 // 判断結果で適用する（Move は手、Pass は合法手が無い時のみ）
                 if (try_apply_decision(game, output.decision)) {
                     played = true;
