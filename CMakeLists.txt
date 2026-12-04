@@ -47,6 +47,7 @@ add_library(kadoka_othello_runtime
     src/obake_maru.cpp
     src/package.cpp
     src/artifact_fingerprint.cpp
+    src/artifact_envelope.cpp
     src/package_loader.cpp
     src/headless.cpp
 )
@@ -252,6 +253,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_capability_tests
         COMMAND kadoka_capability_tests
+    )
+
+    add_executable(kadoka_artifact_envelope_tests
+        src/tests/artifact_envelope_tests.cpp
+    )
+
+    target_link_libraries(kadoka_artifact_envelope_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_artifact_envelope_tests
+        COMMAND kadoka_artifact_envelope_tests
     )
 
     add_executable(kadoka_package_manifest_tests

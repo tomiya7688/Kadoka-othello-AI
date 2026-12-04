@@ -1,0 +1,138 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace kadoka::othello {
+
+// 成果物の種類。fingerprint の対象に含まれる（#457）
+enum class ArtifactType {
+    Dataset,
+    DatasetRecipe,
+    TrainingRun,
+    Model,
+    Book,
+    Tree,
+    AIPackage,
+    FullEngine,
+    LeagueEvaluation,
+    Benchmark,
+    PromotionDecision,
+    ModelPack,
+};
+
+/*
+{
+  "責務": { "ArtifactRef": "親となる成果物への参照。内容の fingerprint で同一性を決め、locator は場所の情報にすぎない（#457）" },
+  "フィールド": {
+    "type": "参照先の成果物の種類",
+    "fingerprint": "参照先の semantic fingerprint（fnv1a64:<16桁>）",
+    "locator": "省略可能な場所。fingerprint の計算には含めない"
+  }
+}
+*/
+struct ArtifactRef {
+    ArtifactType type{ArtifactType::Dataset};
+    std::string fingerprint;
+    std::optional<std::string> locator;
+};
+
+/*
+{
+  "責務": { "ArtifactEnvelope": "成果物の provenance を表す。semantic な項目だけを fingerprint の対象にする（#457）" },
+  "フィールド": {
+    "schema_id": "成果物の schema の識別名",
+    "schema_version": "schema の版。上がると fingerprint も変わる（移行は新しい成果物を作る）",
+    "type": "成果物の種類",
+    "fingerprint": "この envelope の fingerprint。compute_envelope_fingerprint で計算した値を入れる",
+    "parents": "親となる成果物の参照",
+    "code_fingerprint": "成果物を作ったコードの fingerprint",
+    "config_fingerprint": "成果物を作った有効な設定の fingerprint",
+    "rules_identity": "規則の同一性の文字列（RulesetIdentity の型化は後続）",
+    "board_size": "盤面の一辺。盤面に依らない成果物では空"
+  },
+  "補足": ["created_at・name・version・license などは metadata / provenance extension に置き、fingerprint の対象にしない"]
+}
+*/
+struct ArtifactEnvelope {
+    std::string schema_id;
+    std::uint32_t schema_version{1};
+    ArtifactType type{ArtifactType::Dataset};
+    std::string fingerprint;
+    std::vector<ArtifactRef> parents;
+    std::string code_fingerprint;
+    std::string config_fingerprint;
+    std::string rules_identity;
+    std::optional<std::size_t> board_size;
+};
+
+/*
+{
+  "責務": { "artifact_type_name": "成果物の種類を canonical な文字列にする（#457）" },
+  "引数": { "type": "成果物の種類" },
+  "戻り値": { "string_view": "snake_case の名前（例: dataset_recipe）" }
+}
+*/
+[[nodiscard]] std::string_view artifact_type_name(ArtifactType type) noexcept;
+
+/*
+{
+  "責務": { "canonical_envelope_text": "fingerprint の計算に使う canonical な文字列を作る（#457）" },
+  "処理": [
+    "fingerprint の算法の版（fnv1a64-v1）を先頭に書く",
+    "envelope 自身の fingerprint・parents の locator・表示用の項目は書かない",
+    "parents は種類と fingerprint で並べ替えて書く",
+    "値は長さを付けて書き、区切り文字の混在で別の値と衝突しないようにする"
+  ],
+  "引数": { "envelope": "書き出す envelope" },
+  "戻り値": { "string": "canonical な文字列" }
+}
+*/
+[[nodiscard]] std::string canonical_envelope_text(const ArtifactEnvelope& envelope);
+
+/*
+{
+  "責務": { "compute_envelope_fingerprint": "envelope の semantic fingerprint を計算する（#457）" },
+  "処理": ["canonical_envelope_text を fnv1a64 で fingerprint にする"],
+  "引数": { "envelope": "計算する envelope。自身の fingerprint の値は使わない" },
+  "戻り値": { "string": "fnv1a64:<16桁>" }
+}
+*/
+[[nodiscard]] std::string compute_envelope_fingerprint(const ArtifactEnvelope& envelope);
+
+/*
+{
+  "責務": { "validate_envelope": "1 つの envelope の形式と、親参照の整合性を確かめる（#457）" },
+  "処理": [
+    "fingerprint が計算値と一致すること",
+    "親の fingerprint の形式が正しいこと",
+    "親が自分自身を指さないこと",
+    "同じ親の fingerprint が重複しないこと",
+    "schema_id が空でないこと"
+  ],
+  "引数": { "envelope": "確かめる envelope" },
+  "エラー": { "invalid_argument": "どれかの条件を満たさない時" }
+}
+*/
+void validate_envelope(const ArtifactEnvelope& envelope);
+
+/*
+{
+  "責務": { "check_provenance_graph": "複数の envelope の親参照が、全て既知で循環しないことを確かめる（#457）" },
+  "処理": [
+    "fingerprint が重複しないことを確かめる",
+    "各 envelope を validate_envelope で確かめる",
+    "親が集合に無ければ拒否する（欠けた provenance を黙って受けない）",
+    "親から子への有向グラフで循環を探す"
+  ],
+  "引数": { "envelopes": "確かめる envelope の集合" },
+  "エラー": { "invalid_argument": "重複・不正・未知の親・循環のどれかがある時" }
+}
+*/
+void check_provenance_graph(const std::vector<ArtifactEnvelope>& envelopes);
+
+}  // namespace kadoka::othello
