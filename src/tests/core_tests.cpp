@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -186,6 +187,47 @@ void test_headless_runner() {
     KADOKA_REQUIRE(output.str().find("\"legal_moves\"") == std::string::npos);
 }
 
+// 常に不正な手を返すAI
+class AlwaysIllegalAI final : public IAIEngine {
+public:
+    std::string id() const override { return "always_illegal"; }
+    AIOutput think(const AIInput&) override { return AIOutput{Position{0, 0}}; }
+};
+
+// 再試行の上限を超えた時、投了扱いで対局を終えて次へ進み、例外で止めないことを確認する（#443）
+void test_headless_forfeit_policy() {
+    RandomAI random_ai(7);
+    AlwaysIllegalAI illegal_ai;
+
+    HeadlessConfig config;
+    config.games = 1;
+    config.max_invalid_attempts_per_turn = 3;
+    config.write_json_lines = false;
+    config.forfeit_on_retry_limit = true;
+
+    // 黒が不正な手を返し続けるので、黒の投了で白が勝つ
+    const HeadlessSummary forfeited = run_games(
+        config,
+        AIPackage{&illegal_ai},
+        AIPackage{&random_ai});
+    KADOKA_REQUIRE(forfeited.forfeits == 1);
+    KADOKA_REQUIRE(forfeited.white_wins == 1);
+    KADOKA_REQUIRE(forfeited.black_wins == 0);
+
+    // 方針を切っている時は、従来どおり例外で止める
+    config.forfeit_on_retry_limit = false;
+    bool threw = false;
+    try {
+        static_cast<void>(run_games(
+            config,
+            AIPackage{&illegal_ai},
+            AIPackage{&random_ai}));
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    KADOKA_REQUIRE(threw);
+}
+
 void test_headless_search_metrics() {
     HeadlessConfig config;
     config.board_size = 6;
@@ -225,6 +267,7 @@ int main() {
     test_random_ai_protocol();
     test_obake_kadoka_protocol();
     test_headless_runner();
+    test_headless_forfeit_policy();
     test_headless_search_metrics();
     return 0;
 }

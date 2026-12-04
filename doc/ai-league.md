@@ -222,6 +222,15 @@ format = kadoka.league_game.v1
 - Runtime metrics
 - rating/RD before/after
 
+## 再試行上限の扱い（#443）
+
+AIが再試行の上限（`max_invalid_attempts_per_turn`）まで有効な判断を返せない時、リーグは対局を止めず、その手番の側の投了として扱う。
+
+- Headless の `forfeit_on_retry_limit` を true にして実行する。単独の Headless 実行は、従来どおり例外で止める（既定値は false）。
+- 投了扱いの対局は、勝敗と石数（投了時点の盤面）に含め、`HeadlessSummary::forfeits` で数える。
+- 投了扱いの対局は終局していないため、Game Record（BoardState / GameAux）には残さない。リーグのゲームログには勝敗として残る。
+- 投了になった手番の試行回数は、再試行の集計（invalid attempt histogram）に含めない。
+
 ## 学習データ
 
 ### 推奨: Game Record v1

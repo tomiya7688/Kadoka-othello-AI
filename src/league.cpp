@@ -303,6 +303,8 @@ LeagueGameRecord run_league_game(
     headless.max_invalid_attempts_per_turn = config.max_invalid_attempts_per_turn;
     headless.write_json_lines = outputs.position_dataset != nullptr;
     headless.collect_metrics = config.collect_metrics;
+    // リーグでは、再試行の上限を超えた参加者は投了扱いにして、リーグ全体は続ける
+    headless.forfeit_on_retry_limit = true;
     headless.record_game_id = generate_game_ulid();
 
     std::ostringstream raw_dataset;

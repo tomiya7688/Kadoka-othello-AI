@@ -39,6 +39,10 @@ struct HeadlessConfig {
     bool write_json_lines{true};
     bool collect_metrics{false};
 
+    // 再試行の上限を超えた時の扱い。false なら例外で止める。true なら、
+    // その手番の側が負けた（投了扱い）として対局を終え、次の対局へ進む。
+    bool forfeit_on_retry_limit{false};
+
     // Optional explicit ID for a single-game Game Record. Empty means the
     // recorder generates a ULID.
     std::string record_game_id;
@@ -63,6 +67,8 @@ struct HeadlessSummary {
     std::size_t black_wins{};
     std::size_t white_wins{};
     std::size_t draws{};
+    // 再試行の上限で投了扱いになった対局数。勝敗には含まれる。
+    std::size_t forfeits{};
     std::size_t total_black_discs{};
     std::size_t total_white_discs{};
     std::int64_t total_disc_difference{};

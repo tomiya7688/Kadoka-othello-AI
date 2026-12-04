@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <stdexcept>
 
@@ -176,6 +177,8 @@ HeadlessSummary run_games(
                 config.record_game_id);
         }
 
+        // 投了扱いになった手番の側。空なら通常どおり終局している
+        std::optional<Player> forfeit_by;
         while (game.status() == GameStatus::Playing) {
             if (game.can_pass()) {
                 if (!game.pass()) {
@@ -210,7 +213,11 @@ HeadlessSummary run_games(
             }
 
             if (!played) {
-                throw std::runtime_error("AI exceeded invalid move retry limit");
+                if (!config.forfeit_on_retry_limit) {
+                    throw std::runtime_error("AI exceeded invalid move retry limit");
+                }
+                forfeit_by = game.current_player();
+                break;
             }
 
             record_turn_metrics(config, summary, invalid_attempts_this_turn);
@@ -218,6 +225,24 @@ HeadlessSummary run_games(
             if (dataset_output != nullptr && config.write_json_lines) {
                 *dataset_output << snapshot_to_json(make_snapshot(game)) << '\n';
             }
+        }
+
+        if (forfeit_by) {
+            // 投了扱いの対局は終局していないため、Game Record には残さない
+            const std::size_t black_discs = game.board().count(Cell::Black);
+            const std::size_t white_discs = game.board().count(Cell::White);
+            summary.total_black_discs += black_discs;
+            summary.total_white_discs += white_discs;
+            summary.total_disc_difference +=
+                static_cast<std::int64_t>(black_discs) -
+                static_cast<std::int64_t>(white_discs);
+            if (*forfeit_by == Player::Black) {
+                ++summary.white_wins;
+            } else {
+                ++summary.black_wins;
+            }
+            ++summary.forfeits;
+            continue;
         }
 
         if (recorder) {
