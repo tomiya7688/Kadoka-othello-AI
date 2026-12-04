@@ -287,10 +287,11 @@ void validate_artifact_path(const std::string& path) {
 
 /*
 {
-  "責務": { "parse_artifacts": "v2 の artifacts を読み、型・パス・fingerprint の形式を検証する（#445）" },
+  "責務": { "parse_artifacts": "v2 の artifacts を読み、型・パス・fingerprint の形式を検証する。共有の ArtifactRef に移す（#445・#457）" },
   "処理": [
     "各要素は type・path・fingerprint だけを持つ宣言として読む（未知の項目は拒否）",
-    "type は model・book・tree のいずれか",
+    "type は model・book・tree のいずれかで、ArtifactType の Model・Book・Tree に変換する",
+    "path は locator に入れる（場所の情報であり、fingerprint の対象ではない）",
     "同じパスの重複は拒否する"
   ],
   "引数": { "value": "artifacts の JSON 値" },
@@ -307,20 +308,21 @@ std::vector<ArtifactRef> parse_artifacts(const JsonValue& value) {
         const JsonValue& object = require_object(item, "artifact");
         reject_unknown_keys(object, kArtifactKeys, "artifact");
 
-        ArtifactRef ref;
-        ref.type = read_string(require_member(object, "type"), "type");
-        if (ref.type != "model" && ref.type != "book" && ref.type != "tree") {
-            throw std::invalid_argument("unknown artifact type: " + ref.type);
+        // 旧形式の type 名（model・book・tree）を共有の種類へ移す
+        const std::string type_name = read_string(require_member(object, "type"), "type");
+        const std::optional<ArtifactType> type = artifact_type_from_name(type_name);
+        if (!type || (*type != ArtifactType::Model && *type != ArtifactType::Book && *type != ArtifactType::Tree)) {
+            throw std::invalid_argument("unknown artifact type: " + type_name);
         }
-        ref.path = read_string(require_member(object, "path"), "path");
-        validate_artifact_path(ref.path);
-        ref.fingerprint = read_string(require_member(object, "fingerprint"), "fingerprint");
+        const std::string path = read_string(require_member(object, "path"), "path");
+        validate_artifact_path(path);
+        ArtifactRef ref{*type, read_string(require_member(object, "fingerprint"), "fingerprint"), path};
         if (!is_valid_fingerprint(ref.fingerprint)) {
-            throw std::invalid_argument("artifact fingerprint has an invalid form: " + ref.path);
+            throw std::invalid_argument("artifact fingerprint has an invalid form: " + path);
         }
         for (const ArtifactRef& existing : out) {
-            if (existing.path == ref.path) {
-                throw std::invalid_argument("artifact path is duplicated: " + ref.path);
+            if (existing.locator == ref.locator) {
+                throw std::invalid_argument("artifact path is duplicated: " + path);
             }
         }
         out.push_back(std::move(ref));
@@ -375,16 +377,18 @@ void parse_v2(const JsonValue& root, AIPackageManifest& manifest) {
 */
 void verify_artifacts(const AIPackageManifest& manifest) {
     for (const ArtifactRef& ref : manifest.artifacts) {
+        // locator は parse_artifacts が必ず入れる manifest からの相対パス
+        const std::string& relative = ref.locator.value_or(std::string());
         const std::string path =
-            (std::filesystem::path(manifest.source_directory) / ref.path).string();
+            (std::filesystem::path(manifest.source_directory) / relative).string();
         std::string actual;
         try {
             actual = fingerprint_file(path);
         } catch (const std::runtime_error&) {
-            throw std::invalid_argument("artifact is missing or unreadable: " + ref.path);
+            throw std::invalid_argument("artifact is missing or unreadable: " + relative);
         }
         if (actual != ref.fingerprint) {
-            throw std::invalid_argument("artifact fingerprint mismatch: " + ref.path);
+            throw std::invalid_argument("artifact fingerprint mismatch: " + relative);
         }
     }
 }
@@ -484,7 +488,8 @@ std::string effective_manifest_identity(const AIPackageManifest& manifest) {
     std::sort(roles.begin(), roles.end());
     std::vector<std::string> artifacts;
     for (const ArtifactRef& ref : manifest.artifacts) {
-        artifacts.push_back(ref.type + "|" + ref.path + "|" + ref.fingerprint);
+        artifacts.push_back(std::string(artifact_type_name(ref.type)) + "|" +
+                            ref.locator.value_or(std::string()) + "|" + ref.fingerprint);
     }
     std::sort(artifacts.begin(), artifacts.end());
 

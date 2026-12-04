@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "kadoka_othello/ai.hpp"
+#include "kadoka_othello/artifact_envelope.hpp"
 #include "kadoka_othello/ai_decision.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/game.hpp"
@@ -187,5 +188,19 @@ public:
 }
 */
 [[nodiscard]] ModelRecord parse_model_record(std::string_view line);
+
+/*
+{
+  "責務": { "model_artifact_ref": "ModelRecordIdentity のモデル fingerprint を、共有の ArtifactRef（種類は Model）へ変換する（#457）" },
+  "処理": [
+    "model_fingerprint が空（未知）なら参照を作らない",
+    "値があれば fingerprint の形式を確かめ、Model の参照にする（locator は空）"
+  ],
+  "引数": { "identity": "モデル記録の同一性" },
+  "戻り値": { "optional<ArtifactRef>": "未知なら空、既知なら Model の参照" },
+  "エラー": { "invalid_argument": "model_fingerprint の形式が正しくない時" }
+}
+*/
+[[nodiscard]] std::optional<ArtifactRef> model_artifact_ref(const ModelRecordIdentity& identity);
 
 }  // namespace kadoka::othello

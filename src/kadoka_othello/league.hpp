@@ -121,7 +121,7 @@ enum class LeagueFailureReason {
     "fingerprint": "成果物の fingerprint（fnv1a64:<16桁>）",
     "locator": "省略可能な場所。fingerprint の計算には含めない"
   },
-  "補足": ["package.hpp の ArtifactRef（path を持つ）と同名のため、この型は使わない。統合は後続の作業とする"]
+  "補足": ["共有の ArtifactRef（artifact_envelope.hpp）へ統合する作業は後続とする。現時点では文字列の形のまま残す（doc/artifact-envelope.md の adapter 表を参照）"]
 }
 */
 struct LeagueMetricsRef {

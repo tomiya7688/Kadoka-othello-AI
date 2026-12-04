@@ -81,6 +81,16 @@ struct ArtifactEnvelope {
 
 /*
 {
+  "責務": { "artifact_type_from_name": "snake_case の名前から成果物の種類を読む。旧形式の宣言（package の model・book・tree など）を移行するために使う（#457）" },
+  "引数": { "name": "artifact_type_name が返す名前" },
+  "戻り値": { "optional<ArtifactType>": "対応する種類。知らない名前なら空" },
+  "補足": ["artifact_type_name の逆写像。名前は大文字小文字を区別する"]
+}
+*/
+[[nodiscard]] std::optional<ArtifactType> artifact_type_from_name(std::string_view name) noexcept;
+
+/*
+{
   "責務": { "canonical_envelope_text": "fingerprint の計算に使う canonical な文字列を作る（#457）" },
   "処理": [
     "fingerprint の算法の版（fnv1a64-v1）を先頭に書く",
@@ -134,5 +144,29 @@ void validate_envelope(const ArtifactEnvelope& envelope);
 }
 */
 void check_provenance_graph(const std::vector<ArtifactEnvelope>& envelopes);
+
+/*
+{
+  "責務": { "migrate_envelope": "schema の版を上げた新しい envelope を作る。既存の envelope は書き換えない（#457）" },
+  "処理": [
+    "移行元を validate_envelope で確かめる",
+    "移行元の種類と fingerprint を親に持つ新しい envelope を作る（移行元の親は引き継がない）",
+    "schema_version を新しい値にし、fingerprint を計算し直す",
+    "新しい版が移行元と同じなら拒否する（同じ成果物を別物として作らないため）"
+  ],
+  "引数": {
+    "source": "移行元の envelope",
+    "new_schema_version": "新しい schema の版（移行元より大きいこと）",
+    "new_schema_id": "新しい schema の識別名。空なら移行元の schema_id を使う"
+  },
+  "戻り値": { "ArtifactEnvelope": "移行元を親に持つ、新しい fingerprint の envelope" },
+  "エラー": { "invalid_argument": "移行元が不正、または新しい版が移行元以下の時" },
+  "補足": ["移行元の成果物はそのまま残る。新旧は親参照で結ばれ、check_provenance_graph で両方を確かめられる"]
+}
+*/
+[[nodiscard]] ArtifactEnvelope migrate_envelope(
+    const ArtifactEnvelope& source,
+    std::uint32_t new_schema_version,
+    std::string_view new_schema_id = {});
 
 }  // namespace kadoka::othello

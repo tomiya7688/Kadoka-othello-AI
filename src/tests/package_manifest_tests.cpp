@@ -247,7 +247,8 @@ void test_artifact_fingerprint_is_verified_at_load() {
         "[{\"type\": \"model\", \"path\": \"model.bin\", \"fingerprint\": \"" + good + "\"}]");
     const AIPackageManifest manifest = parse_ai_manifest(accepted, directory.string());
     KADOKA_REQUIRE(manifest.artifacts.size() == 1);
-    KADOKA_REQUIRE(manifest.artifacts[0].type == "model");
+    KADOKA_REQUIRE(manifest.artifacts[0].type == ArtifactType::Model);
+    KADOKA_REQUIRE(manifest.artifacts[0].locator == std::optional<std::string>("model.bin"));
     KADOKA_REQUIRE(manifest.artifacts[0].fingerprint == good);
 
     const std::string wrong = fingerprint_bytes("other content");

@@ -148,6 +148,30 @@ void test_pass_round_trip_does_not_fabricate_move() {
   "責務": { "test_error_decision_round_trip": "Error は安定した code を持ち、手を持たないことを確かめる" }
 }
 */
+// モデル記録の同一性は、既知なら Model の参照に、未知なら参照無しになる（#457）
+void test_model_identity_maps_to_artifact_ref() {
+    ModelRecordIdentity unknown;
+    KADOKA_REQUIRE(!model_artifact_ref(unknown).has_value());
+
+    ModelRecordIdentity known;
+    known.model_fingerprint = fingerprint_bytes("model bytes");
+    const std::optional<ArtifactRef> ref = model_artifact_ref(known);
+    KADOKA_REQUIRE(ref.has_value());
+    KADOKA_REQUIRE(ref->type == ArtifactType::Model);
+    KADOKA_REQUIRE(ref->fingerprint == known.model_fingerprint);
+    KADOKA_REQUIRE(!ref->locator.has_value());
+
+    ModelRecordIdentity malformed;
+    malformed.model_fingerprint = "sha256:abc";
+    bool rejected = false;
+    try {
+        (void)model_artifact_ref(malformed);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
 void test_error_decision_round_trip() {
     ModelRecord record;
     record.board_size = 4;
@@ -230,6 +254,7 @@ void test_v1_migrates_to_v2() {
 
 int main() {
     try {
+        test_model_identity_maps_to_artifact_ref();
         test_move_round_trip_is_byte_stable();
         test_pass_round_trip_does_not_fabricate_move();
         test_error_decision_round_trip();

@@ -112,6 +112,39 @@ void test_provenance_graph_requires_known_parents() {
     expect_invalid([&] { check_provenance_graph({root, root}); });
 }
 
+// schema 移行は新しい envelope を作り、移行元は変えず、親参照で結ぶ（#457）
+void test_schema_migration_produces_new_artifact() {
+    const ArtifactEnvelope source = make_envelope(ArtifactType::Dataset);
+    const ArtifactEnvelope migrated = migrate_envelope(source, 2, "kadoka.test_artifact_v2");
+
+    KADOKA_REQUIRE(migrated.fingerprint != source.fingerprint);
+    KADOKA_REQUIRE(migrated.schema_version == 2);
+    KADOKA_REQUIRE(migrated.schema_id == "kadoka.test_artifact_v2");
+    KADOKA_REQUIRE(migrated.parents.size() == 1);
+    KADOKA_REQUIRE(migrated.parents[0].fingerprint == source.fingerprint);
+    validate_envelope(migrated);
+    // 移行元は書き換わらず、両方を一緒に確かめられる
+    validate_envelope(source);
+    check_provenance_graph({source, migrated});
+
+    // 版が上がらない移行は拒否する
+    expect_invalid([&] { (void)migrate_envelope(source, 1); });
+    // 移行元が壊れていれば移行しない
+    ArtifactEnvelope tampered = source;
+    tampered.config_fingerprint = "fnv1a64:0000000000000009";
+    expect_invalid([&] { (void)migrate_envelope(tampered, 2); });
+}
+
+// 旧形式の type 名は共有の種類へ移り、知らない名前は空になる（#457）
+void test_artifact_type_names_round_trip() {
+    for (const ArtifactType type : {ArtifactType::Model, ArtifactType::Book, ArtifactType::Tree}) {
+        const auto back = artifact_type_from_name(artifact_type_name(type));
+        KADOKA_REQUIRE(back.has_value() && *back == type);
+    }
+    KADOKA_REQUIRE(!artifact_type_from_name("Model").has_value());
+    KADOKA_REQUIRE(!artifact_type_from_name("unknown").has_value());
+}
+
 }  // namespace
 
 int main() {
@@ -120,6 +153,8 @@ int main() {
         test_semantic_changes_and_schema_migration_change_fingerprint();
         test_invalid_envelopes_are_rejected();
         test_provenance_graph_requires_known_parents();
+        test_schema_migration_produces_new_artifact();
+        test_artifact_type_names_round_trip();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -5,6 +5,7 @@
 #include <string_view>
 #include <vector>
 
+#include "kadoka_othello/artifact_envelope.hpp"
 #include "kadoka_othello/capability.hpp"
 
 namespace kadoka::othello {
@@ -15,23 +16,6 @@ enum class AIPackageInterface {
     ExternalProcess,
     Python,
     Network,
-};
-
-/*
-{
-  "責務": { "ArtifactRef": "AI package が使う成果物への参照。パスと内容の fingerprint を組にする（#445）" },
-  "フィールド": {
-    "type": "成果物の種類。model・book・tree のいずれか",
-    "path": "manifest の置かれたフォルダからの相対パス。絶対パスと .. は拒否する",
-    "fingerprint": "成果物の内容の fingerprint。形式は artifact_fingerprint.hpp を参照"
-  },
-  "補足": ["読み込み時に内容の fingerprint を計算し、一致しなければ宣言を拒否する"]
-}
-*/
-struct ArtifactRef {
-    std::string type;
-    std::string path;
-    std::string fingerprint;
 };
 
 /*
@@ -70,7 +54,7 @@ struct AIPackageManifest {
     std::string executable;
     std::size_t timeout_ms{5000};
 
-    // v2 の成果物参照（#445）。読み込み時に内容を検証する
+    // v2 の成果物参照（#445・#457）。共有の ArtifactRef を使う。locator が manifest からの相対パス、読み込み時に内容を検証する
     std::vector<ArtifactRef> artifacts;
 
     std::string source_directory;

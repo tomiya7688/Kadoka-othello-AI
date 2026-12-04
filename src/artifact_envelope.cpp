@@ -109,6 +109,44 @@ void validate_envelope(const ArtifactEnvelope& envelope) {
     check_parent_refs(envelope);
 }
 
+std::optional<ArtifactType> artifact_type_from_name(std::string_view name) noexcept {
+    // 全種類を走査し、artifact_type_name と一致するものを返す
+    constexpr ArtifactType kAll[] = {
+        ArtifactType::Dataset,         ArtifactType::DatasetRecipe,  ArtifactType::TrainingRun,
+        ArtifactType::Model,           ArtifactType::Book,           ArtifactType::Tree,
+        ArtifactType::AIPackage,       ArtifactType::FullEngine,     ArtifactType::LeagueEvaluation,
+        ArtifactType::Benchmark,       ArtifactType::PromotionDecision, ArtifactType::ModelPack,
+    };
+    for (const ArtifactType type : kAll) {
+        if (artifact_type_name(type) == name) return type;
+    }
+    return std::nullopt;
+}
+
+ArtifactEnvelope migrate_envelope(
+    const ArtifactEnvelope& source,
+    std::uint32_t new_schema_version,
+    std::string_view new_schema_id) {
+    // 移行元が壊れていれば移行しない
+    validate_envelope(source);
+    if (new_schema_version <= source.schema_version) {
+        throw std::invalid_argument("migration must raise the schema version");
+    }
+
+    // 移行元を唯一の親にし、既存の envelope は触らない
+    ArtifactEnvelope migrated;
+    migrated.schema_id = new_schema_id.empty() ? source.schema_id : std::string(new_schema_id);
+    migrated.schema_version = new_schema_version;
+    migrated.type = source.type;
+    migrated.parents.push_back(ArtifactRef{source.type, source.fingerprint, std::nullopt});
+    migrated.code_fingerprint = source.code_fingerprint;
+    migrated.config_fingerprint = source.config_fingerprint;
+    migrated.rules_identity = source.rules_identity;
+    migrated.board_size = source.board_size;
+    migrated.fingerprint = compute_envelope_fingerprint(migrated);
+    return migrated;
+}
+
 void check_provenance_graph(const std::vector<ArtifactEnvelope>& envelopes) {
     // fingerprint から添字への対応。重複は拒否する
     std::map<std::string, std::size_t> index;
