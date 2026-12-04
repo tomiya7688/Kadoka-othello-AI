@@ -266,12 +266,22 @@ std::optional<GameAuxAction> parse_action(std::string_view json) {
     return action;
 }
 
+// 任意のキーを読む。キーが無ければ空を返す（v1 の旧い記録には detail が無い）
+std::optional<std::string> read_optional_key_string(std::string_view json, std::string_view key) {
+    try {
+        return read_optional_string(json, key);
+    } catch (const std::invalid_argument&) {
+        return std::nullopt;
+    }
+}
+
 std::optional<GameAuxResult> parse_result(std::string_view json) {
     const auto object = read_optional_object(json, "result");
     if (!object) return std::nullopt;
     return GameAuxResult{
         read_string(*object, "status"),
         read_optional_string(*object, "reason"),
+        read_optional_key_string(*object, "detail"),
     };
 }
 
@@ -467,6 +477,12 @@ std::string game_aux_record_to_json(const GameAuxRecord& record) {
         } else {
             out << "null";
         }
+        out << ",\"detail\":";
+        if (record.result->detail) {
+            out << "\"" << escape_json(*record.result->detail) << "\"";
+        } else {
+            out << "null";
+        }
         out << '}';
     }
 
@@ -530,10 +546,62 @@ GameAuxRecord parse_game_aux_record_json(const std::string& json) {
     return record;
 }
 
+bool is_known_game_aux_reason(std::string_view reason) noexcept {
+    return reason == kAuxReasonIllegalMove ||
+           reason == kAuxReasonInvalidAttemptLimit ||
+           reason == kAuxReasonAiTimeout ||
+           reason == kAuxReasonAiError ||
+           reason == kAuxReasonAiCancelled ||
+           reason == kAuxReasonPassNotAllowed;
+}
+
+bool validate_game_record(const GameRecord& record) {
+    if (record.game_id.empty()) return false;
+
+    std::size_t last_ply = 0;
+    for (const auto& state : record.board_states) {
+        if (state.game_id != record.game_id) return false;
+        if (state.ply < last_ply) return false;
+        last_ply = state.ply;
+    }
+
+    last_ply = 0;
+    std::size_t terminal_count = 0;
+    for (std::size_t index = 0; index < record.aux_events.size(); ++index) {
+        const GameAuxRecord& event = record.aux_events[index];
+        if (event.game_id != record.game_id) return false;
+        if (event.event_index != index) return false;
+        if (event.ply < last_ply) return false;
+        last_ply = event.ply;
+
+        if (event.result && event.result->reason &&
+            !is_known_game_aux_reason(*event.result->reason)) {
+            return false;
+        }
+        if (event.event_type == "ai_decision" && !event.result) return false;
+
+        if (event.event_type == "terminal") {
+            // 終局は高々1件で、最後の記録でなければならない
+            ++terminal_count;
+            if (terminal_count > 1) return false;
+            if (index + 1 != record.aux_events.size()) return false;
+        }
+        if (event.event_type == "forfeit") {
+            // 投了の直後には、必ず終局（terminal）が続く
+            if (index + 1 >= record.aux_events.size()) return false;
+            if (record.aux_events[index + 1].event_type != "terminal") return false;
+        }
+    }
+    return true;
+}
+
 void write_game_record_jsonl(
     const GameRecord& record,
     std::ostream& board_state_output,
     std::ostream& game_aux_output) {
+    if (!validate_game_record(record)) {
+        throw std::invalid_argument("Game Record violates ordering or identity invariants");
+    }
     for (const auto& state : record.board_states) {
         board_state_output << board_state_record_to_json(state) << '\n';
     }
@@ -650,6 +718,70 @@ void GameRecordRecorder::append_aux(
         std::move(result),
         terminal,
     });
+}
+
+void GameRecordRecorder::record_ai_decision(
+    std::size_t ply,
+    Player actor,
+    const AIDecision& decision) {
+    switch (decision.kind) {
+        case AIDecisionKind::Move:
+            // 手の受理と拒否は Core の出来事として既に記録される。二重に書かない
+            return;
+        case AIDecisionKind::Pass:
+            append_aux(
+                ply,
+                "ai_decision",
+                actor,
+                pass_action(),
+                status_result("rejected", kAuxReasonPassNotAllowed),
+                std::nullopt);
+            return;
+        case AIDecisionKind::Error: {
+            GameAuxResult result{"error", kAuxReasonAiError, std::nullopt};
+            if (decision.error) result.detail = decision.error->code;
+            append_aux(ply, "ai_decision", actor, std::nullopt, std::move(result), std::nullopt);
+            return;
+        }
+        case AIDecisionKind::Timeout:
+            append_aux(
+                ply,
+                "ai_decision",
+                actor,
+                std::nullopt,
+                status_result("timeout", kAuxReasonAiTimeout),
+                std::nullopt);
+            return;
+        case AIDecisionKind::Cancelled:
+            append_aux(
+                ply,
+                "ai_decision",
+                actor,
+                std::nullopt,
+                status_result("cancelled", kAuxReasonAiCancelled),
+                std::nullopt);
+            return;
+    }
+}
+
+void GameRecordRecorder::record_forfeit(std::size_t ply, Player loser, std::string reason) {
+    if (!is_known_game_aux_reason(reason)) {
+        throw std::invalid_argument("forfeit requires a known reason code");
+    }
+    append_aux(
+        ply,
+        "forfeit",
+        loser,
+        std::nullopt,
+        status_result("forfeited", std::move(reason)),
+        std::nullopt);
+
+    // 投了は相手の勝ちとする。石数は投了時点の盤面から記録する
+    GameResult result;
+    result.black_discs = game_->board().count(Cell::Black);
+    result.white_discs = game_->board().count(Cell::White);
+    result.winner = loser == Player::Black ? Winner::White : Winner::Black;
+    append_aux(ply, "terminal", std::nullopt, std::nullopt, std::nullopt, result);
 }
 
 void GameRecordRecorder::on_event(const GameEvent& event) {

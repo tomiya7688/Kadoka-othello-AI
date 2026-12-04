@@ -114,6 +114,31 @@ passは1手番を正常消化するため `ply + 1`。
 }
 ```
 
+### Runner の出来事（#448）
+
+Core の出来事（`accepted_move`・`illegal_move`・`pass`・`terminal`）と、Runner の出来事を区別する。同じ事象は一度だけ書く（#151）。
+
+| event_type | 書く条件 | actor | result.status | result.reason |
+| --- | --- | --- | --- | --- |
+| `ai_decision` | AI の判断が Core に受理されなかった時（Error・Timeout・Cancelled・指せないパス） | 判断した側 | `error`・`timeout`・`cancelled`・`rejected` | `ai_error`・`ai_timeout`・`ai_cancelled`・`pass_not_allowed` |
+| `forfeit` | 再試行の上限を超え、側が投了した時 | 投了した側 | `forfeited` | `invalid_attempt_limit` |
+
+- Move の判断が失敗した時は、Core の `illegal_move` だけを書く。`ai_decision` は書かない。
+- `forfeit` の直後には必ず `terminal` が続く。勝者は相手側で、石数は投了時点の盤面から書く。
+- `result.detail` は AI が報告した失敗コードを入れる任意の追加キー。理由の分岐には使わない。v1 の旧い記録には無いので、読むときは無くてもよい。
+
+### 不変条件（`validate_game_record`）
+
+- `game_id` は空でなく、全記録で同じである。
+- GameAux の `event_index` は 0 から順に1ずつ増える。
+- `ply` は BoardState と GameAux の中で増えない。
+- `terminal` は高々1件で、最後の記録である。
+- `forfeit` の直後には `terminal` が続く。
+- 理由コードは既知の値だけを使う。
+- `ai_decision` は `result` を持つ。
+
+書き出し（`write_game_record_jsonl`）は、不変条件を満たさない記録を拒否する。
+
 ## Index rule
 
 - `game_id`: 26文字ULID
@@ -124,6 +149,7 @@ passは1手番を正常消化するため `ply + 1`。
 - `event_index`: 0開始、GameAux recordごとに+1
 - 全GameAuxは同じ `game_id + ply` のBoardStateへjoin可能
 - terminalはfinal positionのplyを共有
+- 識別子の組は `game_id + ply + event_index`。`event_index` は同じ `game_id` の中で一意で、記録の並びの順と一致する
 
 ## Runtime architecture
 

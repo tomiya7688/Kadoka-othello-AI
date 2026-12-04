@@ -6,6 +6,7 @@
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/headless.hpp"
 #include "kadoka_othello/obake_kadoka.hpp"
 #include "kadoka_othello/rules.hpp"
@@ -251,6 +252,32 @@ void test_headless_forfeit_policy() {
     KADOKA_REQUIRE(forfeited.forfeits == 1);
     KADOKA_REQUIRE(forfeited.white_wins == 1);
     KADOKA_REQUIRE(forfeited.black_wins == 0);
+
+    // 投了の対局も Game Record として残り、不変条件を満たす（#448）
+    {
+        HeadlessConfig recorded = config;
+        recorded.write_json_lines = false;
+        recorded.forfeit_on_retry_limit = true;
+        std::ostringstream boards;
+        std::ostringstream aux;
+        static_cast<void>(run_games(
+            recorded,
+            AIPackage{&illegal_ai},
+            AIPackage{&random_ai},
+            nullptr,
+            &boards,
+            &aux));
+        std::istringstream board_in(boards.str());
+        std::istringstream aux_in(aux.str());
+        const auto records = read_game_records_jsonl(board_in, aux_in);
+        KADOKA_REQUIRE(records.size() == 1);
+        KADOKA_REQUIRE(validate_game_record(records.front()));
+        const auto& events = records.front().aux_events;
+        KADOKA_REQUIRE(events.size() >= 2);
+        KADOKA_REQUIRE(events[events.size() - 2].event_type == "forfeit");
+        KADOKA_REQUIRE(events.back().event_type == "terminal");
+        KADOKA_REQUIRE(events.back().terminal && events.back().terminal->winner == Winner::White);
+    }
 
     // 方針を切っている時は、従来どおり例外で止める
     config.forfeit_on_retry_limit = false;

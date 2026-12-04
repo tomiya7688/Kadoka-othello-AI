@@ -209,6 +209,10 @@ HeadlessSummary run_games(
                     played = true;
                     break;
                 }
+                // Core が受理しなかった判断は、Runner の出来事として記録する（#448）
+                if (recorder) {
+                    recorder->record_ai_decision(game.ply(), game.current_player(), output.decision);
+                }
                 ++invalid_attempts_this_turn;
             }
 
@@ -227,8 +231,18 @@ HeadlessSummary run_games(
             }
         }
 
+        // 投了は GameAux に forfeit と終局として残す。記録を書き終えてから集計する
+        if (forfeit_by && recorder) {
+            recorder->record_forfeit(game.ply(), *forfeit_by, kAuxReasonInvalidAttemptLimit);
+        }
+        if (recorder) {
+            write_game_record_jsonl(
+                recorder->record(),
+                *board_state_output,
+                *game_aux_output);
+        }
+
         if (forfeit_by) {
-            // 投了扱いの対局は終局していないため、Game Record には残さない
             const std::size_t black_discs = game.board().count(Cell::Black);
             const std::size_t white_discs = game.board().count(Cell::White);
             summary.total_black_discs += black_discs;
@@ -243,13 +257,6 @@ HeadlessSummary run_games(
             }
             ++summary.forfeits;
             continue;
-        }
-
-        if (recorder) {
-            write_game_record_jsonl(
-                recorder->record(),
-                *board_state_output,
-                *game_aux_output);
         }
 
         const auto result = game.result();

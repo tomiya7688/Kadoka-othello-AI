@@ -1,4 +1,5 @@
 #include <cstddef>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -195,11 +196,90 @@ void test_board_state_v2_round_trip_keeps_rules() {
     KADOKA_REQUIRE(from_v1.state.rules.variant == GameVariant::Standard);
 }
 
+// Runner の出来事（判断・投了）と終局の記録が不変条件を満たし、往復しても残ることを確認する（#448）
+void test_runner_events_and_forfeit_round_trip() {
+    Game game(8);
+    GameRecordRecorder recorder(game, "game-runner-events-1");
+    recorder.record_ai_decision(0, Player::Black, decision_error("model_unavailable", "model missing"));
+    recorder.record_ai_decision(0, Player::Black, decision_timeout());
+    // 初期局面には合法手があるので、パスは指せない
+    recorder.record_ai_decision(0, Player::Black, decision_pass());
+    // 手は Core が受理・拒否を記録するので、ここでは書かれない
+    recorder.record_ai_decision(0, Player::Black, decision_from_move(Position{2, 3}));
+    recorder.record_forfeit(0, Player::Black, kAuxReasonInvalidAttemptLimit);
+
+    const GameRecord& record = recorder.record();
+    KADOKA_REQUIRE(record.aux_events.size() == 5);
+    KADOKA_REQUIRE(record.aux_events[0].event_type == "ai_decision");
+    KADOKA_REQUIRE(record.aux_events[0].result && record.aux_events[0].result->detail == std::optional<std::string>("model_unavailable"));
+    KADOKA_REQUIRE(record.aux_events[1].result && record.aux_events[1].result->reason == std::optional<std::string>(kAuxReasonAiTimeout));
+    KADOKA_REQUIRE(record.aux_events[2].result && record.aux_events[2].result->reason == std::optional<std::string>(kAuxReasonPassNotAllowed));
+    KADOKA_REQUIRE(record.aux_events[3].event_type == "forfeit");
+    KADOKA_REQUIRE(record.aux_events[4].event_type == "terminal");
+    KADOKA_REQUIRE(record.aux_events[4].terminal && record.aux_events[4].terminal->winner == Winner::White);
+    KADOKA_REQUIRE(validate_game_record(record));
+
+    // 終局の後ろに記録があると不変条件を破る
+    GameRecord after_terminal = record;
+    after_terminal.aux_events.back().event_index = after_terminal.aux_events.size() - 1;
+    after_terminal.aux_events.push_back(after_terminal.aux_events.back());
+    after_terminal.aux_events.back().event_index = after_terminal.aux_events.size() - 1;
+    KADOKA_REQUIRE(!validate_game_record(after_terminal));
+
+    // 投了の直後に終局が無いと不正
+    GameRecord no_terminal = record;
+    no_terminal.aux_events.pop_back();
+    KADOKA_REQUIRE(!validate_game_record(no_terminal));
+
+    // 既知でない理由コードは拒否する
+    GameRecord unknown_reason = record;
+    unknown_reason.aux_events[1].result->reason = std::string("made_up_reason");
+    KADOKA_REQUIRE(!validate_game_record(unknown_reason));
+
+    // event_index が連続しないと不正
+    GameRecord bad_index = record;
+    bad_index.aux_events[2].event_index = 7;
+    KADOKA_REQUIRE(!validate_game_record(bad_index));
+
+    // 書いて読み直しても、理由と詳細が残る
+    std::ostringstream boards;
+    std::ostringstream aux;
+    write_game_record_jsonl(record, boards, aux);
+    std::istringstream board_in(boards.str());
+    std::istringstream aux_in(aux.str());
+    const auto records = read_game_records_jsonl(board_in, aux_in);
+    KADOKA_REQUIRE(records.size() == 1);
+    KADOKA_REQUIRE(validate_game_record(records.front()));
+    KADOKA_REQUIRE(records.front().aux_events[0].result &&
+                   records.front().aux_events[0].result->detail == std::optional<std::string>("model_unavailable"));
+}
+
+// v1 の旧い記録（detail が無い行）も読めることを確認する（#448）
+void test_v1_aux_without_detail_still_parses() {
+    GameAuxRecord event;
+    event.game_id = "game-v1-1";
+    event.ply = 3;
+    event.event_index = 0;
+    event.event_type = "illegal_move";
+    event.result = GameAuxResult{"illegal", std::string(kAuxReasonIllegalMove), std::nullopt};
+    std::string json = game_aux_record_to_json(event);
+    const std::string detail_key = ",\"detail\":null";
+    const auto position = json.find(detail_key);
+    KADOKA_REQUIRE(position != std::string::npos);
+    json.erase(position, detail_key.size());
+
+    const GameAuxRecord parsed = parse_game_aux_record_json(json);
+    KADOKA_REQUIRE(parsed.result && parsed.result->status == "illegal");
+    KADOKA_REQUIRE(!parsed.result->detail.has_value());
+}
+
 int main() {
     test_ulid_shape();
     test_misere_board_state_is_rejected_in_v1();
     test_board_state_v2_round_trip_keeps_rules();
     test_record_events_and_round_trip();
     test_board_sizes();
+    test_runner_events_and_forfeit_round_trip();
+    test_v1_aux_without_detail_still_parses();
     return 0;
 }
