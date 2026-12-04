@@ -3,6 +3,8 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "kadoka_othello/confidence.hpp"
@@ -396,6 +398,331 @@ void test_raw_signal_provider_fills_only_missing_factors() {
         std::optional<double>{7.0});
 }
 
+// 関数が std::invalid_argument を投げるかを判定する
+template <typename Function>
+bool throws_invalid_argument(Function&& function) {
+    try {
+        function();
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+// 固定の未校正scoreを返すテスト用policy
+class FixedScorePolicy final : public IScorePolicy {
+public:
+    FixedScorePolicy(std::string id, ScorePolicyOutput output)
+        : id_(std::move(id)), output_(std::move(output)) {}
+
+    [[nodiscard]] std::string id() const override { return id_; }
+    [[nodiscard]] std::string version() const override { return "test"; }
+    [[nodiscard]] ScorePolicyOutput evaluate(
+        const ConfidenceSample&,
+        const ConfidenceBoardParameters&) const override {
+        return output_;
+    }
+
+private:
+    std::string id_;
+    ScorePolicyOutput output_;
+};
+
+// 固定値を返すテスト用calibrator（不正値の拒否確認に使う）
+class FixedCalibrator final : public IScoreCalibrator {
+public:
+    explicit FixedCalibrator(double value) : value_(value) {}
+
+    [[nodiscard]] std::string id() const override { return "test.fixed"; }
+    [[nodiscard]] std::string version() const override { return "test"; }
+    [[nodiscard]] double calibrate(double) const override {
+        return value_;
+    }
+
+private:
+    double value_;
+};
+
+// 高信頼sampleに、評価器の不一致が無い（0）factorを足したもの
+ConfidenceSample make_routable_high_sample() {
+    ConfidenceSample sample = make_high_confidence_sample();
+    sample.factors.set(
+        confidence_factor::kEvalModelDisagreement, 0.0);
+    return sample;
+}
+
+void test_score_policy_is_replaceable() {
+    const ConfidenceBoardParameters parameters =
+        find_confidence_board_parameters(
+            default_confidence_board_parameters(), 8);
+    const ConfidenceSample sample = make_low_confidence_sample();
+    const LogisticCalibrator calibrator(1.0, 0.0);
+
+    const BaselineScorePolicy baseline;
+    const ScorePolicyOutput fixed_output = [] {
+        ScorePolicyOutput output;
+        output.value_confidence = 0.9;
+        output.best_move_confidence = 0.8;
+        output.policy_uncertainty = 0.1;
+        output.search_instability = 0.1;
+        output.disagreement = 0.1;
+        output.epistemic_uncertainty = 0.1;
+        output.ood_score = 0.1;
+        output.uncalibrated_routing_score = 0.8;
+        return output;
+    }();
+    const FixedScorePolicy fixed("test.fixed_policy.v1", fixed_output);
+
+    const ConfidenceScoreReport from_baseline =
+        calculate_confidence_scores(
+            sample, parameters, baseline, calibrator, "dataset-a", 0.5);
+    const ConfidenceScoreReport from_fixed =
+        calculate_confidence_scores(
+            sample, parameters, fixed, calibrator, "dataset-a", 0.5);
+
+    // 同じsampleでもpolicyを替えると出力とmetadataが替わる
+    KADOKA_REQUIRE(from_baseline.metadata.policy_id ==
+                   baseline.id());
+    KADOKA_REQUIRE(from_fixed.metadata.policy_id ==
+                   "test.fixed_policy.v1");
+    KADOKA_REQUIRE(from_fixed.scores.value_confidence == 0.9);
+    KADOKA_REQUIRE(from_baseline.scores.value_confidence !=
+                   from_fixed.scores.value_confidence);
+}
+
+void test_calibrator_is_replaceable() {
+    const ConfidenceBoardParameters parameters =
+        find_confidence_board_parameters(
+            default_confidence_board_parameters(), 8);
+    const ConfidenceSample sample = make_routable_high_sample();
+    const BaselineScorePolicy policy;
+
+    // slope=1, intercept=0 は入力をほぼそのまま返す
+    const LogisticCalibrator identity_like(1.0, 0.0);
+    KADOKA_REQUIRE(std::abs(identity_like.calibrate(0.7) - 0.7) < 1e-9);
+
+    // 温度を上げると確信度が0.5側へ寄る（同じ入力で結果が替わる）
+    const TemperatureCalibrator softened(4.0);
+    const LogisticCalibrator steep(3.0, 0.0);
+    const ConfidenceScoreReport with_logistic =
+        calculate_confidence_scores(
+            sample, parameters, policy, steep, "dataset-a", 0.5);
+    const ConfidenceScoreReport with_temperature =
+        calculate_confidence_scores(
+            sample, parameters, policy, softened, "dataset-a", 0.5);
+
+    KADOKA_REQUIRE(with_logistic.routing.calibrator_id ==
+                   steep.id());
+    KADOKA_REQUIRE(with_temperature.routing.calibrator_id ==
+                   softened.id());
+    KADOKA_REQUIRE(
+        with_logistic.routing.final_routing_confidence !=
+        with_temperature.routing.final_routing_confidence);
+    // 温度が1より大きい校正は値を0.5側へ弱める
+    KADOKA_REQUIRE(
+        with_temperature.routing.final_routing_confidence <
+        with_temperature.scores.uncalibrated_routing_score);
+}
+
+void test_scores_are_deterministic() {
+    const ConfidenceBoardParameters parameters =
+        find_confidence_board_parameters(
+            default_confidence_board_parameters(), 8);
+    const ConfidenceSample sample = make_low_confidence_sample();
+    const BaselineScorePolicy policy;
+    const TemperatureCalibrator calibrator(2.0);
+
+    const ConfidenceScoreReport first = calculate_confidence_scores(
+        sample, parameters, policy, calibrator, "dataset-a", 0.5);
+    const ConfidenceScoreReport second = calculate_confidence_scores(
+        sample, parameters, policy, calibrator, "dataset-a", 0.5);
+
+    KADOKA_REQUIRE(first.scores.value_confidence ==
+                   second.scores.value_confidence);
+    KADOKA_REQUIRE(first.scores.search_instability ==
+                   second.scores.search_instability);
+    KADOKA_REQUIRE(first.routing.final_routing_confidence ==
+                   second.routing.final_routing_confidence);
+    KADOKA_REQUIRE(first.metadata.config_hash ==
+                   second.metadata.config_hash);
+    KADOKA_REQUIRE(first.scores.diagnostics.size() ==
+                   second.scores.diagnostics.size());
+}
+
+void test_scores_are_unit_interval_and_reject_invalid() {
+    const ConfidenceBoardParameters parameters =
+        find_confidence_board_parameters(
+            default_confidence_board_parameters(), 8);
+    const ConfidenceSample sample = make_high_confidence_sample();
+    const BaselineScorePolicy policy;
+    const LogisticCalibrator calibrator(1.0, 0.0);
+
+    // 既定policyの全出力は0〜1に収まる
+    const ConfidenceScoreReport report = calculate_confidence_scores(
+        sample, parameters, policy, calibrator, "dataset-a", 0.5);
+    KADOKA_REQUIRE(report.scores.value_confidence >= 0.0 &&
+                   report.scores.value_confidence <= 1.0);
+    KADOKA_REQUIRE(report.routing.final_routing_confidence >= 0.0 &&
+                   report.routing.final_routing_confidence <= 1.0);
+
+    // policyが NaN・Inf・範囲外を返したら拒否する
+    const double bad_values[] = {
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+        -0.1,
+        1.5,
+    };
+    for (const double bad : bad_values) {
+        ScorePolicyOutput output;
+        output.ood_score = bad;
+        const FixedScorePolicy broken("test.broken_policy.v1", output);
+        KADOKA_REQUIRE(throws_invalid_argument([&] {
+            (void)calculate_confidence_scores(
+                sample, parameters, broken, calibrator,
+                "dataset-a", 0.5);
+        }));
+    }
+
+    // calibratorが NaN・範囲外を返したら拒否する
+    for (const double bad : bad_values) {
+        const FixedCalibrator broken(bad);
+        KADOKA_REQUIRE(throws_invalid_argument([&] {
+            (void)calculate_confidence_scores(
+                sample, parameters, policy, broken, "dataset-a", 0.5);
+        }));
+    }
+
+    // calibrator・閾値のパラメータ自体の不正も拒否する
+    KADOKA_REQUIRE(throws_invalid_argument([] {
+        LogisticCalibrator(std::numeric_limits<double>::quiet_NaN(), 0.0);
+    }));
+    KADOKA_REQUIRE(throws_invalid_argument([] {
+        TemperatureCalibrator(0.0);
+    }));
+    KADOKA_REQUIRE(throws_invalid_argument([] {
+        TemperatureCalibrator(-1.0);
+    }));
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        (void)route_to_trusted_lane(
+            report.routing,
+            std::numeric_limits<double>::quiet_NaN());
+    }));
+}
+
+void test_calibration_metadata_is_complete() {
+    const ConfidenceBoardParameters parameters =
+        find_confidence_board_parameters(
+            default_confidence_board_parameters(), 8);
+    const ConfidenceSample sample = make_high_confidence_sample();
+    const BaselineScorePolicy policy;
+    const TemperatureCalibrator calibrator(2.0);
+
+    const ConfidenceScoreReport report = calculate_confidence_scores(
+        sample, parameters, policy, calibrator, "dataset-a", 0.6);
+    const CalibrationMetadata& meta = report.metadata;
+
+    KADOKA_REQUIRE(meta.policy_id == policy.id());
+    KADOKA_REQUIRE(meta.policy_version == policy.version());
+    KADOKA_REQUIRE(meta.calibrator_id == calibrator.id());
+    KADOKA_REQUIRE(meta.calibrator_version == calibrator.version());
+    KADOKA_REQUIRE(meta.calibration_dataset_id == "dataset-a");
+    KADOKA_REQUIRE(meta.board_size == 8);
+    // ply 30 は 8x8 の midgame 範囲（14〜46）に入る
+    KADOKA_REQUIRE(meta.phase == "midgame");
+    KADOKA_REQUIRE(meta.teacher_quality_min == 0.6);
+    KADOKA_REQUIRE(meta.config_hash.size() == 16);
+
+    // calibratorの parameter を変えるとconfig hashも変わる
+    const TemperatureCalibrator other(3.0);
+    const ConfidenceScoreReport changed = calculate_confidence_scores(
+        sample, parameters, policy, other, "dataset-a", 0.6);
+    KADOKA_REQUIRE(changed.metadata.config_hash !=
+                   meta.config_hash);
+
+    // 校正datasetが無い・品質下限が範囲外の結果は作らない
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        (void)calculate_confidence_scores(
+            sample, parameters, policy, calibrator, "", 0.6);
+    }));
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        (void)calculate_confidence_scores(
+            sample, parameters, policy, calibrator, "dataset-a", 1.5);
+    }));
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        ConfidenceBoardParameters ten = parameters;
+        ten.board_size = 10;
+        (void)calculate_confidence_scores(
+            sample, ten, policy, calibrator, "dataset-a", 0.6);
+    }));
+}
+
+void test_component_diagnostics_explain_low_confidence() {
+    const ConfidenceBoardParameters parameters =
+        find_confidence_board_parameters(
+            default_confidence_board_parameters(), 8);
+    const BaselineScorePolicy policy;
+    const LogisticCalibrator calibrator(1.0, 0.0);
+
+    const ConfidenceScoreReport high = calculate_confidence_scores(
+        make_routable_high_sample(), parameters, policy, calibrator,
+        "dataset-a", 0.5);
+    const ConfidenceScoreReport low = calculate_confidence_scores(
+        make_low_confidence_sample(), parameters, policy, calibrator,
+        "dataset-a", 0.5);
+
+    KADOKA_REQUIRE(low.scores.value_confidence <
+                   high.scores.value_confidence);
+
+    // value_confidence の寄与の合計は出力値と一致する（内訳が説明になっている）
+    double contribution_sum = 0.0;
+    bool has_binding = false;
+    for (const ScoreDiagnostic& diagnostic : low.scores.diagnostics) {
+        if (diagnostic.output == "value_confidence") {
+            contribution_sum += diagnostic.contribution;
+        }
+        if (diagnostic.output == "uncalibrated_routing_score" &&
+            diagnostic.factor.rfind("min(", 0) == 0) {
+            has_binding = true;
+        }
+    }
+    KADOKA_REQUIRE(std::abs(contribution_sum -
+                            low.scores.value_confidence) < 1e-9);
+    // 総合値を決めた出力が診断に残る
+    KADOKA_REQUIRE(has_binding);
+}
+
+void test_uncalibrated_score_is_not_used_for_routing() {
+    // 校正前の値は型として routing へ渡せない
+    static_assert(
+        !std::is_convertible_v<double, CalibratedRoutingScore>,
+        "uncalibrated double must not convert to routing score");
+    static_assert(
+        !std::is_convertible_v<ScorePolicyOutput, CalibratedRoutingScore>,
+        "policy output must not convert to routing score");
+
+    const ConfidenceBoardParameters parameters =
+        find_confidence_board_parameters(
+            default_confidence_board_parameters(), 8);
+    const BaselineScorePolicy policy;
+    // 校正前は閾値を超えるが、強い温度校正後は閾値未満になるsample
+    const TemperatureCalibrator strong_softening(8.0);
+    const ConfidenceScoreReport report = calculate_confidence_scores(
+        make_routable_high_sample(), parameters, policy,
+        strong_softening, "dataset-a", 0.5);
+
+    const double threshold = 0.9;
+    KADOKA_REQUIRE(report.scores.uncalibrated_routing_score >= threshold);
+    KADOKA_REQUIRE(report.routing.final_routing_confidence < threshold);
+    KADOKA_REQUIRE(!route_to_trusted_lane(report.routing, threshold));
+
+    // 校正後の値が閾値以上なら信頼レーンへ入る
+    const LogisticCalibrator identity(1.0, 0.0);
+    const ConfidenceScoreReport trusted = calculate_confidence_scores(
+        make_routable_high_sample(), parameters, policy, identity,
+        "dataset-a", 0.5);
+    KADOKA_REQUIRE(route_to_trusted_lane(trusted.routing, threshold));
+}
+
 }  // namespace
 
 int main() {
@@ -405,6 +732,13 @@ int main() {
     test_factor_validation_rejects_invalid_values();
     test_parse_rejects_unknown_schema_and_board_size();
     test_raw_signal_provider_fills_only_missing_factors();
+    test_score_policy_is_replaceable();
+    test_calibrator_is_replaceable();
+    test_scores_are_deterministic();
+    test_scores_are_unit_interval_and_reject_invalid();
+    test_calibration_metadata_is_complete();
+    test_component_diagnostics_explain_low_confidence();
+    test_uncalibrated_score_is_not_used_for_routing();
     test_statistical_helpers();
     test_baseline_confidence_and_exact_endgame();
     test_monte_carlo_and_exact_agreement_affect_priority();

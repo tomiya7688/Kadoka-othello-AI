@@ -214,4 +214,344 @@ void merge_raw_signals(
 [[nodiscard]] ConfidenceSample parse_confidence_sample_json(
     std::string_view json);
 
+/*
+{
+  "責務": { "ScoreDiagnostic": "1つのscore出力がどのfactorからどれだけ寄与したかを記録する" },
+  "フィールド": {
+    "output": "寄与先のscore名（value_confidence等）",
+    "factor": "寄与元のfactor key（欠損時の既定値なら既定値の由来）",
+    "normalized": "0〜1へ正規化した値（trust側またはrisk側は出力の定義に従う）",
+    "contribution": "出力値への寄与量",
+    "defaulted": "出力に寄与factorが1つも無く、出力の既定値を使った時にtrue"
+  },
+  "補足": [
+    "低confidenceの理由を説明するための診断情報で、routingの入力には使わない",
+    "contributionは平均の各要素の寄与（正規化値÷要素数）を表す"
+  ]
+}
+*/
+struct ScoreDiagnostic {
+    std::string output;
+    std::string factor;
+    double normalized{};
+    double contribution{};
+    bool defaulted{false};
+};
+
+/*
+{
+  "責務": { "ScorePolicyOutput": "score policyが返す未校正の出力一式を保持する" },
+  "フィールド": {
+    "value_confidence": "価値評価をどの程度信用できるか（0〜1、高いほど信頼）",
+    "best_move_confidence": "最善手の選択をどの程度信用できるか（0〜1、高いほど信頼）",
+    "policy_uncertainty": "policy分布の不確実性（0〜1、高いほど不確実）",
+    "search_instability": "探索結果のぶれ（0〜1、高いほど不安定）",
+    "disagreement": "AI・評価器間の不一致（0〜1、高いほど不一致）",
+    "epistemic_uncertainty": "モデル知識の不足による不確実性（0〜1、高いほど不確実）",
+    "ood_score": "生成元や局面が学習分布から外れている度合い（0〜1、高いほど外れ）",
+    "uncalibrated_routing_score": "校正前の総合信頼度。診断専用でrouting入力にしない",
+    "diagnostics": "各出力への寄与の内訳"
+  },
+  "補足": [
+    "全フィールドは有限値かつ0〜1の範囲でなければならない（calculate時に検証する）",
+    "欠損factorしか無い出力は、信頼側は0、不確実側は1（不明は不確実側へ倒す）"
+  ]
+}
+*/
+struct ScorePolicyOutput {
+    double value_confidence{};
+    double best_move_confidence{};
+    double policy_uncertainty{1.0};
+    double search_instability{1.0};
+    double disagreement{1.0};
+    double epistemic_uncertainty{1.0};
+    double ood_score{1.0};
+    double uncalibrated_routing_score{};
+    std::vector<ScoreDiagnostic> diagnostics;
+};
+
+/*
+{
+  "責務": { "CalibrationMetadata": "校正済みscoreの再現に必要な版・データ・設定の情報を保持する" },
+  "フィールド": {
+    "policy_id": "使用したscore policyの識別子",
+    "policy_version": "score policyの版",
+    "calibrator_id": "使用したcalibratorの識別子",
+    "calibrator_version": "calibratorの版",
+    "calibration_dataset_id": "校正に使ったdatasetの識別子",
+    "board_size": "局面の盤面サイズ（6・8・10）",
+    "phase": "opening・midgame・endgameのいずれか",
+    "teacher_quality_min": "教師の品質下限（0〜1）",
+    "config_hash": "policy・calibrator・盤面parameterから作る設定hash（16桁の16進数）"
+  },
+  "補足": [
+    "同じ入力と設定なら同じ値になる（決定的）",
+    "calibration_dataset_idが空の場合は校正結果を作らない"
+  ]
+}
+*/
+struct CalibrationMetadata {
+    std::string policy_id;
+    std::string policy_version;
+    std::string calibrator_id;
+    std::string calibrator_version;
+    std::string calibration_dataset_id;
+    std::size_t board_size{8};
+    std::string phase;
+    double teacher_quality_min{0.0};
+    std::string config_hash;
+};
+
+/*
+{
+  "責務": { "CalibratedRoutingScore": "校正済みの総合信頼度だけを保持し、routingへ渡せる唯一の型とする" },
+  "フィールド": {
+    "final_routing_confidence": "calibrator通過後の総合信頼度（0〜1）",
+    "calibrator_id": "校正に使ったcalibratorの識別子"
+  },
+  "補足": [
+    "aggregateのため暗黙変換を持たないaggregateにしている。double等の未校正値から作れない",
+    "作成はcalculate_confidence_scores()だけが行う"
+  ]
+}
+*/
+struct CalibratedRoutingScore {
+    double final_routing_confidence{};
+    std::string calibrator_id;
+};
+
+/*
+{
+  "責務": { "ConfidenceScoreReport": "1件のsampleに対するscore policy・calibrator・metadata・routing入力の結果をまとめる" },
+  "フィールド": {
+    "scores": "score policyの未校正出力（診断用の値を含む）",
+    "routing": "routingへ渡せる校正済みの総合信頼度",
+    "metadata": "再現に必要な版・データ・設定の情報"
+  },
+  "補足": [
+    "routingはscoresではなくroutingだけを見る（未校正値のhard routingを防ぐ）"
+  ]
+}
+*/
+struct ConfidenceScoreReport {
+    ScorePolicyOutput scores;
+    CalibratedRoutingScore routing;
+    CalibrationMetadata metadata;
+};
+
+/*
+{
+  "責務": { "IScorePolicy": "raw factorから未校正のscore一式を計算する差替え可能なpolicyの契約を定義する" },
+  "処理": [
+    "id()とversion()で再現に必要な識別子と版を返す",
+    "evaluate()でsampleと盤面parameterからScorePolicyOutputを返す"
+  ],
+  "補足": [
+    "policyは校正を行わない。返す値は未校正である",
+    "policyが不正な値（NaN・Inf・範囲外）を返した場合、calculate_confidence_scores()が拒否する"
+  ]
+}
+*/
+class IScorePolicy {
+public:
+    virtual ~IScorePolicy() = default;
+
+    // policy識別子を返す（provenance用）
+    [[nodiscard]] virtual std::string id() const = 0;
+    // policyの版を返す（設定変更時は更新する）
+    [[nodiscard]] virtual std::string version() const = 0;
+    // sampleから未校正のscore一式を計算する
+    [[nodiscard]] virtual ScorePolicyOutput evaluate(
+        const ConfidenceSample& sample,
+        const ConfidenceBoardParameters& parameters) const = 0;
+};
+
+/*
+{
+  "責務": { "IScoreCalibrator": "未校正の総合信頼度を校正済みの値へ写す差替え可能なcalibratorの契約を定義する" },
+  "処理": [
+    "id()とversion()で再現に必要な識別子と版を返す",
+    "calibrate()で入力を0〜1の校正済み値へ写す"
+  ],
+  "補足": [
+    "calibratorは入力を非有限値・範囲外として扱わず、呼び出し側が事前に検証する",
+    "出力が不正な場合はcalculate_confidence_scores()が拒否する"
+  ]
+}
+*/
+class IScoreCalibrator {
+public:
+    virtual ~IScoreCalibrator() = default;
+
+    // calibrator識別子を返す（provenance用）
+    [[nodiscard]] virtual std::string id() const = 0;
+    // calibratorの版を返す（parameter変更時は更新する）
+    [[nodiscard]] virtual std::string version() const = 0;
+    // 未校正値（0〜1）を校正済み値へ写す
+    [[nodiscard]] virtual double calibrate(double uncalibrated) const = 0;
+};
+
+/*
+{
+  "責務": { "LogisticCalibrator": "未校正値をlogit空間で線形変換する（Platt scaling）" },
+  "フィールド": {
+    "slope": "logit変換後に掛ける傾き（有限値）",
+    "intercept": "logit変換後に加える切片（有限値）"
+  },
+  "処理": [
+    "入力を端を避けた範囲へ丸めてlogitを取る",
+    "slope倍してinterceptを加える",
+    "シグモイドで0〜1へ戻す"
+  ],
+  "補足": [
+    "slope=1, intercept=0 なら入力をほぼそのまま返す"
+  ]
+}
+*/
+class LogisticCalibrator final : public IScoreCalibrator {
+public:
+    // slopeとinterceptは有限値でなければならない
+    LogisticCalibrator(double slope, double intercept);
+
+    [[nodiscard]] std::string id() const override;
+    [[nodiscard]] std::string version() const override;
+    [[nodiscard]] double calibrate(double uncalibrated) const override;
+
+private:
+    double slope_;
+    double intercept_;
+};
+
+/*
+{
+  "責務": { "TemperatureCalibrator": "未校正値をlogit空間で温度スケーリングする（temperature scaling）" },
+  "フィールド": {
+    "temperature": "logitを割る温度（正の有限値）。1より大きいと確信度を弱める"
+  },
+  "処理": [
+    "入力を端を避けた範囲へ丸めてlogitを取る",
+    "temperatureで割る",
+    "シグモイドで0〜1へ戻す"
+  ],
+  "補足": [
+    "temperature=1 なら入力をほぼそのまま返す"
+  ]
+}
+*/
+class TemperatureCalibrator final : public IScoreCalibrator {
+public:
+    // temperatureは正の有限値でなければならない
+    explicit TemperatureCalibrator(double temperature);
+
+    [[nodiscard]] std::string id() const override;
+    [[nodiscard]] std::string version() const override;
+    [[nodiscard]] double calibrate(double uncalibrated) const override;
+
+private:
+    double temperature_;
+};
+
+/*
+{
+  "責務": { "BaselineScorePolicy": "利用可能なraw factorから既定のscore一式を計算する参照実装" },
+  "処理": [
+    "生成元・探索量・一致度・分散などを0〜1のtrust/riskへ正規化する",
+    "各出力は関係するfactorの平均で作り、欠損だけの出力は安全側の既定値にする",
+    "final_routing_confidenceの候補として、信頼側の出力の最小値を校正前の総合値にする"
+  ],
+  "補足": [
+    "weightや既定値は正しい定義ではなく差替え可能な初期値である",
+    "policyのversionは計算式を変えたら更新する"
+  ]
+}
+*/
+class BaselineScorePolicy final : public IScorePolicy {
+public:
+    [[nodiscard]] std::string id() const override;
+    [[nodiscard]] std::string version() const override;
+    [[nodiscard]] ScorePolicyOutput evaluate(
+        const ConfidenceSample& sample,
+        const ConfidenceBoardParameters& parameters) const override;
+};
+
+/*
+{
+  "責務": { "calculate_confidence_scores": "policy・calibrator・metadataを組み合わせて1件のsampleのscoreを決定的に計算する" },
+  "処理": [
+    "parametersの盤面サイズがsampleと一致するか検証する",
+    "校正用contextのdataset idと教師品質下限を検証する",
+    "policyで未校正のscore一式を計算し、各値が有限値かつ0〜1か検証する",
+    "総合値だけをcalibratorへ通し、結果が0〜1か検証する",
+    "config_hashを含むmetadataを作り、routing入力を校正済みの型で包んで返す"
+  ],
+  "引数": {
+    "sample": "対象のconfidence sample",
+    "parameters": "sampleと同じ盤面サイズのparameter",
+    "policy": "未校正scoreを計算するpolicy",
+    "calibrator": "総合値を校正するcalibrator",
+    "context": "校正に使ったdataset idと教師品質下限"
+  },
+  "戻り値": { "report": "scoreとrouting入力とmetadataを含むreport" },
+  "副作用": { "なし": "入力を変更せず、同じ入力から同じ結果を返す" },
+  "エラー": {
+    "std::invalid_argument": "盤面サイズの不一致、dataset idの空、品質下限の範囲外、NaN・Inf・0〜1外のscore"
+  },
+  "補足": [
+    "uncalibrated_routing_scoreは診断用で、routingへは校正済みのroutingだけを渡す"
+  ]
+}
+*/
+[[nodiscard]] ConfidenceScoreReport calculate_confidence_scores(
+    const ConfidenceSample& sample,
+    const ConfidenceBoardParameters& parameters,
+    const IScorePolicy& policy,
+    const IScoreCalibrator& calibrator,
+    const std::string& calibration_dataset_id,
+    double teacher_quality_min);
+
+/*
+{
+  "責務": { "route_to_trusted_lane": "校正済みの総合信頼度を閾値と比べ、信頼レーンへ入れるかを決める" },
+  "処理": [
+    "thresholdが0〜1の有限値か検証する",
+    "校正済みの総合信頼度が閾値以上か判定する"
+  ],
+  "引数": {
+    "score": "calculate_confidence_scores()が作った校正済みの総合信頼度",
+    "threshold": "信頼レーンへ入る下限（0〜1）"
+  },
+  "戻り値": { "trusted": "信頼レーンへ入る時true（人手の再評価対象にしない側）" },
+  "エラー": { "std::invalid_argument": "thresholdが0〜1外、またはNaN・Inf" },
+  "補足": [
+    "引数はCalibratedRoutingScoreに限定し、未校正のdoubleや診断値を渡せないようにしている"
+  ]
+}
+*/
+[[nodiscard]] bool route_to_trusted_lane(
+    const CalibratedRoutingScore& score,
+    double threshold);
+
+/*
+{
+  "責務": { "confidence_config_hash": "policy・calibrator・盤面parameterから再現用の設定hashを作る" },
+  "処理": [
+    "識別子・版・盤面parameterを固定順の文字列へ直列化する",
+    "文字列からFNV-1a 64bitで16桁の16進数を作る"
+  ],
+  "引数": {
+    "policy": "使用するpolicy",
+    "calibrator": "使用するcalibrator",
+    "parameters": "使用する盤面parameter"
+  },
+  "戻り値": { "hash": "16桁の16進数の文字列" },
+  "補足": [
+    "暗号用途ではなく、設定が変わったかを追跡するための識別子である"
+  ]
+}
+*/
+[[nodiscard]] std::string confidence_config_hash(
+    const IScorePolicy& policy,
+    const IScoreCalibrator& calibrator,
+    const ConfidenceBoardParameters& parameters);
+
 }  // namespace kadoka::othello

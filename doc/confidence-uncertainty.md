@@ -198,6 +198,79 @@ ConfidenceSample
 
 raw factorを保存する理由はこのため。
 
+## Score policy / Calibrator
+
+raw factorから未校正のscore一式を `IScorePolicy` で計算し、総合値だけを `IScoreCalibrator` で校正します。routingへ渡せるのは校正済みの `CalibratedRoutingScore` だけで、未校正のdoubleや診断値は型として渡せません。
+
+```text
+raw factors
+  -> IScorePolicy（未校正）       ScorePolicyOutput
+  -> IScoreCalibrator（総合値のみ） CalibratedRoutingScore
+  -> route_to_trusted_lane()
+```
+
+### 出力
+
+`ScorePolicyOutput` は次の値を0〜1で持ちます。
+
+- `value_confidence`: 価値評価の信頼度。高いほど信頼
+- `best_move_confidence`: 最善手選択の信頼度。高いほど信頼
+- `policy_uncertainty`: policy分布の不確実性。高いほど不確実
+- `search_instability`: 探索結果のぶれ。高いほど不安定
+- `disagreement`: AI・評価器間の不一致。高いほど不一致
+- `epistemic_uncertainty`: モデル知識の不足による不確実性。高いほど不確実
+- `ood_score`: 学習分布からの外れ度。高いほど外れ
+- `uncalibrated_routing_score`: 校正前の総合値。診断専用で、routingには使いません
+
+各出力は関係するfactorを0〜1へ正規化した値の平均です。信頼側（`value_confidence`・`best_move_confidence`）は欠損だけなら0、不確実側（それ以外）は欠損だけなら1にします。不明な値は安全側（不確実側）へ倒します。
+
+`uncalibrated_routing_score` は信頼側の出力の最小値です。最も弱い観点で総合値が決まるようにし、どの出力が決めたかを診断へ残します。
+
+### Policy I/F
+
+`IScorePolicy` は `id()`・`version()`・`evaluate()` を持ちます。`BaselineScorePolicy`（`kadoka.score_policy.baseline.v1`）を既定とし、別policyへ差し替えられます。policyは校正を行いません。
+
+### Calibrator I/F
+
+`IScoreCalibrator` は `id()`・`version()`・`calibrate()` を持ちます。
+
+- `LogisticCalibrator(slope, intercept)`: Platt scaling。logit空間で線形変換します。
+- `TemperatureCalibrator(temperature)`: temperature scaling。logitを温度で割ります。温度が1より大きいと0.5側へ寄ります。
+
+isotonic・board-size/phase bucketは未実装です。追加時は同じI/Fを実装します。`version()` には校正parameterを含め、設定変更がhashへ反映されるようにします。
+
+### 必須metadata
+
+`calculate_confidence_scores()` は `CalibrationMetadata` を必ず付けます。
+
+- `policy_id` / `policy_version`
+- `calibrator_id` / `calibrator_version`
+- `calibration_dataset_id`: 空の時は結果を作りません
+- `board_size`
+- `phase`: `opening`・`midgame`・`endgame` のいずれか。盤面parameterの `midgame_ply_begin` / `midgame_ply_end` から決めます
+- `teacher_quality_min`: 0〜1
+- `config_hash`: policy・calibrator・盤面parameterを固定順に直列化したFNV-1a 64bitの16桁16進数
+
+### 検証と決定性
+
+- 同じ入力と設定から同じ結果を返します（副作用なし）。
+- policyの各出力、診断の寄与、calibratorの出力は有限値かつ0〜1でなければ拒否します（`std::invalid_argument`）。
+- 盤面サイズがparameterと一致しない時、校正datasetが空の時、品質下限が0〜1外の時は拒否します。
+
+### 診断
+
+`ScoreDiagnostic` は、どの出力へどのfactorがどれだけ寄与したかを記録します。寄与の合計は出力値と一致します。欠損factorは寄与に含めず、出力全体に寄与が無い時だけ `defaulted` を立てます。低confidenceの理由はこの内訳から説明します。
+
+### Routing
+
+`route_to_trusted_lane(CalibratedRoutingScore, threshold)` は校正済みの総合値だけを閾値と比べます。`CalibratedRoutingScore` は集成体で、doubleから暗黙に作れません。そのため未校正値をhard routingへ使うと型で防げます。
+
+### 判断
+
+- 既定の重みや閾値は正しい定義ではなく、差替え可能な初期値です。
+- 校正は総合値だけに適用します。他の出力は未校正のまま診断に出します。
+- 評価器の不一致factor（`eval_model_disagreement`）が無いsampleは、epistemic_uncertaintyが1（不明）になり、総合値は0になります。多評価器のデータが無いsampleを信頼レーンへ入れないための安全側の既定値です。
+
 ## 盤面size別parameter
 
 `ConfidenceBoardParameters` を6x6 / 8x8 / 10x10で別設定できる。
