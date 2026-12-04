@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て）。同一 family の重複統合、exact holdout 評価、budget と resume、危険手の hard negative は未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合）。exact holdout 評価、budget と resume、危険手の hard negative は未実装。
 - 最終確認日: 2026-12-04
 - 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
@@ -201,6 +201,30 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 - 盤面の8対称形が同じ `family_id` を持つこと。手番・規則・石の位置が違えば別の値になること。
 - 6 局面（それぞれ8対称形）を分割すると、跨がりが0件で、train と validation の両方に入ること。側を1件だけ反転させると跨がりとして検出されること。
 
+## 同一 family の重複ラベルの統合
+
+同じ D4 family（8対称形を含む）の局面に、複数の `TeacherLabel` があることがある。例えば、同じ局面を別の対称形で記録した2件や、再評価で作られた版の違うラベルなどである。この節は、そのうち残すものを決める規則を定める。
+
+- 実装: `src/kadoka_othello/family_label_merge.hpp` / `src/kadoka_othello/family_label_merge.cpp`。純粋関数 `merge_family_labels()` と、決定を残す `family_label_merge_to_json()`。
+- 入力（`FamilyLabelInput`）: ラベルと、元の局面から正準形へ移した対称変換（`transform_from_raw`）の組。`TeacherLabel` は盤面を持たないため、変換は呼び出し側が `make_canonical_family()` の結果から渡す。
+- 群の作り方: `family_id` と `selected_move` の両方がある時だけ、着手位置を変換で正準形へ写し、`(family_id, 正準手)` の群を作る。
+  - 同じ family でも正準手が違えば別の群になり、統合しない。不一致の手を潰さないため。
+  - `family_id` か `selected_move` が無いラベルは統合の対象外として、そのまま残す（`unmerged_count` に数える）。
+- 代表の選び方: 群の中で次の順に比べ、最初に差がつくもので決める。
+  1. 品質: T0 > T1 > T2 > T3 > T4（品質の値が小さい方が強い）。
+  2. 版（`label_version`）: 大きい方（新しい方）。
+  3. `label_id`: 小さい方。
+- 除外の扱い: 代表以外は残さず消すのではなく、`exclusions` に全内容（昇格履歴を含む）と代表の `label_id`、除外理由を入れて返す。上書きしない原則を守るため、呼び出し側はこれを保存する。
+- 除外理由（`kadoka.family_label_merge.v1` の `reason`）:
+  - `lower_quality`: 代表より品質が低い。
+  - `older_version`: 同じ品質で、代表より版が古い。
+  - `larger_label_id`: 同じ品質・同じ版で、代表より `label_id` が大きい。
+- 結果: `kept`（残すラベル。入力と同じ順。群の代表と統合対象外を含む）と `exclusions`（除外したラベル。入力と同じ順）。`kept` と `exclusions` を合わせると入力件数と一致する。
+- 不正な入力: `label_id` が空、または同じ `label_id` が2件以上ある時は `std::invalid_argument`。代表を一意に決められないため。`selected_move` が盤面の外にある時も `std::invalid_argument`（`map_move_to_canonical` と同じ）。
+- JSON: `kadoka.family_label_merge.v1` の1行 JSON。`counts`（`input`・`kept`・`excluded`・`groups`・`unmerged`）、`kept`（`label_id`・`family_id`（10進数の文字列）・`teacher_quality`・`label_version`）、`exclusions`（`reason`・`representative_label_id`・`family_id`・`canonical_move`・`label`（`teacher_label_to_json()` の全内容））。除外したラベルの全内容を含むため、統合の前の情報を JSON から戻せる。
+- 検査（`src/tests/family_label_merge_tests.cpp`、`kadoka_family_label_merge_tests`）: 90度回転した対称形の重複が1件に統合されること、T0 が新しい版の T2 より優先されること、品質の順（T1 が T2 より強い）、同じ品質で版が新しい方が残ること、同じ版で `label_id` が小さい方が残ること、除外したラベルの履歴が残り JSON にも出ること、family_id が違うものは統合されないこと、同じ family でも正準手が違えば統合されないこと、family_id や着手が無いラベルは統合されないこと、空入力、JSON が厳密に読めること、不正な入力の拒否。
+- 規則を変える時は、代表の選び方を変えた版として扱い、既存の統合結果と比べられるように `kadoka.family_label_merge.v1` の版を上げる。
+
 ## JSON
 
 `teacher_label_to_json()` は1行の `kadoka.teacher_label.v1` を返す。`teacher_label_from_json()` は同じ形式を読む（未知の項目は無視し、family_id の無い旧形式も読む）。主なフィールドは次の通り。
@@ -220,7 +244,6 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 ## 未実装（残件）
 
 - 決定的な反復深化探索の記録を作る探索側（深さごとの結果を `StrongSearchRecord` へ書き出す経路）。既存の `RelabelEngineResult` は深さを1つ（`metrics.depth`）しか持たず、PV・境界・深さごとの最善手を持たないため、本単位では判定と割り当てだけを作った。
-- 同一 family の重複ラベルの統合（どの label を残すかの規則は、label の upgrade と合わせて決める）。
 - 教師ラベル（`TeacherLabel`）の着手位置を正準形へ写す書き出し。本単位は写像の関数だけを作った。
 - exact holdout による teacher 精度評価（best move match・regret MAE 等）。
 - budget・checkpoint・resume（同じ work item を二重計上しない）。
@@ -238,5 +261,7 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 - `src/tests/canonical_family_tests.cpp`（`kadoka_canonical_family_tests`）
 - `src/kadoka_othello/family_split.hpp` / `src/kadoka_othello/family_split.cpp`
 - `src/tests/family_split_tests.cpp`（`kadoka_family_split_tests`）
+- `src/kadoka_othello/family_label_merge.hpp` / `src/kadoka_othello/family_label_merge.cpp`（同一 family の重複ラベルの統合）
+- `src/tests/family_label_merge_tests.cpp`（`kadoka_family_label_merge_tests`）
 - 正準化の土台: `src/kadoka_othello/position_identity.hpp`（`map_position_under_symmetry()` を含む）
 - 入力: `src/kadoka_othello/relabel.hpp` の `RelabelRecord`

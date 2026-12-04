@@ -127,6 +127,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/relabel.cpp
         src/teacher_label.cpp
         src/kadoka_othello/candidate_coverage.cpp
+        src/kadoka_othello/family_label_merge.cpp
     )
 
     target_include_directories(kadoka_othello_creator_support
@@ -857,6 +858,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_teacher_label_tests
             COMMAND kadoka_teacher_label_tests
+        )
+
+        add_executable(kadoka_family_label_merge_tests
+            src/tests/family_label_merge_tests.cpp
+        )
+
+        target_link_libraries(kadoka_family_label_merge_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_family_label_merge_tests
+            COMMAND kadoka_family_label_merge_tests
         )
 
         add_executable(kadoka_candidate_coverage_tests
