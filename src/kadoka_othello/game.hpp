@@ -59,9 +59,30 @@ struct GameEvent {
 using GameEventListener = std::function<void(const GameEvent&)>;
 using GameEventListenerId = std::uint64_t;
 
+/*
+{
+  "責務": { "GameConfig": "対局の盤面サイズと規則の識別子を1つにまとめる（#449）" },
+  "フィールド": {
+    "board_size": "盤面の一辺",
+    "rules": "勝敗規則の識別子。リセットしても保持する"
+  }
+}
+*/
+struct GameConfig {
+    std::size_t board_size{8};
+    RulesetIdentity rules{};
+};
+
 class Game {
 public:
     explicit Game(std::size_t board_size = 8);
+    /*
+    {
+      "責務": { "Game(config)": "設定を指定して対局を作る。リセットしても設定は変わらない" },
+      "引数": { "config": "盤面サイズと規則の識別子" }
+    }
+    */
+    explicit Game(GameConfig config);
     /*
     {
       "責務": { "Game": "盤面サイズと規則の識別子を指定して対局を作る" },

@@ -33,6 +33,16 @@ Game::Game(std::size_t board_size, RulesetIdentity rules)
     update_finished_state();
 }
 
+/*
+{
+  "責務": { "Game(config)": "設定から対局を作る" },
+  "処理": ["盤面サイズと規則の識別子で Game(board_size, rules) に委譲する"],
+  "引数": { "config": "盤面サイズと規則の識別子" }
+}
+*/
+Game::Game(GameConfig config)
+    : Game(config.board_size, config.rules) {}
+
 RulesetIdentity Game::rules() const noexcept {
     return rules_;
 }

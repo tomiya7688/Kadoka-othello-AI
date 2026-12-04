@@ -129,6 +129,25 @@ void test_game_rules_contract() {
 }
 
 // 勝者は規則によって変わることを確認する（ミゼールは石数の少ない側が勝つ）
+// 設定から対局を作り、リセットしても盤面サイズと規則が保たれることを確認する（#449）
+void test_game_config_survives_reset() {
+    Game game(GameConfig{6, RulesetIdentity{GameVariant::Misere}});
+    KADOKA_REQUIRE(game.board().size() == 6);
+    KADOKA_REQUIRE(game.rules().variant == GameVariant::Misere);
+
+    const auto moves = game.legal_moves();
+    KADOKA_REQUIRE(!moves.empty());
+    KADOKA_REQUIRE(game.play(moves.front()));
+    KADOKA_REQUIRE(game.ply() == 1);
+
+    game.reset();
+    KADOKA_REQUIRE(game.ply() == 0);
+    KADOKA_REQUIRE(game.current_player() == Player::Black);
+    KADOKA_REQUIRE(game.board().size() == 6);
+    KADOKA_REQUIRE(game.rules().variant == GameVariant::Misere);
+    KADOKA_REQUIRE(game.rules().rules_version == 1);
+}
+
 void test_decide_winner_by_variant() {
     KADOKA_REQUIRE(decide_winner(10, 6, GameVariant::Standard) == Winner::Black);
     KADOKA_REQUIRE(decide_winner(10, 6, GameVariant::Misere) == Winner::White);
@@ -196,6 +215,7 @@ int main() {
         test_protocol_json_selects_version_by_rules();
         test_game_rules_contract();
         test_decide_winner_by_variant();
+        test_game_config_survives_reset();
         test_finished_game_winner_follows_variant();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
