@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -172,6 +173,193 @@ select_reanalysis_samples(
     const std::vector<ConfidenceBoardParameters>& parameters,
     std::size_t max_samples,
     std::uint64_t seed);
+
+// 再評価対象に選ばれた理由。1件が複数の理由を持てる（provenance用）
+enum class ReanalysisReason {
+    kRandomAudit,
+    kLowConfidence,
+    kDisagreement,
+    kCloseCandidate,
+    kExactSolvable,
+};
+
+// 枠を得た段階。どの規則で選ばれたかを記録する
+enum class ReanalysisStage {
+    kRandomAudit,
+    kSourceFloor,
+    kPriority,
+};
+
+/*
+{
+  "責務": { "ReanalysisPolicy": "再評価の理由ごとの加点と閾値を定義する差替え可能な設定" },
+  "フィールド": {
+    "low_confidence_threshold": "confidenceがこれ未満なら low-confidence（0〜1）",
+    "disagreement_threshold": "不一致factorがこれ以上なら disagreement（0〜1）",
+    "close_candidate_gap": "top_candidate_gapがこれ未満なら close-candidate",
+    "exact_solvable_requires_no_agreement": "exact候補のうち exact_endgame_agreement が未取得の時だけ exact-solvable とするか",
+    "*_bonus": "各理由の加点。ranking_score = reanalysis_priority + 理由加点の合計"
+  },
+  "補足": [
+    "既定値は差替え可能な初期値で、正しい定義ではない",
+    "加点は並べ替えにだけ使い、confidenceや校正値には影響させない"
+  ]
+}
+*/
+struct ReanalysisPolicy {
+    double low_confidence_threshold{0.5};
+    double disagreement_threshold{0.5};
+    double close_candidate_gap{0.1};
+    bool exact_solvable_requires_no_agreement{true};
+    double low_confidence_bonus{0.25};
+    double disagreement_bonus{0.25};
+    double close_candidate_bonus{0.1};
+    double exact_solvable_bonus{0.25};
+};
+
+/*
+{
+  "責務": { "ReanalysisQuota": "source単位・slice単位の再評価件数の上限を定める" },
+  "フィールド": {
+    "max_per_source": "1つのsource_idから選ぶ最大件数（0は無制限）",
+    "max_per_slice": "1つのslice（盤面size×段階）から選ぶ最大件数（0は無制限）"
+  }
+}
+*/
+struct ReanalysisQuota {
+    std::size_t max_per_source{0};
+    std::size_t max_per_slice{0};
+};
+
+/*
+{
+  "責務": { "ReanalysisBudget": "1回の再評価計画の件数・計算量・quotaの上限を定める" },
+  "フィールド": {
+    "max_samples": "選ぶ最大件数",
+    "max_compute_cost": "選んだ件数のcompute_costの合計上限（既定は無制限）",
+    "quota": "source単位・slice単位の上限"
+  },
+  "補足": [
+    "予算に収まらない高優先の候補は飛ばし、残りの予算で収まる候補を選ぶ"
+  ]
+}
+*/
+struct ReanalysisBudget {
+    std::size_t max_samples{0};
+    double max_compute_cost{std::numeric_limits<double>::infinity()};
+    ReanalysisQuota quota;
+};
+
+/*
+{
+  "責務": { "ReanalysisInput": "再評価計画の1候補。sourceと計算コストを持つ" },
+  "フィールド": {
+    "source_id": "quotaと飢餓防止の単位となるデータ源の識別子（空不可）",
+    "sample": "評価対象のconfidence sample",
+    "compute_cost": "この候補を再評価する計算量（有限かつ0より大きい値）"
+  }
+}
+*/
+struct ReanalysisInput {
+    std::string source_id;
+    ConfidenceSample sample;
+    double compute_cost{1.0};
+};
+
+/*
+{
+  "責務": { "ReanalysisPlanItem": "選ばれた1候補と、その選択の根拠（provenance）を表す" },
+  "フィールド": {
+    "input_index": "入力配列での位置",
+    "game_id": "候補sampleのgame_id",
+    "ply": "候補sampleの手数",
+    "source_id": "候補のsource",
+    "slice_id": "候補のslice（盤面size と段階。例: 8x8/midgame）",
+    "stage": "枠を得た段階",
+    "reasons": "該当した理由の一覧（入力に該当理由が無ければ空）",
+    "ranking_score": "reanalysis_priority に理由加点を足した並べ替え値",
+    "estimate": "calculatorが返した推定値",
+    "compute_cost": "この候補の計算量",
+    "calculator_id": "推定に使ったcalculatorの識別子"
+  }
+}
+*/
+struct ReanalysisPlanItem {
+    std::size_t input_index{};
+    std::string game_id;
+    std::size_t ply{};
+    std::string source_id;
+    std::string slice_id;
+    ReanalysisStage stage{ReanalysisStage::kPriority};
+    std::vector<ReanalysisReason> reasons;
+    double ranking_score{};
+    ConfidenceEstimate estimate;
+    double compute_cost{};
+    std::string calculator_id;
+};
+
+/*
+{
+  "責務": { "ReanalysisPlan": "予算内で選ばれた再評価候補の順序付き一覧を表す" },
+  "フィールド": {
+    "items": "選択順（監査→source飢餓防止→priority順の順で並ぶ。各項目の stage で区別する）",
+    "used_compute_cost": "選んだ候補のcompute_costの合計"
+  }
+}
+*/
+struct ReanalysisPlan {
+    std::vector<ReanalysisPlanItem> items;
+    double used_compute_cost{0.0};
+};
+
+/*
+{
+  "責務": { "plan_reanalysis_queue": "候補を理由付きで順位付けし、件数・計算量・quotaの予算内で再評価対象を選ぶ" },
+  "処理": [
+    "各候補をcalculatorで推定し、理由（low-confidence等）を判定する",
+    "ranking_score（priority＋理由加点）の降順に並べ、同点は source_id・game_id・ply の順で決める",
+    "high-confidenceのrandom auditを、ranking順にseedで決まる乱数で選ぶ",
+    "各sourceの最上位候補を1件ずつ選ぶ（飢餓防止）",
+    "残りの枠を ranking 順に、件数・計算量・quotaに収まる候補で埋める"
+  ],
+  "引数": {
+    "inputs": "候補の一覧（順序に依らず同じ結果になる）",
+    "calculator": "推定に使うcalculator",
+    "parameters": "盤面size別parameter",
+    "policy": "理由の閾値と加点",
+    "budget": "件数・計算量・quotaの上限",
+    "seed": "random auditの乱数seed（0は1として扱う）"
+  },
+  "戻り値": { "plan": "選ばれた候補の順序付き計画" },
+  "副作用": { "なし": "入力と設定を読むだけで、外部状態を変えない" },
+  "エラー": { "std::invalid_argument": "source_idが空、compute_costが有限かつ正でない、policyの閾値・加点が有限でない場合" },
+  "補足": [
+    "同じ入力と設定と seed からは同じ計画を返す",
+    "source飢餓防止は、sourceごとに最低1件を予算内で保証する方式である"
+  ]
+}
+*/
+[[nodiscard]] ReanalysisPlan plan_reanalysis_queue(
+    const std::vector<ReanalysisInput>& inputs,
+    const IConfidenceCalculator& calculator,
+    const std::vector<ConfidenceBoardParameters>& parameters,
+    const ReanalysisPolicy& policy,
+    const ReanalysisBudget& budget,
+    std::uint64_t seed);
+
+/*
+{
+  "責務": { "reanalysis_plan_to_json": "再評価計画を provenance 付きのJSON文字列へ変換する" },
+  "処理": [
+    "各選択項目の source・slice・段階・理由・推定値・計算量・calculator識別子を書き出す"
+  ],
+  "引数": { "plan": "変換する再評価計画" },
+  "戻り値": { "json": "provenance付きJSON文字列（キーの順序は固定）" },
+  "副作用": { "なし": "文字列を返すだけで、ファイルへ書かない" }
+}
+*/
+[[nodiscard]] std::string reanalysis_plan_to_json(
+    const ReanalysisPlan& plan);
 
 [[nodiscard]] double normalized_policy_entropy(
     const std::vector<double>& policy);

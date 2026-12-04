@@ -1,5 +1,21 @@
 # Confidence / Uncertainty / 再評価優先度
 
+> この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
+
+## 要約
+
+学習sampleの信頼度（confidence）・不確実性（uncertainty）・再評価優先度を、差替え可能な計算とAI Creator側の予算計画として扱う。raw factorを正本にし、式・重み・閾値は差替え可能な初期値とする。再評価計画は件数・計算量・source/slice quotaの予算内で、理由付きの候補を選び、source飢餓を防ぐ。実装は `src/kadoka_othello/confidence.hpp` と `src/confidence.cpp` にある。
+
+## 目的
+
+学習sampleのどこを再評価（relabel・exact solver・追加探索）へ回すかを、再現可能な規則で決める。どの候補がなぜ選ばれたかをprovenanceとして残し、計算量を予算内に抑える。
+
+## 状態
+
+実装済み。Core APIには入らず、Creator/Datasetの内部で使う。
+
+最終確認日: 2026-12-04
+
 この機能はAI Creator / Dataset Tooling側で、学習sample・局面・候補評価の「どの程度信用できるか」と「追加計算をどこへ使うか」を扱う。
 
 Core APIのfieldではない。
@@ -304,6 +320,59 @@ isotonic・board-size/phase bucketは未実装です。追加時は同じI/Fを�
 3. 残り枠を `reanalysis_priority` 降順で埋める
 
 random auditはexplicit seedを受け、test/experimentを再現可能にする。
+
+### 予算つき再評価計画
+
+`plan_reanalysis_queue()` は、候補一覧から件数・計算量・quotaの予算内で再評価対象を選び、選択理由を `ReanalysisPlan` に残します。既存の `select_reanalysis_samples()` は件数だけの互換APIとして残します。
+
+```text
+ReanalysisInput（source_id・sample・compute_cost）
+  -> IConfidenceCalculator で推定
+  -> 理由の判定（low-confidence・disagreement・close-candidate・exact-solvable）
+  -> ranking_score = reanalysis_priority + 理由加点
+  -> 並べ替え（同点は source_id・game_id・ply の順）
+  -> random audit -> source飢餓防止 -> 残り枠を ranking 順に埋める
+  -> ReanalysisPlan（選択順と provenance）
+```
+
+#### 理由
+
+| 理由 | 判定 | 既定の加点 |
+| --- | --- | --- |
+| `low_confidence` | confidence が `low_confidence_threshold`（0.5）未満 | 0.25 |
+| `disagreement` | 不一致factor（move・value・eval）のどれかが `disagreement_threshold`（0.5）以上 | 0.25 |
+| `close_candidate` | `top_candidate_gap` が `close_candidate_gap`（0.1）未満 | 0.1 |
+| `exact_solvable` | exact候補で `exact_endgame_agreement` が未取得 | 0.25 |
+| `random_audit` | 高confidenceのsampleを設定確率で選んだ（explicit seed） | 加点なし |
+
+加点は並べ替えにだけ使い、confidence・校正値・routingには影響させません。
+
+#### 予算
+
+`ReanalysisBudget` は次の上限を持ちます。
+
+- `max_samples`: 選ぶ最大件数
+- `max_compute_cost`: 選んだ候補の `compute_cost` の合計上限（既定は無制限）
+- `quota.max_per_source`: 1つのsourceから選ぶ最大件数（0は無制限）
+- `quota.max_per_slice`: 1つのsliceから選ぶ最大件数（0は無制限）
+
+sliceは盤面sizeと段階の組で、`8x8/midgame` の形式です。予算に収まらない候補は飛ばし、残りの予算で収まる候補を選びます。`compute_cost` は呼び出し側が与える見積もりで、計画は実測時間を見ません。
+
+#### 飢餓防止
+
+件数の予算がある限り、sourceごとに最低1件を選びます。ranking上位の候補だけで枠が埋まり、一部のsourceが一度も選ばれない状態を防ぎます。件数がsource数より少ない時は、ranking上位のsourceから順に選びます。選択段階は `source_floor` として記録します。
+
+#### 決定性とprovenance
+
+- 同じ候補・設定・seedからは同じ計画を返します。候補の入力順を変えても、選ばれる候補と順序は変わりません。
+- `reanalysis_plan_to_json()` は、選択項目ごとに game_id・ply・source_id・slice_id・段階（`random_audit`・`source_floor`・`priority`）・理由・ranking_score・推定値・compute_cost・calculator_id を書き出します。
+- JSONの保存先は呼び出し側が決めます。計画自体はファイルを書きません。
+
+#### 判断
+
+- 理由の閾値と加点は差替え可能な初期値であり、正しい定義ではありません。
+- 件数だけの `select_reanalysis_samples()` と違い、予算は件数・計算量・quotaの3つで決めます。
+- 既存の random audit は計画の最初の段階として残し、高confidenceを完全には信用しない方針を変えません。
 
 ## High-confidence audit
 

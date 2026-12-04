@@ -723,6 +723,346 @@ void test_uncalibrated_score_is_not_used_for_routing() {
     KADOKA_REQUIRE(route_to_trusted_lane(trusted.routing, threshold));
 }
 
+// 再評価候補を作る。factorで理由を決め、source・game・plyで識別する
+ReanalysisInput make_reanalysis_input(
+    const std::string& source,
+    const std::string& game,
+    std::size_t ply,
+    const ConfidenceSample& base,
+    double cost) {
+    ReanalysisInput input;
+    input.source_id = source;
+    input.sample = base;
+    input.sample.game_id = game;
+    input.sample.ply = ply;
+    input.compute_cost = cost;
+    return input;
+}
+
+// 予算の件数だけ見るための既定値（random auditは無効）
+std::vector<ConfidenceBoardParameters> no_audit_parameters() {
+    auto parameters = default_confidence_board_parameters();
+    for (auto& item : parameters) {
+        item.high_confidence_audit_rate = 0.0;
+    }
+    return parameters;
+}
+
+// 理由の一覧に指定の理由が含まれるかを返す
+bool has_reanalysis_reason(
+    const ReanalysisPlanItem& item,
+    ReanalysisReason reason) {
+    for (const ReanalysisReason value : item.reasons) {
+        if (value == reason) return true;
+    }
+    return false;
+}
+
+// 選択結果の並びを source・game・ply の列として比べる
+std::string plan_identity(const ReanalysisPlan& plan,
+                          const std::vector<ReanalysisInput>& inputs) {
+    std::string identity;
+    for (const ReanalysisPlanItem& item : plan.items) {
+        const ReanalysisInput& input = inputs[item.input_index];
+        identity += input.source_id + "|" + input.sample.game_id + "|" +
+            std::to_string(input.sample.ply) + ";";
+    }
+    return identity;
+}
+
+void test_reanalysis_reasons_are_recorded() {
+    const auto parameters = no_audit_parameters();
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+
+    ConfidenceSample disagreement = make_high_confidence_sample();
+    disagreement.factors.set(
+        confidence_factor::kMultiAiMoveDisagreement, 1.0);
+
+    ConfidenceSample close = make_high_confidence_sample();
+    close.factors.set(confidence_factor::kTopCandidateGap, 0.0);
+
+    // exact_endgame_agreement を持たないsampleで空き数だけ終盤にする
+    ConfidenceSample exact = make_low_confidence_sample();
+    exact.factors.set(confidence_factor::kEmptyCount, 5.0);
+
+    const std::vector<ReanalysisInput> inputs{
+        make_reanalysis_input("s", "low", 30,
+            make_low_confidence_sample(), 1.0),
+        make_reanalysis_input("s", "disagree", 30, disagreement, 1.0),
+        make_reanalysis_input("s", "close", 30, close, 1.0),
+        make_reanalysis_input("s", "exact", 30, exact, 1.0),
+    };
+    ReanalysisBudget budget;
+    budget.max_samples = 10;
+
+    const auto plan = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 7);
+    KADOKA_REQUIRE(plan.items.size() == 4);
+
+    for (const ReanalysisPlanItem& item : plan.items) {
+        const auto& game = inputs[item.input_index].sample.game_id;
+        if (game == "low") {
+            KADOKA_REQUIRE(has_reanalysis_reason(
+                item, ReanalysisReason::kLowConfidence));
+        } else if (game == "disagree") {
+            KADOKA_REQUIRE(has_reanalysis_reason(
+                item, ReanalysisReason::kDisagreement));
+        } else if (game == "close") {
+            KADOKA_REQUIRE(has_reanalysis_reason(
+                item, ReanalysisReason::kCloseCandidate));
+        } else if (game == "exact") {
+            KADOKA_REQUIRE(has_reanalysis_reason(
+                item, ReanalysisReason::kExactSolvable));
+        }
+    }
+
+    // exact_endgame_agreement が取得済みならexact-solvableにしない
+    ConfidenceSample exact_done = exact;
+    exact_done.factors.set(
+        confidence_factor::kExactEndgameAgreement, 1.0);
+    const auto done_plan = plan_reanalysis_queue(
+        {make_reanalysis_input("s", "exact-done", 30, exact_done, 1.0)},
+        calculator, parameters, policy, budget, 7);
+    KADOKA_REQUIRE(done_plan.items.size() == 1);
+    KADOKA_REQUIRE(!has_reanalysis_reason(
+        done_plan.items[0], ReanalysisReason::kExactSolvable));
+}
+
+void test_reanalysis_ranking_is_stable_and_order_independent() {
+    const auto parameters = no_audit_parameters();
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+    ReanalysisBudget budget;
+    budget.max_samples = 3;
+
+    // 同じ推定値の候補を、入力順だけ変えて2回計画する
+    const ConfidenceSample base = make_low_confidence_sample();
+    const std::vector<ReanalysisInput> forward{
+        make_reanalysis_input("b", "g2", 30, base, 1.0),
+        make_reanalysis_input("a", "g1", 30, base, 1.0),
+        make_reanalysis_input("b", "g1", 30, base, 1.0),
+        make_reanalysis_input("a", "g3", 30, base, 1.0),
+    };
+    const std::vector<ReanalysisInput> reversed{
+        forward[3], forward[2], forward[1], forward[0],
+    };
+
+    const auto first = plan_reanalysis_queue(
+        forward, calculator, parameters, policy, budget, 99);
+    const auto second = plan_reanalysis_queue(
+        reversed, calculator, parameters, policy, budget, 99);
+    KADOKA_REQUIRE(first.items.size() == 3);
+    KADOKA_REQUIRE(
+        plan_identity(first, forward) == plan_identity(second, reversed));
+
+    // 同じ入力とseedからは同じJSONを返す
+    KADOKA_REQUIRE(
+        reanalysis_plan_to_json(first) ==
+        reanalysis_plan_to_json(plan_reanalysis_queue(
+            forward, calculator, parameters, policy, budget, 99)));
+}
+
+void test_reanalysis_quota_per_source_and_slice() {
+    const auto parameters = no_audit_parameters();
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+
+    std::vector<ReanalysisInput> inputs;
+    for (int i = 0; i < 5; ++i) {
+        inputs.push_back(make_reanalysis_input(
+            "A", "a" + std::to_string(i), 30,
+            make_low_confidence_sample(), 1.0));
+    }
+    for (int i = 0; i < 2; ++i) {
+        inputs.push_back(make_reanalysis_input(
+            "B", "b" + std::to_string(i), 30,
+            make_low_confidence_sample(), 1.0));
+    }
+
+    // source quota: Aは2件まで、Bも2件まで選べる
+    ReanalysisBudget source_budget;
+    source_budget.max_samples = 10;
+    source_budget.quota.max_per_source = 2;
+    const auto by_source = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, source_budget, 3);
+    std::size_t count_a = 0;
+    std::size_t count_b = 0;
+    for (const ReanalysisPlanItem& item : by_source.items) {
+        if (item.source_id == "A") ++count_a;
+        if (item.source_id == "B") ++count_b;
+    }
+    KADOKA_REQUIRE(count_a == 2);
+    KADOKA_REQUIRE(count_b == 2);
+
+    // slice quota: 同じ8x8/midgameは全体で3件まで
+    ReanalysisBudget slice_budget;
+    slice_budget.max_samples = 10;
+    slice_budget.quota.max_per_slice = 3;
+    const auto by_slice = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, slice_budget, 3);
+    KADOKA_REQUIRE(by_slice.items.size() == 3);
+    for (const ReanalysisPlanItem& item : by_slice.items) {
+        KADOKA_REQUIRE(item.slice_id == "8x8/midgame");
+    }
+}
+
+void test_reanalysis_compute_budget_skips_oversized() {
+    const auto parameters = no_audit_parameters();
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+
+    // 先頭の候補はcostが大きく予算に入らないので、残りの予算で収まる候補を選ぶ
+    const std::vector<ReanalysisInput> inputs{
+        make_reanalysis_input("s", "big", 30,
+            make_low_confidence_sample(), 5.0),
+        make_reanalysis_input("s", "small1", 30,
+            make_low_confidence_sample(), 1.0),
+        make_reanalysis_input("s", "small2", 30,
+            make_low_confidence_sample(), 1.0),
+    };
+    ReanalysisBudget budget;
+    budget.max_samples = 10;
+    budget.max_compute_cost = 2.5;
+
+    const auto plan = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 1);
+    KADOKA_REQUIRE(plan.items.size() == 2);
+    KADOKA_REQUIRE(plan.used_compute_cost <= budget.max_compute_cost);
+    for (const ReanalysisPlanItem& item : plan.items) {
+        KADOKA_REQUIRE(inputs[item.input_index].sample.game_id != "big");
+    }
+}
+
+void test_reanalysis_source_floor_prevents_starvation() {
+    const auto parameters = no_audit_parameters();
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+
+    // hotは低confidenceで優先度が高く、coldは高confidenceで優先度が低い
+    std::vector<ReanalysisInput> inputs;
+    for (int i = 0; i < 6; ++i) {
+        inputs.push_back(make_reanalysis_input(
+            "hot", "h" + std::to_string(i), 30,
+            make_low_confidence_sample(), 1.0));
+    }
+    inputs.push_back(make_reanalysis_input(
+        "cold", "c0", 30, make_high_confidence_sample(), 1.0));
+
+    ReanalysisBudget budget;
+    budget.max_samples = 2;
+    const auto plan = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 5);
+    KADOKA_REQUIRE(plan.items.size() == 2);
+
+    bool cold_selected = false;
+    for (const ReanalysisPlanItem& item : plan.items) {
+        if (inputs[item.input_index].source_id == "cold") {
+            cold_selected = true;
+            KADOKA_REQUIRE(item.stage == ReanalysisStage::kSourceFloor);
+        }
+    }
+    KADOKA_REQUIRE(cold_selected);
+
+    // 予算が足りる時は、source飢餓防止と通常の優先度で両方が選ばれる
+    budget.max_samples = 1;
+    const auto single = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 5);
+    KADOKA_REQUIRE(single.items.size() == 1);
+    KADOKA_REQUIRE(inputs[single.items[0].input_index].source_id == "hot");
+}
+
+void test_reanalysis_audit_and_provenance_json() {
+    auto parameters = default_confidence_board_parameters();
+    for (auto& item : parameters) {
+        item.high_confidence_threshold = 0.8;
+        item.high_confidence_audit_rate = 1.0;
+    }
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+
+    const std::vector<ReanalysisInput> inputs{
+        make_reanalysis_input("s", "high", 30,
+            make_high_confidence_sample(), 1.0),
+    };
+    ReanalysisBudget budget;
+    budget.max_samples = 1;
+
+    const auto plan = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 11);
+    KADOKA_REQUIRE(plan.items.size() == 1);
+    KADOKA_REQUIRE(plan.items[0].stage == ReanalysisStage::kRandomAudit);
+    KADOKA_REQUIRE(has_reanalysis_reason(
+        plan.items[0], ReanalysisReason::kRandomAudit));
+
+    // provenance（calculator・source・slice・段階・理由・game・ply）をJSONへ残す
+    const std::string json = reanalysis_plan_to_json(plan);
+    KADOKA_REQUIRE(json.find("\"calculator_id\":\"" +
+        calculator.id() + "\"") != std::string::npos);
+    KADOKA_REQUIRE(json.find("\"source_id\":\"s\"") != std::string::npos);
+    KADOKA_REQUIRE(json.find("\"slice_id\":\"8x8/midgame\"") !=
+        std::string::npos);
+    KADOKA_REQUIRE(json.find("\"stage\":\"random_audit\"") !=
+        std::string::npos);
+    KADOKA_REQUIRE(json.find("\"reasons\":[\"random_audit\"]") !=
+        std::string::npos);
+    KADOKA_REQUIRE(json.find("\"game_id\":\"high\"") != std::string::npos);
+    KADOKA_REQUIRE(json.find("\"ply\":30") != std::string::npos);
+
+    // 空の予算と空の入力は選択しない
+    ReanalysisBudget empty;
+    KADOKA_REQUIRE(plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, empty, 1).items.empty());
+}
+
+void test_reanalysis_rejects_invalid_inputs() {
+    const auto parameters = no_audit_parameters();
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+    ReanalysisBudget budget;
+    budget.max_samples = 1;
+
+    const auto valid = make_reanalysis_input(
+        "s", "g", 30, make_low_confidence_sample(), 1.0);
+
+    auto zero_cost = valid;
+    zero_cost.compute_cost = 0.0;
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        return plan_reanalysis_queue(
+            {zero_cost}, calculator, parameters, policy, budget, 1).items.size();
+    }));
+
+    auto nan_cost = valid;
+    nan_cost.compute_cost = std::numeric_limits<double>::quiet_NaN();
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        return plan_reanalysis_queue(
+            {nan_cost}, calculator, parameters, policy, budget, 1).items.size();
+    }));
+
+    auto no_source = valid;
+    no_source.source_id.clear();
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        return plan_reanalysis_queue(
+            {no_source}, calculator, parameters, policy, budget, 1).items.size();
+    }));
+
+    ReanalysisPolicy bad_policy;
+    bad_policy.low_confidence_threshold =
+        std::numeric_limits<double>::infinity();
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        return plan_reanalysis_queue(
+            {valid}, calculator, parameters, bad_policy, budget, 1).items.size();
+    }));
+
+    ReanalysisBudget bad_budget;
+    bad_budget.max_samples = 1;
+    bad_budget.max_compute_cost = 0.0;
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        return plan_reanalysis_queue(
+            {valid}, calculator, parameters, policy, bad_budget, 1).items.size();
+    }));
+}
+
 }  // namespace
 
 int main() {
@@ -744,5 +1084,12 @@ int main() {
     test_monte_carlo_and_exact_agreement_affect_priority();
     test_priority_sampler_and_high_confidence_audit();
     test_board_size_parameters();
+    test_reanalysis_reasons_are_recorded();
+    test_reanalysis_ranking_is_stable_and_order_independent();
+    test_reanalysis_quota_per_source_and_slice();
+    test_reanalysis_compute_budget_skips_oversized();
+    test_reanalysis_source_floor_prevents_starvation();
+    test_reanalysis_audit_and_provenance_json();
+    test_reanalysis_rejects_invalid_inputs();
     return 0;
 }

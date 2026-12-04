@@ -1222,4 +1222,363 @@ bool route_to_trusted_lane(
     return score.final_routing_confidence >= threshold;
 }
 
+namespace {
+
+// 理由の識別子（JSON・provenance用）
+const char* reanalysis_reason_name(ReanalysisReason reason) {
+    switch (reason) {
+        case ReanalysisReason::kRandomAudit: return "random_audit";
+        case ReanalysisReason::kLowConfidence: return "low_confidence";
+        case ReanalysisReason::kDisagreement: return "disagreement";
+        case ReanalysisReason::kCloseCandidate: return "close_candidate";
+        case ReanalysisReason::kExactSolvable: return "exact_solvable";
+    }
+    return "unknown";
+}
+
+// 段階の識別子（JSON・provenance用）
+const char* reanalysis_stage_name(ReanalysisStage stage) {
+    switch (stage) {
+        case ReanalysisStage::kRandomAudit: return "random_audit";
+        case ReanalysisStage::kSourceFloor: return "source_floor";
+        case ReanalysisStage::kPriority: return "priority";
+    }
+    return "unknown";
+}
+
+// 有限かつ0より大きい値だけを受け付ける
+void require_positive_finite(double value, std::string_view name) {
+    if (!std::isfinite(value) || value <= 0.0) {
+        throw std::invalid_argument(
+            std::string(name) + " must be positive and finite");
+    }
+}
+
+// 有限値だけを受け付ける
+void require_finite_value(double value, std::string_view name) {
+    if (!std::isfinite(value)) {
+        throw std::invalid_argument(
+            std::string(name) + " must be finite");
+    }
+}
+
+// 理由の判定と加点の設定を検証する
+void validate_reanalysis_policy(const ReanalysisPolicy& policy) {
+    require_finite_value(
+        policy.low_confidence_threshold, "low_confidence_threshold");
+    require_finite_value(
+        policy.disagreement_threshold, "disagreement_threshold");
+    require_finite_value(
+        policy.close_candidate_gap, "close_candidate_gap");
+    require_finite_value(
+        policy.low_confidence_bonus, "low_confidence_bonus");
+    require_finite_value(
+        policy.disagreement_bonus, "disagreement_bonus");
+    require_finite_value(
+        policy.close_candidate_bonus, "close_candidate_bonus");
+    require_finite_value(
+        policy.exact_solvable_bonus, "exact_solvable_bonus");
+}
+
+// sampleの推定結果から、再評価の理由を決定的に判定する
+std::vector<ReanalysisReason> collect_reanalysis_reasons(
+    const ConfidenceSample& sample,
+    const ConfidenceEstimate& estimate,
+    const ReanalysisPolicy& policy) {
+    std::vector<ReanalysisReason> reasons;
+
+    if (estimate.confidence < policy.low_confidence_threshold) {
+        reasons.push_back(ReanalysisReason::kLowConfidence);
+    }
+
+    // 不一致factorのどれか1つが閾値以上なら disagreement とする
+    const std::optional<double> disagreement_factors[] = {
+        sample.factors.get(
+            confidence_factor::kMultiAiMoveDisagreement),
+        sample.factors.get(
+            confidence_factor::kMultiAiValueDisagreement),
+        sample.factors.get(
+            confidence_factor::kEvalModelDisagreement),
+    };
+    for (const auto& value : disagreement_factors) {
+        if (value && clamp01(*value) >= policy.disagreement_threshold) {
+            reasons.push_back(ReanalysisReason::kDisagreement);
+            break;
+        }
+    }
+
+    const auto gap = sample.factors.get(
+        confidence_factor::kTopCandidateGap);
+    if (gap && *gap < policy.close_candidate_gap) {
+        reasons.push_back(ReanalysisReason::kCloseCandidate);
+    }
+
+    const bool agreement_known = sample.factors.get(
+        confidence_factor::kExactEndgameAgreement).has_value();
+    if (estimate.exact_endgame_candidate &&
+        (!policy.exact_solvable_requires_no_agreement ||
+         !agreement_known)) {
+        reasons.push_back(ReanalysisReason::kExactSolvable);
+    }
+
+    return reasons;
+}
+
+// 理由の加点を並べ替え値へ足す（priorityの定義は変えない）
+double ranking_score_for(
+    const ConfidenceEstimate& estimate,
+    const std::vector<ReanalysisReason>& reasons,
+    const ReanalysisPolicy& policy) {
+    double score = estimate.reanalysis_priority;
+    for (const ReanalysisReason reason : reasons) {
+        switch (reason) {
+            case ReanalysisReason::kLowConfidence:
+                score += policy.low_confidence_bonus;
+                break;
+            case ReanalysisReason::kDisagreement:
+                score += policy.disagreement_bonus;
+                break;
+            case ReanalysisReason::kCloseCandidate:
+                score += policy.close_candidate_bonus;
+                break;
+            case ReanalysisReason::kExactSolvable:
+                score += policy.exact_solvable_bonus;
+                break;
+            case ReanalysisReason::kRandomAudit:
+                break;
+        }
+    }
+    return score;
+}
+
+// 盤面sizeと段階からsliceの識別子を作る（例: 8x8/midgame）
+std::string slice_id_for(
+    const ConfidenceSample& sample,
+    const ConfidenceBoardParameters& parameters) {
+    return std::to_string(sample.board_size) + "x" +
+        std::to_string(sample.board_size) + "/" +
+        phase_for_ply(sample.ply, parameters);
+}
+
+// 計画中の候補。入力への参照と推定値を持つ
+struct PlanCandidate {
+    std::size_t input_index{};
+    ConfidenceEstimate estimate;
+    std::vector<ReanalysisReason> reasons;
+    double ranking_score{};
+    std::string slice_id;
+    const ConfidenceBoardParameters* parameters{};
+};
+
+}  // namespace
+
+ReanalysisPlan plan_reanalysis_queue(
+    const std::vector<ReanalysisInput>& inputs,
+    const IConfidenceCalculator& calculator,
+    const std::vector<ConfidenceBoardParameters>& parameters,
+    const ReanalysisPolicy& policy,
+    const ReanalysisBudget& budget,
+    std::uint64_t seed) {
+    validate_reanalysis_policy(policy);
+    if (std::isnan(budget.max_compute_cost) ||
+        budget.max_compute_cost <= 0.0) {
+        throw std::invalid_argument(
+            "max_compute_cost must be positive");
+    }
+    for (const ReanalysisInput& input : inputs) {
+        if (input.source_id.empty()) {
+            throw std::invalid_argument(
+                "reanalysis input requires source_id");
+        }
+        require_positive_finite(input.compute_cost, "compute_cost");
+    }
+
+    ReanalysisPlan plan;
+    if (budget.max_samples == 0 || inputs.empty()) return plan;
+
+    const std::string calculator_id = calculator.id();
+
+    // 1. 推定・理由判定・並べ替え値を全候補で決定的に作る
+    std::vector<PlanCandidate> candidates;
+    candidates.reserve(inputs.size());
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        const ConfidenceSample& sample = inputs[i].sample;
+        const auto& board_parameters =
+            find_confidence_board_parameters(
+                parameters,
+                sample.board_size);
+        PlanCandidate candidate;
+        candidate.input_index = i;
+        candidate.estimate = calculator.evaluate(
+            sample,
+            board_parameters);
+        candidate.reasons = collect_reanalysis_reasons(
+            sample,
+            candidate.estimate,
+            policy);
+        candidate.ranking_score = ranking_score_for(
+            candidate.estimate,
+            candidate.reasons,
+            policy);
+        candidate.slice_id = slice_id_for(sample, board_parameters);
+        candidate.parameters = &board_parameters;
+        candidates.push_back(std::move(candidate));
+    }
+
+    // 2. 並べ替え。同点は source・game・ply の順で決め、入力順に依存させない
+    std::stable_sort(
+        candidates.begin(),
+        candidates.end(),
+        [&inputs](const PlanCandidate& lhs, const PlanCandidate& rhs) {
+            if (lhs.ranking_score != rhs.ranking_score) {
+                return lhs.ranking_score > rhs.ranking_score;
+            }
+            const ReanalysisInput& a = inputs[lhs.input_index];
+            const ReanalysisInput& b = inputs[rhs.input_index];
+            if (a.source_id != b.source_id) {
+                return a.source_id < b.source_id;
+            }
+            if (a.sample.game_id != b.sample.game_id) {
+                return a.sample.game_id < b.sample.game_id;
+            }
+            if (a.sample.ply != b.sample.ply) {
+                return a.sample.ply < b.sample.ply;
+            }
+            return lhs.input_index < rhs.input_index;
+        });
+
+    std::vector<bool> used(candidates.size(), false);
+    std::unordered_map<std::string, std::size_t> per_source;
+    std::unordered_map<std::string, std::size_t> per_slice;
+
+    // 件数・計算量・quotaに収まるか判定する
+    const auto fits = [&](const PlanCandidate& candidate) {
+        if (plan.items.size() >= budget.max_samples) return false;
+        const ReanalysisInput& input = inputs[candidate.input_index];
+        if (plan.used_compute_cost + input.compute_cost >
+            budget.max_compute_cost) {
+            return false;
+        }
+        if (budget.quota.max_per_source != 0 &&
+            per_source[input.source_id] >=
+                budget.quota.max_per_source) {
+            return false;
+        }
+        if (budget.quota.max_per_slice != 0 &&
+            per_slice[candidate.slice_id] >=
+                budget.quota.max_per_slice) {
+            return false;
+        }
+        return true;
+    };
+
+    // 選択結果を計画へ記録し、予算とquotaの使用量を更新する
+    const auto take = [&](std::size_t position,
+                          ReanalysisStage stage) {
+        const PlanCandidate& candidate = candidates[position];
+        const ReanalysisInput& input = inputs[candidate.input_index];
+        used[position] = true;
+        plan.used_compute_cost += input.compute_cost;
+        ++per_source[input.source_id];
+        ++per_slice[candidate.slice_id];
+
+        ReanalysisPlanItem item;
+        item.input_index = candidate.input_index;
+        item.game_id = input.sample.game_id;
+        item.ply = input.sample.ply;
+        item.source_id = input.source_id;
+        item.slice_id = candidate.slice_id;
+        item.stage = stage;
+        item.reasons = candidate.reasons;
+        item.ranking_score = candidate.ranking_score;
+        item.estimate = candidate.estimate;
+        item.compute_cost = input.compute_cost;
+        item.calculator_id = calculator_id;
+        plan.items.push_back(std::move(item));
+    };
+
+    // 3. 高confidenceのrandom audit（ranking順に乱数を引く）
+    std::mt19937_64 rng(seed == 0 ? 1 : seed);
+    for (std::size_t position = 0;
+         position < candidates.size() &&
+             plan.items.size() < budget.max_samples;
+         ++position) {
+        PlanCandidate& candidate = candidates[position];
+        if (candidate.estimate.confidence <
+            candidate.parameters->high_confidence_threshold) {
+            continue;
+        }
+        std::bernoulli_distribution audit(
+            clamp01(candidate.parameters->high_confidence_audit_rate));
+        if (!audit(rng)) continue;
+        if (!fits(candidate)) continue;
+
+        candidate.reasons.insert(
+            candidate.reasons.begin(),
+            ReanalysisReason::kRandomAudit);
+        take(position, ReanalysisStage::kRandomAudit);
+    }
+
+    // 4. source飢餓防止: 予算内で各sourceに最低1件を割り当てる
+    std::unordered_map<std::string, bool> source_served;
+    for (std::size_t position = 0;
+         position < candidates.size() &&
+             plan.items.size() < budget.max_samples;
+         ++position) {
+        if (used[position]) continue;
+        const std::string& source =
+            inputs[candidates[position].input_index].source_id;
+        if (source_served[source]) continue;
+        if (!fits(candidates[position])) continue;
+        take(position, ReanalysisStage::kSourceFloor);
+        source_served[source] = true;
+    }
+
+    // 5. 残りの枠を ranking 順に、予算に収まる候補で埋める
+    for (std::size_t position = 0;
+         position < candidates.size() &&
+             plan.items.size() < budget.max_samples;
+         ++position) {
+        if (used[position]) continue;
+        if (!fits(candidates[position])) continue;
+        take(position, ReanalysisStage::kPriority);
+    }
+
+    return plan;
+}
+
+std::string reanalysis_plan_to_json(const ReanalysisPlan& plan) {
+    std::ostringstream out;
+    out << "{\"items\":[";
+    for (std::size_t i = 0; i < plan.items.size(); ++i) {
+        const ReanalysisPlanItem& item = plan.items[i];
+        if (i) out << ',';
+        out << "{\"input_index\":" << item.input_index
+            << ",\"game_id\":\"" << escape_json(item.game_id) << "\""
+            << ",\"ply\":" << item.ply
+            << ",\"source_id\":\"" << escape_json(item.source_id) << "\""
+            << ",\"slice_id\":\"" << escape_json(item.slice_id) << "\""
+            << ",\"stage\":\"" << reanalysis_stage_name(item.stage) << "\""
+            << ",\"reasons\":[";
+        for (std::size_t r = 0; r < item.reasons.size(); ++r) {
+            if (r) out << ',';
+            out << "\"" << reanalysis_reason_name(item.reasons[r]) << "\"";
+        }
+        out << "]"
+            << ",\"ranking_score\":" << format_double(item.ranking_score)
+            << ",\"confidence\":" << format_double(item.estimate.confidence)
+            << ",\"uncertainty\":" << format_double(item.estimate.uncertainty)
+            << ",\"reanalysis_priority\":"
+            << format_double(item.estimate.reanalysis_priority)
+            << ",\"exact_endgame_candidate\":"
+            << (item.estimate.exact_endgame_candidate ? "true" : "false")
+            << ",\"compute_cost\":" << format_double(item.compute_cost)
+            << ",\"calculator_id\":\"" << escape_json(item.calculator_id)
+            << "\"}";
+    }
+    out << "],\"used_compute_cost\":"
+        << format_double(plan.used_compute_cost) << "}";
+    return out.str();
+}
+
 }  // namespace kadoka::othello
