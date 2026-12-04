@@ -82,6 +82,31 @@ struct ConfidenceSample {
     ConfidenceFactors factors;
 };
 
+/*
+{
+  "責務": { "IRawSignalProvider": "サンプルから取得できる生のsignal factorを返す差替え可能なproviderの契約を定義する" },
+  "処理": [
+    "id()で一意な識別子を返す",
+    "provide()でsampleを読み取り、導出できたfactorだけを返す"
+  ],
+  "補足": [
+    "providerはconfidence式を持たず、raw factorの供給だけを担う",
+    "値が無いfactorは返さず、欠損として扱う（0で埋めない）",
+    "返すfactorの値はConfidenceFactors::set()の検証（有限値・空でないkey）を通す"
+  ]
+}
+*/
+class IRawSignalProvider {
+public:
+    virtual ~IRawSignalProvider() = default;
+
+    // provider識別子（provenance用）を返す
+    [[nodiscard]] virtual std::string id() const = 0;
+    // sampleから導出できるfactorを返す（導出不能なfactorは含めない）
+    [[nodiscard]] virtual ConfidenceFactors provide(
+        const ConfidenceSample& sample) const = 0;
+};
+
 struct ConfidenceBoardParameters {
     std::size_t board_size{8};
     std::size_t exact_endgame_empty_threshold{12};
@@ -159,6 +184,29 @@ select_reanalysis_samples(
 
 [[nodiscard]] double sample_variance(
     const std::vector<double>& values);
+
+/*
+{
+  "責務": { "merge_raw_signals": "providerが導出したraw factorをsampleへ補完する" },
+  "処理": [
+    "providerからfactorを取得する",
+    "sampleに既に存在するkeyは残し、無いkeyだけを追加する"
+  ],
+  "引数": {
+    "sample": "補完先のconfidence sample",
+    "provider": "factorを供給するprovider"
+  },
+  "副作用": { "sample.factors": "欠損factorを追加する（既存値は変更しない）" },
+  "エラー": { "std::invalid_argument": "providerが返した値が有限値でない、またはkeyが空" },
+  "補足": [
+    "既存のsource値を優先し、provider由来の値で上書きしない",
+    "provider由来の値も欠損を0で埋めない"
+  ]
+}
+*/
+void merge_raw_signals(
+    ConfidenceSample& sample,
+    const IRawSignalProvider& provider);
 
 [[nodiscard]] std::string confidence_sample_to_json(
     const ConfidenceSample& sample);

@@ -260,6 +260,19 @@ std::optional<double> ConfidenceFactors::get(
     return std::nullopt;
 }
 
+void merge_raw_signals(
+    ConfidenceSample& sample,
+    const IRawSignalProvider& provider) {
+    // providerが導出したfactorを取得する
+    const ConfidenceFactors provided = provider.provide(sample);
+    for (const auto& entry : provided.entries()) {
+        // 既存のsource値は優先し、欠損keyだけを補完する
+        if (sample.factors.get(entry.first)) continue;
+        // set()で有限値・空でないkeyを再検証してから追加する
+        sample.factors.set(entry.first, entry.second);
+    }
+}
+
 const std::vector<std::pair<std::string, double>>&
 ConfidenceFactors::entries() const noexcept {
     return entries_;

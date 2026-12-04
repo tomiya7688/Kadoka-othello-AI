@@ -57,6 +57,27 @@ API:
 - `confidence_sample_to_json()`
 - `parse_confidence_sample_json()`
 
+## Raw signal provider
+
+raw factorの供給元は `IRawSignalProvider` として差し替え可能にする。
+
+- `id()`: provider識別子（provenance用）
+- `provide(sample)`: sampleから導出できるfactorだけを `ConfidenceFactors` で返す
+
+providerはconfidence式を持たない。導出できないfactorは返さず、0で埋めない（欠損は `get()` で `nullopt`）。
+
+`merge_raw_signals(sample, provider)` はproviderの結果をsampleへ補完する。
+
+- sampleに既に存在するkeyは上書きしない（source値を優先する）
+- 追加する値は `ConfidenceFactors::set()` で有限値・空でないkeyを検証する
+
+### Schema version と検証
+
+- `format = kadoka.confidence_sample.v1` 以外は解析時に拒否する
+- `board_size` は 6 / 8 / 10 のみ受け付ける
+- 非有限値（NaN・無限大）と空keyは `set()` と解析で拒否する
+- 未知factorは保存・round-tripする
+
 ## 標準factor
 
 ### 生成元 / 探索量

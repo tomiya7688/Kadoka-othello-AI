@@ -1,4 +1,7 @@
 #include <cmath>
+#include <limits>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -256,10 +259,152 @@ void test_board_size_parameters() {
             exact_endgame_empty_threshold == 10);
 }
 
+// 6x6/8x8/10x10 すべてでfactorのserialize/parseが同値になることを確認する
+void test_raw_signal_schema_across_board_sizes() {
+    const std::size_t sizes[] = {6, 8, 10};
+    for (const std::size_t size : sizes) {
+        ConfidenceSample sample;
+        sample.game_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        sample.ply = 18;
+        sample.board_size = size;
+        sample.factors.set(confidence_factor::kSearchDepth, 9.0);
+        sample.factors.set(confidence_factor::kNodes, 4096.0);
+        sample.factors.set(confidence_factor::kPolicyEntropy, 0.25);
+        sample.factors.set("future_custom_factor", -1.5);
+
+        const ConfidenceSample parsed =
+            parse_confidence_sample_json(
+                confidence_sample_to_json(sample));
+        KADOKA_REQUIRE(parsed.board_size == size);
+        KADOKA_REQUIRE(
+            parsed.factors.entries().size() ==
+            sample.factors.entries().size());
+        for (const auto& entry : sample.factors.entries()) {
+            KADOKA_REQUIRE(
+                parsed.factors.get(entry.first) ==
+                std::optional<double>{entry.second});
+        }
+    }
+}
+
+// 欠損factorはnulloptとなり、0で埋められないことを確認する
+void test_missing_factor_is_not_zero_filled() {
+    ConfidenceFactors factors;
+    factors.set(confidence_factor::kNodes, 0.0);
+    KADOKA_REQUIRE(
+        factors.get(confidence_factor::kSearchDepth) ==
+        std::nullopt);
+    KADOKA_REQUIRE(
+        factors.get(confidence_factor::kNodes) ==
+        std::optional<double>{0.0});
+}
+
+// 非有限値と空keyが拒否されることを確認する
+void test_factor_validation_rejects_invalid_values() {
+    ConfidenceFactors factors;
+    bool threw = false;
+    try {
+        factors.set(confidence_factor::kNodes,
+                    std::numeric_limits<double>::quiet_NaN());
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    KADOKA_REQUIRE(threw);
+
+    threw = false;
+    try {
+        factors.set(confidence_factor::kNodes,
+                    std::numeric_limits<double>::infinity());
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    KADOKA_REQUIRE(threw);
+
+    threw = false;
+    try {
+        factors.set("", 1.0);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    KADOKA_REQUIRE(threw);
+    KADOKA_REQUIRE(factors.entries().empty());
+}
+
+// 未知のschema版と未対応board sizeは解析時に拒否されることを確認する
+void test_parse_rejects_unknown_schema_and_board_size() {
+    ConfidenceSample sample;
+    sample.game_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    sample.ply = 4;
+    sample.board_size = 8;
+    const std::string json = confidence_sample_to_json(sample);
+
+    const std::string old_format = "\"kadoka.confidence_sample.v1\"";
+    std::string wrong_schema = json;
+    wrong_schema.replace(
+        wrong_schema.find(old_format), old_format.size(),
+        "\"kadoka.confidence_sample.v0\"");
+    bool threw = false;
+    try {
+        static_cast<void>(parse_confidence_sample_json(wrong_schema));
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    KADOKA_REQUIRE(threw);
+
+    std::string wrong_size = json;
+    wrong_size.replace(
+        wrong_size.find("\"board_size\":8"), 14,
+        "\"board_size\":7");
+    threw = false;
+    try {
+        static_cast<void>(parse_confidence_sample_json(wrong_size));
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    KADOKA_REQUIRE(threw);
+}
+
+// 測定値を持つproviderは欠損だけを補完し、既存値を上書きしないことを確認する
+class FixedRawSignalProvider final : public IRawSignalProvider {
+public:
+    [[nodiscard]] std::string id() const override {
+        return "test.fixed";
+    }
+    [[nodiscard]] ConfidenceFactors provide(
+        const ConfidenceSample&) const override {
+        ConfidenceFactors out;
+        out.set(confidence_factor::kNodes, 999.0);
+        out.set(confidence_factor::kSearchDepth, 7.0);
+        return out;
+    }
+};
+
+void test_raw_signal_provider_fills_only_missing_factors() {
+    ConfidenceSample sample;
+    sample.game_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    sample.ply = 30;
+    sample.board_size = 6;
+    sample.factors.set(confidence_factor::kNodes, 50.0);
+
+    merge_raw_signals(sample, FixedRawSignalProvider{});
+
+    KADOKA_REQUIRE(
+        sample.factors.get(confidence_factor::kNodes) ==
+        std::optional<double>{50.0});
+    KADOKA_REQUIRE(
+        sample.factors.get(confidence_factor::kSearchDepth) ==
+        std::optional<double>{7.0});
+}
+
 }  // namespace
 
 int main() {
     test_factor_round_trip();
+    test_raw_signal_schema_across_board_sizes();
+    test_missing_factor_is_not_zero_filled();
+    test_factor_validation_rejects_invalid_values();
+    test_parse_rejects_unknown_schema_and_board_size();
+    test_raw_signal_provider_fills_only_missing_factors();
     test_statistical_helpers();
     test_baseline_confidence_and_exact_endgame();
     test_monte_carlo_and_exact_agreement_affect_priority();
