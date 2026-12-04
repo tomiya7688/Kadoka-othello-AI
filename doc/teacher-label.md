@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続。第11単位: work item の識別・budget 判定・checkpoint と再開の純粋規則。第12単位: relabel runner への budget・checkpoint の接続、checkpoint のファイル書き出しと読み込み、run_id の採番。第13単位: 6・8・10 の盤面サイズごとの統合検証（テストのみ））。exact holdout 評価、派生ラベルの書き出し、探索側の深さごとの書き出しは未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続。第11単位: work item の識別・budget 判定・checkpoint と再開の純粋規則。第12単位: relabel runner への budget・checkpoint の接続、checkpoint のファイル書き出しと読み込み、run_id の採番。第13単位: 6・8・10 の盤面サイズごとの統合検証（テストのみ）。第14単位: 探索側の深さごとの書き出し（`StrongSearchTrace`）と、Dataset Pool 向けの family 単位の分割つき書き出し）。exact holdout 評価は実データが無いため未実施（保留）。
 - 最終確認日: 2026-12-04
 - 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
@@ -47,6 +47,14 @@ T1 は、exact が完了していない局面で、深い決定的な反復深�
 
 - `depths`: 完了した反復ごとの結果（`StrongSearchDepthEntry`）。深さ（1始まり・連続）、最善手、PV、その深さを完了した時点の累計ノード数（計測できなければ空）を持つ。途中で止まった反復は入れない。
 - `root_values`: 最終深さで評価した全候補（`StrongSearchRootValue`）。評価値（`ScoreValue`）と下限・上限を持つ。
+
+### 探索側の書き出し（`StrongSearchTrace`）
+
+探索は反復ごとに `StrongSearchTraceIteration`（深さ・最善手・PV・累計ノード数・`completed`・根の値）を `StrongSearchTrace` に書く。完了していない反復（`completed` が偽）も書いてよい。
+
+- `strong_search_record_from_trace()` は完了した反復だけを `depths` に写し、根の値は最後に完了した反復のものを使う。止まった反復は記録に入らないため、その前後で深さが連続しなければ `judge_strong_search()` が `DepthNotContiguous` で拒否する。
+- `build_strong_teacher_label_from_trace()` は変換して `build_strong_teacher_label()` に渡す。exact の T0 優先と、T1 の判定・T2〜T4 への戻りは従来どおりである。
+- 探索エンジンの呼び出しは含まない。T1 ラベルの保存は `teacher_label_to_json()` が行う。
 
 ### 閾値（定数）
 
@@ -412,22 +420,33 @@ family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;t
 2. `require_no_cross_split_families()` で跨がりを検査する。失敗時は書き出さずに拒否する。
 3. 学習サンプルの artifact と `family_split` の1行を保存し、派生 Entry の `relabel_history` に上の1行を追加する。
 
+### 実装（書き出しの形式）
+
+- 関数: `build_family_split_teacher_artifact(labels, rule)`（`TeacherLabelSplitArtifact` を返す）。上の順序（分割・跨がり検査・記録）を行い、ファイルへは書かない。保存は呼び出し側が、戻り値を確かめてから行う。
+- 形式: 側ごとに別の JSON Lines（`train_jsonl`・`validation_jsonl`。各行は `teacher_label_to_json()` の1行）。分割の記録は `split_manifest`（`kadoka.family_split.v1` の1行）と、派生 Entry へ残す `relabel_history_line` の2つ。側を文字列の段階で分けるため、学習と評価の混入を防ぐ。
+- 拒否: family_id の無いラベルは `std::invalid_argument`。跨がりは `std::runtime_error`。どちらも内容を返さない。
+- entry 単位の `usage` の既存挙動は変えない。
+
+### 既定値の決め方
+
+- 分割の既定は family 単位（`FamilySplitRule` の seed と validation 千分率）。seed と validation 千分率は利用者が渡す。
+- 空の入力は、両側が空で family 数 0 の記録を返す。
+
 ### 未決（残件）
 
-- 局面単位のラベルを書き出す関数と artifact の形式（JSON Lines か、学習用のバイナリか）。
-- 派生 Entry の `usage`（training か validation か）の決め方。現状は親の usage を継承する想定で、学習用 Recipe に固定評価 Dataset を混ぜない規則（用途分離）と合わせて決める。
-- 今回は接続点の設計だけを行い、書き出し経路は作らなかった。書き出し経路を作る時に、この順序を実装して検査を追加する。
+- 派生 Entry の `usage`（training か validation か）の決め方。現状は親の usage を継承する想定で、学習用 Recipe に固定評価 Dataset を混ぜない規則（用途分離）と合わせて決める。Entry 単位の `usage` は変えていないため、この残件は Recipe 側の設計に属する。
+- 側ごとの JSON Lines を Dataset Pool の artifact として登録する経路（ファイル名・保存先）。
 
 ## 未実装（残件）
 
-- 決定的な反復深化探索の記録を作る探索側（深さごとの結果を `StrongSearchRecord` へ書き出す経路）。既存の `RelabelEngineResult` は深さを1つ（`metrics.depth`）しか持たず、PV・境界・深さごとの最善手を持たないため、本単位では判定と割り当てだけを作った。
-- exact holdout による teacher 精度評価（best move match・regret MAE 等）。
-- 派生ラベルの保存先（Dataset Pool への書き出し）。
+- 探索エンジン自体の深さごとの記録の生成。`StrongSearchTrace` の入力型と変換は作ったが、反復深化探索を実際に動かして trace を埋める経路は未実装である（既存の `RelabelEngineResult` は深さを1つ（`metrics.depth`）しか持たないため）。
+- exact holdout による teacher 精度評価（best move match・regret MAE 等）。実データが必要で、この環境では実施できないため保留。評価の入口も未実装。
+- 側ごとの JSON Lines を Dataset Pool の artifact として登録する経路（上の「未決（残件）」を参照）。
 
 ## 関連コード
 
 - `src/kadoka_othello/teacher_label.hpp` / `src/teacher_label.cpp`（T1 の判定 `judge_strong_search()` と割り当て `build_strong_teacher_label()` を含む）
-- `src/tests/teacher_label_tests.cpp`（`kadoka_teacher_label_tests`。T1 の採用・閾値の境界・反転・境界不完全・PV/ノード欠落・T0 優先・JSON 往復を検査する）
+- `src/tests/teacher_label_tests.cpp`（`kadoka_teacher_label_tests`。T1 の採用・閾値の境界・反転・境界不完全・PV/ノード欠落・T0 優先・JSON 往復を検査する。探索の trace の変換（止まった反復・深さの欠け・完了が無い時）と、family 単位の書き出し（側の混入が無いこと・family_id 欠落の拒否）も検査する）
 - `src/kadoka_othello/candidate_coverage.hpp` / `src/kadoka_othello/candidate_coverage.cpp`
 - `src/tests/candidate_coverage_tests.cpp`（`kadoka_candidate_coverage_tests`。hard negative の枠・上限・決定性・不正入力を含む）
 - `src/kadoka_othello/hard_negative.hpp` / `src/kadoka_othello/hard_negative.cpp`（危険そうな手の判定 `dangerous_looking_moves()`）

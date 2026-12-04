@@ -1,9 +1,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -1211,9 +1213,203 @@ void test_integration_family_ids_do_not_collide_across_sizes() {
     KADOKA_REQUIRE(family_by_identity.size() > 3);
 }
 
+// 完了した反復は全て探索の記録へ写し、最後の完了反復の根の値だけを残す
+StrongSearchTrace make_trace_from_record(const StrongSearchRecord& search, std::size_t incomplete_depth_index) {
+    StrongSearchTrace trace;
+    for (std::size_t index = 0; index < search.depths.size(); ++index) {
+        StrongSearchTraceIteration iteration;
+        iteration.depth = search.depths[index].depth;
+        iteration.best_move = search.depths[index].best_move;
+        iteration.pv = search.depths[index].pv;
+        iteration.nodes = search.depths[index].nodes;
+        iteration.completed = index != incomplete_depth_index;
+        // 根の値は最終深さだけ正しい値を持ち、途中の反復には別の（使われない）値を入れる
+        if (index + 1 == search.depths.size()) {
+            iteration.root_values = search.root_values;
+        } else {
+            StrongSearchRootValue stale;
+            stale.move = Position{0, 0};
+            stale.value = make_score(-100.0);
+            stale.lower_bound = -101.0;
+            stale.upper_bound = -99.0;
+            iteration.root_values = {stale};
+        }
+        trace.iterations.push_back(std::move(iteration));
+    }
+    return trace;
+}
+
+void test_trace_converts_completed_iterations_only() {
+    const StrongSearchRecord source = make_stable_search_record();
+    // 13 深さ目は止まった反復として末尾に足す。T1 の記録には入らない
+    StrongSearchTrace trace = make_trace_from_record(source, source.depths.size());
+    StrongSearchTraceIteration unfinished;
+    unfinished.depth = 13;
+    unfinished.best_move = Position{4, 4};
+    unfinished.pv = {Position{4, 4}};
+    unfinished.completed = false;
+    trace.iterations.push_back(unfinished);
+
+    const StrongSearchRecord converted = strong_search_record_from_trace(trace);
+    KADOKA_REQUIRE(converted.depths.size() == 12);
+    KADOKA_REQUIRE(converted.depths.back().depth == 12);
+    KADOKA_REQUIRE(converted.depths.back().best_move == (Position{2, 3}));
+    KADOKA_REQUIRE(converted.depths.back().pv == source.depths.back().pv);
+    KADOKA_REQUIRE(converted.depths.back().nodes == source.depths.back().nodes);
+    KADOKA_REQUIRE(converted.root_values.size() == source.root_values.size());
+    KADOKA_REQUIRE(judge_strong_search(converted).verdict == StrongSearchVerdict::Accepted);
+
+    const TeacherLabel label = build_strong_teacher_label_from_trace(make_record(), trace, "label-trace", 91);
+    KADOKA_REQUIRE(label.quality == TeacherQuality::T1StrongDeterministic);
+    KADOKA_REQUIRE(label.family_id && *label.family_id == 91);
+    KADOKA_REQUIRE(label.selected_move == (Position{2, 3}));
+    KADOKA_REQUIRE(label.strong_search && label.strong_search->completed_depth == 12);
+    KADOKA_REQUIRE(label.strong_search && label.strong_search->nodes == 12000);
+}
+
+void test_trace_gap_from_incomplete_iteration_is_not_t1() {
+    // 中ほどの反復が止まっていれば、深さが連続せず T1 にはならない
+    const StrongSearchRecord source = make_stable_search_record();
+    const StrongSearchTrace trace = make_trace_from_record(source, 4);
+    const StrongSearchRecord converted = strong_search_record_from_trace(trace);
+    KADOKA_REQUIRE(converted.depths.size() == 11);
+    KADOKA_REQUIRE(judge_strong_search(converted).verdict == StrongSearchVerdict::DepthNotContiguous);
+
+    const TeacherLabel label = build_strong_teacher_label_from_trace(make_engine_record(), trace, "label-gap");
+    KADOKA_REQUIRE(label.quality == TeacherQuality::T2StrongEnsemble);
+    KADOKA_REQUIRE(!label.strong_search.has_value());
+}
+
+void test_trace_without_completed_iteration_falls_back() {
+    StrongSearchTrace empty;
+    KADOKA_REQUIRE(strong_search_record_from_trace(empty).depths.empty());
+    KADOKA_REQUIRE(judge_strong_search(strong_search_record_from_trace(empty)).verdict == StrongSearchVerdict::NoDepth);
+
+    // 完了した反復が無ければ、エンジン結果から T2 を作る
+    StrongSearchTrace stopped_at_once;
+    StrongSearchTraceIteration first;
+    first.depth = 1;
+    first.best_move = Position{2, 3};
+    first.pv = {Position{2, 3}};
+    first.completed = false;
+    stopped_at_once.iterations.push_back(first);
+    const TeacherLabel label = build_strong_teacher_label_from_trace(make_engine_record(), stopped_at_once, "label-none");
+    KADOKA_REQUIRE(label.quality == TeacherQuality::T2StrongEnsemble);
+}
+
+void test_trace_exact_stays_t0() {
+    RelabelRecord record = make_exact_record();
+    const TeacherLabel label = build_strong_teacher_label_from_trace(
+        record, make_trace_from_record(make_stable_search_record(), 99), "label-trace-exact");
+    KADOKA_REQUIRE(label.quality == TeacherQuality::T0Exact);
+    KADOKA_REQUIRE(label.exact);
+}
+
+void test_trace_rejects_empty_label_id() {
+    bool rejected = false;
+    try {
+        (void)build_strong_teacher_label_from_trace(make_record(), StrongSearchTrace{}, "");
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
+// 8対称形を含む6局面の教師ラベルを作る。各局面は family_id を持つ
+std::vector<TeacherLabel> make_family_labels() {
+    std::vector<TeacherLabel> labels;
+    const BoardSymmetry all[] = {
+        BoardSymmetry::Identity,       BoardSymmetry::Rotate90,     BoardSymmetry::Rotate180, BoardSymmetry::Rotate270,
+        BoardSymmetry::FlipHorizontal, BoardSymmetry::FlipVertical, BoardSymmetry::Transpose, BoardSymmetry::AntiTranspose,
+    };
+    for (std::size_t k = 0; k < 6; ++k) {
+        Board base(6);
+        base.set(Position{k, (k * 2) % 6}, Cell::Black);
+        base.set(Position{(k + 2) % 6, 3}, Cell::White);
+        base.set(Position{5 - k, 1}, Cell::Black);
+        for (BoardSymmetry symmetry : all) {
+            const Board image = transform_board_cells(base, symmetry);
+            const std::uint64_t family = teacher_label_family_id(image, Player::Black, RulesetIdentity{});
+            RelabelRecord record = make_record();
+            record.game_id = "game-" + std::to_string(labels.size());
+            labels.push_back(build_teacher_label(record, "label-" + std::to_string(labels.size()), family));
+        }
+    }
+    return labels;
+}
+
+// 行の JSON から family_id を読み、側ごとの集合にする
+std::set<std::uint64_t> families_in_jsonl(const std::string& jsonl) {
+    std::set<std::uint64_t> families;
+    std::istringstream lines(jsonl);
+    std::string line;
+    while (std::getline(lines, line)) {
+        const TeacherLabel label = teacher_label_from_json(line);
+        KADOKA_REQUIRE(label.family_id.has_value());
+        families.insert(*label.family_id);
+    }
+    return families;
+}
+
+void test_split_artifact_keeps_each_family_on_one_side() {
+    const std::vector<TeacherLabel> labels = make_family_labels();
+    const FamilySplitRule rule{2024, 300};
+    const TeacherLabelSplitArtifact artifact = build_family_split_teacher_artifact(labels, rule);
+
+    KADOKA_REQUIRE(artifact.train_label_count + artifact.validation_label_count == labels.size());
+    KADOKA_REQUIRE(artifact.train_label_count > 0);
+    KADOKA_REQUIRE(artifact.validation_label_count > 0);
+
+    // 各側の JSON Lines の行数が件数と一致し、family の集合が両側で交わらない
+    const std::set<std::uint64_t> train = families_in_jsonl(artifact.train_jsonl);
+    const std::set<std::uint64_t> validation = families_in_jsonl(artifact.validation_jsonl);
+    std::vector<std::uint64_t> common;
+    std::set_intersection(train.begin(), train.end(), validation.begin(), validation.end(), std::back_inserter(common));
+    KADOKA_REQUIRE(common.empty());
+    KADOKA_REQUIRE(train.size() == artifact.train_family_count);
+    KADOKA_REQUIRE(validation.size() == artifact.validation_family_count);
+    KADOKA_REQUIRE(train.size() + validation.size() == 6);
+
+    // 分割の記録は kadoka.family_split.v1 の1行で、relabel_history 用の行は要点を持つ
+    KADOKA_REQUIRE(artifact.split_manifest.find("kadoka.family_split.v1") != std::string::npos);
+    const std::string expected_prefix =
+        "family_split=kadoka.family_split.v1;seed=2024;validation_permille=300;train_families=" +
+        std::to_string(artifact.train_family_count) +
+        ";validation_families=" + std::to_string(artifact.validation_family_count) +
+        ";cross_split_families=0";
+    KADOKA_REQUIRE(artifact.relabel_history_line == expected_prefix);
+
+    // 同じ入力なら同じ内容になる（決定的）
+    const TeacherLabelSplitArtifact again = build_family_split_teacher_artifact(labels, rule);
+    KADOKA_REQUIRE(again.train_jsonl == artifact.train_jsonl);
+    KADOKA_REQUIRE(again.validation_jsonl == artifact.validation_jsonl);
+}
+
+void test_split_artifact_rejects_missing_family() {
+    std::vector<TeacherLabel> labels = make_family_labels();
+    labels.back().family_id.reset();
+    bool rejected = false;
+    try {
+        (void)build_family_split_teacher_artifact(labels, FamilySplitRule{1, 100});
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
+void test_split_artifact_empty_input_is_empty() {
+    const TeacherLabelSplitArtifact artifact = build_family_split_teacher_artifact({}, FamilySplitRule{5, 100});
+    KADOKA_REQUIRE(artifact.train_jsonl.empty());
+    KADOKA_REQUIRE(artifact.validation_jsonl.empty());
+    KADOKA_REQUIRE(artifact.train_label_count == 0);
+    KADOKA_REQUIRE(artifact.validation_label_count == 0);
+    KADOKA_REQUIRE(artifact.relabel_history_line.find("train_families=0;validation_families=0;cross_split_families=0") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
+
     test_t0_exact_is_preferred_and_keeps_ties();
     test_t2_ensemble_keeps_disagreement_and_normalizes_policy();
     test_illegal_engine_is_not_a_vote();
@@ -1246,5 +1442,13 @@ int main() {
     test_integration_merge_collapses_symmetric_images_per_size();
     test_integration_split_keeps_each_size_family_on_one_side();
     test_integration_family_ids_do_not_collide_across_sizes();
+    test_trace_converts_completed_iterations_only();
+    test_trace_gap_from_incomplete_iteration_is_not_t1();
+    test_trace_without_completed_iteration_falls_back();
+    test_trace_exact_stays_t0();
+    test_trace_rejects_empty_label_id();
+    test_split_artifact_keeps_each_family_on_one_side();
+    test_split_artifact_rejects_missing_family();
+    test_split_artifact_empty_input_is_empty();
     return 0;
 }

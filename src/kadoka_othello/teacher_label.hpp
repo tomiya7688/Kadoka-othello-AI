@@ -438,4 +438,136 @@ struct TeacherLabel {
     const std::vector<TeacherLabel>& labels,
     const FamilySplitRule& rule);
 
+/*
+{
+  "責務": { "StrongSearchTraceIteration": "探索が1反復ぶんを書き出した結果を保持する。完了した反復と、途中で止まった反復の両方を書ける" },
+  "フィールド": {
+    "depth": "反復の深さ（1始まり）",
+    "best_move": "この反復で最善とした手",
+    "pv": "この反復の主要変化。先頭は best_move と同じであること",
+    "nodes": "この反復を終えた時点の累計ノード数。計測できなければ空",
+    "completed": "反復が最後まで完了したなら true。止まった反復は false",
+    "root_values": "この反復で評価した全候補の値と境界。完了した最後の反復の値だけを T1 に使う"
+  },
+  "補足": ["止まった反復（completed が false）は StrongSearchRecord に入れない。その結果、途中で止まった反復の前後で深さが連続しなければ T1 にならない"]
+}
+*/
+struct StrongSearchTraceIteration {
+    std::uint32_t depth{};
+    Position best_move{};
+    std::vector<Position> pv;
+    std::optional<std::uint64_t> nodes;
+    bool completed{false};
+    std::vector<StrongSearchRootValue> root_values;
+};
+
+/*
+{
+  "責務": { "StrongSearchTrace": "決定的な反復深化探索が深さごとに書き出した記録の入力型。StrongSearchRecord へ変換して T1 の判定に渡す" },
+  "フィールド": {
+    "iterations": "探索が開始した順（浅い順）の反復の記録。途中で止まった反復も含めてよい"
+  }
+}
+*/
+struct StrongSearchTrace {
+    std::vector<StrongSearchTraceIteration> iterations;
+};
+
+/*
+{
+  "責務": { "strong_search_record_from_trace": "探索の深さごとの記録から、T1 の判定に使う StrongSearchRecord を作る（純粋関数）" },
+  "処理": [
+    "completed が真の反復だけを depths に入れる（PV・最善手・ノード数をそのまま写す）",
+    "root_values は最後に完了した反復の値を使う（最終深さの根の値）",
+    "完了した反復が無ければ、空の記録を返す（judge_strong_search は NoDepth とする）"
+  ],
+  "引数": { "trace": "探索が書き出した深さごとの記録" },
+  "戻り値": { "StrongSearchRecord": "判定に渡す記録。途中で止まった反復は含まない" },
+  "副作用": "なし",
+  "補足": ["途中で止まった反復を飛ばしても、前後の完了した反復が連続しなければ judge_strong_search が DepthNotContiguous で拒否する"]
+}
+*/
+[[nodiscard]] StrongSearchRecord strong_search_record_from_trace(const StrongSearchTrace& trace);
+
+/*
+{
+  "責務": { "build_strong_teacher_label_from_trace": "探索の深さごとの記録から教師ラベルを作る。T1 の条件を満たさなければ T2・T3・T4 へ戻す" },
+  "処理": [
+    "strong_search_record_from_trace で判定用の記録へ変換する",
+    "build_strong_teacher_label に渡し、exact の T0 優先と T1 の判定を既存の規則どおりに行う"
+  ],
+  "引数": {
+    "record": "relabel 記録。exact の完了判定とエンジン結果による T2・T3・T4 に使う",
+    "trace": "探索が書き出した深さごとの記録",
+    "label_id": "作成するラベルの識別子。空は不可",
+    "family_id": "局面の family_id。不明なら空"
+  },
+  "戻り値": { "TeacherLabel": "T0・T1・T2・T3・T4 のいずれかのラベル" },
+  "エラー": "label_id が空なら std::invalid_argument（build_strong_teacher_label と同じ）",
+  "副作用": "なし",
+  "補足": ["探索の入力経路を1つにまとめるための接続。探索エンジン自体の呼び出しは含まない"]
+}
+*/
+[[nodiscard]] TeacherLabel build_strong_teacher_label_from_trace(
+    const RelabelRecord& record,
+    const StrongSearchTrace& trace,
+    std::string label_id,
+    std::optional<std::uint64_t> family_id = std::nullopt);
+
+/*
+{
+  "責務": { "TeacherLabelSplitArtifact": "family 単位で分割した教師ラベルの書き出し内容を、train と validation の別々の JSON Lines として保持する" },
+  "フィールド": {
+    "train_jsonl": "train 側のラベルの JSON Lines（teacher_label_to_json の1行ずつ、入力と同じ順）",
+    "validation_jsonl": "validation 側のラベルの JSON Lines（同上）",
+    "split_manifest": "分割の規則と件数の kadoka.family_split.v1 の1行 JSON",
+    "relabel_history_line": "派生 Entry の relabel_history に残す1行（kadoka.family_split.v1 の要点）",
+    "train_label_count": "train 側のラベル数",
+    "validation_label_count": "validation 側のラベル数",
+    "train_family_count": "train 側の family 数（重複を除く）",
+    "validation_family_count": "validation 側の family 数（重複を除く）"
+  },
+  "補足": ["側ごとに別の文字列にするため、学習と評価の混入を文字列の段階で防ぐ"]
+}
+*/
+struct TeacherLabelSplitArtifact {
+    std::string train_jsonl;
+    std::string validation_jsonl;
+    std::string split_manifest;
+    std::string relabel_history_line;
+    std::size_t train_label_count{};
+    std::size_t validation_label_count{};
+    std::size_t train_family_count{};
+    std::size_t validation_family_count{};
+};
+
+/*
+{
+  "責務": { "build_family_split_teacher_artifact": "局面単位の教師ラベルを family 単位で train と validation に分け、書き出し内容を作る（書き出し経路の既定）" },
+  "処理": [
+    "assign_teacher_label_splits で各ラベルの側を決める（family_id の無いラベルは拒否する）",
+    "require_no_cross_split_families で跨がりが無いことを確認する（あれば拒否する）",
+    "各ラベルを teacher_label_to_json で1行にし、その側の JSON Lines へ入力と同じ順に追加する",
+    "family_split_to_json で分割の記録を作り、relabel_history 用の1行を作る"
+  ],
+  "引数": {
+    "labels": "書き出すラベル。全件に family_id が必要",
+    "rule": "分割規則（seed と validation の比率）"
+  },
+  "戻り値": { "TeacherLabelSplitArtifact": "側ごとの JSON Lines と分割の記録" },
+  "エラー": [
+    "family_id の無いラベルが1件でもあれば std::invalid_argument",
+    "同じ family が両方の側に現れれば std::runtime_error（書き出し内容は返さない）"
+  ],
+  "副作用": "なし。ファイルへは書かない（呼び出し側が、結果を確かめてから保存する）",
+  "補足": [
+    "entry 単位の usage（既存の挙動）は変えない。派生 Entry の usage は呼び出し側が従来どおり決める",
+    "空の入力は、両側が空の内容と family 数 0 の記録を返す"
+  ]
+}
+*/
+[[nodiscard]] TeacherLabelSplitArtifact build_family_split_teacher_artifact(
+    const std::vector<TeacherLabel>& labels,
+    const FamilySplitRule& rule);
+
 }  // namespace kadoka::othello

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1057,6 +1058,81 @@ std::vector<FamilySplitSide> assign_teacher_label_splits(
         family_ids.push_back(*label.family_id);
     }
     return assign_family_splits(family_ids, rule);
+}
+
+StrongSearchRecord strong_search_record_from_trace(const StrongSearchTrace& trace) {
+    StrongSearchRecord search;
+    // 途中で止まった反復は入れない。最後に完了した反復の根の値を最終深さの値とする
+    for (const StrongSearchTraceIteration& iteration : trace.iterations) {
+        if (!iteration.completed) continue;
+
+        StrongSearchDepthEntry entry;
+        entry.depth = iteration.depth;
+        entry.best_move = iteration.best_move;
+        entry.pv = iteration.pv;
+        entry.nodes = iteration.nodes;
+        search.depths.push_back(std::move(entry));
+        search.root_values = iteration.root_values;
+    }
+    return search;
+}
+
+TeacherLabel build_strong_teacher_label_from_trace(
+    const RelabelRecord& record,
+    const StrongSearchTrace& trace,
+    std::string label_id,
+    std::optional<std::uint64_t> family_id) {
+    return build_strong_teacher_label(
+        record,
+        strong_search_record_from_trace(trace),
+        std::move(label_id),
+        family_id);
+}
+
+TeacherLabelSplitArtifact build_family_split_teacher_artifact(
+    const std::vector<TeacherLabel>& labels,
+    const FamilySplitRule& rule) {
+    // 側の決定。family_id の無いラベルはここで拒否される
+    const std::vector<FamilySplitSide> sides = assign_teacher_label_splits(labels, rule);
+
+    std::vector<std::uint64_t> family_ids;
+    family_ids.reserve(labels.size());
+    for (const TeacherLabel& label : labels) {
+        family_ids.push_back(*label.family_id);
+    }
+    // 跨がりが無いことを確認してから書き出す。跨がりがあれば例外で、内容は返さない
+    require_no_cross_split_families(family_ids, sides);
+
+    TeacherLabelSplitArtifact artifact;
+    std::set<std::uint64_t> train_families;
+    std::set<std::uint64_t> validation_families;
+    for (std::size_t index = 0; index < labels.size(); ++index) {
+        const std::string line = teacher_label_to_json(labels[index]) + "\n";
+        if (sides[index] == FamilySplitSide::Train) {
+            artifact.train_jsonl += line;
+            ++artifact.train_label_count;
+            train_families.insert(family_ids[index]);
+        } else {
+            artifact.validation_jsonl += line;
+            ++artifact.validation_label_count;
+            validation_families.insert(family_ids[index]);
+        }
+    }
+    artifact.train_family_count = train_families.size();
+    artifact.validation_family_count = validation_families.size();
+
+    artifact.split_manifest = family_split_to_json(rule, family_ids, sides);
+
+    // 跨がりは require_no_cross_split_families を通ったので 0 件として書く
+    std::ostringstream history;
+    history << "family_split=" << kFamilySplitFormat
+            << ";seed=" << rule.seed
+            << ";validation_permille=" << rule.validation_permille
+            << ";train_families=" << artifact.train_family_count
+            << ";validation_families=" << artifact.validation_family_count
+            << ";cross_split_families=0";
+    artifact.relabel_history_line = history.str();
+    return artifact;
 }
 
 }  // namespace kadoka::othello
