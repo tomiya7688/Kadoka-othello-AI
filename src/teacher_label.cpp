@@ -357,6 +357,22 @@ std::uint64_t teacher_label_family_id(
     return make_canonical_family(make_position_identity(board, side_to_move, rules)).family_id;
 }
 
+TeacherLabel with_canonical_position(TeacherLabel label, const CanonicalFamily& family) {
+    // 既に別の family_id が付いたラベルへ別の正準形を混ぜると、系譜が壊れるため拒否する
+    if (label.family_id && *label.family_id != family.family_id) {
+        throw std::invalid_argument("教師ラベルの family_id と正準形の family_id が違います");
+    }
+    label.family_id = family.family_id;
+    label.canonical_transform = family.transform_from_raw;
+    if (label.selected_move) {
+        label.canonical_move = map_move_to_canonical(
+            family.transform_from_raw, *label.selected_move, label.board_size);
+    } else {
+        label.canonical_move.reset();
+    }
+    return label;
+}
+
 TeacherLabel build_teacher_label(
     const RelabelRecord& record,
     std::string label_id,
@@ -566,6 +582,15 @@ TeacherLabel upgrade_teacher_label(
     next.label_version = parent.label_version + 1;
     next.parent_label_id = parent.label_id;
     if (!next.family_id) next.family_id = parent.family_id;
+    // 同じ family なら同じ局面の変換なので、親の変換を引き継ぎ正準手は昇格先の着手から作り直す
+    if (!next.canonical_transform && parent.canonical_transform &&
+        parent.family_id && next.family_id == parent.family_id) {
+        next.canonical_transform = parent.canonical_transform;
+        next.canonical_move = next.selected_move
+            ? std::optional<Position>(map_move_to_canonical(
+                  *next.canonical_transform, *next.selected_move, next.board_size))
+            : std::nullopt;
+    }
     next.history = parent.history;
     next.history.push_back(TeacherLabelHistoryEntry{
         parent.label_version,
@@ -595,6 +620,12 @@ std::string teacher_label_to_json(const TeacherLabel& label) {
     // uint64 は number にすると精度を失うため、10進数の文字列で書く
     if (label.family_id) out << "\"" << *label.family_id << "\"";
     else out << "null";
+    // 対称変換は識別子の文字列で書き、正準手は元の手と同じ形のオブジェクトで書く
+    out << ",\"canonical_transform\":";
+    if (label.canonical_transform) out << "\"" << board_symmetry_name(*label.canonical_transform) << "\"";
+    else out << "null";
+    out << ",\"canonical_move\":";
+    write_optional_position(out, label.canonical_move);
     out << ",\"teacher_quality\":\"" << teacher_quality_name(label.quality) << "\""
         << ",\"exact\":" << (label.exact ? "true" : "false")
         << ",\"selected_move\":";
@@ -955,6 +986,13 @@ TeacherLabel teacher_label_from_json(std::string_view text) {
     label.ply = read_size(read_field(root, "ply", JsonValue::Kind::Number), "ply");
     label.board_size = read_size(read_field(root, "board_size", JsonValue::Kind::Number), "board_size");
     label.family_id = read_family_id(root);
+    // 旧形式には項目が無いため、無ければ空のまま読む
+    if (const JsonValue* transform = read_optional_field(root, "canonical_transform", JsonValue::Kind::String)) {
+        label.canonical_transform = board_symmetry_from_name(transform->string);
+    }
+    if (const JsonValue* move = read_optional_field(root, "canonical_move", JsonValue::Kind::Object)) {
+        label.canonical_move = read_position(*move);
+    }
     label.quality = read_quality(read_field(root, "teacher_quality", JsonValue::Kind::String));
     label.exact = read_field(root, "exact", JsonValue::Kind::Bool).boolean;
     if (const JsonValue* move = read_optional_field(root, "selected_move", JsonValue::Kind::Object)) {
@@ -987,6 +1025,20 @@ TeacherLabel teacher_label_from_json(std::string_view text) {
             entry.selected_move = read_position(*move);
         }
         label.history.push_back(std::move(entry));
+    }
+    // 正準手は元の手と変換から決まるため、書かれた値が一致しない JSON は拒否する
+    if (label.canonical_move) {
+        if (!label.canonical_transform || !label.selected_move) {
+            throw std::invalid_argument(
+                "teacher label JSON の canonical_move には canonical_transform と selected_move が必要です");
+        }
+        if (map_move_to_canonical(*label.canonical_transform, *label.selected_move, label.board_size) !=
+            *label.canonical_move) {
+            throw std::invalid_argument(
+                "teacher label JSON の canonical_move が selected_move と canonical_transform から作られた値と違います");
+        }
+    } else if (label.canonical_transform && label.selected_move) {
+        throw std::invalid_argument("teacher label JSON には canonical_move が必要です");
     }
     return label;
 }

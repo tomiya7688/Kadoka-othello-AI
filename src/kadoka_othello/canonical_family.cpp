@@ -1,6 +1,8 @@
 #include "kadoka_othello/canonical_family.hpp"
 
 #include <stdexcept>
+#include <string>
+#include <string_view>
 
 namespace kadoka::othello {
 
@@ -25,6 +27,40 @@ BoardSymmetry inverse_symmetry(BoardSymmetry symmetry) noexcept {
     default:
         return symmetry;
     }
+}
+
+std::string_view board_symmetry_name(BoardSymmetry symmetry) noexcept {
+    // JSON へ書く識別子。値の並びは BoardSymmetry の宣言順と同じ
+    switch (symmetry) {
+    case BoardSymmetry::Identity:
+        return "identity";
+    case BoardSymmetry::Rotate90:
+        return "rotate90";
+    case BoardSymmetry::Rotate180:
+        return "rotate180";
+    case BoardSymmetry::Rotate270:
+        return "rotate270";
+    case BoardSymmetry::FlipHorizontal:
+        return "flip_horizontal";
+    case BoardSymmetry::FlipVertical:
+        return "flip_vertical";
+    case BoardSymmetry::Transpose:
+        return "transpose";
+    case BoardSymmetry::AntiTranspose:
+        return "anti_transpose";
+    }
+    return "identity";
+}
+
+BoardSymmetry board_symmetry_from_name(std::string_view name) {
+    constexpr BoardSymmetry kAll[] = {
+        BoardSymmetry::Identity,       BoardSymmetry::Rotate90,     BoardSymmetry::Rotate180, BoardSymmetry::Rotate270,
+        BoardSymmetry::FlipHorizontal, BoardSymmetry::FlipVertical, BoardSymmetry::Transpose, BoardSymmetry::AntiTranspose,
+    };
+    for (BoardSymmetry symmetry : kAll) {
+        if (board_symmetry_name(symmetry) == name) return symmetry;
+    }
+    throw std::invalid_argument("未知の対称変換の識別子です: " + std::string(name));
 }
 
 CanonicalFamily make_canonical_family(const PositionIdentity& identity) {

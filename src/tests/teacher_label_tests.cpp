@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/canonical_family.hpp"
 #include "kadoka_othello/family_split.hpp"
 #include "kadoka_othello/position_identity.hpp"
 #include "kadoka_othello/teacher_label.hpp"
@@ -733,6 +734,176 @@ void test_t1_json_round_trip_keeps_search_summary() {
     KADOKA_REQUIRE(teacher_label_to_json(teacher_label_from_json(legacy)) == t2_json);
 }
 
+
+// 8 通りの対称変換（検査で全部を回すため）
+constexpr BoardSymmetry kAllSymmetries[] = {
+    BoardSymmetry::Identity,       BoardSymmetry::Rotate90,     BoardSymmetry::Rotate180, BoardSymmetry::Rotate270,
+    BoardSymmetry::FlipHorizontal, BoardSymmetry::FlipVertical, BoardSymmetry::Transpose, BoardSymmetry::AntiTranspose,
+};
+
+// 盤面の指定した手で教師ラベルを作り、正準形（family・正準手）を付ける。
+// 着手の正準形を検査するため、選んだ手だけ差し替える（評価値の整合は検査対象外）
+TeacherLabel labeled_at_move(const Board& board, Position move) {
+    TeacherLabel label = build_teacher_label(make_exact_record(), "label-canonical");
+    label.board_size = board.size();
+    label.selected_move = move;
+    label.teacher_best_set = {move};
+    const CanonicalFamily family = make_canonical_family(make_position_identity(board, Player::Black, RulesetIdentity{}));
+    return with_canonical_position(std::move(label), family);
+}
+
+void test_canonical_move_is_same_across_eight_symmetries() {
+    // 元の局面の石の位置を、8対称形それぞれで写した手は、正準形で同じ手になり、同じ石の位置を指す
+    const Board base = make_asymmetric_board();
+    const std::size_t n = base.size();
+    const Position stone{0, 1};  // 黒石のマス
+    KADOKA_REQUIRE(base.at(stone) == Cell::Black);
+    const std::uint64_t family = make_canonical_family(make_position_identity(base, Player::Black, RulesetIdentity{})).family_id;
+
+    std::optional<Position> expected;
+    for (BoardSymmetry symmetry : kAllSymmetries) {
+        const Board image = transform_board_cells(base, symmetry);
+        const Position image_move = map_position_under_symmetry(symmetry, stone, n);
+        const TeacherLabel label = labeled_at_move(image, image_move);
+        KADOKA_REQUIRE(label.family_id && *label.family_id == family);
+        KADOKA_REQUIRE(label.canonical_transform.has_value());
+        KADOKA_REQUIRE(label.canonical_move.has_value());
+        if (!expected) expected = label.canonical_move;
+        KADOKA_REQUIRE(*label.canonical_move == *expected);
+
+        // 正準形の盤面で、正準手は元の石と同じ色の石を指す
+        const CanonicalFamily canonical = make_canonical_family(make_position_identity(image, Player::Black, RulesetIdentity{}));
+        const char expected_char = 'B';
+        KADOKA_REQUIRE(canonical.canonical.board[label.canonical_move->row * n + label.canonical_move->col] == expected_char);
+    }
+}
+
+void test_canonical_move_json_round_trip_and_inverse() {
+    const Board base = make_asymmetric_board();
+    const std::size_t n = base.size();
+    for (BoardSymmetry symmetry : kAllSymmetries) {
+        const Board image = transform_board_cells(base, symmetry);
+        const Position image_move = map_position_under_symmetry(symmetry, Position{0, 1}, n);
+        const TeacherLabel label = labeled_at_move(image, image_move);
+
+        // JSON へ書き、読み直すと正準手と対称変換が同じ値に戻る
+        const std::string json = teacher_label_to_json(label);
+        const std::string name(board_symmetry_name(*label.canonical_transform));
+        KADOKA_REQUIRE(json.find("\"canonical_transform\":\"" + name + "\"") != std::string::npos);
+        const TeacherLabel back = teacher_label_from_json(json);
+        KADOKA_REQUIRE(back.canonical_transform && *back.canonical_transform == *label.canonical_transform);
+        KADOKA_REQUIRE(back.canonical_move && *back.canonical_move == *label.canonical_move);
+        KADOKA_REQUIRE(teacher_label_to_json(back) == json);
+
+        // 逆写像で正準手を元の手（selected_move）へ戻せる
+        const Position raw = map_move_from_canonical(*back.canonical_transform, *back.canonical_move, n);
+        KADOKA_REQUIRE(back.selected_move && raw == *back.selected_move);
+        KADOKA_REQUIRE(raw == image_move);
+    }
+}
+
+void test_legacy_json_without_canonical_fields_is_readable() {
+    // 正準形の項目が無い旧形式は空として読め、書き直すと null になる
+    const TeacherLabel plain = build_teacher_label(make_exact_record(), "legacy-canonical");
+    const std::string json = teacher_label_to_json(plain);
+    KADOKA_REQUIRE(json.find("\"canonical_transform\":null,\"canonical_move\":null") != std::string::npos);
+    const std::string legacy = replace_once(json, "\"canonical_transform\":null,\"canonical_move\":null,", "");
+    KADOKA_REQUIRE(legacy.find("\"canonical_") == std::string::npos);
+    const TeacherLabel back = teacher_label_from_json(legacy);
+    KADOKA_REQUIRE(!back.canonical_transform && !back.canonical_move);
+    KADOKA_REQUIRE(teacher_label_to_json(back) == json);
+
+    // family_id は有るが正準形の項目が無い旧形式も読める
+    const TeacherLabel with_family = build_teacher_label(make_exact_record(), "legacy-family", 77ULL);
+    const std::string family_json = teacher_label_to_json(with_family);
+    const std::string family_legacy =
+        replace_once(family_json, "\"canonical_transform\":null,\"canonical_move\":null,", "");
+    const TeacherLabel family_back = teacher_label_from_json(family_legacy);
+    KADOKA_REQUIRE(family_back.family_id && *family_back.family_id == 77ULL);
+    KADOKA_REQUIRE(!family_back.canonical_move);
+}
+
+void test_invalid_symmetry_name_and_inconsistent_move_are_rejected() {
+    const Board base = make_asymmetric_board();
+    const TeacherLabel label = labeled_at_move(transform_board_cells(base, BoardSymmetry::Rotate90),
+                                               Position{1, 2});
+    const std::string json = teacher_label_to_json(label);
+    const std::string name(board_symmetry_name(*label.canonical_transform));
+
+    auto rejected = [](const std::string& text) {
+        try {
+            (void)teacher_label_from_json(text);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+
+    // 未知の対称変換の識別子は拒否する
+    KADOKA_REQUIRE(rejected(replace_once(json, "\"canonical_transform\":\"" + name + "\"",
+                                         "\"canonical_transform\":\"rotate45\"")));
+    // 大文字や別名も受け付けない
+    KADOKA_REQUIRE(rejected(replace_once(json, "\"canonical_transform\":\"" + name + "\"",
+                                         "\"canonical_transform\":\"Rotate90\"")));
+    // 正準手が元の手と変換から作られた値と違えば拒否する
+    const std::size_t n = label.board_size;
+    const Position cm = *label.canonical_move;
+    const std::string old_move = "\"canonical_move\":{\"row\":" + std::to_string(cm.row) +
+                                 ",\"col\":" + std::to_string(cm.col) + "}";
+    const std::string bad_move = "\"canonical_move\":{\"row\":" + std::to_string((cm.row + 1) % n) +
+                                 ",\"col\":" + std::to_string(cm.col) + "}";
+    KADOKA_REQUIRE(rejected(replace_once(json, old_move, bad_move)));
+    // 変換が無いのに正準手があれば拒否する
+    KADOKA_REQUIRE(rejected(replace_once(json, "\"canonical_transform\":\"" + name + "\"",
+                                         "\"canonical_transform\":null")));
+    // 変換が有るのに正準手が無ければ拒否する
+    KADOKA_REQUIRE(rejected(replace_once(json, old_move, "\"canonical_move\":null")));
+
+    // 対称変換の名前は全8種で往復する
+    for (BoardSymmetry symmetry : kAllSymmetries) {
+        KADOKA_REQUIRE(board_symmetry_from_name(board_symmetry_name(symmetry)) == symmetry);
+    }
+    bool unknown_rejected = false;
+    try {
+        (void)board_symmetry_from_name("rotate45");
+    } catch (const std::invalid_argument&) {
+        unknown_rejected = true;
+    }
+    KADOKA_REQUIRE(unknown_rejected);
+}
+
+void test_upgrade_inherits_canonical_transform_for_same_family() {
+    // 8x8 の盤面で親に正準形を付け、family の無い昇格先は親の変換を引き継ぎ正準手を作り直す
+    Board board(8);
+    board.set(Position{0, 1}, Cell::Black);
+    board.set(Position{3, 4}, Cell::White);
+    board.set(Position{6, 2}, Cell::Black);
+    const CanonicalFamily family = make_canonical_family(make_position_identity(board, Player::Black, RulesetIdentity{}));
+    RelabelRecord single = make_record();  // 合法なエンジンが1つだけの記録（T3）
+    single.engines.push_back(make_engine("a", true, {make_candidate(Position{2, 3}, 1.0)}));
+    const TeacherLabel parent = with_canonical_position(build_teacher_label(single, "parent-canonical"), family);
+    KADOKA_REQUIRE(parent.quality == TeacherQuality::T3SingleEngine);
+    KADOKA_REQUIRE(parent.canonical_move.has_value());
+
+    const TeacherLabel stronger = build_teacher_label(make_ensemble_record(), "stronger-canonical");
+    KADOKA_REQUIRE(!stronger.family_id);
+    const TeacherLabel child = upgrade_teacher_label(parent, stronger, "child-canonical");
+    KADOKA_REQUIRE(child.family_id && *child.family_id == family.family_id);
+    KADOKA_REQUIRE(child.canonical_transform && *child.canonical_transform == *parent.canonical_transform);
+    KADOKA_REQUIRE(child.selected_move && child.canonical_move);
+    KADOKA_REQUIRE(*child.canonical_move ==
+                   map_move_to_canonical(*child.canonical_transform, *child.selected_move, child.board_size));
+
+    // 別の family_id が付いた正準形は、付与の時点で拒否する
+    bool mismatch_rejected = false;
+    try {
+        (void)with_canonical_position(build_teacher_label(make_record(), "other", 5ULL), family);
+    } catch (const std::invalid_argument&) {
+        mismatch_rejected = true;
+    }
+    KADOKA_REQUIRE(mismatch_rejected);
+}
+
 }  // namespace
 
 int main() {
@@ -759,5 +930,10 @@ int main() {
     test_missing_pv_or_nodes_are_not_t1();
     test_exact_stays_t0_even_with_deep_search();
     test_t1_json_round_trip_keeps_search_summary();
+    test_canonical_move_is_same_across_eight_symmetries();
+    test_canonical_move_json_round_trip_and_inverse();
+    test_legacy_json_without_canonical_fields_is_readable();
+    test_invalid_symmetry_name_and_inconsistent_move_are_rejected();
+    test_upgrade_inherits_canonical_transform_for_same_family();
     return 0;
 }

@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合）。exact holdout 評価、budget と resume、危険手の hard negative は未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し）。exact holdout 評価、budget と resume、危険手の hard negative は未実装。
 - 最終確認日: 2026-12-04
 - 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
@@ -201,6 +201,20 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 - 盤面の8対称形が同じ `family_id` を持つこと。手番・規則・石の位置が違えば別の値になること。
 - 6 局面（それぞれ8対称形）を分割すると、跨がりが0件で、train と validation の両方に入ること。側を1件だけ反転させると跨がりとして検出されること。
 
+## 着手位置の正準形（canonical_move）
+
+`TeacherLabel` は、着手位置（`selected_move`）を D4 の正準形へ写した手（`canonical_move`）と、その写像に使った対称変換（`canonical_transform`）を持つ。元の手（`selected_move`）は従来どおり残す。
+
+- 付与: `with_canonical_position(label, family)` が `make_canonical_family()` の結果から、`family_id`・`canonical_transform`（`family.transform_from_raw`）・`canonical_move`（`map_move_to_canonical()` で写した `selected_move`）を入れる。`selected_move` が無ければ `canonical_move` は空になる。
+- 別の family: ラベルに既に別の `family_id` があれば `std::invalid_argument`（別の局面の正準形を混ぜない）。
+- 対称変換の識別子: `board_symmetry_name()` が `identity`・`rotate90`・`rotate180`・`rotate270`・`flip_horizontal`・`flip_vertical`・`transpose`・`anti_transpose` の固定文字列を返す。`board_symmetry_from_name()` は既知の名前だけを受け付け、それ以外は `std::invalid_argument` で拒否する。
+- 逆写像: `map_move_from_canonical(canonical_transform, canonical_move, board_size)` で `selected_move` へ戻せる。
+- 昇格: 昇格先が `canonical_transform` を持たず、`family_id` が親と同じ時は、親の変換を引き継ぎ、`canonical_move` は昇格先の `selected_move` から作り直す。
+- 読み込み: `canonical_move` があるなら、`canonical_transform` と `selected_move` が必要で、`canonical_move` は `map_move_to_canonical(canonical_transform, selected_move)` と一致しなければ拒否する。`canonical_transform` と `selected_move` があるのに `canonical_move` が無い JSON も拒否する。
+- 旧形式: 両方の項目が無い、または `null` の JSON は空として読む。書き直すと `null` が入る。`kadoka.teacher_label.v1` の版は上げない（項目の追加で、旧形式も読めるため）。
+- 対称形の一致: 盤面の8対称形の像（同じ局面）で、石の位置を写した手の `canonical_move` は全て同じになり、正準形の盤面でその石と同じ色のマスを指す。盤面が対称な局面では変換が一意ではないが、この検査は非対称な盤面で行う。
+- 検査（`src/tests/teacher_label_tests.cpp`、`kadoka_teacher_label_tests`）: 8対称形で正準手が一致すること、JSON 往復と逆写像で元の手へ戻ること、旧形式（両項目が無い・family だけある）の読み込み、未知の対称変換の識別子・正準手の不一致・変換の欠落の拒否、昇格での変換の引き継ぎ、別の family_id の付与の拒否。
+
 ## 同一 family の重複ラベルの統合
 
 同じ D4 family（8対称形を含む）の局面に、複数の `TeacherLabel` があることがある。例えば、同じ局面を別の対称形で記録した2件や、再評価で作られた版の違うラベルなどである。この節は、そのうち残すものを決める規則を定める。
@@ -232,6 +246,7 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 - `format`, `label_id`, `label_version`, `parent_label_id`
 - `game_id`, `ply`, `board_size`
 - `family_id`（10進数の文字列。空は `null`。uint64 を number で書くと精度を失うため文字列にする）
+- `canonical_transform`（対称変換の識別子の文字列。空は `null`）と `canonical_move`（正準形の手。空は `null`）
 - `teacher_quality`, `exact`, `selected_move`, `teacher_best_set`
 - `best_value`（意味・視点・確からしさ・尺度を含む）, `final_disc_difference`
 - `excluded_value_count`
@@ -244,7 +259,6 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 ## 未実装（残件）
 
 - 決定的な反復深化探索の記録を作る探索側（深さごとの結果を `StrongSearchRecord` へ書き出す経路）。既存の `RelabelEngineResult` は深さを1つ（`metrics.depth`）しか持たず、PV・境界・深さごとの最善手を持たないため、本単位では判定と割り当てだけを作った。
-- 教師ラベル（`TeacherLabel`）の着手位置を正準形へ写す書き出し。本単位は写像の関数だけを作った。
 - exact holdout による teacher 精度評価（best move match・regret MAE 等）。
 - budget・checkpoint・resume（同じ work item を二重計上しない）。
 - 危険そうな手の hard negative（危険判定の基準が未定義のため）。

@@ -8,9 +8,11 @@
 #include <vector>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/canonical_family.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/family_split.hpp"
 #include "kadoka_othello/relabel.hpp"
+#include "kadoka_othello/position_identity.hpp"
 #include "kadoka_othello/score_value.hpp"
 #include "kadoka_othello/types.hpp"
 
@@ -198,6 +200,8 @@ struct TeacherLabelHistoryEntry {
     "parent_label_id": "昇格元のラベル。初回作成は空",
     "game_id / ply / board_size": "対象局面の識別子。昇格時に同一局面か確認する",
     "family_id": "局面の D4 canonical family の識別子（teacher_label_family_id で作る）。不明な旧ラベルは空。family 単位の分割に使うため、空のラベルは分割できない",
+    "canonical_transform": "元の局面から正準形へ移した対称変換（with_canonical_position で入る）。family が無い時は空。JSON では identity・rotate90 などの識別子で書く",
+    "canonical_move": "selected_move を canonical_transform で正準形へ写した手。selected_move か canonical_transform が無い時は空。逆写像で元の手に戻せる",
     "quality": "教師の品質（TeacherQuality）",
     "exact": "完全読みの結果なら true",
     "selected_move": "teacher の最善手（teacher_best_set の先頭）。無ければ空",
@@ -213,7 +217,8 @@ struct TeacherLabelHistoryEntry {
     "Othello特徴は持たない。教師の値の代替にしない",
     "T4 は候補を持たない",
     "T1 は strong_search を必ず持つ（無い T1 は読めない）",
-    "JSON では family_id を10進数の文字列で書く（uint64 は number だと精度を失うため）"
+    "JSON では family_id を10進数の文字列で書く（uint64 は number だと精度を失うため）",
+    "canonical_move があるなら canonical_transform と selected_move が必要で、canonical_move は selected_move を canonical_transform で写した値と一致する（読み込み時に検査する）"
   ]
 }
 */
@@ -225,6 +230,8 @@ struct TeacherLabel {
     std::size_t ply{};
     std::size_t board_size{};
     std::optional<std::uint64_t> family_id;
+    std::optional<BoardSymmetry> canonical_transform;
+    std::optional<Position> canonical_move;
     TeacherQuality quality{TeacherQuality::T4OutcomeOnly};
     bool exact{false};
     std::optional<Position> selected_move;
@@ -347,13 +354,32 @@ struct TeacherLabel {
 
 /*
 {
+  "責務": { "with_canonical_position": "教師ラベルに family_id・正準形への対称変換・正準手を付ける" },
+  "処理": [
+    "label.family_id が既にあり family.family_id と違えば拒否する",
+    "family_id と canonical_transform（family.transform_from_raw）を入れる",
+    "selected_move があれば map_move_to_canonical で正準手を作り canonical_move に入れる。無ければ空にする"
+  ],
+  "引数": {
+    "label": "付与するラベル。盤面の大きさは board_size を使う",
+    "family": "元の局面の make_canonical_family の結果"
+  },
+  "戻り値": { "TeacherLabel": "正準形の情報を付けたラベル" },
+  "エラー": { "std::invalid_argument": "label.family_id と family.family_id が違う時。または着手が盤面の外にある時" },
+  "補足": ["正準手は元の手から一意に決まる。逆写像 map_move_from_canonical で元の手へ戻せる"]
+}
+*/
+[[nodiscard]] TeacherLabel with_canonical_position(TeacherLabel label, const CanonicalFamily& family);
+
+/*
+{
   "責務": { "upgrade_teacher_label": "既存の教師ラベルより強い教師へ昇格し、版と履歴を付けて新しいラベルを返す" },
   "引数": {
     "parent": "昇格元のラベル。変更しない",
     "stronger": "昇格先として作ったラベル（品質が親より高いこと）",
     "label_id": "新しいラベルの識別子。空は不可"
   },
-  "戻り値": { "TeacherLabel": "版が1増え、親の要約を history の末尾に持つラベル。family_id は昇格先が空なら親から引き継ぐ" },
+  "戻り値": { "TeacherLabel": "版が1増え、親の要約を history の末尾に持つラベル。family_id は昇格先が空なら親から引き継ぐ。family_id が同じ時は正準形の変換も親から引き継ぎ、正準手は昇格先の selected_move から作り直す" },
   "エラー": [
     "品質が親以上なら std::invalid_argument（T0 の上書きや同格の置換を防ぐ）",
     "game_id・ply・board_size が親と違えば std::invalid_argument",

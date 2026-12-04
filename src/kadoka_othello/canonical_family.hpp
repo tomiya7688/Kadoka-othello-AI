@@ -5,6 +5,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace kadoka::othello {
@@ -53,6 +55,25 @@ struct MoveValue {
 }
 */
 [[nodiscard]] BoardSymmetry inverse_symmetry(BoardSymmetry symmetry) noexcept;
+
+/*
+{
+  "責務": { "board_symmetry_name": "対称変換を JSON などへ書く固定の識別子へ変換する" },
+  "引数": { "symmetry": "対称変換" },
+  "戻り値": { "string_view": "identity・rotate90・rotate180・rotate270・flip_horizontal・flip_vertical・transpose・anti_transpose のいずれか" }
+}
+*/
+[[nodiscard]] std::string_view board_symmetry_name(BoardSymmetry symmetry) noexcept;
+
+/*
+{
+  "責務": { "board_symmetry_from_name": "board_symmetry_name の識別子を対称変換へ戻す" },
+  "引数": { "name": "識別子の文字列（大文字・別名は受け付けない）" },
+  "戻り値": { "BoardSymmetry": "対応する対称変換" },
+  "エラー": { "std::invalid_argument": "既知の識別子でない時（不正な対称変換を読まないため）" }
+}
+*/
+[[nodiscard]] BoardSymmetry board_symmetry_from_name(std::string_view name);
 
 /*
 {
