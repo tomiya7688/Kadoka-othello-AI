@@ -39,6 +39,7 @@
 | [Persistent External AI Session](../doc/external-ai-session.md) | 外部AIセッションの仕様 |
 | [Kadoka AI Family Model Metadata](../doc/family-model-metadata.md) | ファミリーモデルのメタデータ |
 | [Game Record v1](../doc/game-record-v1.md) | 対局記録 v1 |
+| [学習の実行環境と運用](../doc/training-execution.md) | 学習を回す資源の予算、長時間ジョブ、成果物の置き場所 |
 | [Kadoka Model Record v1](../doc/model-data.md) | モデル記録 v1 |
 | [Kadoka Model Format](../doc/model-format.md) | モデル形式 |
 | [Multi-engine Relabeling](../doc/multi-engine-relabeling.md) | 複数エンジンによる再ラベル付けと再評価 |
