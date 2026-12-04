@@ -99,6 +99,24 @@ std::string read_string(
     return parse_string_at(json, find_value_start(json, key));
 }
 
+/*
+{
+  "責務": { "read_optional_string": "任意項目を読む。項目が無い古い registry は空文字として扱う（#193）" },
+  "引数": { "json": "registry の1行", "key": "項目名" },
+  "戻り値": "項目の文字列。項目が無ければ空文字",
+  "エラー": "項目があるのに値が壊れている時は read_string と同じ例外"
+}
+*/
+std::string read_optional_string(
+    std::string_view json,
+    std::string_view key) {
+    const std::string token = "\"" + std::string(key) + "\"";
+    if (json.find(token) == std::string_view::npos) {
+        return {};
+    }
+    return read_string(json, key);
+}
+
 std::uint64_t read_uint(
     std::string_view json,
     std::string_view key) {
@@ -285,8 +303,13 @@ std::string league_registry_entry_to_json(
         << ",\"seed\":"
         << entry.participant.config.seed
         << ",\"config_hash\":\""
-        << escape_json(entry.participant.config.config_hash) << "\""
-        << ",\"rating\":" << std::setprecision(17)
+        << escape_json(entry.participant.config.config_hash) << "\"";
+    // 未指定の時は項目を書かない（既存の registry の形式と同じ）
+    if (!entry.participant.config.time_profile.empty()) {
+        out << ",\"time_profile\":\""
+            << escape_json(entry.participant.config.time_profile) << "\"";
+    }
+    out << ",\"rating\":" << std::setprecision(17)
         << entry.rating.rating
         << ",\"deviation\":" << std::setprecision(17)
         << entry.rating.deviation
@@ -317,6 +340,7 @@ LeagueRegistryEntry parse_league_registry_entry_json(
     config.seed = read_uint(json, "seed");
     config.config_hash =
         read_string(json, "config_hash");
+    config.time_profile = read_optional_string(json, "time_profile");
 
     LeagueRegistryEntry entry;
     entry.participant =

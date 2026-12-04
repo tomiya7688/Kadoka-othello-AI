@@ -37,6 +37,7 @@ League participantはAI表示名だけでは識別しません。v2（#447）で
 - board size
 - deterministic participant seed
 - caller-owned `config_hash`。v2 では fingerprint に含めるが、中身は解釈しない
+- `time_profile`（任意）。時間制御プロファイル（例: `5sec`・`1min`）。空は未指定。空でない時だけ `league_config` の fingerprint に入るため、未指定の既存参加者の ID は変わらない（#193）
 
 `LeagueParticipantFingerprints`（同一性の内訳）:
 
@@ -168,9 +169,14 @@ CandidateとHall of Fameを組み合わせる。
 
 検査は `src/tests/league_tests.cpp` の `test_schedule_board_sizes_duplicates_and_balance` で行う。
 
-### 時間制御プロファイルの分離（未実装）
+### 時間制御プロファイルの分離（#193 で pairing まで実装）
 
-現在のschedulerは盤面サイズだけで分ける。時間制御（5sec / 1min 等）は participant の `config_hash` に不透明な文字列として入るだけで、pool（`RatingPoolKey`）の単位にはなっていない。そのため、時間制御が違う参加者が同じ schedule に入りうる。プロファイルを pool の項目に加えることは設計変更になるため、別Issueで決める。
+- 各schedulerは盤面サイズと `time_profile` が両方一致する参加者だけを選ぶ。`time_profile` の引数は省略可能で、省略時は未指定（空）の参加者を選ぶ。
+- 1回の registry schedule（`run_registry_schedule`）で、時間制御が違う参加者の pairing が混ざったら、対局の前に `invalid_argument` で拒否する。
+- `time_profile` は Registry の行に任意項目として保存する。未指定の行には項目を書かず、読み込み時は空として扱う。
+- 対局の `time_profile_fingerprint` は呼び出し側の `LeagueRunConfig.time_profile` から作るため、pairing の時間制御と実行時の設定が一致するかは呼び出し側の責任である。
+
+未実装（残件）: `RatingPoolKey` に時間制御を入れることは、Rating の比較単位を変える設計変更になる。現時点では pool は盤面・variant・role・規則版だけで分けるため、時間制御が違う参加者の Rating は同じ pool に入る。pool への追加は設計を決めてから別に行う（[Rating](#rating) を参照）。CLI から `time_profile` を指定する口は未追加。
 
 ## 色交換
 
@@ -236,7 +242,7 @@ Glicko-2（#195）。公式の手順（glicko.net）で、rating・RD（deviatio
 
 残件（#195 のまま open）:
 
-- 時間制御（5sec / 1min 等）の pool 分離。`RatingPoolKey` に時間の項目は無いため、設計変更として別に決める（「時間制御プロファイルの分離（未実装）」の節を参照）
+- 時間制御（5sec / 1min 等）の pool 分離。`RatingPoolKey` に時間の項目は無いため、設計変更として別に決める（「時間制御プロファイルの分離（#193）」の節を参照。pairing の分離は #193 で実装済み）
 - board size・time profile別の rating view（表示）。現在の Registry と対局記録に表示用の集計は無い
 
 board sizeはparticipant identityに含まれ、schedulerもboard sizeを明示するため6x6 / 8x8 / 10x10 ratingが混在しない。

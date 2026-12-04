@@ -16,6 +16,19 @@
 
 namespace kadoka::othello {
 
+/*
+{
+  "責務": { "LeagueParticipantConfig": "リーグに登録する参加者の宣言。同一性の fingerprint の入力になる" },
+  "フィールド": {
+    "manifest_path": "AI package の manifest の場所",
+    "board_size": "盤面の一辺（6・8・10）",
+    "seed": "参加者ごとの seed",
+    "config_hash": "時間設定などを表す不透明な文字列",
+    "time_profile": "時間制御プロファイル。空は未指定。同じ schedule には同じ値だけを入れる（#193）"
+  },
+  "補足": ["time_profile が空の時は fingerprint に含めないため、既存の参加者 ID は変わらない"]
+}
+*/
 struct LeagueParticipantConfig {
     std::string manifest_path;
     std::size_t board_size{8};
@@ -25,6 +38,11 @@ struct LeagueParticipantConfig {
     // current manifest/model files (time limits, search overrides, etc.).
     // v2 では内容の一部として fingerprint に含まれるが、意味は解釈しない（#447）。
     std::string config_hash;
+
+    // 時間制御プロファイル（例: "5sec"・"1min"）。空は未指定を表す。
+    // 同じ schedule には同じ値の参加者だけを入れる（#193）。
+    // 空でない時だけ league_config の fingerprint に入るため、既存の ID は変わらない。
+    std::string time_profile;
 };
 
 /*

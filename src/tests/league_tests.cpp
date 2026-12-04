@@ -1479,6 +1479,139 @@ void test_champion_hall_of_fame_regression(const std::string& manifest_path) {
     KADOKA_REQUIRE(blocked);
 }
 
+/*
+{
+  "責務": { "make_timed_entry": "時間制御プロファイルを持つ参加者を、登録用の Registry エントリとして作る（#193）" },
+  "引数": {
+    "manifest_path": "テスト用 manifest の場所",
+    "seed": "参加者 seed",
+    "time_profile": "時間制御プロファイル。空は未指定",
+    "role": "Registry 上の役割",
+    "board_size": "参加者の盤面サイズ"
+  },
+  "戻り値": "読み込んだ参加者と役割を持つ Registry エントリ"
+}
+*/
+LeagueRegistryEntry make_timed_entry(
+    const std::string& manifest_path,
+    std::uint64_t seed,
+    std::string time_profile,
+    LeagueParticipantRole role,
+    std::size_t board_size) {
+    LeagueParticipantConfig config;
+    config.manifest_path = manifest_path;
+    config.board_size = board_size;
+    config.seed = seed;
+    config.time_profile = std::move(time_profile);
+
+    LeagueRegistryEntry entry;
+    entry.participant =
+        load_league_participant(std::move(config));
+    entry.role = role;
+    return entry;
+}
+
+/*
+{
+  "責務": { "test_schedule_time_profile_separation": "時間制御プロファイルごとに schedule の組を分け、混ざった schedule を拒否することを確かめる（#193）" },
+  "処理": [
+    "同じ盤面で時間制御が5sec・1min・未指定の参加者を登録する",
+    "各 scheduler は指定の時間制御の組だけを返すことを確かめる",
+    "未指定の参加者は時間制御つきの組に入らないことを確かめる",
+    "時間制御が混ざった pairing の実行は、対局の前に invalid_argument で拒否されることを確かめる",
+    "時間制御の有無で参加者 ID が変わること、未指定の項目は保存しないことを確かめる"
+  ]
+}
+*/
+void test_schedule_time_profile_separation(const std::string& manifest_path) {
+    LeagueRegistry registry;
+    registry.register_entry(make_timed_entry(
+        manifest_path, 7001, "5sec", LeagueParticipantRole::Candidate, 8));
+    registry.register_entry(make_timed_entry(
+        manifest_path, 7002, "5sec", LeagueParticipantRole::Champion, 8));
+    registry.register_entry(make_timed_entry(
+        manifest_path, 7003, "1min", LeagueParticipantRole::Candidate, 8));
+    registry.register_entry(make_timed_entry(
+        manifest_path, 7004, "1min", LeagueParticipantRole::Champion, 8));
+    registry.register_entry(make_timed_entry(
+        manifest_path, 7005, "", LeagueParticipantRole::Candidate, 8));
+
+    auto profile_of = [&](std::size_t index) {
+        return registry.entries()[index].participant.config.time_profile;
+    };
+    auto require_same_group = [&](
+        const std::vector<LeagueRegistryPairing>& pairs,
+        const std::string& profile) {
+        KADOKA_REQUIRE(!pairs.empty());
+        for (const LeagueRegistryPairing pair : pairs) {
+            KADOKA_REQUIRE(profile_of(pair.first_entry) == profile);
+            KADOKA_REQUIRE(profile_of(pair.second_entry) == profile);
+        }
+    };
+
+    // 各 scheduler は指定の時間制御の組だけを返す
+    const auto fast_round = schedule_round_robin(registry, 8, "5sec");
+    KADOKA_REQUIRE(fast_round.size() == 1);
+    require_same_group(fast_round, "5sec");
+    const auto slow_round = schedule_round_robin(registry, 8, "1min");
+    KADOKA_REQUIRE(slow_round.size() == 1);
+    require_same_group(slow_round, "1min");
+    require_same_group(
+        schedule_candidate_champion(registry, 8, "5sec"), "5sec");
+    require_same_group(
+        schedule_candidate_champion(registry, 8, "1min"), "1min");
+    require_same_group(
+        schedule_random_matches(registry, 8, 6, 9, "1min"), "1min");
+    require_same_group(
+        schedule_rating_band(registry, 8, 6, 1e9, 9, "5sec"), "5sec");
+
+    // 未指定の参加者は1人だけなので、未指定の組は作れない
+    bool unset_rejected = false;
+    try {
+        static_cast<void>(schedule_round_robin(registry, 8));
+    } catch (const std::invalid_argument&) {
+        unset_rejected = true;
+    }
+    KADOKA_REQUIRE(unset_rejected);
+
+    // 時間制御が混ざった pairing は、対局の前に拒否する
+    bool mixed_rejected = false;
+    const std::vector<LeagueRegistryPairing> mixed{{0, 2}};
+    try {
+        static_cast<void>(
+            run_registry_schedule(registry, 8, mixed, LeagueRunConfig{}));
+    } catch (const std::invalid_argument& error) {
+        mixed_rejected =
+            std::string(error.what()).find("time profiles") !=
+            std::string::npos;
+    }
+    KADOKA_REQUIRE(mixed_rejected);
+
+    // 時間制御の有無で参加者 ID が変わり、未指定は保存に項目を書かない
+    const LeagueRegistryEntry with_profile = make_timed_entry(
+        manifest_path, 7101, "5sec", LeagueParticipantRole::Candidate, 8);
+    const LeagueRegistryEntry without_profile = make_timed_entry(
+        manifest_path, 7101, "", LeagueParticipantRole::Candidate, 8);
+    KADOKA_REQUIRE(
+        with_profile.participant.participant_id !=
+        without_profile.participant.participant_id);
+
+    const std::string json =
+        league_registry_entry_to_json(registry.entries()[0]);
+    KADOKA_REQUIRE(json.find("\"time_profile\":\"5sec\"") !=
+                   std::string::npos);
+    const LeagueRegistryEntry restored = parse_league_registry_entry_json(json);
+    KADOKA_REQUIRE(restored.participant.config.time_profile == "5sec");
+    KADOKA_REQUIRE(
+        restored.participant.participant_id ==
+        registry.entries()[0].participant.participant_id);
+    const std::string unset_json =
+        league_registry_entry_to_json(registry.entries()[4]);
+    KADOKA_REQUIRE(unset_json.find("time_profile") == std::string::npos);
+    const LeagueRegistryEntry legacy = parse_league_registry_entry_json(unset_json);
+    KADOKA_REQUIRE(legacy.participant.config.time_profile.empty());
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 2);
     const std::string manifest_path = argv[1];
@@ -1490,6 +1623,7 @@ int main(int argc, char** argv) {
     test_incompatible_capability_is_rejected_before_play(manifest_path);
     test_identity_registry_validation_and_round_trip(manifest_path);
     test_schedule_board_sizes_duplicates_and_balance(manifest_path);
+    test_schedule_time_profile_separation(manifest_path);
     test_paired_color_swap_and_fixed_seed_replay(manifest_path);
     test_glicko2_reference_and_properties();
     test_league_replay_and_pool_separation(manifest_path);

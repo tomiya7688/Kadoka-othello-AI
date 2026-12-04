@@ -179,6 +179,11 @@ LeagueParticipantFingerprints participant_fingerprints(
     append_field(league_text, std::to_string(config.seed));
     append_field(league_text, config.config_hash);
     append_field(league_text, rating_pool_key_text(pool));
+    // 未指定（空）の時は項目自体を書かず、既存の fingerprint を変えない（#193）
+    if (!config.time_profile.empty()) {
+        append_field(league_text, "time-profile");
+        append_field(league_text, config.time_profile);
+    }
     fingerprints.league_config = fingerprint_bytes(league_text);
 
     std::string participant_text;
