@@ -69,6 +69,52 @@ Optional:
 
 旧manifestの `adapter` keyはcompatibility上unknown fieldとして無視可能だが、現行manifest fieldではない。
 
+## Manifest v2（#445）
+
+manifestは厳密なJSONとして読む（余分な文字・重複キーは拒否する）。`schema_version` が無いものは v1 とみなし、`1` と `2` だけを受け付ける。
+
+v2 は盤面・規則・役割を構造化した `capability` を持つ。
+
+```json
+{
+  "schema_version": 2,
+  "id": "kadoka.sample",
+  "name": "Sample",
+  "version": "1.0.0",
+  "protocol_version": 1,
+  "interface": "external_process",
+  "entry": "run.sh",
+  "transport": "persistent",
+  "timeout_ms": 2000,
+  "capability": {
+    "capability_version": 1,
+    "supported_board_sizes": [8, 10],
+    "player_selectable_board_sizes": [8],
+    "supported_variants": ["standard", "misere"],
+    "roles": ["player", "benchmark"]
+  },
+  "capabilities": ["move"],
+  "extensions": {}
+}
+```
+
+- `capability` は必須。`capability_version` は 1
+- `player_selectable_board_sizes` は `supported_board_sizes` の部分集合
+- `supported_variants` は `standard`・`misere`、`roles` は `player`・`benchmark`・`teacher`・`relabeler`・`trainer_support`
+- 盤面の一辺は偶数・4以上・64以下
+- `extensions` はオブジェクトなら無視する（未知の拡張の受け皿）
+- v2 では未知のトップレベルキーを拒否する（fail closed）
+
+### v1 からの移行
+
+`migrate_ai_manifest_v1_to_v2()` が v1 を v2 の JSON へ変換する。移行規則は次のとおり。
+
+- 対応盤面と選択可能盤面は v1 の `board_sizes` と同じ
+- 対応規則は標準規則だけ（v1 にはミゼールの宣言が無いため）
+- 役割は全役割を許可する（v1 には役割の宣言が無いため）
+
+読み込み時の検証で、`board_sizes` が偶数・4以上でない v1 は移行せず拒否する。
+
 ## Model files
 
 `model.json` はOthello model root descriptor。

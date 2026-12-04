@@ -1,0 +1,62 @@
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace kadoka::othello {
+
+/*
+{
+  "責務": { "JsonValue": "厳密に読んだ JSON の値を保持する（#445）" },
+  "フィールド": {
+    "kind": "値の種類",
+    "boolean": "真偽値",
+    "number": "数値",
+    "string": "文字列",
+    "array": "配列の要素",
+    "object": "オブジェクトの (キー, 値) の並び。キーは重複しない"
+  }
+}
+*/
+struct JsonValue {
+    enum class Kind { Null, Bool, Number, String, Array, Object };
+
+    Kind kind{Kind::Null};
+    bool boolean{false};
+    double number{0.0};
+    std::string string;
+    std::vector<JsonValue> array;
+    std::vector<std::pair<std::string, JsonValue>> object;
+
+    // オブジェクトのキーを探す。無ければ nullptr
+    [[nodiscard]] const JsonValue* find(std::string_view key) const noexcept;
+};
+
+/*
+{
+  "責務": { "parse_json_strict": "JSON 文字列を厳密に読む。余分な文字・重複キー・未知の書式を拒否する（#445）" },
+  "処理": [
+    "値の前後の空白だけを許し、末尾に余分な文字があれば拒否する",
+    "オブジェクトのキーが重複していれば拒否する",
+    "コメントと末尾のカンマを拒否する"
+  ],
+  "引数": { "text": "読む JSON 文字列" },
+  "戻り値": { "JsonValue": "読んだ値" },
+  "エラー": { "invalid_argument": "JSON として不正な時" }
+}
+*/
+[[nodiscard]] JsonValue parse_json_strict(std::string_view text);
+
+/*
+{
+  "責務": { "json_quote": "文字列を JSON の文字列リテラルにする" },
+  "引数": { "value": "文字列" },
+  "戻り値": { "string": "引用符で囲み、必要な文字をエスケープした文字列" }
+}
+*/
+[[nodiscard]] std::string json_quote(std::string_view value);
+
+}  // namespace kadoka::othello
