@@ -129,6 +129,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/kadoka_othello/candidate_coverage.cpp
         src/kadoka_othello/hard_negative.cpp
         src/kadoka_othello/family_label_merge.cpp
+        src/kadoka_othello/relabel_checkpoint.cpp
     )
 
     target_include_directories(kadoka_othello_creator_support
@@ -901,6 +902,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_hard_negative_tests
             COMMAND kadoka_hard_negative_tests
+        )
+
+        add_executable(kadoka_relabel_checkpoint_tests
+            src/tests/relabel_checkpoint_tests.cpp
+        )
+
+        target_link_libraries(kadoka_relabel_checkpoint_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_relabel_checkpoint_tests
+            COMMAND kadoka_relabel_checkpoint_tests
         )
 
         add_executable(kadoka_relabel_tests
