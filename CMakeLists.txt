@@ -30,6 +30,7 @@ add_library(kadoka_othello_runtime
     src/state.cpp
     src/score_value.cpp
     src/position_identity.cpp
+    src/capability.cpp
     src/core_state.cpp
     src/game_record.cpp
     src/ai.cpp
@@ -235,6 +236,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_othello_core_tests
         COMMAND kadoka_othello_core_tests
+    )
+
+    add_executable(kadoka_capability_tests
+        src/tests/capability_tests.cpp
+    )
+
+    target_link_libraries(kadoka_capability_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_capability_tests
+        COMMAND kadoka_capability_tests
     )
 
     add_executable(kadoka_position_identity_tests
