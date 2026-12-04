@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -251,6 +252,56 @@ void test_registry_schedulers_and_persistence(
     KADOKA_REQUIRE(restored_candidate.rating.games == 2);
 }
 
+// 宣言が役割を許さない AI は、対局の前にリーグから拒否される（#456）
+void test_incompatible_capability_is_rejected_before_play(
+    const std::string& manifest_path) {
+    LeagueParticipantConfig config;
+    config.manifest_path = manifest_path;
+    config.board_size = 6;
+    config.seed = 2001;
+    config.config_hash = "test-compat";
+
+    const LeagueParticipant compatible =
+        load_league_participant(config);
+
+    LeagueParticipant incompatible = compatible;
+    incompatible.manifest.capability.roles = {AIRole::Player};
+
+    LeagueRunConfig run_config;
+    run_config.games_per_color = 1;
+    run_config.seed = 99;
+
+    bool rejected = false;
+    std::string message;
+    try {
+        (void)run_league_schedule(
+            {compatible, incompatible},
+            std::vector<LeagueRating>(2),
+            {LeaguePairing{0, 1}},
+            run_config);
+    } catch (const std::invalid_argument& error) {
+        rejected = true;
+        message = error.what();
+    }
+    KADOKA_REQUIRE(rejected);
+    KADOKA_REQUIRE(message.find("unsupported_role") != std::string::npos);
+
+    // 盤面の一辺が宣言に無い時は、読み込みの時点で拒否される
+    incompatible = compatible;
+    incompatible.manifest.capability.supported_board_sizes = {8};
+    rejected = false;
+    try {
+        (void)run_league_schedule(
+            {compatible, incompatible},
+            std::vector<LeagueRating>(2),
+            {LeaguePairing{0, 1}},
+            run_config);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -259,5 +310,6 @@ int main(int argc, char** argv) {
 
     test_round_robin_compatibility(manifest_path);
     test_registry_schedulers_and_persistence(manifest_path);
+    test_incompatible_capability_is_rejected_before_play(manifest_path);
     return 0;
 }

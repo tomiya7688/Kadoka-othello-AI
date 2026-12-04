@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "kadoka_othello/capability.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/model_descriptor.hpp"
 #include "kadoka_othello/package_loader.hpp"
@@ -270,6 +271,39 @@ void write_position_dataset(
     }
 }
 
+/*
+{
+  "責務": { "require_league_compatibility": "AI の宣言がリーグの対局を行えるかを、対局の前に確かめる（#456）" },
+  "処理": [
+    "宣言の盤面・規則・役割を、標準規則・Benchmark の役割・指定の盤面の一辺と照らす",
+    "拒否された時は、理由の名前を含む invalid_argument を投げる"
+  ],
+  "引数": {
+    "manifest": "確かめる AI package の宣言",
+    "board_size": "リーグの盤面の一辺"
+  },
+  "エラー": { "invalid_argument": "宣言がリーグの対局に対応しない時" },
+  "補足": ["リーグは評価の役割（Benchmark）で対局するため、プレイヤーの選択可能な盤面の判定は受けない"]
+}
+*/
+void require_league_compatibility(
+    const AIPackageManifest& manifest,
+    std::size_t board_size) {
+    const MatchRequest request{
+        board_size,
+        GameVariant::Standard,
+        AIRole::Benchmark,
+    };
+    const CapabilityCheck check =
+        check_compatibility(manifest.capability, request);
+    if (!check.ok) {
+        throw std::invalid_argument(
+            "AI package is not compatible with the league match: " +
+            manifest.id + " (" +
+            std::string(capability_error_name(check.error)) + ")");
+    }
+}
+
 LeagueGameRecord run_league_game(
     const LeagueParticipant& black,
     const LeagueParticipant& white,
@@ -382,15 +416,9 @@ LeagueParticipant load_league_participant(LeagueParticipantConfig config) {
     participant.config = std::move(config);
     participant.manifest = load_ai_manifest(participant.config.manifest_path);
 
-    if (!participant.manifest.board_sizes.empty() &&
-        std::find(
-            participant.manifest.board_sizes.begin(),
-            participant.manifest.board_sizes.end(),
-            participant.config.board_size) == participant.manifest.board_sizes.end()) {
-        throw std::invalid_argument(
-            "AI package does not support requested league board size: " +
-            participant.manifest.id);
-    }
+    require_league_compatibility(
+        participant.manifest,
+        participant.config.board_size);
 
     const std::uint64_t content_hash = participant_content_hash(
         participant.config,
@@ -438,6 +466,10 @@ LeagueRunResult run_league_schedule(
             throw std::invalid_argument(
                 "one league run requires one board size");
         }
+    }
+    // 対局の前に全参加者の互換性を確かめ、一手も打たずに拒否する（#456）
+    for (const auto& participant : participants) {
+        require_league_compatibility(participant.manifest, board_size);
     }
 
     LeagueRunResult result;

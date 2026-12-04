@@ -168,6 +168,8 @@ online Glicko-1 style。
 
 board sizeはparticipant identityに含まれ、schedulerもboard sizeを明示するため6x6 / 8x8 / 10x10 ratingが混在しない。
 
+参加AIは、読み込みと対局の開始の両方で `CapabilityDescriptor` と照らされ（#456）、対応しない盤面・規則・役割は一手も打たずに拒否される。判定の詳細は [capability.md](capability.md) を参照。
+
 ## Runtime metrics
 
 `AIOutput::metrics` はoptional lightweight metricsを持てる。
