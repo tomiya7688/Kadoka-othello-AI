@@ -549,10 +549,8 @@ LeagueGameRecord run_league_game(
         setting_fingerprint("opening-set.v1", config.opening_set);
     record.execution_environment_fingerprint =
         setting_fingerprint("execution-environment.v1", config.execution_environment);
-    // 投了扱いは1対局に1回まで。失敗理由として記録する
-    record.failure_reason = summary.forfeits > 0
-        ? LeagueFailureReason::RetryLimitForfeit
-        : LeagueFailureReason::None;
+    // 投了扱いは1対局に1回まで。時間切れ・異常終了などは、勝敗に隠さず独立した理由として記録する（#194）
+    record.failure_reason = league_failure_reason_from_summary(summary);
     record.black_rating_before = black_rating.rating;
     record.white_rating_before = white_rating.rating;
     record.black_deviation_before = black_rating.deviation;
@@ -787,12 +785,49 @@ std::string_view league_failure_reason_name(LeagueFailureReason reason) noexcept
     switch (reason) {
         case LeagueFailureReason::None: return "none";
         case LeagueFailureReason::RetryLimitForfeit: return "retry_limit_forfeit";
+        case LeagueFailureReason::Timeout: return "timeout";
+        case LeagueFailureReason::AiError: return "ai_error";
+        case LeagueFailureReason::AiCancelled: return "ai_cancelled";
         case LeagueFailureReason::Unknown: return "unknown";
     }
     return "unknown";
 }
 
+/*
+{
+  "責務": { "league_failure_reason_from_summary": "1 対局の集計から、リーグの失敗理由を決める（#194）" },
+  "処理": [
+    "時間切れ・異常終了・中断の数を優先して見る。再試行はしない失敗を、再試行の上限より先に返す",
+    "どれも無く投了があれば、再試行の上限による投了とする",
+    "投了が無ければ None"
+  ],
+  "引数": { "summary": "1 対局の Headless の集計" },
+  "戻り値": { "LeagueFailureReason": "対局の失敗理由" }
+}
+*/
+LeagueFailureReason league_failure_reason_from_summary(const HeadlessSummary& summary) noexcept {
+    if (summary.timeouts > 0) return LeagueFailureReason::Timeout;
+    if (summary.ai_errors > 0) return LeagueFailureReason::AiError;
+    if (summary.ai_cancellations > 0) return LeagueFailureReason::AiCancelled;
+    if (summary.forfeits > 0) return LeagueFailureReason::RetryLimitForfeit;
+    return LeagueFailureReason::None;
+}
+
 namespace {
+
+/*
+{
+  "責務": { "is_forfeit_reason": "失敗理由が投了扱いの理由かを調べる。投了の数の読み込みに使う（#194）" },
+  "引数": { "reason": "調べる失敗理由" },
+  "戻り値": { "bool": "投了扱いの理由なら true。None と Unknown は false" }
+}
+*/
+bool is_forfeit_reason(LeagueFailureReason reason) noexcept {
+    return reason == LeagueFailureReason::RetryLimitForfeit ||
+           reason == LeagueFailureReason::Timeout ||
+           reason == LeagueFailureReason::AiError ||
+           reason == LeagueFailureReason::AiCancelled;
+}
 
 /*
 {
@@ -901,6 +936,9 @@ LeagueGameOutcome parse_outcome_name(std::string_view value) {
 LeagueFailureReason parse_failure_reason_name(std::string_view value) {
     if (value == "none") return LeagueFailureReason::None;
     if (value == "retry_limit_forfeit") return LeagueFailureReason::RetryLimitForfeit;
+    if (value == "timeout") return LeagueFailureReason::Timeout;
+    if (value == "ai_error") return LeagueFailureReason::AiError;
+    if (value == "ai_cancelled") return LeagueFailureReason::AiCancelled;
     if (value == "unknown") return LeagueFailureReason::Unknown;
     throw std::invalid_argument("unsupported league failure reason: " + std::string(value));
 }
@@ -1042,7 +1080,7 @@ LeagueGameRecord parse_league_game_record(std::string_view line) {
     record.metrics = read_metrics(
         json,
         record,
-        record.failure_reason == LeagueFailureReason::RetryLimitForfeit ? 1 : 0);
+        is_forfeit_reason(record.failure_reason) ? 1 : 0);
     return record;
 }
 

@@ -62,13 +62,32 @@ struct HeadlessAIMetrics {
     std::size_t search_effort_reports{};
 };
 
+/*
+{
+  "責務": { "HeadlessSummary": "Headless の対局の集計。投了扱いの理由ごとの数を、勝敗とは別に持つ（#194）" },
+  "処理": [
+    "forfeits は投了扱いの全数を表す。その内訳は timeouts・ai_errors・ai_cancellations（AI の失敗）と、残りの再試行の上限による投了",
+    "投了扱いの対局は勝敗にも含める。理由は内訳の項目で区別する"
+  ],
+  "フィールド": {
+    "forfeits": "投了扱いの対局数（再試行の上限・時間切れ・AI の失敗を含む）",
+    "timeouts": "時間切れで投了扱いになった対局数",
+    "ai_errors": "AI の異常終了などで投了扱いになった対局数",
+    "ai_cancellations": "中断で投了扱いになった対局数",
+    "invalid_move_attempts": "Core が受理しなかった提案の数（再試行で解消したものも含む）"
+  }
+}
+*/
 struct HeadlessSummary {
     std::size_t games{};
     std::size_t black_wins{};
     std::size_t white_wins{};
     std::size_t draws{};
-    // 再試行の上限で投了扱いになった対局数。勝敗には含まれる。
+    // 投了扱いになった対局数。勝敗には含まれる。内訳は下の3つと再試行の上限。
     std::size_t forfeits{};
+    std::size_t timeouts{};
+    std::size_t ai_errors{};
+    std::size_t ai_cancellations{};
     std::size_t total_black_discs{};
     std::size_t total_white_discs{};
     std::int64_t total_disc_difference{};

@@ -278,7 +278,7 @@ schema_version = 2
 - time profile fingerprint（既定は `unlimited`）
 - opening set fingerprint（既定は `none`）
 - execution environment fingerprint（既定は `unspecified`。実行する側が `LeagueRunConfig::execution_environment` で指定する）
-- failure reason（`none`・`retry_limit_forfeit`・`unknown`）
+- failure reason（`none`・`retry_limit_forfeit`・`timeout`・`ai_error`・`ai_cancelled`・`unknown`）
 - metrics_ref（Runtime metrics の保存先は未実装のため、現在は `null`）
 
 time profile・opening set・実行環境は、中身を解釈せず文字列として fingerprint にします。領域名つきの fingerprint なので、同じ値でも領域が違えば別の値になります。
@@ -294,6 +294,34 @@ AIが再試行の上限（`max_invalid_attempts_per_turn`）まで有効な判�
 - 投了扱いの対局は、GameAux の `forfeit` と `terminal` として Game Record に残る（#448）。勝敗はリーグのゲームログにも残る。
 - リーグのゲームログ（v2）では、`failure_reason` が `retry_limit_forfeit` になる（#447）。どちらの手番が投了したかは、現在の集計では区別していない。
 - 投了になった手番の試行回数は、再試行の集計（invalid attempt histogram）に含めない。
+
+## 失敗の扱い（#194）
+
+リーグは、AI の失敗を勝敗へ隠さず、理由つきの独立した結果として保存します。再試行の可否は失敗の種類で分けます。
+
+| 事象 | 再試行 | 対局の扱い | failure reason | GameAux の理由 |
+| --- | --- | --- | --- | --- |
+| 不正な手（Core が受理しない Move） | 許可（1手番で `max_invalid_attempts_per_turn` まで） | 上限を超えたら、その手番の側の投了 | `retry_limit_forfeit` | `invalid_attempt_limit` |
+| 時間切れ（Timeout） | 禁止 | その手番の側の投了 | `timeout` | `ai_timeout` |
+| 異常終了（Error。子プロセスの終了・不正な応答など） | 禁止 | その手番の側の投了 | `ai_error` | `ai_error` |
+| 中断（Cancelled） | 禁止 | その手番の側の投了 | `ai_cancelled` | `ai_cancelled` |
+| パス・終局 | - | 通常の終局。パスは Core で行い、terminal で終える | `none` | `terminal` |
+
+決めた内容:
+
+- 時間切れ・異常終了・中断は再試行しない。再試行すると、制限時間の失敗が上限の回数分だけ繰り返されるためである。
+- 投了扱いの対局も勝敗に含める。失敗を勝敗から除くと rating が歪むため。理由は `failure_reason` と GameAux の理由で区別し、勝敗へ隠さない。
+- 失敗で終えた手番の試行回数は、不正な提案の histogram に含めない（#443 の方針と同じ）。
+- 単独の Headless 実行にも同じ規則を適用する。以前は時間切れも再試行の上限まで繰り返していた。
+
+集計は `HeadlessSummary` で行う。`timeouts`・`ai_errors`・`ai_cancellations` が AI の失敗の数で、`forfeits` はそれらと再試行の上限による投了の合計である。リーグは `league_failure_reason_from_summary` で失敗理由を決める。
+
+検査は次で行う。
+
+- `src/tests/core_tests.cpp` の `test_headless_ai_failures_are_not_retried`: 時間切れ・異常終了・中断が再試行されず、理由が Game Record に残る。不正な手が1回だけなら投了にならず、試行回数に残る。
+- `src/tests/league_tests.cpp` の `test_failure_reasons_are_independent_results`: 集計から失敗理由への対応、名前、ゲームログの読み直し。
+
+未対応（後続）: プロセス内 AI の未捕捉の例外（`std::bad_alloc` を含む）は捕まえず、リーグの実行を止める。外部プロセスの AI は、異常終了として扱われる範囲で保存する。
 
 ## 学習データ
 

@@ -322,6 +322,35 @@ void test_incompatible_capability_is_rejected_before_play(
 }
 
 // v2 の記録の読み書き・v1 の移行・fingerprint の感度を確かめる（#447）
+// 時間切れ・異常終了・中断・再試行の上限は、勝敗とは別の独立した失敗理由として残す（#194）
+void test_failure_reasons_are_independent_results() {
+    HeadlessSummary none;
+    none.games = 1;
+    KADOKA_REQUIRE(league_failure_reason_from_summary(none) == LeagueFailureReason::None);
+
+    HeadlessSummary retry;
+    retry.games = 1;
+    retry.forfeits = 1;
+    KADOKA_REQUIRE(league_failure_reason_from_summary(retry) == LeagueFailureReason::RetryLimitForfeit);
+
+    HeadlessSummary timeout = retry;
+    timeout.timeouts = 1;
+    KADOKA_REQUIRE(league_failure_reason_from_summary(timeout) == LeagueFailureReason::Timeout);
+
+    HeadlessSummary crash = retry;
+    crash.ai_errors = 1;
+    KADOKA_REQUIRE(league_failure_reason_from_summary(crash) == LeagueFailureReason::AiError);
+
+    HeadlessSummary cancelled = retry;
+    cancelled.ai_cancellations = 1;
+    KADOKA_REQUIRE(league_failure_reason_from_summary(cancelled) == LeagueFailureReason::AiCancelled);
+
+    // 名前は Game Record の投了理由と対応し、JSON の文字列になる
+    KADOKA_REQUIRE(league_failure_reason_name(LeagueFailureReason::Timeout) == "timeout");
+    KADOKA_REQUIRE(league_failure_reason_name(LeagueFailureReason::AiError) == "ai_error");
+    KADOKA_REQUIRE(league_failure_reason_name(LeagueFailureReason::AiCancelled) == "ai_cancelled");
+}
+
 void test_game_record_v2_and_legacy(
     const std::string& manifest_path) {
     LeagueParticipantConfig config;
@@ -378,6 +407,17 @@ void test_game_record_v2_and_legacy(
     KADOKA_REQUIRE(parsed.execution_environment_fingerprint == game.execution_environment_fingerprint);
     KADOKA_REQUIRE(parsed.failure_reason == LeagueFailureReason::None);
     KADOKA_REQUIRE(parsed.metrics.games == 1);
+
+    // 時間切れの行を読むと、失敗理由は Timeout で、投了の数は 1 になる（#194）
+    const std::string none_tag = "\"failure_reason\":\"none\"";
+    const std::string timeout_tag = "\"failure_reason\":\"timeout\"";
+    const std::size_t tag_at = line.find(none_tag);
+    KADOKA_REQUIRE(tag_at != std::string::npos);
+    std::string timed_out_line = line;
+    timed_out_line.replace(tag_at, none_tag.size(), timeout_tag);
+    const LeagueGameRecord timed_out = parse_league_game_record(timed_out_line);
+    KADOKA_REQUIRE(timed_out.failure_reason == LeagueFailureReason::Timeout);
+    KADOKA_REQUIRE(timed_out.metrics.forfeits == 1);
 
     // v1 の行は既定値で埋め、失敗理由は Unknown にする
     const std::string legacy_line =
@@ -840,6 +880,7 @@ int main(int argc, char** argv) {
     const std::string manifest_path = argv[1];
 
     test_round_robin_compatibility(manifest_path);
+    test_failure_reasons_are_independent_results();
     test_game_record_v2_and_legacy(manifest_path);
     test_registry_schedulers_and_persistence(manifest_path);
     test_incompatible_capability_is_rejected_before_play(manifest_path);

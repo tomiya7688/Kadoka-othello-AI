@@ -293,6 +293,108 @@ void test_headless_forfeit_policy() {
     KADOKA_REQUIRE(threw);
 }
 
+// 常に同じ判断結果（時間切れ・異常終了・中断など）を返すAI
+class FixedDecisionAI final : public IAIEngine {
+public:
+    explicit FixedDecisionAI(AIDecision decision) : decision_(std::move(decision)) {}
+    std::string id() const override { return "fixed_decision"; }
+    AIOutput think(const AIInput&) override {
+        AIOutput output;
+        output.decision = decision_;
+        return output;
+    }
+
+private:
+    AIDecision decision_;
+};
+
+// 最初の1手だけ不正な手を返し、以後は乱数で指すAI
+class IllegalOnceAI final : public IAIEngine {
+public:
+    std::string id() const override { return "illegal_once"; }
+    AIOutput think(const AIInput& input) override {
+        if (!used_) {
+            used_ = true;
+            return AIOutput{Position{0, 0}};
+        }
+        return random_.think(input);
+    }
+
+private:
+    bool used_{false};
+    RandomAI random_{7};
+};
+
+// 時間切れ・異常終了・中断は再試行せず、その手番の側の投了として終え、理由を残す（#194）
+void test_headless_ai_failures_are_not_retried() {
+    RandomAI random_ai(7);
+
+    HeadlessConfig config;
+    config.games = 1;
+    config.write_json_lines = false;
+    config.max_invalid_attempts_per_turn = 1024;
+
+    struct FailureCase {
+        AIDecisionKind kind;
+        const char* reason;
+    };
+    const FailureCase cases[] = {
+        {AIDecisionKind::Timeout, "ai_timeout"},
+        {AIDecisionKind::Error, "ai_error"},
+        {AIDecisionKind::Cancelled, "ai_cancelled"},
+    };
+    for (const FailureCase& failure : cases) {
+        AIDecision decision{failure.kind, std::nullopt, std::nullopt};
+        if (failure.kind == AIDecisionKind::Error) {
+            decision.error = AIError{"process_exit", "child process exited"};
+        }
+        FixedDecisionAI failing_ai(decision);
+
+        // 黒だけが失敗するので、白が勝ち、失敗の理由は Game Record の投了理由に残る
+        std::ostringstream boards;
+        std::ostringstream aux;
+        const HeadlessSummary summary = run_games(
+            config,
+            AIPackage{&failing_ai},
+            AIPackage{&random_ai},
+            nullptr,
+            &boards,
+            &aux);
+        KADOKA_REQUIRE(summary.forfeits == 1);
+        KADOKA_REQUIRE(summary.white_wins == 1);
+        KADOKA_REQUIRE(summary.black_wins == 0);
+        // 再試行していないので、不正な提案の数は 0 のまま
+        KADOKA_REQUIRE(summary.invalid_move_attempts == 0);
+        KADOKA_REQUIRE(aux.str().find(failure.reason) != std::string::npos);
+        if (failure.kind == AIDecisionKind::Timeout) {
+            KADOKA_REQUIRE(summary.timeouts == 1);
+            KADOKA_REQUIRE(summary.ai_errors == 0);
+            KADOKA_REQUIRE(summary.ai_cancellations == 0);
+        } else if (failure.kind == AIDecisionKind::Error) {
+            KADOKA_REQUIRE(summary.ai_errors == 1);
+            KADOKA_REQUIRE(summary.timeouts == 0);
+        } else {
+            KADOKA_REQUIRE(summary.ai_cancellations == 1);
+            KADOKA_REQUIRE(summary.timeouts == 0);
+        }
+    }
+
+    // 不正な手は再試行の対象のまま。上限の内で指せれば投了にならず、試行回数に残る（#194）
+    // 試行回数の histogram は collect_metrics の時だけ集計する
+    HeadlessConfig retry_config = config;
+    retry_config.collect_metrics = true;
+    IllegalOnceAI illegal_once;
+    const HeadlessSummary retried = run_games(
+        retry_config,
+        AIPackage{&illegal_once},
+        AIPackage{&random_ai});
+    KADOKA_REQUIRE(retried.forfeits == 0);
+    KADOKA_REQUIRE(retried.invalid_move_attempts == 1);
+    KADOKA_REQUIRE(retried.timeouts == 0);
+    KADOKA_REQUIRE(retried.invalid_attempt_histogram.size() >= 2);
+    KADOKA_REQUIRE(retried.invalid_attempt_histogram[1] == 1);
+}
+
 void test_headless_search_metrics() {
     HeadlessConfig config;
     config.board_size = 6;
@@ -334,6 +436,7 @@ int main() {
     test_headless_runner();
     test_standard_metric_parsing_is_strict();
     test_headless_forfeit_policy();
+    test_headless_ai_failures_are_not_retried();
     test_headless_search_metrics();
     return 0;
 }

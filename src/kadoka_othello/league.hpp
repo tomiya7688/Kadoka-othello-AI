@@ -99,19 +99,41 @@ enum class LeagueGameOutcome {
 
 /*
 {
-  "責務": { "LeagueFailureReason": "対局が通常の終局以外で決まった理由を表す（#447）" },
+  "責務": { "LeagueFailureReason": "対局が通常の終局以外で決まった理由を表す（#447、#194）" },
   "値": {
     "None": "通常の終局",
     "RetryLimitForfeit": "再試行の上限を超えたため、その手番の側の投了として扱った",
+    "Timeout": "時間切れのため、その手番の側の投了として扱った。再試行はしない",
+    "AiError": "AI の異常終了などのため、その手番の側の投了として扱った。再試行はしない",
+    "AiCancelled": "中断のため、その手番の側の投了として扱った。再試行はしない",
     "Unknown": "v1 の記録。投了の有無が記録されていない"
-  }
+  },
+  "補足": ["投了扱いの対局は、勝敗にも含める。理由は failure_reason で区別し、勝敗へ隠さない"]
 }
 */
 enum class LeagueFailureReason {
     None,
     RetryLimitForfeit,
+    Timeout,
+    AiError,
+    AiCancelled,
     Unknown,
 };
+
+/*
+{
+  "責務": { "league_failure_reason_from_summary": "1 対局の集計から、リーグの失敗理由を決める（#194）" },
+  "処理": [
+    "時間切れ・異常終了・中断の数を優先して見る。それぞれの理由を独立した結果として返す",
+    "どれも無く投了があれば、再試行の上限による投了とする",
+    "投了が無ければ None（通常の終局）"
+  ],
+  "引数": { "summary": "1 対局の Headless の集計" },
+  "戻り値": { "LeagueFailureReason": "対局の失敗理由" }
+}
+*/
+[[nodiscard]] LeagueFailureReason league_failure_reason_from_summary(
+    const HeadlessSummary& summary) noexcept;
 
 /*
 {
@@ -274,7 +296,7 @@ struct LeagueRunOutputs {
 {
   "責務": { "league_failure_reason_name": "失敗理由を JSON 用の文字列にする（#447）" },
   "引数": { "reason": "変換する失敗理由" },
-  "戻り値": { "string_view": "none・retry_limit_forfeit・unknown のいずれか" }
+  "戻り値": { "string_view": "none・retry_limit_forfeit・timeout・ai_error・ai_cancelled・unknown のいずれか" }
 }
 */
 [[nodiscard]] std::string_view league_failure_reason_name(
