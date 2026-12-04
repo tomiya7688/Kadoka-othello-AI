@@ -98,6 +98,9 @@ void validate_input(const CandidateCoverageInput& input) {
     if (input.budget.negative_ratio_percent > 100) {
         throw std::invalid_argument("negative_ratio_percent は 100 以下である必要があります");
     }
+    if (input.budget.hard_negative_ratio_percent > 100) {
+        throw std::invalid_argument("hard_negative_ratio_percent は 100 以下である必要があります");
+    }
     for (const MoveScore& entry : input.ordering) {
         if (!std::isfinite(entry.score)) {
             throw std::invalid_argument("並び順の点数は有限である必要があります");
@@ -194,6 +197,8 @@ std::string_view candidate_reason_name(CandidateReason reason) noexcept {
         return "policy_top";
     case CandidateReason::Negative:
         return "negative";
+    case CandidateReason::HardNegative:
+        return "hard_negative";
     }
     return "full";
 }
@@ -210,8 +215,22 @@ CandidateCoverage select_candidate_coverage(const CandidateCoverageInput& input)
     const std::vector<std::optional<double>> ordering = index_scores(legal, input.ordering, ignored);
     const std::vector<std::optional<double>> policy = index_scores(legal, input.policy, ignored);
 
+    // 危険そうな手の印。合法手でない手は無視し、同じ手の重複は拒否する
+    std::vector<bool> dangerous(branching, false);
+    for (const Position move : input.dangerous_moves) {
+        const std::size_t idx = find_legal_index(legal, move);
+        if (idx == kNotFound)
+            continue;
+        if (dangerous[idx]) {
+            throw std::invalid_argument("危険そうな手が重複しています");
+        }
+        dangerous[idx] = true;
+    }
+
     // 負例の目標数。合法手数に対する割合を切り上げる
     const std::size_t negative_target = (branching * budget.negative_ratio_percent + 99) / 100;
+    // hard negative の目標数。負例の枠の内側に充てる
+    const std::size_t hard_negative_target = (branching * budget.hard_negative_ratio_percent + 99) / 100;
 
     std::vector<bool> chosen(branching, false);
     std::vector<std::vector<CandidateReason>> reasons(branching);
@@ -226,6 +245,8 @@ CandidateCoverage select_candidate_coverage(const CandidateCoverageInput& input)
     decision.top_k = budget.top_k;
     decision.policy_top_k = budget.policy_top_k;
     decision.negative_ratio_percent = budget.negative_ratio_percent;
+    decision.hard_negative_ratio_percent = budget.hard_negative_ratio_percent;
+    decision.dangerous_count = static_cast<std::size_t>(std::count(dangerous.begin(), dangerous.end(), true));
     decision.ignored_score_count = ignored;
     decision.candidate_order = std::string(candidate_order_name(CandidateOrderPolicy::MovePositionAscendingV1));
 
@@ -306,15 +327,32 @@ CandidateCoverage select_candidate_coverage(const CandidateCoverageInput& input)
             choose(top_pool[n], CandidateReason::TopK);
         }
 
-        // 5. 負例は上位以外の残りから、seed 固定の乱数で選ぶ
+        std::mt19937_64 rng = make_seed_rng(seed);
+
+        // 5. 負例の枠のうち hard negative 用の分を、上位以外の危険そうな手から seed 固定の乱数で選ぶ
+        std::vector<std::size_t> hard_pool;
+        for (std::size_t i = 0; i < branching; ++i) {
+            if (!chosen[i] && dangerous[i])
+                hard_pool.push_back(i);
+        }
+        const std::size_t hard_quota = std::min(hard_negative_target, reserve);
+        decision.hard_negative_quota = hard_quota;
+        const std::size_t hard_take = std::min(hard_quota, hard_pool.size());
+        // 部分 Fisher-Yates。剰余で引くため、標準ライブラリの分布実装に依存しない
+        for (std::size_t i = 0; i < hard_take; ++i) {
+            const std::size_t remaining = hard_pool.size() - i;
+            const std::size_t j = i + static_cast<std::size_t>(rng() % remaining);
+            std::swap(hard_pool[i], hard_pool[j]);
+            choose(hard_pool[i], CandidateReason::HardNegative);
+        }
+
+        // 6. 残りの負例の枠は、hard negative を除いた上位以外の手から seed 固定の乱数で選ぶ
         std::vector<std::size_t> negative_pool;
         for (std::size_t i = 0; i < branching; ++i) {
             if (!chosen[i])
                 negative_pool.push_back(i);
         }
-        std::mt19937_64 rng = make_seed_rng(seed);
-        const std::size_t negative_take = std::min(reserve, negative_pool.size());
-        // 部分 Fisher-Yates。剰余で引くため、標準ライブラリの分布実装に依存しない
+        const std::size_t negative_take = std::min(reserve - hard_take, negative_pool.size());
         for (std::size_t i = 0; i < negative_take; ++i) {
             const std::size_t remaining = negative_pool.size() - i;
             const std::size_t j = i + static_cast<std::size_t>(rng() % remaining);
@@ -348,8 +386,11 @@ std::string candidate_coverage_to_json(const CandidateCoverage& coverage) {
     write_json_string(out, d.decision_reason);
     out << ",\"branching\":" << d.branching;
     out << ",\"budget\":{\"max_candidates\":" << d.max_candidates << ",\"top_k\":" << d.top_k
-        << ",\"policy_top_k\":" << d.policy_top_k << ",\"negative_ratio_percent\":" << d.negative_ratio_percent << "}";
+        << ",\"policy_top_k\":" << d.policy_top_k << ",\"negative_ratio_percent\":" << d.negative_ratio_percent
+        << ",\"hard_negative_ratio_percent\":" << d.hard_negative_ratio_percent << "}";
     out << ",\"negative_quota\":" << d.negative_quota;
+    out << ",\"hard_negative_quota\":" << d.hard_negative_quota;
+    out << ",\"dangerous_count\":" << d.dangerous_count;
     out << ",\"played_included\":" << (d.played_included ? "true" : "false");
     out << ",\"ignored_score_count\":" << d.ignored_score_count;
     out << ",\"seed_context\":";

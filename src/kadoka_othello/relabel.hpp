@@ -9,6 +9,7 @@
 
 #include "kadoka_othello/score_value.hpp"
 #include "kadoka_othello/ai.hpp"
+#include "kadoka_othello/candidate_coverage.hpp"
 #include "kadoka_othello/confidence.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/dataset_pool.hpp"
@@ -22,6 +23,8 @@ inline constexpr const char* kRelabelRecordFormat =
 enum class RelabelCandidateMode {
     AllLegal,
     TopK,
+    // 候補 coverage（full・top-k・policy-top・負例・hard negative）で選んだ手だけを残す
+    Coverage,
 };
 
 struct RelabelBoardParameters {
@@ -36,6 +39,8 @@ struct RelabelBudget {
     std::uint64_t max_elapsed_ms{30000};
     RelabelCandidateMode candidate_mode{RelabelCandidateMode::AllLegal};
     std::size_t top_k{8};
+    // Coverage モードの選択に使う budget。既定の AllLegal・TopK では使わない
+    CandidateCoverageBudget coverage_budget{};
     bool enable_exact_endgame{true};
 };
 

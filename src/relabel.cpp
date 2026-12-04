@@ -15,6 +15,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "kadoka_othello/hard_negative.hpp"
 #include "kadoka_othello/package_loader.hpp"
 #include "kadoka_othello/rules.hpp"
 
@@ -398,12 +399,118 @@ find_engine_candidate(
     return std::nullopt;
 }
 
+/*
+{
+  "責務": { "CoverageSelectionContext": "候補 coverage の選択に必要な局面の情報と budget を保持する" },
+  "フィールド": {
+    "board": "手を指す前の盤面。危険そうな手の判定に使う。変更しない",
+    "side": "手番。危険そうな手の判定で、手を指す側になる",
+    "played_move": "棋譜の着手（元のラベルの selected_move）。無ければ played は付かない",
+    "game_id / ply": "乱数 stream の識別子（SeedContext に渡す）",
+    "root_seed": "根の seed。relabel_positions の sampler_seed を使う",
+    "budget": "候補 coverage の budget（RelabelBudget::coverage_budget）"
+  }
+}
+*/
+struct CoverageSelectionContext {
+    const Board* board{nullptr};
+    Player side{Player::Black};
+    std::optional<Position> played_move;
+    std::string game_id;
+    std::uint64_t ply{};
+    std::uint64_t root_seed{};
+    CandidateCoverageBudget budget{};
+};
+
+/*
+{
+  "責務": { "filter_coverage_candidates": "候補 coverage で選んだ手だけを、エンジンの評価と合わせて返す" },
+  "引数": {
+    "inspection": "エンジンの検査結果。点数と方策は合法手の候補だけを使う",
+    "legal_moves": "合法手の全体",
+    "context": "選択の局面情報と budget",
+    "coverage_json": "選択の記録（kadoka.candidate_coverage.v1）を書き出す先"
+  },
+  "戻り値": { "vector<RelabelCandidateEvaluation>": "選ばれた手の評価。エンジンが返していない手は値の無い評価にする" },
+  "副作用": "coverage_json に選択の記録を入れる",
+  "エラー": "候補 coverage の入力が不正な時は std::invalid_argument（select_candidate_coverage と同じ）",
+  "補足": [
+    "点数はエンジンの評価値（並び順）と方策を使う。同じ手が複数あれば最初の1件だけ使う",
+    "危険そうな手は盤面から dangerous_looking_moves で求める。学習器には依らない",
+    "同じ局面・同じ seed なら、エンジンごとに同じ負例を選ぶ"
+  ]
+}
+*/
+std::vector<RelabelCandidateEvaluation>
+filter_coverage_candidates(
+    const AIInspection& inspection,
+    const std::vector<Position>& legal_moves,
+    const CoverageSelectionContext& context,
+    std::optional<std::string>& coverage_json) {
+    CandidateCoverageInput input;
+    input.legal_moves = legal_moves;
+    input.played_move = context.played_move;
+    input.budget = context.budget;
+    input.game_id = context.game_id;
+    input.ply = context.ply;
+    input.root_seed = context.root_seed;
+    input.dangerous_moves =
+        dangerous_looking_moves(
+            *context.board,
+            context.side,
+            legal_moves);
+
+    std::vector<Position> seen;
+    for (const auto& candidate : inspection.candidates) {
+        if (!is_legal_position(
+                candidate.move,
+                legal_moves) ||
+            is_legal_position(
+                candidate.move,
+                seen)) {
+            continue;
+        }
+        seen.push_back(candidate.move);
+        const std::optional<double> score =
+            score_number(engine_score(candidate));
+        if (score && std::isfinite(*score)) {
+            input.ordering.push_back(
+                MoveScore{candidate.move, *score});
+        }
+        if (std::isfinite(candidate.policy) &&
+            candidate.policy >= 0.0) {
+            input.policy.push_back(
+                MoveScore{candidate.move, candidate.policy});
+        }
+    }
+
+    const CandidateCoverage coverage =
+        select_candidate_coverage(input);
+    coverage_json = candidate_coverage_to_json(coverage);
+
+    std::vector<RelabelCandidateEvaluation> result;
+    result.reserve(coverage.candidates.size());
+    for (const auto& chosen : coverage.candidates) {
+        const auto candidate =
+            find_engine_candidate(
+                inspection,
+                chosen.move);
+        result.push_back(
+            candidate
+                ? *candidate
+                : RelabelCandidateEvaluation{chosen.move});
+    }
+    return result;
+}
+
 std::vector<RelabelCandidateEvaluation>
 filter_engine_candidates(
     const AIInspection& inspection,
     const std::vector<Position>& legal_moves,
     RelabelCandidateMode mode,
-    std::size_t top_k) {
+    std::size_t top_k,
+    const CoverageSelectionContext& coverage_context,
+    std::optional<std::string>& coverage_json) {
     std::vector<RelabelCandidateEvaluation> result;
 
     if (mode == RelabelCandidateMode::AllLegal) {
@@ -419,6 +526,14 @@ filter_engine_candidates(
             }
         }
         return result;
+    }
+
+    if (mode == RelabelCandidateMode::Coverage) {
+        return filter_coverage_candidates(
+            inspection,
+            legal_moves,
+            coverage_context,
+            coverage_json);
     }
 
     if (top_k == 0) {
@@ -933,6 +1048,12 @@ RelabelBatchResult relabel_positions(
         throw std::invalid_argument(
             "TopK relabel mode requires top_k > 0");
     }
+    if (budget.candidate_mode ==
+            RelabelCandidateMode::Coverage &&
+        budget.coverage_budget.max_candidates == 0) {
+        throw std::invalid_argument(
+            "Coverage relabel mode requires max_candidates > 0");
+    }
 
     for (const auto& input : inputs) {
         validate_relabel_input(input);
@@ -1101,15 +1222,38 @@ RelabelBatchResult relabel_positions(
                 std::chrono::duration<double, std::milli>(
                     engine_end -
                     engine_start).count();
+            const CoverageSelectionContext
+                coverage_context{
+                    &board,
+                    input.position.state.side_to_move,
+                    input.position.original_label.selected_move,
+                    input.position.game_id,
+                    static_cast<std::uint64_t>(
+                        input.position.ply),
+                    sampler_seed,
+                    budget.coverage_budget,
+                };
+            std::optional<std::string>
+                coverage_json;
             engine_result.candidates =
                 filter_engine_candidates(
                     inspection,
                     legal_moves,
                     budget.candidate_mode,
-                    budget.top_k);
+                    budget.top_k,
+                    coverage_context,
+                    coverage_json);
             engine_result.diagnostics =
                 std::move(
                     inspection.diagnostics);
+            if (coverage_json) {
+                // 候補 coverage の決定と理由は診断として残す（RelabelRecord の形式は変えない）
+                engine_result.diagnostics.push_back(
+                    AIDiagnostic{
+                        "candidate_coverage",
+                        *coverage_json,
+                    });
+            }
 
             record.provenance.push_back(
                 provenance_engine(

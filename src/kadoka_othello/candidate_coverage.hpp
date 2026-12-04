@@ -21,7 +21,8 @@ inline constexpr const char* kCandidateCoverageFormat = "kadoka.candidate_covera
     "TopK: 手の並び順（ordering）の上位 k 手",
     "Played: 棋譜の着手（合法な時だけ）",
     "PolicyTop: 方策（policy）の上位 k 手",
-    "Negative: 上位以外から乱数（seed 固定）で選んだ負例"
+    "Negative: 上位以外から乱数（seed 固定）で選んだ負例",
+    "HardNegative: 上位以外の危険そうな手から、負例の枠の一部として選んだ手"
   ]
 }
 */
@@ -31,6 +32,7 @@ enum class CandidateReason : std::uint8_t {
     Played = 2,
     PolicyTop = 3,
     Negative = 4,
+    HardNegative = 5,
 };
 
 /*
@@ -70,11 +72,13 @@ struct MoveScore {
     "max_candidates": "1局面で評価する手の上限。合法手がこれ以下なら全合法手を評価する。0 は不可",
     "top_k": "並び順の上位から選ぶ手の数（上限まで）",
     "policy_top_k": "方策の上位から選ぶ手の数（方策が無ければ選ばない）",
-    "negative_ratio_percent": "合法手数に対する負例の割合（%）。切り上げ。0 から 100 まで"
+    "negative_ratio_percent": "合法手数に対する負例の割合（%）。切り上げ。0 から 100 まで",
+    "hard_negative_ratio_percent": "合法手数に対する危険そうな手（hard negative）の割合（%）。切り上げ。負例の枠の内側に充てる。0 から 100 まで"
   },
   "補足": [
-    "既定値は max_candidates 12・top_k 6・policy_top_k 2・負例 20% とする（保守的な値）",
-    "負例の枠は top-k より先に確保し、上位だけで枠が埋まらないようにする"
+    "既定値は max_candidates 12・top_k 6・policy_top_k 2・負例 20%・hard negative 5% とする（保守的な値）",
+    "負例の枠は top-k より先に確保し、上位だけで枠が埋まらないようにする",
+    "hard negative は負例の枠を超えない。危険な手が無ければ枠の分は通常の負例になる"
   ]
 }
 */
@@ -83,6 +87,7 @@ struct CandidateCoverageBudget {
     std::size_t top_k{6};
     std::size_t policy_top_k{2};
     std::size_t negative_ratio_percent{20};
+    std::size_t hard_negative_ratio_percent{5};
 };
 
 /*
@@ -93,6 +98,7 @@ struct CandidateCoverageBudget {
     "played_move": "棋譜の着手。合法手に含まれない時は候補にせず、決定に記録する",
     "ordering": "top-k 用の並び順の点数。空なら手の位置の昇順を使う",
     "policy": "policy-top 用の方策。空なら policy-top は選ばない",
+    "dangerous_moves": "hard negative 用の危険そうな手（hard_negative.hpp の dangerous_looking_moves で盤面から求める）。空なら hard negative は選ばない。合法手でない手は無視する",
     "budget": "候補上限と割合",
     "game_id / ply": "乱数 stream の識別子（SeedContext に渡す）",
     "root_seed": "根の seed。同じ入力と seed なら同じ結果になる"
@@ -105,6 +111,7 @@ struct CandidateCoverageInput {
     std::optional<Position> played_move;
     std::vector<MoveScore> ordering;
     std::vector<MoveScore> policy;
+    std::vector<Position> dangerous_moves;
     CandidateCoverageBudget budget{};
     std::string game_id;
     std::uint64_t ply{};
@@ -132,8 +139,10 @@ struct CoverageCandidate {
     "mode": "None・Full・Partial のいずれか",
     "decision_reason": "決定の理由（no_legal_move・within_budget・budget_limited）",
     "branching": "合法手の数（分岐数）",
-    "max_candidates / top_k / policy_top_k / negative_ratio_percent": "使った budget の値",
-    "negative_quota": "負例として確保した枠の数",
+    "max_candidates / top_k / policy_top_k / negative_ratio_percent / hard_negative_ratio_percent": "使った budget の値",
+    "negative_quota": "負例として確保した枠の数（hard negative を含む）",
+    "hard_negative_quota": "負例の枠のうち危険そうな手に充てる枠の数",
+    "dangerous_count": "合法手のうち危険そうな手の数",
     "played_included": "棋譜の着手を候補に入れたか",
     "ignored_score_count": "合法手でない手に付いていた点数として無視した件数",
     "seed_context": "乱数 stream の正準な文字列（serialize_seed_context の結果）",
@@ -149,7 +158,10 @@ struct CandidateCoverageDecision {
     std::size_t top_k{};
     std::size_t policy_top_k{};
     std::size_t negative_ratio_percent{};
+    std::size_t hard_negative_ratio_percent{};
     std::size_t negative_quota{};
+    std::size_t hard_negative_quota{};
+    std::size_t dangerous_count{};
     bool played_included{false};
     std::size_t ignored_score_count{};
     std::string seed_context;
@@ -190,10 +202,12 @@ struct CandidateCoverage {
     "それ以外は Partial とし、棋譜の着手・方策の上位・並び順の上位を上限まで選ぶ",
     "負例の枠（合法手数 × 割合、切り上げ）は上位の選択より先に確保する",
     "負例は上位以外の手から、SeedContext（purpose=sampling）の乱数で選ぶ",
+    "負例の枠のうち hard_negative 用の分（合法手数 × hard 割合、切り上げ、枠を超えない）は、上位以外の危険そうな手から先に選ぶ",
+    "残りの負例の枠は、hard negative を除いた上位以外の手から選ぶ",
     "乱数は mt19937_64 の出力を剰余で使い、標準ライブラリ実装に依らず同じ結果になるようにする"
   ],
   "エラー": [
-    "legal_moves に重複がある、max_candidates が 0、negative_ratio_percent が 100 を超える場合は std::invalid_argument",
+    "legal_moves に重複がある、max_candidates が 0、negative_ratio_percent または hard_negative_ratio_percent が 100 を超える場合は std::invalid_argument",
     "点数が有限でない、または方策が負の場合は std::invalid_argument",
     "game_id は空でよいが、乱数の文脈の作成に失敗した場合は std::invalid_argument"
   ],

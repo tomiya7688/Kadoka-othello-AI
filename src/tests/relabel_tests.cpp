@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -333,6 +334,90 @@ void test_top_k_and_engine_budget(
             candidates.size() <= 2);
 }
 
+void test_default_candidate_mode_is_all_legal() {
+    // 既定の候補モードは従来どおり AllLegal で、coverage の予算は使われない
+    const RelabelBudget budget;
+    KADOKA_REQUIRE(budget.candidate_mode == RelabelCandidateMode::AllLegal);
+    KADOKA_REQUIRE(budget.coverage_budget.max_candidates == 12);
+}
+
+void test_coverage_mode_connects_to_runner(
+    const std::string& random_manifest) {
+    BaselineConfidenceCalculator calculator;
+    const RelabelInput input = make_initial_input(
+        8,
+        "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+        "coverage-source");
+
+    RelabelBudget budget;
+    budget.max_positions = 1;
+    budget.max_engine_calls = 1;
+    budget.max_elapsed_ms = 10000;
+    budget.enable_exact_endgame = false;
+    budget.candidate_mode = RelabelCandidateMode::Coverage;
+    // 初期局面の合法手は 4 手。上限 2 で部分選択にする
+    budget.coverage_budget.max_candidates = 2;
+
+    const RelabelBatchResult result = relabel_positions(
+        {input},
+        {
+            make_engine(
+                random_manifest,
+                1,
+                1700.0,
+                50.0,
+                "depth=0"),
+        },
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        budget,
+        123);
+
+    KADOKA_REQUIRE(result.records.size() == 1);
+    const RelabelEngineResult& engine = result.records[0].engines[0];
+    KADOKA_REQUIRE(!engine.candidates.empty());
+    KADOKA_REQUIRE(engine.candidates.size() <= 2);
+    bool has_coverage = false;
+    for (const auto& diagnostic : engine.diagnostics) {
+        if (diagnostic.key == "candidate_coverage" &&
+            diagnostic.value.find("kadoka.candidate_coverage.v1") != std::string::npos) {
+            has_coverage = true;
+        }
+    }
+    KADOKA_REQUIRE(has_coverage);
+}
+
+void test_coverage_mode_rejects_zero_budget() {
+    BaselineConfidenceCalculator calculator;
+    const RelabelInput input = make_initial_input(
+        8,
+        "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        "coverage-zero");
+
+    RelabelBudget budget;
+    budget.max_positions = 1;
+    // エンジン無しでも厳密解が使えるようにし、coverage の予算の検査だけで拒否させる
+    budget.enable_exact_endgame = true;
+    budget.candidate_mode = RelabelCandidateMode::Coverage;
+    budget.coverage_budget.max_candidates = 0;
+
+    bool thrown = false;
+    try {
+        (void)relabel_positions(
+            {input},
+            {},
+            calculator,
+            default_confidence_board_parameters(),
+            default_relabel_board_parameters(),
+            budget,
+            1);
+    } catch (const std::invalid_argument&) {
+        thrown = true;
+    }
+    KADOKA_REQUIRE(thrown);
+}
+
 void test_exact_endgame_and_node_budget() {
     BaselineConfidenceCalculator calculator;
     const RelabelInput input = make_late_6x6_input();
@@ -467,6 +552,9 @@ int main(int argc, char** argv) {
     test_top_k_and_engine_budget(
         random_manifest,
         obake_manifest);
+    test_default_candidate_mode_is_all_legal();
+    test_coverage_mode_connects_to_runner(random_manifest);
+    test_coverage_mode_rejects_zero_budget();
     test_exact_endgame_and_node_budget();
     test_6_8_10_common_interface(
         random_manifest);

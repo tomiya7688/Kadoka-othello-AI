@@ -127,6 +127,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/relabel.cpp
         src/teacher_label.cpp
         src/kadoka_othello/candidate_coverage.cpp
+        src/kadoka_othello/hard_negative.cpp
         src/kadoka_othello/family_label_merge.cpp
     )
 
@@ -886,6 +887,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_candidate_coverage_tests
             COMMAND kadoka_candidate_coverage_tests
+        )
+
+        add_executable(kadoka_hard_negative_tests
+            src/tests/hard_negative_tests.cpp
+        )
+
+        target_link_libraries(kadoka_hard_negative_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_hard_negative_tests
+            COMMAND kadoka_hard_negative_tests
         )
 
         add_executable(kadoka_relabel_tests

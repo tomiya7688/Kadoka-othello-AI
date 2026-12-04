@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計）。exact holdout 評価、budget と resume、危険手の hard negative、派生ラベルの書き出しは未実装。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続）。exact holdout 評価、budget と resume、派生ラベルの書き出しは未実装。
 - 最終確認日: 2026-12-04
 - 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
@@ -120,6 +120,30 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 
 負例の枠を上位より先に確保するのは、上位だけで候補が埋まり「上位以外を一定割合で評価する」規則が崩れるのを防ぐためである。部分選択では、1手の理由は原則として最初に選ばれた1つになる（`full` と `played` の併記だけは例外）。
 
+### 危険そうな手（hard negative）
+
+危険そうな手は、盤面と手だけから決まる単純な基準で判定する（`src/kadoka_othello/hard_negative.hpp` の `dangerous_looking_moves()`、判定の名前は `kHardNegativeCriterion` = `opponent_corner_reply:v1`）。学習器の評価には依らない。
+
+- 基準: 手を指した後に、相手が新たに取れる角（盤の四隅）の数が `kHardNegativeMinNewCorners`（= 1）以上なら危険とする。「新たに」とは、手を指す前に相手が既に取れた角を除くことを指す。相手が既に取れる角は、この手による危険ではないため数えない。
+- 手が合法でなければ危険とは判定しない。角は盤のサイズ（6・8・10）に合わせて四隅を求める。
+- 既定値は安全側の小さな割合にする。`CandidateCoverageBudget::hard_negative_ratio_percent` の既定は 5%（切り上げ）である。
+- 危険な手の一覧は `CandidateCoverageInput::dangerous_moves` で `select_candidate_coverage()` に渡す。coverage 自体は盤面を持たない。
+
+負例の枠（`negative_quota`）のうち、hard negative 用の分（`hard_negative_quota` = 合法手数 × hard 割合を切り上げ、負例の枠を超えない）は、上位以外の危険な手から先に選ぶ。残りの負例の枠は、hard negative を除いた上位以外の手から選ぶ。危険な手が枠より少なければ、残りは通常の負例で埋める。どちらも同じ `SeedContext` の乱数を使い、同じ入力と seed なら同じ結果になる。負例の総数は従来どおり `negative_quota` である。危険な手が無い入力では、従来と同じ乱数列で同じ結果になる。
+
+理由は `hard_negative`（`CandidateReason::HardNegative`）として残す。`full` の時は危険な手があっても hard negative は選ばない。
+
+### relabel runner への接続
+
+`RelabelCandidateMode::Coverage` を追加し、`RelabelBudget::coverage_budget`（`CandidateCoverageBudget`）を使う。既定の候補モードは従来どおり `AllLegal` であり、既定の挙動は変わらない。
+
+- 1局面・1エンジンごとに、エンジンの評価値（並び順）と方策（policy）を合法手の候補から取り、`select_candidate_coverage()` で選ぶ。
+- 棋譜の着手は元のラベルの `selected_move`、乱数の根は `relabel_positions()` の `sampler_seed`、`game_id`・`ply` は局面のものを使う。
+- 選ばれた手だけを `RelabelCandidateEvaluation` として残す。エンジンが返していない選ばれた手は値の無い評価にする。
+- 選択の決定と理由は `kadoka.candidate_coverage.v1` の1行 JSON として、エンジンの診断（キー `candidate_coverage`）に残す。`RelabelRecord` の形式は変えない。
+- `max_candidates` が 0 の時は `std::invalid_argument` で拒否する。
+- `kadoka_relabel_tool` の候補モードに `coverage` を追加した。この時 `<top-k>` の引数は `coverage_budget.max_candidates`（1局面あたりの候補上限）として使う。
+
 ### 入力の不正
 
 - 合法手に重複がある、`max_candidates` が 0、`negative_ratio_percent` が 100 を超える、点数が有限でない、方策が負。いずれも `std::invalid_argument`。
@@ -127,10 +151,10 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 
 ### 出力
 
-- `candidates`: 選ばれた手を位置の昇順（`move_position_ascending:v1`）で並べ、`reasons`（`full`・`top_k`・`played`・`policy_top`・`negative`）を持つ。
-- `decision`: `mode`・`decision_reason`・`branching`・使った budget・`negative_quota`・`played_included`・`ignored_score_count`・`seed_context`・`candidate_order`。
+- `candidates`: 選ばれた手を位置の昇順（`move_position_ascending:v1`）で並べ、`reasons`（`full`・`top_k`・`played`・`policy_top`・`negative`・`hard_negative`）を持つ。
+- `decision`: `mode`・`decision_reason`・`branching`・使った budget（`hard_negative_ratio_percent` を含む）・`negative_quota`・`hard_negative_quota`・`dangerous_count`・`played_included`・`ignored_score_count`・`seed_context`・`candidate_order`。
 
-既定の budget は `max_candidates` 12、`top_k` 6、`policy_top_k` 2、`negative_ratio_percent` 20 である。
+既定の budget は `max_candidates` 12、`top_k` 6、`policy_top_k` 2、`negative_ratio_percent` 20、`hard_negative_ratio_percent` 5 である。
 
 ## 昇格
 
@@ -294,8 +318,6 @@ family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;t
 - 決定的な反復深化探索の記録を作る探索側（深さごとの結果を `StrongSearchRecord` へ書き出す経路）。既存の `RelabelEngineResult` は深さを1つ（`metrics.depth`）しか持たず、PV・境界・深さごとの最善手を持たないため、本単位では判定と割り当てだけを作った。
 - exact holdout による teacher 精度評価（best move match・regret MAE 等）。
 - budget・checkpoint・resume（同じ work item を二重計上しない）。
-- 危険そうな手の hard negative（危険判定の基準が未定義のため）。
-- coverage の結果を relabel runner（`RelabelBudget::candidate_mode`）へ接続すること。本単位は選択の純粋関数だけを作った。
 - 派生ラベルの保存先（Dataset Pool への書き出し）。
 
 ## 関連コード
@@ -303,7 +325,11 @@ family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;t
 - `src/kadoka_othello/teacher_label.hpp` / `src/teacher_label.cpp`（T1 の判定 `judge_strong_search()` と割り当て `build_strong_teacher_label()` を含む）
 - `src/tests/teacher_label_tests.cpp`（`kadoka_teacher_label_tests`。T1 の採用・閾値の境界・反転・境界不完全・PV/ノード欠落・T0 優先・JSON 往復を検査する）
 - `src/kadoka_othello/candidate_coverage.hpp` / `src/kadoka_othello/candidate_coverage.cpp`
-- `src/tests/candidate_coverage_tests.cpp`（`kadoka_candidate_coverage_tests`）
+- `src/tests/candidate_coverage_tests.cpp`（`kadoka_candidate_coverage_tests`。hard negative の枠・上限・決定性・不正入力を含む）
+- `src/kadoka_othello/hard_negative.hpp` / `src/kadoka_othello/hard_negative.cpp`（危険そうな手の判定 `dangerous_looking_moves()`）
+- `src/tests/hard_negative_tests.cpp`（`kadoka_hard_negative_tests`。角を開く手・既に開いた角・違法手・6x6 を検査する）
+- `src/relabel.cpp` の `filter_coverage_candidates()`（relabel runner の coverage モード）
+- `src/tests/relabel_tests.cpp`（既定の候補モード、coverage モードの接続、上限0の拒否）
 - `src/kadoka_othello/canonical_family.hpp` / `src/kadoka_othello/canonical_family.cpp`
 - `src/tests/canonical_family_tests.cpp`（`kadoka_canonical_family_tests`）
 - `src/kadoka_othello/family_split.hpp` / `src/kadoka_othello/family_split.cpp`

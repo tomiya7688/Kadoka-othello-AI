@@ -172,7 +172,7 @@ void print_usage() {
         << "<source-dataset-id|-> "
         << "<max-positions> <max-engine-calls> "
         << "<max-exact-nodes> <max-elapsed-ms> "
-        << "<all|top-k> <top-k> <sampler-seed> "
+        << "<all|top-k|coverage> <top-k> <sampler-seed> "
         << "[manifest[,rating,rd,seed,search-config] ...]\n";
 }
 
@@ -258,14 +258,19 @@ int main(int argc, char** argv) {
         } else if (candidate_mode == "top-k") {
             budget.candidate_mode =
                 RelabelCandidateMode::TopK;
+        } else if (candidate_mode == "coverage") {
+            budget.candidate_mode =
+                RelabelCandidateMode::Coverage;
         } else {
             throw std::invalid_argument(
-                "candidate mode must be all or top-k");
+                "candidate mode must be all, top-k or coverage");
         }
         budget.top_k =
             static_cast<std::size_t>(
                 std::strtoull(
                     argv[11], nullptr, 10));
+        // coverage では <top-k> の引数を1局面あたりの候補上限（max_candidates）として使う
+        budget.coverage_budget.max_candidates = budget.top_k;
         const std::uint64_t sampler_seed =
             std::strtoull(
                 argv[12], nullptr, 10);

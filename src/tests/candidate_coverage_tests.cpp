@@ -269,6 +269,102 @@ void test_json_contains_coverage_fields() {
     KADOKA_REQUIRE(json.find('\n') == std::string::npos);
 }
 
+
+void test_hard_negatives_fill_part_of_negative_reserve() {
+    // 20 手の 20% の負例 4 手のうち、hard negative 用の 10%（2 手）を危険な手から選ぶ
+    CandidateCoverageInput input = make_input(20);
+    input.dangerous_moves = {Position{1, 2}, Position{2, 0}};
+    input.budget.hard_negative_ratio_percent = 10;
+    const CandidateCoverage coverage = select_candidate_coverage(input);
+
+    KADOKA_REQUIRE(coverage.decision.mode == CoverageMode::Partial);
+    KADOKA_REQUIRE(coverage.decision.dangerous_count == 2);
+    KADOKA_REQUIRE(coverage.decision.hard_negative_quota == 2);
+    KADOKA_REQUIRE(coverage.decision.negative_quota == 4);
+    KADOKA_REQUIRE(count_reason(coverage, CandidateReason::HardNegative) == 2);
+    KADOKA_REQUIRE(count_reason(coverage, CandidateReason::Negative) == 2);
+    KADOKA_REQUIRE(coverage.candidates.size() <= input.budget.max_candidates);
+    KADOKA_REQUIRE(has_reason(*find_move(coverage, Position{1, 2}), CandidateReason::HardNegative));
+    KADOKA_REQUIRE(has_reason(*find_move(coverage, Position{2, 0}), CandidateReason::HardNegative));
+}
+
+void test_zero_hard_ratio_selects_no_hard_negatives() {
+    CandidateCoverageInput input = make_input(20);
+    input.dangerous_moves = {Position{1, 2}, Position{2, 0}};
+    input.budget.hard_negative_ratio_percent = 0;
+    const CandidateCoverage coverage = select_candidate_coverage(input);
+    KADOKA_REQUIRE(coverage.decision.hard_negative_quota == 0);
+    KADOKA_REQUIRE(count_reason(coverage, CandidateReason::HardNegative) == 0);
+    KADOKA_REQUIRE(count_reason(coverage, CandidateReason::Negative) == coverage.decision.negative_quota);
+}
+
+void test_hard_quota_is_capped_by_negative_reserve() {
+    // hard 割合を 100% にしても、hard の枠は負例の枠（4 手）を超えない
+    CandidateCoverageInput input = make_input(20);
+    input.dangerous_moves = {Position{1, 2}, Position{2, 0}};
+    input.budget.hard_negative_ratio_percent = 100;
+    const CandidateCoverage coverage = select_candidate_coverage(input);
+    KADOKA_REQUIRE(coverage.decision.hard_negative_quota == 4);
+    KADOKA_REQUIRE(count_reason(coverage, CandidateReason::HardNegative) == 2);
+    KADOKA_REQUIRE(count_reason(coverage, CandidateReason::HardNegative) +
+                       count_reason(coverage, CandidateReason::Negative) ==
+                   coverage.decision.negative_quota);
+}
+
+void test_hard_negatives_are_not_chosen_when_within_budget() {
+    // 合法手が上限以下なら全部を Full で評価し、hard negative の理由は付かない
+    CandidateCoverageInput input = make_input(5);
+    input.dangerous_moves = {Position{0, 1}};
+    const CandidateCoverage coverage = select_candidate_coverage(input);
+    KADOKA_REQUIRE(coverage.decision.mode == CoverageMode::Full);
+    KADOKA_REQUIRE(count_reason(coverage, CandidateReason::HardNegative) == 0);
+    KADOKA_REQUIRE(coverage.decision.hard_negative_quota == 0);
+}
+
+void test_illegal_dangerous_moves_are_ignored() {
+    CandidateCoverageInput input = make_input(20);
+    input.dangerous_moves = {Position{7, 7}};
+    input.budget.hard_negative_ratio_percent = 10;
+    const CandidateCoverage coverage = select_candidate_coverage(input);
+    KADOKA_REQUIRE(coverage.decision.dangerous_count == 0);
+    KADOKA_REQUIRE(count_reason(coverage, CandidateReason::HardNegative) == 0);
+}
+
+void test_hard_negative_selection_is_deterministic() {
+    CandidateCoverageInput input = make_input(30);
+    input.dangerous_moves = {Position{1, 2}, Position{2, 0}, Position{2, 5}, Position{3, 3}};
+    input.budget.hard_negative_ratio_percent = 15;
+    const std::string first = candidate_coverage_to_json(select_candidate_coverage(input));
+    const std::string second = candidate_coverage_to_json(select_candidate_coverage(input));
+    KADOKA_REQUIRE(first == second);
+    KADOKA_REQUIRE(first.find("\"hard_negative\"") != std::string::npos);
+}
+
+void test_invalid_hard_ratio_and_duplicate_dangerous_are_rejected() {
+    {
+        CandidateCoverageInput input = make_input(20);
+        input.budget.hard_negative_ratio_percent = 101;
+        bool thrown = false;
+        try {
+            (void)select_candidate_coverage(input);
+        } catch (const std::invalid_argument&) {
+            thrown = true;
+        }
+        KADOKA_REQUIRE(thrown);
+    }
+    {
+        CandidateCoverageInput input = make_input(20);
+        input.dangerous_moves = {Position{1, 2}, Position{1, 2}};
+        bool thrown = false;
+        try {
+            (void)select_candidate_coverage(input);
+        } catch (const std::invalid_argument&) {
+            thrown = true;
+        }
+        KADOKA_REQUIRE(thrown);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -285,5 +381,12 @@ int main() {
     test_zero_negative_ratio_selects_no_negatives();
     test_invalid_inputs_are_rejected();
     test_json_contains_coverage_fields();
+    test_hard_negatives_fill_part_of_negative_reserve();
+    test_zero_hard_ratio_selects_no_hard_negatives();
+    test_hard_quota_is_capped_by_negative_reserve();
+    test_hard_negatives_are_not_chosen_when_within_budget();
+    test_illegal_dangerous_moves_are_ignored();
+    test_hard_negative_selection_is_deterministic();
+    test_invalid_hard_ratio_and_duplicate_dangerous_are_rejected();
     return 0;
 }
