@@ -15,6 +15,7 @@
 #include "kadoka_othello/league_registry.hpp"
 #include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/league_metrics.hpp"
+#include "kadoka_othello/league_regression.hpp"
 #include "kadoka_othello/league_scheduler.hpp"
 
 namespace {
@@ -39,6 +40,11 @@ void print_usage() {
         << "<board-size> <games-per-color> <seed> "
         << "<game-log.jsonl|-> <board-state.jsonl|-> <game-aux.jsonl|-> "
         << "[pair-count] [max-rating-gap]\n"
+        << "Regression (Champion vs Hall of Fame):\n"
+        << "  kadoka_ai_league registry-check <registry.jsonl>\n"
+        << "  kadoka_ai_league registry-regress <registry.jsonl> "
+        << "<board-size> <games-per-color> <seed> "
+        << "<game-log.jsonl|-> <regression-report.json|->\n"
         << "Summary artifact:\n"
         << "  kadoka_ai_league summarize <game-log.jsonl> <summary.json|-> "
         << "[--board <n>] [--time-profile <fingerprint>]\n";
@@ -464,6 +470,118 @@ int legacy_round_robin(int argc, char** argv) {
     return 0;
 }
 
+/*
+{
+  "責務": { "command_registry_check": "Registry の各行を検査し、読めない行（manifest の欠落・fingerprint の不一致など）を一覧にする（#197）" },
+  "処理": [
+    "read_league_registry_jsonl_checked で読み、読めた行数と読めない行を表示する",
+    "読めない行があれば終了コード 1 を返す。Registry は書き換えない"
+  ],
+  "引数": { "argv": "registry-check と Registry の場所" },
+  "戻り値": "終了コード。すべて読めれば 0、読めない行があれば 1、使い方の誤りは 2"
+}
+*/
+int command_registry_check(int argc, char** argv) {
+    if (argc != 3) {
+        print_usage();
+        return 2;
+    }
+    std::ifstream input(argv[2]);
+    if (!input) {
+        throw std::runtime_error(
+            "failed to open league registry: " + std::string(argv[2]));
+    }
+    const LeagueRegistryLoadResult loaded =
+        read_league_registry_jsonl_checked(input);
+    for (const LeagueRegistryUnavailable& item : loaded.unavailable) {
+        std::cout << "unavailable line=" << item.line_number
+                  << " participant=" << item.participant_id
+                  << " reason=" << item.reason << '\n';
+    }
+    std::cout << "available=" << loaded.registry.entries().size()
+              << " unavailable=" << loaded.unavailable.size() << '\n';
+    return loaded.unavailable.empty() ? 0 : 1;
+}
+
+/*
+{
+  "責務": { "command_registry_regress": "現チャンピオンと Hall of Fame の回帰を実行し、結果と報告を書く（#197）" },
+  "処理": [
+    "Registry を検査付きで読み、読めない行が一つでもあれば何も対局せずに失敗する（fail closed）",
+    "champion と hall_of_fame の組を作り、run_registry_schedule で対局する",
+    "対局記録を game log へ、報告を kadoka.league_regression.v1 として書き、更新した Rating を Registry へ保存する"
+  ],
+  "引数": { "argv": "registry-regress と Registry・盤面・games-per-color・seed・game log・報告の場所" },
+  "戻り値": "終了コード。使い方の誤りは 2、読み書きや欠落の失敗は例外で 1"
+}
+*/
+int command_registry_regress(int argc, char** argv) {
+    if (argc != 8) {
+        print_usage();
+        return 2;
+    }
+
+    const std::string registry_path = argv[2];
+    const std::size_t board_size =
+        static_cast<std::size_t>(std::strtoull(argv[3], nullptr, 10));
+
+    LeagueRunConfig config;
+    config.games_per_color =
+        static_cast<std::size_t>(std::strtoull(argv[4], nullptr, 10));
+    config.seed = std::strtoull(argv[5], nullptr, 10);
+    config.collect_metrics = true;
+
+    std::ifstream registry_input(registry_path);
+    if (!registry_input) {
+        throw std::runtime_error(
+            "failed to open league registry: " + registry_path);
+    }
+    LeagueRegistryLoadResult loaded =
+        read_league_registry_jsonl_checked(registry_input);
+    require_league_registry_complete(loaded);
+
+    const std::vector<LeagueRegistryPairing> pairings =
+        schedule_champion_hall_of_fame(loaded.registry, board_size);
+
+    std::ofstream game_log_file;
+    LeagueRunOutputs outputs;
+    if (std::string(argv[6]) != "-") {
+        game_log_file.open(argv[6], std::ios::out | std::ios::trunc);
+        if (!game_log_file) {
+            throw std::runtime_error("failed to open league game log");
+        }
+        outputs.game_log = &game_log_file;
+    }
+
+    const LeagueRunResult result = run_registry_schedule(
+        loaded.registry,
+        board_size,
+        pairings,
+        config,
+        outputs);
+    const LeagueRegressionReport report =
+        build_league_regression_report(
+            loaded.registry,
+            board_size,
+            pairings,
+            result);
+
+    if (std::string(argv[7]) == "-") {
+        write_league_regression_json(report, std::cout);
+    } else {
+        std::ofstream report_file(argv[7], std::ios::out | std::ios::trunc);
+        if (!report_file) {
+            throw std::runtime_error("failed to open league regression report");
+        }
+        write_league_regression_json(report, report_file);
+    }
+    save_registry_file(loaded.registry, registry_path);
+
+    std::cout << "games=" << result.games.size()
+              << " opponents=" << report.rows.size() << '\n';
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -485,6 +603,12 @@ int main(int argc, char** argv) {
         }
         if (command == "registry-run") {
             return command_registry_run(argc, argv);
+        }
+        if (command == "registry-check") {
+            return command_registry_check(argc, argv);
+        }
+        if (command == "registry-regress") {
+            return command_registry_regress(argc, argv);
         }
         return legacy_round_robin(argc, argv);
     } catch (const std::exception& error) {

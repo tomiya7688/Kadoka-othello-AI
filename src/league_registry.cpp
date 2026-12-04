@@ -1,6 +1,7 @@
 #include "kadoka_othello/league_registry.hpp"
 
 #include <cctype>
+#include <exception>
 #include <iomanip>
 #include <istream>
 #include <ostream>
@@ -379,6 +380,39 @@ LeagueRegistry read_league_registry_jsonl(
             parse_league_registry_entry_json(line));
     }
     return registry;
+}
+
+LeagueRegistryLoadResult read_league_registry_jsonl_checked(
+    std::istream& input) {
+    LeagueRegistryLoadResult loaded;
+    std::string line;
+    std::size_t line_number = 0;
+    while (std::getline(input, line)) {
+        ++line_number;
+        if (line.empty()) continue;
+        try {
+            loaded.registry.register_entry(
+                parse_league_registry_entry_json(line));
+        } catch (const std::exception& error) {
+            // 読めない行も、読めた範囲の同一性と役割を添えて残す
+            LeagueRegistryUnavailable unavailable;
+            unavailable.line_number = line_number;
+            unavailable.reason = error.what();
+            try {
+                unavailable.participant_id = read_string(line, "participant_id");
+            } catch (const std::exception&) {
+                // 同一性が読めない行は、空の ID のまま残す
+            }
+            try {
+                unavailable.role = parse_league_participant_role(
+                    read_string(line, "role"));
+            } catch (const std::exception&) {
+                // 役割が読めない行は、未設定のまま残す
+            }
+            loaded.unavailable.push_back(std::move(unavailable));
+        }
+    }
+    return loaded;
 }
 
 }  // namespace kadoka::othello

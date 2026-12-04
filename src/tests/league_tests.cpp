@@ -15,6 +15,7 @@
 #include "kadoka_othello/glicko2.hpp"
 #include "kadoka_othello/league.hpp"
 #include "kadoka_othello/league_metrics.hpp"
+#include "kadoka_othello/league_regression.hpp"
 #include "kadoka_othello/league_registry.hpp"
 #include "kadoka_othello/league_scheduler.hpp"
 #include "test_support.hpp"
@@ -1355,6 +1356,129 @@ void test_league_metrics_end_to_end(const std::string& manifest_path) {
     KADOKA_REQUIRE(first_json.str() == second_json.str());
 }
 
+/*
+{
+  "責務": { "test_champion_hall_of_fame_regression": "現チャンピオンと Hall of Fame の回帰の組・報告・欠落の扱いを確かめる（#197）" },
+  "処理": [
+    "固定参加者（champion・hall_of_fame）だけが組に入り、Standard の参加者は入らないことを確かめる",
+    "チャンピオンか Hall of Fame が無い時は、空の回帰を通さないことを確かめる",
+    "同じ対局記録から、同じバイト列の報告ができることを確かめる",
+    "manifest が無い行は読めない行として残り、回帰を始めさせないことを確かめる"
+  ],
+  "引数": { "manifest_path": "テスト用 manifest の場所" }
+}
+*/
+void test_champion_hall_of_fame_regression(const std::string& manifest_path) {
+    LeagueRegistry registry;
+    registry.register_entry(make_entry(
+        manifest_path, 7001, "champion-r", LeagueParticipantRole::Champion,
+        "current-champion", 6));
+    registry.register_entry(make_entry(
+        manifest_path, 7002, "hof-r", LeagueParticipantRole::HallOfFame,
+        "previous-champion", 6));
+    registry.register_entry(make_entry(
+        manifest_path, 7003, "hof-r", LeagueParticipantRole::HallOfFame,
+        "classical-baseline", 6));
+    registry.register_entry(make_entry(
+        manifest_path, 7004, "standard-r", LeagueParticipantRole::Standard, {}, 6));
+
+    const std::vector<LeagueRegistryPairing> pairings =
+        schedule_champion_hall_of_fame(registry, 6);
+    KADOKA_REQUIRE(pairings.size() == 2);
+    for (const LeagueRegistryPairing pairing : pairings) {
+        KADOKA_REQUIRE(registry.entries()[pairing.first_entry].role ==
+                       LeagueParticipantRole::Champion);
+        KADOKA_REQUIRE(registry.entries()[pairing.second_entry].role ==
+                       LeagueParticipantRole::HallOfFame);
+    }
+
+    // チャンピオンが無い・Hall of Fame が無い時は回帰を通さない
+    bool rejected_without_champion = false;
+    try {
+        LeagueRegistry without_champion;
+        without_champion.register_entry(make_entry(
+            manifest_path, 7005, "hof-r", LeagueParticipantRole::HallOfFame, "x", 6));
+        static_cast<void>(schedule_champion_hall_of_fame(without_champion, 6));
+    } catch (const std::invalid_argument&) {
+        rejected_without_champion = true;
+    }
+    KADOKA_REQUIRE(rejected_without_champion);
+
+    bool rejected_without_hall_of_fame = false;
+    try {
+        LeagueRegistry without_hall_of_fame;
+        without_hall_of_fame.register_entry(make_entry(
+            manifest_path, 7006, "champion-r", LeagueParticipantRole::Champion, "x", 6));
+        static_cast<void>(schedule_champion_hall_of_fame(without_hall_of_fame, 6));
+    } catch (const std::invalid_argument&) {
+        rejected_without_hall_of_fame = true;
+    }
+    KADOKA_REQUIRE(rejected_without_hall_of_fame);
+
+    LeagueRunConfig config;
+    config.games_per_color = 1;
+    config.seed = 99;
+    config.collect_metrics = true;
+    const LeagueRunResult result =
+        run_registry_schedule(registry, 6, pairings, config);
+    KADOKA_REQUIRE(result.games.size() == 4);
+
+    const LeagueRegressionReport report =
+        build_league_regression_report(registry, 6, pairings, result);
+    KADOKA_REQUIRE(report.rating_pool == "pool.v1:b6:standard:benchmark:r1");
+    KADOKA_REQUIRE(report.rows.size() == 2);
+    std::size_t total_games = 0;
+    for (const LeagueRegressionRow& row : report.rows) {
+        KADOKA_REQUIRE(row.champion_participant_id !=
+                       row.opponent_participant_id);
+        KADOKA_REQUIRE(row.games == 2);
+        KADOKA_REQUIRE(row.games == row.wins + row.losses + row.draws);
+        KADOKA_REQUIRE(row.score >= 0.0 && row.score <= 1.0);
+        total_games += row.games;
+    }
+    KADOKA_REQUIRE(total_games == result.games.size());
+    KADOKA_REQUIRE(report.rows[0].opponent_checkpoint_id == "previous-champion" ||
+                   report.rows[0].opponent_checkpoint_id == "classical-baseline");
+
+    std::ostringstream first;
+    std::ostringstream second;
+    write_league_regression_json(report, first);
+    write_league_regression_json(
+        build_league_regression_report(registry, 6, pairings, result), second);
+    KADOKA_REQUIRE(first.str() == second.str());
+    KADOKA_REQUIRE(first.str().find("\"format\":\"kadoka.league_regression.v1\"") !=
+                   std::string::npos);
+
+    // manifest が無くなった参加者は読めない行として残し、回帰を始めさせない
+    const std::string missing_path = "/nonexistent/kadoka-regression/manifest.json";
+    const std::string champion_line =
+        league_registry_entry_to_json(registry.entries()[0]);
+    std::string missing_line =
+        league_registry_entry_to_json(registry.entries()[1]);
+    const std::string original_path = registry.entries()[1].participant.config.manifest_path;
+    const std::size_t path_pos = missing_line.find(original_path);
+    KADOKA_REQUIRE(path_pos != std::string::npos);
+    missing_line.replace(path_pos, original_path.size(), missing_path);
+
+    std::istringstream input(champion_line + "\n" + missing_line + "\n");
+    const LeagueRegistryLoadResult loaded = read_league_registry_jsonl_checked(input);
+    KADOKA_REQUIRE(loaded.registry.entries().size() == 1);
+    KADOKA_REQUIRE(loaded.unavailable.size() == 1);
+    KADOKA_REQUIRE(loaded.unavailable[0].line_number == 2);
+    KADOKA_REQUIRE(loaded.unavailable[0].participant_id ==
+                   registry.entries()[1].participant.participant_id);
+    KADOKA_REQUIRE(loaded.unavailable[0].role == LeagueParticipantRole::HallOfFame);
+    KADOKA_REQUIRE(!loaded.unavailable[0].reason.empty());
+
+    bool blocked = false;
+    try {
+        require_league_registry_complete(loaded);
+    } catch (const std::runtime_error&) {
+        blocked = true;
+    }
+    KADOKA_REQUIRE(blocked);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 2);
     const std::string manifest_path = argv[1];
@@ -1372,5 +1496,6 @@ int main(int argc, char** argv) {
     test_registry_rating_versioning(manifest_path);
     test_league_metrics_aggregation();
     test_league_metrics_end_to_end(manifest_path);
+    test_champion_hall_of_fame_regression(manifest_path);
     return 0;
 }

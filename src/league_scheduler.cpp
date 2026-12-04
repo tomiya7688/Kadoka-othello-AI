@@ -193,6 +193,42 @@ std::vector<LeagueRegistryPairing> schedule_candidate_hall_of_fame(
     return pairs;
 }
 
+std::vector<LeagueRegistryPairing> schedule_champion_hall_of_fame(
+    const LeagueRegistry& registry,
+    std::size_t board_size) {
+    require_board_size(board_size);
+    const auto& entries = registry.entries();
+    std::vector<LeagueRegistryPairing> pairs;
+    bool has_champion = false;
+    bool has_hall_of_fame = false;
+    for (std::size_t champion = 0; champion < entries.size(); ++champion) {
+        if (entries[champion].participant.config.board_size != board_size ||
+            entries[champion].role != LeagueParticipantRole::Champion) {
+            continue;
+        }
+        has_champion = true;
+        for (std::size_t historical = 0;
+             historical < entries.size();
+             ++historical) {
+            if (entries[historical].participant.config.board_size != board_size ||
+                entries[historical].role != LeagueParticipantRole::HallOfFame) {
+                continue;
+            }
+            has_hall_of_fame = true;
+            pairs.push_back({champion, historical});
+        }
+    }
+    if (!has_champion) {
+        throw std::invalid_argument(
+            "champion/Hall-of-Fame regression requires a champion");
+    }
+    if (!has_hall_of_fame) {
+        throw std::invalid_argument(
+            "champion/Hall-of-Fame regression requires a Hall-of-Fame participant");
+    }
+    return pairs;
+}
+
 LeagueRunResult run_registry_schedule(
     LeagueRegistry& registry,
     std::size_t board_size,

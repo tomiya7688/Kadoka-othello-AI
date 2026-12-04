@@ -92,6 +92,7 @@ add_library(kadoka_othello_league_support
     src/league_registry.cpp
     src/league_scheduler.cpp
     src/league_metrics.cpp
+    src/league_regression.cpp
 )
 
 target_link_libraries(kadoka_othello_league_support
@@ -522,6 +523,155 @@ if(BUILD_TESTING)
         kadoka_league_registry_table
         PROPERTIES DEPENDS kadoka_league_registry_run_candidate
     )
+
+    # 回帰（#197）: 現チャンピオンと Hall of Fame の対局・報告が同じ入力から同じバイト列になることと、
+    # manifest が欠けた参加者があれば回帰を始めないこと（fail closed）を確かめる
+    set(kadoka_regression_out "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
+    set(kadoka_regression_registry "${kadoka_regression_out}/league_regression_registry.jsonl")
+    set(kadoka_regression_registry_a "${kadoka_regression_out}/league_regression_registry_a.jsonl")
+    set(kadoka_regression_registry_b "${kadoka_regression_out}/league_regression_registry_b.jsonl")
+    set(kadoka_regression_missing_registry "${kadoka_regression_out}/league_regression_missing_registry.jsonl")
+    set(kadoka_regression_missing_package "${kadoka_regression_out}/regression_missing/obake_kadoka")
+    set(kadoka_regression_report_a "${kadoka_regression_out}/league_regression_report_a.json")
+    set(kadoka_regression_report_b "${kadoka_regression_out}/league_regression_report_b.json")
+
+    add_test(
+        NAME kadoka_league_regression_reset
+        COMMAND ${CMAKE_COMMAND} -E rm -f
+            "${kadoka_regression_registry}"
+            "${kadoka_regression_registry_a}"
+            "${kadoka_regression_registry_b}"
+            "${kadoka_regression_missing_registry}"
+            "${kadoka_regression_report_a}"
+            "${kadoka_regression_report_b}"
+            "${kadoka_regression_out}/league_regression_games_a.jsonl"
+            "${kadoka_regression_out}/league_regression_games_b.jsonl"
+    )
+    add_test(
+        NAME kadoka_league_regression_add_champion
+        COMMAND kadoka_ai_league
+            registry-add
+            "${kadoka_regression_registry}"
+            champion
+            6
+            9301
+            champion-r
+            current-champion
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+    )
+    add_test(
+        NAME kadoka_league_regression_add_hall_of_fame
+        COMMAND kadoka_ai_league
+            registry-add
+            "${kadoka_regression_registry}"
+            hall_of_fame
+            6
+            9302
+            hof-r
+            previous-champion
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+    )
+    add_test(
+        NAME kadoka_league_regression_check
+        COMMAND kadoka_ai_league registry-check "${kadoka_regression_registry}"
+    )
+    add_test(
+        NAME kadoka_league_regression_copy_a
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${kadoka_regression_registry}"
+            "${kadoka_regression_registry_a}"
+    )
+    add_test(
+        NAME kadoka_league_regression_copy_b
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${kadoka_regression_registry}"
+            "${kadoka_regression_registry_b}"
+    )
+    add_test(
+        NAME kadoka_league_regression_run_a
+        COMMAND kadoka_ai_league registry-regress
+            "${kadoka_regression_registry_a}"
+            6
+            1
+            9400
+            "${kadoka_regression_out}/league_regression_games_a.jsonl"
+            "${kadoka_regression_report_a}"
+    )
+    add_test(
+        NAME kadoka_league_regression_run_b
+        COMMAND kadoka_ai_league registry-regress
+            "${kadoka_regression_registry_b}"
+            6
+            1
+            9400
+            "${kadoka_regression_out}/league_regression_games_b.jsonl"
+            "${kadoka_regression_report_b}"
+    )
+    add_test(
+        NAME kadoka_league_regression_reproducible
+        COMMAND ${CMAKE_COMMAND} -E compare_files
+            "${kadoka_regression_report_a}"
+            "${kadoka_regression_report_b}"
+    )
+
+    # manifest が消えた Hall of Fame: 読めない行として検出し、回帰は開始せず失敗する
+    add_test(
+        NAME kadoka_league_regression_missing_reset
+        COMMAND ${CMAKE_COMMAND} -E rm -rf
+            "${kadoka_regression_out}/regression_missing"
+            "${kadoka_regression_missing_registry}"
+    )
+    add_test(
+        NAME kadoka_league_regression_missing_stage
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka"
+            "${kadoka_regression_missing_package}"
+    )
+    add_test(
+        NAME kadoka_league_regression_missing_add
+        COMMAND kadoka_ai_league registry-add
+            "${kadoka_regression_missing_registry}"
+            hall_of_fame
+            6
+            9303
+            hof-r
+            previous-champion
+            "${kadoka_regression_missing_package}/manifest.json"
+    )
+    add_test(
+        NAME kadoka_league_regression_missing_remove
+        COMMAND ${CMAKE_COMMAND} -E rm -rf
+            "${kadoka_regression_out}/regression_missing"
+    )
+    add_test(
+        NAME kadoka_league_regression_missing_check
+        COMMAND kadoka_ai_league registry-check "${kadoka_regression_missing_registry}"
+    )
+    add_test(
+        NAME kadoka_league_regression_missing_regress
+        COMMAND kadoka_ai_league registry-regress
+            "${kadoka_regression_missing_registry}"
+            6
+            1
+            9500
+            -
+            -
+    )
+    set_tests_properties(kadoka_league_regression_missing_check PROPERTIES WILL_FAIL TRUE)
+    set_tests_properties(kadoka_league_regression_missing_regress PROPERTIES WILL_FAIL TRUE)
+
+    set_tests_properties(kadoka_league_regression_add_champion PROPERTIES DEPENDS kadoka_league_regression_reset)
+    set_tests_properties(kadoka_league_regression_add_hall_of_fame PROPERTIES DEPENDS kadoka_league_regression_add_champion)
+    set_tests_properties(kadoka_league_regression_check PROPERTIES DEPENDS kadoka_league_regression_add_hall_of_fame)
+    set_tests_properties(kadoka_league_regression_copy_a PROPERTIES DEPENDS kadoka_league_regression_check)
+    set_tests_properties(kadoka_league_regression_copy_b PROPERTIES DEPENDS kadoka_league_regression_check)
+    set_tests_properties(kadoka_league_regression_run_a PROPERTIES DEPENDS kadoka_league_regression_copy_a)
+    set_tests_properties(kadoka_league_regression_run_b PROPERTIES DEPENDS kadoka_league_regression_copy_b)
+    set_tests_properties(kadoka_league_regression_reproducible PROPERTIES DEPENDS "kadoka_league_regression_run_a;kadoka_league_regression_run_b")
+    set_tests_properties(kadoka_league_regression_missing_add PROPERTIES DEPENDS "kadoka_league_regression_missing_reset;kadoka_league_regression_missing_stage")
+    set_tests_properties(kadoka_league_regression_missing_remove PROPERTIES DEPENDS kadoka_league_regression_missing_add)
+    set_tests_properties(kadoka_league_regression_missing_check PROPERTIES DEPENDS kadoka_league_regression_missing_remove)
+    set_tests_properties(kadoka_league_regression_missing_regress PROPERTIES DEPENDS kadoka_league_regression_missing_check)
 
     add_test(
         NAME kadoka_script_evaluator_in_process_smoke

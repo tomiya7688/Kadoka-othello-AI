@@ -155,6 +155,10 @@ CandidateとHall of Fameを組み合わせる。
 
 新modelが現Championだけに過適応していないか、旧世代に対する回帰を確認できる。
 
+### champion_hof（#197）
+
+現在のチャンピオン（`champion`）と固定の履歴参加者（`hall_of_fame`）の組を作る。回帰の自動実行に使う。詳しくは [Regression / Hall of Fame](#regression--hall-of-fame197) を参照。
+
 ### 盤面サイズの分離・検査（#193）
 
 - 各schedulerは指定盤面（6 / 8 / 10）の参加者だけを選ぶ。他盤面の参加者は含めない。
@@ -325,6 +329,72 @@ kadoka_ai_league summarize <game-log.jsonl> <summary.json|-> [--board <n>] [--ti
 - 手番ごとの不正な提案の参加者別の帰属: 手番側の不正な提案数の記録が必要です。
 - blunder rate: 基準となる評価（oracle）との比較が必要で、別の作業とします。
 
+## Regression / Hall of Fame（#197）
+
+現在のチャンピオンを、固定の履歴参加者（Hall of Fame）と定期的に対局させ、新しい改良が古い強さや特定の世代への適応を損なっていないかを自動で確かめます。
+
+### 固定参加者（roster）
+
+Registry の役割で固定参加者を表します。
+
+| 役割 | 意味 | 例（`checkpoint_id`） |
+| --- | --- | --- |
+| `champion` | 現在のチャンピオン | `current-champion` |
+| `hall_of_fame` | 固定の履歴参加者 | `previous-champion`、`classical-baseline`、`random`、`exact-near-endgame` |
+
+`checkpoint_id` は人が読むための名前です。同一性は package と config の fingerprint で決まります（[Participant identity](#participant-identity)）。履歴参加者は `registry-add` で `hall_of_fame` として登録します。登録と読み込み時の検査は #192 で実装済みです。
+
+### 回帰スケジュール
+
+`schedule_champion_hall_of_fame()` は、同じ盤面の `champion` と `hall_of_fame` の全組を作ります。組は `{champion, hall_of_fame}` の順です。
+
+- `champion` が無い、または `hall_of_fame` が無い時は、空の回帰を通さないため例外にします。
+- `standard` などの他の役割は組に入りません。
+- 候補モデルと履歴の比較には、既存の `candidate_hof` を使います。
+
+### 欠落した成果物の扱い（fail closed）
+
+manifest の削除・差し替えで fingerprint が合わない参加者は、読めない行として残します。
+
+1. `read_league_registry_jsonl_checked()` は、読めた行を Registry に入れ、読めない行を `unavailable`（行番号・参加者 ID・役割・理由）に残す。例外で全体を止めない。
+2. `registry-regress` は、読めない行が一つでもあれば、対局・成果物の書き出し・Registry の保存をせずに失敗する。
+3. 読めない行を黙って捨てない。Registry の保存は、全行が読めた時だけ行う。これにより、欠けた参加者の過去の Rating を失わない。
+
+`registry-check` は、読めない行を一覧にします。読めない行があれば終了コード 1 を返します。
+
+### 回帰レポート
+
+`kadoka.league_regression.v1` は、組ごとに次を持ちます。
+
+| フィールド | 意味 |
+| --- | --- |
+| `champion_participant_id`・`opponent_participant_id` | 組の参加者 ID |
+| `opponent_checkpoint_id` | 履歴参加者の世代名 |
+| `games`・`wins`・`losses`・`draws` | チャンピオンの側から数えた対局数と勝敗 |
+| `score` | 勝ち 1・引き分け 0.5 の平均 |
+| `champion_failures`・`opponent_failures` | 負けた側に帰属させた失敗（時間切れ・異常終了・中断・再試行上限）の数 |
+
+行は `champion_participant_id`、`opponent_participant_id` の順に並べます。同じ対局記録からは同じバイト列を出します。Rating は報告に含めません。Rating は Registry に保存します。
+
+### 結果の保持
+
+- 対局記録（失敗理由と手番側の AI 集計を含む）は game log に書きます。報告は同じ対局記録から作るため、再計算できます。
+- 更新した Rating は、全行が読めた Registry だけに保存します。
+- 古い game log や報告を自動で削除する保持期限は、まだ設けていません（残件）。
+
+### 検査
+
+- `src/tests/league_tests.cpp` の `test_champion_hall_of_fame_regression`: 組の選び方、チャンピオンか HOF が無い時の拒否、報告のバイト列の再現性、manifest 欠落時の拒否を確かめます。
+- `CMakeLists.txt` の `kadoka_league_regression_*`: CLI で登録 → 検査 → 二回の回帰（同じ入力から同じ報告）を実行します。manifest を消した後の `registry-check` と `registry-regress` は失敗が期待値です（`WILL_FAIL`）。
+
+### CLI
+
+```text
+kadoka_ai_league registry-check <registry.jsonl>
+kadoka_ai_league registry-regress <registry.jsonl> <board-size> <games-per-color> <seed> \
+  <game-log.jsonl|-> <regression-report.json|->
+```
+
 ## Game log
 
 ```text
@@ -449,6 +519,10 @@ v2 は記録の版と参加者 ID の計算を変えます。移行の扱いは�
 - `schedule_rating_band()`
 - `schedule_candidate_champion()`
 - `schedule_candidate_hall_of_fame()`
+- `schedule_champion_hall_of_fame()`: 現在のチャンピオンと Hall of Fame の回帰の組（#197）
+- `read_league_registry_jsonl_checked()`: 読めない行を捨てずに一覧にする（#197）
+- `build_league_regression_report()` / `write_league_regression_json()`: 回帰の報告（#197）
+- `require_league_registry_complete()`: 読めない行があれば回帰を始めさせない（#197）
 - `run_registry_schedule()`
 - `summarize_league_games()`: 対局記録から集計を作る（#196）
 - `write_league_summary_json()`: 集計の成果物を書く（#196）
@@ -489,6 +563,14 @@ kadoka_ai_league registry-run <registry.jsonl> \
 ```
 
 run完了後、更新rating/RDをRegistryへ保存する。
+
+### 回帰（#197）
+
+```text
+kadoka_ai_league registry-check <registry.jsonl>
+kadoka_ai_league registry-regress <registry.jsonl> <board-size> <games-per-color> <seed> \
+  <game-log.jsonl|-> <regression-report.json|->
+```
 
 ### 集計の成果物（#196）
 
