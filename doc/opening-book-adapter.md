@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 有段者型AIの序盤で、定石（opening book）を引いて手を返す `OpeningBookAI`（Issue #326）の設計を定める。
-- 状態: adapter（引く・候補を選ぶ・fallback へ渡す・診断）は実装済み。定石の中身・正準化の contract（#391・#440）、手数上限の値（#327）、midgame 評価器（#328）、opening_choice の親 stream（#386）は本リポジトリに無いため、呼び出し側から渡す形にしている。
+- 状態: adapter（引く・候補を選ぶ・fallback へ渡す・診断）は実装済み。定石の中身・正準化の contract（#391・#440）、手数上限の標準値（#327 の [Phase Profile](phase-profile.md) で定める）、midgame 評価器（#328）、opening_choice の親 stream（#386）は本リポジトリに無いため、呼び出し側から渡す形にしている。
 - 最終確認日: 2026-12-05
 - 関連文書: [Position Identity](position-identity.md)（正準化）、[SeedContext と Seed 導出](seed-context.md)（乱数の stream）、[Canonical Core API](core-api.md)。
 - 範囲: 8x8 の盤面で、盤面・手番・規則から定石を引き、候補を選び、外れたら midgame へ渡す処理。
@@ -124,7 +124,7 @@ think の経路では診断を作らない。診断は inspect が付ける（th
 | --- | --- |
 | #391 Book adapter の contract（候補の weight・exact・forced の意味、表の schema） | 保留。`BookCandidate` の意味は本文書の定義を暫定の仮定とする |
 | #440 定石の内容・canonicalization・provenance | 保留。正準化は既存の `canonicalize_position_identity` を使う。定石の読み込みは未実装 |
-| #327 `opening_max_ply` の値 | 保留。呼び出し側が `OpeningBookConfig` で明示する（既定値なし） |
+| #327 `opening_max_ply` の値 | 保留。呼び出し側が `OpeningBookConfig` で明示する（既定値なし）。標準値 12 は [Phase Profile](phase-profile.md) の `dan_like_standard` で定める |
 | #328 midgame 評価器 | 保留。fallback は `IAIEngine` として受け取る。テストは stub を使う |
 | #386 seed 階層の親 stream | 保留。用途名 `opening_choice` だけを追加した |
 | 実データ・実対局での検証 | 保留。定石の中身が無いため、効果の確認は行っていない |
