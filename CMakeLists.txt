@@ -1633,10 +1633,17 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/dataset_recipe_metadata.json"
         )
 
+        # 依存は FIXTURES で明示する（league と同じ方式）。DEPENDS は ctest -R で絞ると先行テストが実行されず失敗するため使わない。
+        # attach_recipe が作る生成物を、後続の検査が要求する
+        set_tests_properties(
+            kadoka_dataset_tool_attach_recipe
+            PROPERTIES
+                FIXTURES_SETUP "kadoka_dataset_recipe_metadata_fx"
+        )
         set_tests_properties(
             kadoka_dataset_tool_metadata_validation
             PROPERTIES
-                DEPENDS kadoka_dataset_tool_attach_recipe
+                FIXTURES_REQUIRED "kadoka_dataset_recipe_metadata_fx"
         )
     endif()
 
