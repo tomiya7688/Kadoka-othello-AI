@@ -37,6 +37,7 @@
 | `slime_memory_allocation` | `kSeedPurposeSlimeMemoryAllocation` | Slime の記憶割り当て |
 | `random_ai` | `kSeedPurposeRandomAI` | ランダム AI |
 | `opening_choice` | `kSeedPurposeOpeningChoice` | 定石 adapter の weighted 選択（[定石 adapter](opening-book-adapter.md)、#326）。evaluator の乱数（#331）とは別の stream |
+| `candidate_choice` | `kSeedPurposeCandidateChoice` | 有段者型 AI の候補手の weighted 選択（[候補手の randomizer](candidate-randomizer.md)、#331）。定石の `opening_choice` とは別の stream |
 
 新しい用途を足す時は、この表と定数を同時に更新する。
 

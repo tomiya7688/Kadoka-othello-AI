@@ -19,6 +19,8 @@ inline constexpr std::string_view kSeedPurposeSlimeMemoryAllocation = "slime_mem
 inline constexpr std::string_view kSeedPurposeRandomAI = "random_ai";
 // 定石 adapter の weighted 選択（#326）。evaluator の乱数（#331）とは別の stream にする
 inline constexpr std::string_view kSeedPurposeOpeningChoice = "opening_choice";
+// 有段者型 AI の候補手の weighted 選択（#331）。対局・手ごとに 1 つの stream を使う
+inline constexpr std::string_view kSeedPurposeCandidateChoice = "candidate_choice";
 
 // 現在の導出規則の版。v1 の値を変えたら版を上げる
 inline constexpr std::uint32_t kSeedDerivationVersion = 1;

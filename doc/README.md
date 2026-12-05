@@ -49,6 +49,7 @@
 | [中盤評価器（解放度中心の midgame evaluator）](midgame-evaluator.md) | 有段者型AIの中盤の主評価器を、解放度（unique 数を標準、sum は別名）を中心に定める。候補ごとの raw feature・寄与・診断を純粋関数で出し、深い探索は使わない（Issue #328）。IAIEngine への接続と stable primitive（#394）は未接続。 |
 | [偶数理論 / parity evaluator（空き領域分解と parity heuristic）](parity-evaluator.md) | 有段者型AIの終盤の偶数理論を、4 近傍の空き領域分解・着手後の再分解・相手の到達可能性・即時 pass・逆 parity の信頼度で定量化する。候補ごとの score と診断を純粋関数で出す（Issue #329）。weight の最終値は #333、共通 primitive は #394 へ委ねる。 |
 | [終盤評価器（late evaluator）](late-evaluator.md) | 有段者型AIの最終盤だけで石差・確定石・parity・強制列と終局の exact 結果を加える軽量評価器を、候補ごとの raw feature・寄与・診断・ScoreValue として定める（Issue #330）。確定石は #394 の正式版、score semantics は #384、weight の最終値は #333 へ委ねる。 |
+| [候補手の randomizer（top-candidate weighted randomizer と seed replay）](candidate-randomizer.md) | 有段者型AIの候補 score から、eligibility cutoff と softmax / rank 重み（決定論モードを含む）で 1 手を選ぶ純粋関数を定める。安定順・one-move fast path・`candidate_choice` の seed stream・確率の診断を持つ（Issue #331）。IAIEngine への接続と強さの最終調整（#333・#441）は未実装。 |
 | [Position Identity](position-identity.md) | （要約なし） |
 | [Random AI](random-ai.md) | Random AI（`kadoka.random`）を、合法手の一様 sampler として固定し、他の character AI と比べる基準（control）にする（Paren |
 | [AI Runtime / AI Creator境界](runtime-creator-boundary.md) | （要約なし） |

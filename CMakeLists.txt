@@ -64,6 +64,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/empty_region.cpp
     src/kadoka_othello/parity_evaluator.cpp
     src/kadoka_othello/late_evaluator.cpp
+    src/kadoka_othello/candidate_randomizer.cpp
     src/kadoka_othello/slime_experience.cpp
     src/misere/features.cpp
     src/misere/selfplay.cpp
@@ -399,6 +400,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_late_evaluator_tests
         COMMAND kadoka_late_evaluator_tests
+    )
+
+    add_executable(kadoka_candidate_randomizer_tests
+        src/tests/candidate_randomizer_tests.cpp
+    )
+
+    target_link_libraries(kadoka_candidate_randomizer_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_candidate_randomizer_tests
+        COMMAND kadoka_candidate_randomizer_tests
     )
 
     add_executable(kadoka_slime_memory_tests
