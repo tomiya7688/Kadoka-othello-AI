@@ -36,6 +36,7 @@
 | `sampling` | `kSeedPurposeSampling` | サンプリング |
 | `slime_memory_allocation` | `kSeedPurposeSlimeMemoryAllocation` | Slime の記憶割り当て |
 | `random_ai` | `kSeedPurposeRandomAI` | ランダム AI |
+| `opening_choice` | `kSeedPurposeOpeningChoice` | 定石 adapter の weighted 選択（[定石 adapter](opening-book-adapter.md)、#326）。evaluator の乱数（#331）とは別の stream |
 
 新しい用途を足す時は、この表と定数を同時に更新する。
 

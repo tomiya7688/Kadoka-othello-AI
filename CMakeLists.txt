@@ -58,6 +58,7 @@ add_library(kadoka_othello_runtime
     src/headless.cpp
     src/kadoka_othello/slime_memory.cpp
     src/kadoka_othello/slime_recall.cpp
+    src/kadoka_othello/opening_book.cpp
     src/kadoka_othello/slime_experience.cpp
     src/misere/features.cpp
     src/misere/selfplay.cpp
@@ -323,6 +324,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_seed_context_tests
         COMMAND kadoka_seed_context_tests
+    )
+
+    add_executable(kadoka_opening_book_tests
+        src/tests/opening_book_tests.cpp
+    )
+
+    target_link_libraries(kadoka_opening_book_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_opening_book_tests
+        COMMAND kadoka_opening_book_tests
     )
 
     add_executable(kadoka_slime_memory_tests

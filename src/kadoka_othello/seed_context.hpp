@@ -17,6 +17,8 @@ inline constexpr std::string_view kSeedPurposeAugmentation = "augmentation";
 inline constexpr std::string_view kSeedPurposeSampling = "sampling";
 inline constexpr std::string_view kSeedPurposeSlimeMemoryAllocation = "slime_memory_allocation";
 inline constexpr std::string_view kSeedPurposeRandomAI = "random_ai";
+// 定石 adapter の weighted 選択（#326）。evaluator の乱数（#331）とは別の stream にする
+inline constexpr std::string_view kSeedPurposeOpeningChoice = "opening_choice";
 
 // 現在の導出規則の版。v1 の値を変えたら版を上げる
 inline constexpr std::uint32_t kSeedDerivationVersion = 1;

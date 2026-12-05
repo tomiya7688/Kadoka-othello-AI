@@ -44,6 +44,7 @@
 | [Multi-engine Relabeling / Active Re-evaluation](multi-engine-relabeling.md) | （要約なし） |
 | [Obake Kadoka AI](obake-kadoka.md) | （要約なし） |
 | [Obake Maru AI](obake-maru.md) | （要約なし） |
+| [定石 adapter（general opening book）](opening-book-adapter.md) | 8x8 の序盤で定石を引き、候補を選び、外れたら midgame へ渡す adapter の設計を定める（Issue #326）。定石の中身と contract（#440・#391）は未実装で保留。 |
 | [Position Identity](position-identity.md) | （要約なし） |
 | [Random AI](random-ai.md) | Random AI（`kadoka.random`）を、合法手の一様 sampler として固定し、他の character AI と比べる基準（control）にする（Paren |
 | [AI Runtime / AI Creator境界](runtime-creator-boundary.md) | （要約なし） |
