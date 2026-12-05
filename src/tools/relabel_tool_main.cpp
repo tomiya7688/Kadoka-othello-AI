@@ -2,12 +2,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -15,6 +18,7 @@
 #include "kadoka_othello/confidence.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/relabel.hpp"
+#include "kadoka_othello/relabel_record_schema.hpp"
 
 namespace {
 
@@ -183,6 +187,198 @@ void print_usage() {
 
 }  // namespace
 
+/*
+{
+  "責務": { "write_text_atomically": "テキストを一時ファイル（path + .tmp）へ書いてから path へ置き換える（#209）" },
+  "処理": [
+    "path + .tmp へ書き、書き込みの失敗を確かめる",
+    "rename で path に置き換える。失敗時は一時ファイルを消す"
+  ],
+  "引数": {
+    "path": "置き換える先のパス",
+    "text": "書き出す全文"
+  },
+  "戻り値": "なし",
+  "副作用": "path と、その隣の一時ファイルを書き換える。失敗時は path を変えない",
+  "エラー": "一時ファイルの作成・書き込み・置き換えの失敗は std::runtime_error",
+  "補足": ["途中で落ちても path には前回の完成した内容が残る"]
+}
+*/
+void write_text_atomically(
+    const std::string& path,
+    const std::string& text) {
+    const std::string temporary_path = path + ".tmp";
+    {
+        std::ofstream output(
+            temporary_path,
+            std::ios::out | std::ios::trunc | std::ios::binary);
+        if (!output) {
+            throw std::runtime_error(
+                "failed to create temporary file: " + temporary_path);
+        }
+        output << text;
+        output.flush();
+        if (!output) {
+            std::error_code ignored;
+            std::filesystem::remove(temporary_path, ignored);
+            throw std::runtime_error(
+                "failed to write temporary file: " + temporary_path);
+        }
+    }
+
+    std::error_code ec;
+    std::filesystem::rename(temporary_path, path, ec);
+    if (ec) {
+        std::filesystem::remove(temporary_path, ec);
+        throw std::runtime_error(
+            "failed to replace file: " + path);
+    }
+}
+
+/*
+{
+  "責務": { "RecordLine": "出力1行ぶんの記録。(game_id, ply) の key と JSON 1行を保持する（#209）" },
+  "フィールド": {
+    "key": "game_id と ply を @ で結んだ文字列（タブを含まないので保存行の区切りに使える）。局面の重複を見分けるために使う",
+    "json": "relabel_record_to_json の1行"
+  }
+}
+*/
+struct RecordLine {
+    std::string key;
+    std::string json;
+};
+
+/*
+{
+  "責務": { "record_key": "記録の (game_id, ply) を重複判定用の key にする（#209）" },
+  "引数": { "record": "key を作る記録" },
+  "戻り値": { "string": "game_id と @ と ply の文字列" },
+  "副作用": "なし"
+}
+*/
+std::string record_key(const RelabelRecord& record) {
+    return record.game_id + "@" + std::to_string(record.ply);
+}
+
+/*
+{
+  "責務": { "load_record_sidecar": "checkpoint と一緒に保存した記録の一覧を読む（#209）" },
+  "処理": [
+    "ファイルが無ければ空の一覧を返す（初回の run、または記録が無い場合）",
+    "各行を key TAB json として読み、空行は読み飛ばす"
+  ],
+  "引数": { "path": "記録の一覧のファイル" },
+  "戻り値": { "vector<RecordLine>": "保存されていた記録の一覧（書かれた順）" },
+  "副作用": "ファイルを読むだけ",
+  "エラー": "行の形式が不正（タブが無い）な時は std::runtime_error"
+}
+*/
+std::vector<RecordLine> load_record_sidecar(
+    const std::string& path) {
+    std::vector<RecordLine> lines;
+    std::ifstream input(path);
+    if (!input) return lines;
+    std::string text;
+    while (std::getline(input, text)) {
+        if (text.empty()) continue;
+        const std::size_t tab = text.find('\t');
+        if (tab == std::string::npos) {
+            throw std::runtime_error(
+                "record sidecar の形式が不正です: " + path);
+        }
+        lines.push_back(RecordLine{
+            text.substr(0, tab),
+            text.substr(tab + 1),
+        });
+    }
+    return lines;
+}
+
+/*
+{
+  "責務": { "write_relabel_artifact_atomically": "relabel の結果を schema 検査の後に出力し、checkpoint 有効時は前回までの記録と合わせて残す（#209）" },
+  "処理": [
+    "今回の記録を validate_relabel_record_schema で検査し、違反があれば何も書かず例外を投げる",
+    "checkpoint が再開（resumed）の時だけ、保存済みの記録を先に並べる。それ以外は空から始める",
+    "今回の記録のうち、同じ (game_id, ply) が既にあるものは追加せず、件数を duplicates_kept に数える",
+    "出力先へ JSONL を、checkpoint 有効時は記録の保存先へ、それぞれ一時ファイル経由で置き換える"
+  ],
+  "引数": {
+    "result": "書き出す relabel の結果",
+    "output_path": "出力先のパス",
+    "checkpoint_path": "checkpoint のパス。空なら記録の保存をしない",
+    "duplicates_kept": "同じ (game_id, ply) で追加しなかった件数（呼び出し側が報告に使う）"
+  },
+  "戻り値": "なし",
+  "副作用": "出力先と記録の保存先（checkpoint_path + .records.jsonl）を置き換える",
+  "エラー": "schema 違反や書き込み・置き換えの失敗は std::runtime_error",
+  "補足": [
+    "途中で落ちても出力先には前回の完成した内容が残る",
+    "engine 結果が途中で分かれた局面は、再開前後の記録を結合できない（checkpoint に engine 結果を残していないため）。この場合は先に残った記録を保つ"
+  ]
+}
+*/
+void write_relabel_artifact_atomically(
+    const RelabelBatchResult& result,
+    const std::string& output_path,
+    const std::string& checkpoint_path,
+    std::size_t& duplicates_kept) {
+    for (const auto& record : result.records) {
+        const auto violations =
+            validate_relabel_record_schema(record);
+        if (!violations.empty()) {
+            throw std::runtime_error(
+                "relabel record が schema に違反しています: " +
+                violations.front());
+        }
+    }
+
+    const bool keeps_records = !checkpoint_path.empty();
+    const std::string sidecar_path =
+        checkpoint_path + ".records.jsonl";
+    std::vector<RecordLine> lines;
+    if (keeps_records &&
+        result.checkpoint_status == "resumed") {
+        lines = load_record_sidecar(sidecar_path);
+    }
+
+    std::set<std::string> keys;
+    for (const auto& line : lines) {
+        keys.insert(line.key);
+    }
+    duplicates_kept = 0;
+    for (const auto& record : result.records) {
+        const std::string key = record_key(record);
+        if (!keys.insert(key).second) {
+            ++duplicates_kept;
+            continue;
+        }
+        lines.push_back(RecordLine{
+            key,
+            relabel_record_to_json(record),
+        });
+    }
+
+    std::string output_text;
+    for (const auto& line : lines) {
+        output_text += line.json;
+        output_text += '\n';
+    }
+    write_text_atomically(output_path, output_text);
+
+    if (keeps_records) {
+        std::string sidecar_text;
+        for (const auto& line : lines) {
+            sidecar_text += line.key;
+            sidecar_text += '\t';
+            sidecar_text += line.json;
+            sidecar_text += '\n';
+        }
+        write_text_atomically(sidecar_path, sidecar_text);
+    }
+}
+
 int main(int argc, char** argv) {
     using namespace kadoka::othello;
 
@@ -323,16 +519,13 @@ int main(int argc, char** argv) {
                 budget,
                 sampler_seed);
 
-        std::ofstream output(
-            argv[4],
-            std::ios::out | std::ios::trunc);
-        if (!output) {
-            throw std::runtime_error(
-                "failed to create relabel output");
-        }
-        write_relabel_jsonl(
+        // 出力は schema を検査してから一時ファイル経由で置き換える（#209）。checkpoint 有効時は前回までの記録と合わせる
+        std::size_t duplicates_kept = 0;
+        write_relabel_artifact_atomically(
             result,
-            output);
+            argv[4],
+            checkpoint_path,
+            duplicates_kept);
 
         if (result.checkpoint_status != "disabled") {
             std::cout
@@ -347,6 +540,7 @@ int main(int argc, char** argv) {
                 << (result.budget_stop_reason.empty()
                         ? "none"
                         : result.budget_stop_reason)
+                << " duplicates_kept=" << duplicates_kept
                 << "\n";
         }
 

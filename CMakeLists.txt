@@ -1540,6 +1540,51 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json,1700,60,777,smoke"
         )
 
+        # 中断再開の E2E（#209）: 1回目で checkpoint を作り、2回目は同じ checkpoint で再開する。
+        # 再開後の出力は最初から実行した出力と同じバイト列でなければならない（完了済みの記録を失わない）
+        set(kadoka_relabel_ckpt_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_checkpoint_smoke")
+        set(kadoka_relabel_ckpt_inputs
+            "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/board_state.jsonl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/game_aux.jsonl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/confidence.jsonl")
+        add_test(
+            NAME kadoka_relabel_checkpoint_smoke_reset
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "${kadoka_relabel_ckpt_dir}"
+        )
+        add_test(
+            NAME kadoka_relabel_checkpoint_smoke_prepare
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${kadoka_relabel_ckpt_dir}"
+        )
+        add_test(
+            NAME kadoka_relabel_checkpoint_smoke_fresh
+            COMMAND kadoka_relabel_tool
+                ${kadoka_relabel_ckpt_inputs}
+                "${kadoka_relabel_ckpt_dir}/first.jsonl"
+                sample-raw 1 1 1000 10000 all 8 12345
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json,1700,60,777,smoke"
+                --checkpoint=${kadoka_relabel_ckpt_dir}/checkpoint.json
+        )
+        add_test(
+            NAME kadoka_relabel_checkpoint_smoke_resume
+            COMMAND kadoka_relabel_tool
+                ${kadoka_relabel_ckpt_inputs}
+                "${kadoka_relabel_ckpt_dir}/resumed.jsonl"
+                sample-raw 1 1 1000 10000 all 8 12345
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json,1700,60,777,smoke"
+                --checkpoint=${kadoka_relabel_ckpt_dir}/checkpoint.json
+        )
+        add_test(
+            NAME kadoka_relabel_checkpoint_smoke_compare
+            COMMAND ${CMAKE_COMMAND} -E compare_files
+                "${kadoka_relabel_ckpt_dir}/first.jsonl"
+                "${kadoka_relabel_ckpt_dir}/resumed.jsonl"
+        )
+        set_tests_properties(kadoka_relabel_checkpoint_smoke_prepare PROPERTIES FIXTURES_REQUIRED "kadoka_relabel_checkpoint_smoke_reset_fx" FIXTURES_SETUP "kadoka_relabel_checkpoint_smoke_prepare_fx")
+        set_tests_properties(kadoka_relabel_checkpoint_smoke_fresh PROPERTIES FIXTURES_REQUIRED "kadoka_relabel_checkpoint_smoke_prepare_fx" FIXTURES_SETUP "kadoka_relabel_checkpoint_smoke_fresh_fx")
+        set_tests_properties(kadoka_relabel_checkpoint_smoke_resume PROPERTIES FIXTURES_REQUIRED "kadoka_relabel_checkpoint_smoke_fresh_fx" FIXTURES_SETUP "kadoka_relabel_checkpoint_smoke_resume_fx")
+        set_tests_properties(kadoka_relabel_checkpoint_smoke_compare PROPERTIES FIXTURES_REQUIRED "kadoka_relabel_checkpoint_smoke_resume_fx")
+        set_tests_properties(kadoka_relabel_checkpoint_smoke_reset PROPERTIES FIXTURES_SETUP "kadoka_relabel_checkpoint_smoke_reset_fx")
+
         add_test(
             NAME kadoka_dataset_tool_validate
             COMMAND kadoka_dataset_tool

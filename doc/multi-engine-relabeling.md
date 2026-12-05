@@ -356,6 +356,20 @@ format = kadoka.relabel_record.v1
 
 未実施: 記録の JSON から読み戻す parser（round-trip）、`kadoka.relabel_record.v1` 以外の版を拒否する検査。
 
+## 中断再開と成果物（#209）
+
+`kadoka_relabel_tool` の CLI で、中断再開・成果物の書き出しを行う。
+
+- `--checkpoint=<path>` を付けると、checkpoint（`<path>`）と記録の保存先（`<path>.records.jsonl`）を使う。既定では無効。
+- 成果物は schema（`validate_relabel_record_schema`）を検査してから、一時ファイル（出力名 + `.tmp`）経由で置き換える。違反があれば何も書かない。
+- 再開（`checkpoint_status=resumed`）の時は、保存済みの記録を先に並べ、今回の記録を足す。同じ `(game_id, ply)` の記録は追加せず、`duplicates_kept` に数える。
+- CTest の `kadoka_relabel_checkpoint_smoke_*` は、1回目で checkpoint を作り、2回目は同じ checkpoint で再開する。再開後の出力が最初から実行した出力とバイト単位で一致することを確かめる。
+
+未達（#209 の残り）:
+
+- 途中で止まった局面は、engine ごとの結果が前後の run に分かれる。checkpoint は消費量だけを持ち、engine 結果を持たないため、再開側の記録は一部の engine だけになる。今回は先に残った記録を保ち、後の記録は `duplicates_kept` で数えて捨てる。engine 結果を checkpoint に保存する設計変更が要る。
+- bounded memory は未確認。CLI は入力を全件読み、再評価の選択（`plan_reanalysis_queue`）と記録の蓄積を全件で行うため、局面数に比例する。ストリーミングの選択と書き出しが必要になる。
+
 ## Dataset Pool provenance
 
 `make_relabelled_dataset_entry()` はRelabel結果から親Datasetの派生entryを作る。
