@@ -50,6 +50,19 @@ confidence側の `game_id + ply + board_size` がpositionと一致しない場�
 
 Game Record v1の `BoardStateRecord` は `make_relabel_position()` で直接入力へ変換できる。
 
+## Position source（#203）
+
+Game Record v1 の Board State JSONL から局面を1行ずつ取り出す部品。`src/kadoka_othello/position_source.*` に置く。
+
+- `stream_position_source()` は入力を1行ずつ読み、条件に合う局面を visitor へ渡す。全局面をメモリに載せない。
+- 絞り込みは盤面サイズ（6・8・10 のみ受理。未対応のサイズは入力を読む前に拒否）と勝敗規則。
+- 局面の識別子は `game_id@ply`。
+- 同じ対局の局面は連続して並んでいることを要求する。閉じた対局の `game_id` が戻ると拒否する。
+- 同じ対局の中では `ply` が厳密に増えることを要求する。pass は `ply + 1` として既存の規約どおり1つの局面になる。
+- メモリは1行・現在の対局の末尾 `ply`・閉じた対局の `game_id` の集合で決まり、局面数に比例しない。
+
+pass の判別（GameAux の `pass` 事象）は Board State だけでは行えないため、この部品では扱わない。必要な時は GameAux 側を別に読む。
+
 ## Active selection
 
 #2で実装した `select_reanalysis_samples()` をそのまま利用する。
