@@ -361,13 +361,14 @@ format = kadoka.relabel_record.v1
 `kadoka_relabel_tool` の CLI で、中断再開・成果物の書き出しを行う。
 
 - `--checkpoint=<path>` を付けると、checkpoint（`<path>`）と記録の保存先（`<path>.records.jsonl`）を使う。既定では無効。
+- checkpoint（`kadoka.relabel_checkpoint.v2`）は、完了した work item ごとに消費量と結果（engine は `RelabelEngineResult`、exact は `RelabelExactResult` の JSON）を持つ。v1 は結果を持たないため読み替えず拒否し、最初から実行する。
+- 再開時は、完了済みの engine と exact を再実行せず、保存された結果を記録へ戻す。残りの work item だけを実行し、engine の並び（入力順）と provenance の並びは最初から実行した時と同じになる。保存された結果が読めない・engine のモデルが一致しない checkpoint は使わず、最初から実行する（fail closed）。
 - 成果物は schema（`validate_relabel_record_schema`）を検査してから、一時ファイル（出力名 + `.tmp`）経由で置き換える。違反があれば何も書かない。
-- 再開（`checkpoint_status=resumed`）の時は、保存済みの記録を先に並べ、今回の記録を足す。同じ `(game_id, ply)` の記録は追加せず、`duplicates_kept` に数える。
+- 再開（`checkpoint_status=resumed`）の時は、保存済みの記録を先に並べ、今回の記録を足す。同じ `(game_id, ply)` の前の記録は今回の記録で置き換え、件数を `replaced_records` に数える。前の run の記録は一部の engine だけを持つことがあるが、今回の記録は保存済みの結果を含む完成したものになる。
 - CTest の `kadoka_relabel_checkpoint_smoke_*` は、1回目で checkpoint を作り、2回目は同じ checkpoint で再開する。再開後の出力が最初から実行した出力とバイト単位で一致することを確かめる。
+- CTest の `kadoka_relabel_resume_engine_results`（`tools/relabel_resume_check.py`）は、2 engine の局面を engine 呼び出し上限1で途中で止め、同じ checkpoint で再開する。再開後の出力が、checkpoint なしで一度だけ実行した出力と一致することを確かめる（elapsed_ms の値だけ無視する）。途中で止まった局面の engine 結果が欠けると失敗する。
 
 未達（#209 の残り）:
-
-- 途中で止まった局面は、engine ごとの結果が前後の run に分かれる。checkpoint は消費量だけを持ち、engine 結果を持たないため、再開側の記録は一部の engine だけになる。今回は先に残った記録を保ち、後の記録は `duplicates_kept` で数えて捨てる。engine 結果を checkpoint に保存する設計変更が要る。
 - bounded memory は未確認。CLI は入力を全件読み、再評価の選択（`plan_reanalysis_queue`）と記録の蓄積を全件で行うため、局面数に比例する。ストリーミングの選択と書き出しが必要になる。
 
 ## Dataset Pool provenance

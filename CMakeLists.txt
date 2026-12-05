@@ -1585,6 +1585,21 @@ if(BUILD_TESTING)
         set_tests_properties(kadoka_relabel_checkpoint_smoke_compare PROPERTIES FIXTURES_REQUIRED "kadoka_relabel_checkpoint_smoke_resume_fx")
         set_tests_properties(kadoka_relabel_checkpoint_smoke_reset PROPERTIES FIXTURES_SETUP "kadoka_relabel_checkpoint_smoke_reset_fx")
 
+        # 途中で止まった局面の再開（#209）: 2 engine の局面を engine 1 回で止め、同じ checkpoint で再開する。
+        # 再開後の記録は、最初から一度だけ実行した記録と一致しなければならない（engine 結果を欠かない）
+        add_test(
+            NAME kadoka_relabel_resume_engine_results
+            COMMAND ${Python3_EXECUTABLE} -I
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/relabel_resume_check.py"
+                $<TARGET_FILE:kadoka_relabel_tool>
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/board_state.jsonl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/game_aux.jsonl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/confidence.jsonl"
+                "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_resume_engine_results"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+        )
+
         add_test(
             NAME kadoka_dataset_tool_validate
             COMMAND kadoka_dataset_tool

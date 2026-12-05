@@ -91,7 +91,7 @@ void test_invalid_engine_id_is_rejected() {
   "処理": [
     "大きい nodes・family_id を含む checkpoint を書き出し、読み戻す",
     "読み戻した checkpoint の完了済み件数・key・消費量が一致する",
-    "書き出しの format が kadoka.relabel_checkpoint.v1 である"
+    "書き出しの format が kadoka.relabel_checkpoint.v2 である"
   ]
 }
 */
@@ -99,11 +99,11 @@ void test_checkpoint_json_round_trip() {
     const std::uint64_t huge = std::numeric_limits<std::uint64_t>::max();
     RelabelCheckpoint checkpoint;
     checkpoint.run_id = "run-2026-01";
-    checkpoint = record_completed_work_item(checkpoint, "run-2026-01", item(huge, "engine-a"), WorkItemUsage{huge, 7});
-    checkpoint = record_completed_work_item(checkpoint, "run-2026-01", item(3, "exact", WorkKind::Exact), WorkItemUsage{900, 1});
+    checkpoint = record_completed_work_item(checkpoint, "run-2026-01", item(huge, "engine-a"), WorkItemUsage{huge, 7}, "{\"result\":1}");
+    checkpoint = record_completed_work_item(checkpoint, "run-2026-01", item(3, "exact", WorkKind::Exact), WorkItemUsage{900, 1}, "{\"result\":1}");
 
     const std::string json = relabel_checkpoint_to_json(checkpoint);
-    KADOKA_REQUIRE(json.find("\"format\":\"kadoka.relabel_checkpoint.v1\"") != std::string::npos);
+    KADOKA_REQUIRE(json.find("\"format\":\"kadoka.relabel_checkpoint.v2\"") != std::string::npos);
     const RelabelCheckpoint parsed = relabel_checkpoint_from_json(json);
 
     KADOKA_REQUIRE(parsed.run_id == "run-2026-01");
@@ -132,7 +132,7 @@ void test_completed_work_item_is_skipped_without_double_counting() {
     checkpoint.run_id = "run-a";
     const WorkItem a = item(1, "engine-a");
     const WorkItem b = item(2, "engine-a");
-    checkpoint = record_completed_work_item(checkpoint, "run-a", a, WorkItemUsage{10, 1});
+    checkpoint = record_completed_work_item(checkpoint, "run-a", a, WorkItemUsage{10, 1}, "{\"result\":1}");
 
     const ResumePlan plan = plan_resume(checkpoint, "run-a", {a, b});
     KADOKA_REQUIRE(plan.skipped.size() == 1);
@@ -143,7 +143,7 @@ void test_completed_work_item_is_skipped_without_double_counting() {
     KADOKA_REQUIRE(plan.carried_usage.elapsed_ms == 1);
     KADOKA_REQUIRE(plan.carried_usage.engine_ids.size() == 1);
 
-    checkpoint = record_completed_work_item(checkpoint, "run-a", b, WorkItemUsage{5, 2});
+    checkpoint = record_completed_work_item(checkpoint, "run-a", b, WorkItemUsage{5, 2}, "{\"result\":1}");
     const ResumePlan again = plan_resume(checkpoint, "run-a", {a, b});
     KADOKA_REQUIRE(again.pending.empty());
     KADOKA_REQUIRE(again.skipped.size() == 2);
@@ -161,8 +161,8 @@ void test_same_work_item_cannot_be_recorded_twice() {
     RelabelCheckpoint checkpoint;
     checkpoint.run_id = "run-b";
     const WorkItem a = item(9, "engine-a");
-    checkpoint = record_completed_work_item(checkpoint, "run-b", a, WorkItemUsage{1, 1});
-    EXPECT_INVALID(record_completed_work_item(checkpoint, "run-b", a, WorkItemUsage{1, 1}));
+    checkpoint = record_completed_work_item(checkpoint, "run-b", a, WorkItemUsage{1, 1}, "{\"result\":1}");
+    EXPECT_INVALID(record_completed_work_item(checkpoint, "run-b", a, WorkItemUsage{1, 1}, "{\"result\":1}"));
 }
 
 /*
@@ -288,34 +288,65 @@ void test_invalid_budget_limits_are_rejected() {
 */
 void test_old_or_broken_checkpoint_is_rejected() {
     const std::string row =
-        "{\"family_id\":\"1\",\"engine_id\":\"a\",\"kind\":\"engine\",\"nodes\":\"5\",\"elapsed_ms\":\"1\"}";
-    const std::string ok = "{\"format\":\"kadoka.relabel_checkpoint.v1\",\"run_id\":\"r\",\"completed\":[" + row + "]}";
+        "{\"family_id\":\"1\",\"engine_id\":\"a\",\"kind\":\"engine\",\"nodes\":\"5\",\"elapsed_ms\":\"1\",\"result\":\"{}\"}";
+    const std::string ok = "{\"format\":\"kadoka.relabel_checkpoint.v2\",\"run_id\":\"r\",\"completed\":[" + row + "]}";
     KADOKA_REQUIRE(relabel_checkpoint_from_json(ok).completed.size() == 1);
+
+    // v1（結果を持たない旧形式）は読み替えず拒否する
+    const std::string v1 = "{\"format\":\"kadoka.relabel_checkpoint.v1\",\"run_id\":\"r\",\"completed\":[]}";
+    EXPECT_INVALID(relabel_checkpoint_from_json(v1));
+    // 結果の無い行は拒否する
+    EXPECT_INVALID(relabel_checkpoint_from_json(
+        "{\"format\":\"kadoka.relabel_checkpoint.v2\",\"run_id\":\"r\",\"completed\":[{\"family_id\":\"1\",\"engine_id\":\"a\",\"kind\":\"engine\",\"nodes\":\"5\",\"elapsed_ms\":\"1\"}]}"));
 
     EXPECT_INVALID(relabel_checkpoint_from_json("{\"run_id\":\"r\",\"completed\":[]}"));
     EXPECT_INVALID(relabel_checkpoint_from_json(
         "{\"format\":\"kadoka.relabel_checkpoint.v0\",\"run_id\":\"r\",\"completed\":[]}"));
 
-    const std::string leading_zero = "{\"format\":\"kadoka.relabel_checkpoint.v1\",\"run_id\":\"r\",\"completed\":[" +
+    const std::string leading_zero = "{\"format\":\"kadoka.relabel_checkpoint.v2\",\"run_id\":\"r\",\"completed\":[" +
         std::string("{\"family_id\":\"01\",\"engine_id\":\"a\",\"kind\":\"engine\",\"nodes\":\"5\",\"elapsed_ms\":\"1\"}") +
         "]}";
     EXPECT_INVALID(relabel_checkpoint_from_json(leading_zero));
 
-    const std::string overflow = "{\"format\":\"kadoka.relabel_checkpoint.v1\",\"run_id\":\"r\",\"completed\":[" +
+    const std::string overflow = "{\"format\":\"kadoka.relabel_checkpoint.v2\",\"run_id\":\"r\",\"completed\":[" +
         std::string("{\"family_id\":\"1\",\"engine_id\":\"a\",\"kind\":\"engine\",\"nodes\":\"18446744073709551616\",\"elapsed_ms\":\"1\"}") +
         "]}";
     EXPECT_INVALID(relabel_checkpoint_from_json(overflow));
 
-    const std::string bad_kind = "{\"format\":\"kadoka.relabel_checkpoint.v1\",\"run_id\":\"r\",\"completed\":[" +
+    const std::string bad_kind = "{\"format\":\"kadoka.relabel_checkpoint.v2\",\"run_id\":\"r\",\"completed\":[" +
         std::string("{\"family_id\":\"1\",\"engine_id\":\"a\",\"kind\":\"other\",\"nodes\":\"5\",\"elapsed_ms\":\"1\"}") +
         "]}";
     EXPECT_INVALID(relabel_checkpoint_from_json(bad_kind));
 
-    const std::string duplicate = "{\"format\":\"kadoka.relabel_checkpoint.v1\",\"run_id\":\"r\",\"completed\":[" +
+    const std::string duplicate = "{\"format\":\"kadoka.relabel_checkpoint.v2\",\"run_id\":\"r\",\"completed\":[" +
         row + "," + row + "]}";
     EXPECT_INVALID(relabel_checkpoint_from_json(duplicate));
 
     EXPECT_INVALID(relabel_checkpoint_from_json(ok + " x"));
+}
+
+/*
+{
+  "責務": { "test_work_item_result_is_required_and_round_trips": "完了の結果は必須で、JSON オブジェクトでなければ拒否し、JSON に書いて読み戻しても一致することを確かめる" },
+  "処理": [
+    "結果が空の記録は拒否する",
+    "結果が JSON として不正、または配列の時は拒否する",
+    "結果を持つ記録は JSON に書いて読み戻すと、結果の文字列が一致する"
+  ]
+}
+*/
+void test_work_item_result_is_required_and_round_trips() {
+    RelabelCheckpoint empty;
+    empty.run_id = "run-r";
+    EXPECT_INVALID(record_completed_work_item(empty, "run-r", item(1, "engine-a"), WorkItemUsage{1, 1}, ""));
+    EXPECT_INVALID(record_completed_work_item(empty, "run-r", item(1, "engine-a"), WorkItemUsage{1, 1}, "{broken"));
+    EXPECT_INVALID(record_completed_work_item(empty, "run-r", item(1, "engine-a"), WorkItemUsage{1, 1}, "[1]"));
+
+    const std::string result = "{\"model_id\":\"engine-a\",\"x\":\"a\\\"b\"}";
+    RelabelCheckpoint checkpoint = record_completed_work_item(empty, "run-r", item(1, "engine-a"), WorkItemUsage{1, 1}, result);
+    const RelabelCheckpoint parsed = relabel_checkpoint_from_json(relabel_checkpoint_to_json(checkpoint));
+    KADOKA_REQUIRE(parsed.completed.size() == 1);
+    KADOKA_REQUIRE(parsed.completed[0].result_json == result);
 }
 
 }  // namespace
@@ -331,5 +362,6 @@ int main() {
     test_full_legal_cap_is_checked_per_position_and_run();
     test_invalid_budget_limits_are_rejected();
     test_old_or_broken_checkpoint_is_rejected();
+    test_work_item_result_is_required_and_round_trips();
     return 0;
 }

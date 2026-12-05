@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <charconv>
 #include <iomanip>
 #include <map>
 #include <limits>
@@ -12,12 +13,14 @@
 #include <ostream>
 #include <set>
 #include <sstream>
+#include <system_error>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
 
 #include "kadoka_othello/engine_pool.hpp"
+#include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/hard_negative.hpp"
 #include "kadoka_othello/package_loader.hpp"
 #include "kadoka_othello/relabel_checkpoint_file.hpp"
@@ -971,6 +974,7 @@ struct SelectionPlan {
     "run_id": "今回の run の識別子",
     "checkpoint": "記録中の checkpoint",
     "pending_keys": "今回実行する work item の key の集合",
+    "saved_results": "完了済みの work item の key から、保存された結果（JSON）への対応",
     "run_usage": "run 全体の消費量（完了済みを含む）",
     "position_usage": "選ばれた局面ごとの消費量（完了済みを含む）",
     "position_limits": "局面単位の上限",
@@ -983,6 +987,8 @@ struct ResumableRun {
     std::string run_id;
     RelabelCheckpoint checkpoint;
     std::set<std::string> pending_keys;
+    // 完了済みの work item の key から保存済みの結果（JSON）への対応。完了済みを記録へ戻すために使う
+    std::map<std::string, std::string> saved_results;
     BudgetUsage run_usage;
     // 選ばれた局面ごとの消費量（checkpoint の完了済み分を含む）
     std::vector<BudgetUsage> position_usage;
@@ -1189,6 +1195,515 @@ std::string relabel_run_fingerprint(
     return fnv1a64_hex(out.str());
 }
 
+// checkpoint に保存する work item の結果（engine・exact）の JSON 化と読み戻し（#209 の根本対応）。
+// 記録の JSON（relabel_record_to_json）とは別の形式で、スコアの意味・視点・確かさまで読み戻せるようにする
+/*
+{
+  "責務": { "checkpoint_number": "有限な数値を、読み戻すと同じ値になる文字列にする" },
+  "引数": { "value": "書く数値" },
+  "戻り値": { "string": "17 桁の有効数字で書いた数値" },
+  "エラー": { "std::runtime_error": "NaN や無限大の時（JSON に書けず、結果を失うため）" },
+  "副作用": "なし"
+}
+*/
+std::string checkpoint_number(double value) {
+    if (!std::isfinite(value)) {
+        throw std::runtime_error("checkpoint に書けない非有限の数値があります");
+    }
+    std::ostringstream out;
+    out << std::setprecision(17) << value;
+    return out.str();
+}
+
+/*
+{
+  "責務": { "checkpoint_u64": "64 bit 整数を精度を失わない10進数の文字列にする" },
+  "引数": { "value": "書く整数" },
+  "戻り値": { "string": "引用符で囲んだ10進数" },
+  "副作用": "なし"
+}
+*/
+std::string checkpoint_u64(std::uint64_t value) {
+    return "\"" + std::to_string(value) + "\"";
+}
+
+/*
+{
+  "責務": { "checkpoint_bool": "真偽値を JSON の true・false にする" },
+  "引数": { "value": "書く真偽値" },
+  "戻り値": { "string": "true または false" },
+  "副作用": "なし"
+}
+*/
+std::string checkpoint_bool(bool value) {
+    return value ? "true" : "false";
+}
+
+/*
+{
+  "責務": { "checkpoint_optional": "任意の値を、あれば render で書き、無ければ null にする" },
+  "引数": {
+    "value": "書く任意の値",
+    "render": "値を JSON にする関数"
+  },
+  "戻り値": { "string": "JSON の値（null を含む）" },
+  "副作用": "なし"
+}
+*/
+template <typename T, typename Render>
+std::string checkpoint_optional(const std::optional<T>& value, Render render) {
+    return value ? render(*value) : std::string("null");
+}
+
+/*
+{
+  "責務": { "checkpoint_position": "盤上の位置を {row, col} の JSON にする" },
+  "引数": { "position": "書く位置" },
+  "戻り値": { "string": "JSON オブジェクト" },
+  "副作用": "なし"
+}
+*/
+std::string checkpoint_position(const Position& position) {
+    return "{\"row\":" + std::to_string(position.row) +
+        ",\"col\":" + std::to_string(position.col) + "}";
+}
+
+/*
+{
+  "責務": { "checkpoint_score": "ScoreValue を値・意味・視点・確かさ・尺度 ID の JSON にする" },
+  "引数": { "score": "書くスコア" },
+  "戻り値": { "string": "JSON オブジェクト" },
+  "副作用": "なし"
+}
+*/
+std::string checkpoint_score(const ScoreValue& score) {
+    return "{\"value\":" + checkpoint_number(score.value) +
+        ",\"semantic\":" + json_quote(to_string(score.semantic)) +
+        ",\"perspective\":" + json_quote(to_string(score.perspective)) +
+        ",\"certainty\":" + json_quote(to_string(score.certainty)) +
+        ",\"scale_id\":" + json_quote(score.scale_id) + "}";
+}
+
+/*
+{
+  "責務": { "checkpoint_candidates": "候補評価の並びを JSON の配列にする（順序を保つ）" },
+  "引数": { "candidates": "書く候補の並び" },
+  "戻り値": { "string": "JSON 配列" },
+  "副作用": "なし"
+}
+*/
+std::string checkpoint_candidates(
+    const std::vector<RelabelCandidateEvaluation>& candidates) {
+    std::string json = "[";
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        if (i != 0) json += ",";
+        const RelabelCandidateEvaluation& candidate = candidates[i];
+        json += "{\"move\":" + checkpoint_position(candidate.move) +
+            ",\"value\":" + checkpoint_optional(candidate.value, checkpoint_score) +
+            ",\"policy\":" + checkpoint_optional(candidate.policy, checkpoint_number) +
+            ",\"q\":" + checkpoint_optional(candidate.q, checkpoint_number) +
+            ",\"exact\":" + checkpoint_bool(candidate.exact) + "}";
+    }
+    return json + "]";
+}
+
+/*
+{
+  "責務": { "engine_result_to_checkpoint_json": "完了した engine の結果を checkpoint に保存する JSON 文字列にする" },
+  "処理": [
+    "kind を engine にし、モデルの識別子・版・レーティング・seed・選んだ手・計測値を書く",
+    "候補と診断は順序を保って書く。診断は配列にして重複するキーも残す"
+  ],
+  "引数": { "engine": "保存する engine の結果" },
+  "戻り値": { "string": "JSON オブジェクトの文字列" },
+  "エラー": { "std::runtime_error": "NaN や無限大の数値を含む時" },
+  "副作用": "なし",
+  "補足": ["読み戻した結果は記録の出力と同じ内容になる（engine_result_from_checkpoint_json を参照）"]
+}
+*/
+std::string engine_result_to_checkpoint_json(const RelabelEngineResult& engine) {
+    std::string json = "{\"kind\":\"engine\"";
+    json += ",\"model_id\":" + json_quote(engine.model_id);
+    json += ",\"model_version\":" + json_quote(engine.model_version);
+    json += ",\"rating\":" + checkpoint_number(engine.rating);
+    json += ",\"rating_deviation\":" + checkpoint_number(engine.rating_deviation);
+    json += ",\"search_config\":" + json_quote(engine.search_config);
+    json += ",\"seed\":" + checkpoint_u64(engine.seed);
+    json += ",\"selected_move\":" + checkpoint_position(engine.selected_move);
+    json += ",\"selected_move_legal\":" + checkpoint_bool(engine.selected_move_legal);
+    json += ",\"metrics\":{\"nodes\":" +
+        checkpoint_optional(engine.metrics.nodes, checkpoint_u64);
+    json += ",\"simulations\":" +
+        checkpoint_optional(engine.metrics.simulations, checkpoint_u64);
+    json += ",\"depth\":" + checkpoint_optional(
+        engine.metrics.depth,
+        [](std::size_t value) { return std::to_string(value); });
+    json += ",\"search_effort\":" +
+        checkpoint_optional(engine.metrics.search_effort, checkpoint_number);
+    json += ",\"elapsed_ms\":" +
+        checkpoint_optional(engine.metrics.elapsed_ms, checkpoint_number);
+    json += "}";
+    json += ",\"candidates\":" + checkpoint_candidates(engine.candidates);
+    json += ",\"diagnostics\":[";
+    for (std::size_t i = 0; i < engine.diagnostics.size(); ++i) {
+        if (i != 0) json += ",";
+        json += "{\"key\":" + json_quote(engine.diagnostics[i].key) +
+            ",\"value\":" + json_quote(engine.diagnostics[i].value) + "}";
+    }
+    json += "]}";
+    return json;
+}
+
+/*
+{
+  "責務": { "exact_result_to_checkpoint_json": "exact の結果を checkpoint に保存する JSON 文字列にする" },
+  "引数": { "exact": "保存する exact の結果" },
+  "戻り値": { "string": "JSON オブジェクトの文字列" },
+  "エラー": { "std::runtime_error": "NaN や無限大の数値を含む時" },
+  "副作用": "なし"
+}
+*/
+std::string exact_result_to_checkpoint_json(const RelabelExactResult& exact) {
+    std::string json = "{\"kind\":\"exact\"";
+    json += ",\"attempted\":" + checkpoint_bool(exact.attempted);
+    json += ",\"completed\":" + checkpoint_bool(exact.completed);
+    json += ",\"budget_exhausted\":" + checkpoint_bool(exact.budget_exhausted);
+    json += ",\"nodes\":" + checkpoint_u64(exact.nodes);
+    json += ",\"selected_move\":" +
+        checkpoint_optional(exact.selected_move, checkpoint_position);
+    json += ",\"final_disc_difference\":" + checkpoint_optional(
+        exact.final_disc_difference,
+        [](int value) { return std::to_string(value); });
+    json += ",\"candidates\":" + checkpoint_candidates(exact.candidates);
+    json += "}";
+    return json;
+}
+
+/*
+{
+  "責務": { "result_member": "JSON オブジェクトから項目を取り出す。無ければ拒否する" },
+  "引数": {
+    "object": "読むオブジェクト",
+    "key": "項目の名前"
+  },
+  "戻り値": { "JsonValue": "項目の値（null もありうる）" },
+  "エラー": { "std::invalid_argument": "オブジェクトでない、または項目が無い時" },
+  "副作用": "なし"
+}
+*/
+const JsonValue& result_member(const JsonValue& object, std::string_view key) {
+    if (object.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("checkpoint の結果はオブジェクトである必要があります");
+    }
+    const JsonValue* value = object.find(key);
+    if (value == nullptr) {
+        throw std::invalid_argument("checkpoint の結果に項目がありません: " + std::string(key));
+    }
+    return *value;
+}
+
+/*
+{
+  "責務": { "result_array": "JSON の値を配列として取り出す。配列でなければ拒否する" },
+  "引数": { "value": "読む値" },
+  "戻り値": { "vector<JsonValue>": "配列の要素" },
+  "エラー": { "std::invalid_argument": "配列でない時" },
+  "副作用": "なし"
+}
+*/
+const std::vector<JsonValue>& result_array(const JsonValue& value) {
+    if (value.kind != JsonValue::Kind::Array) {
+        throw std::invalid_argument("checkpoint の結果は配列である必要があります");
+    }
+    return value.array;
+}
+
+/*
+{
+  "責務": { "result_string": "JSON の値を文字列として取り出す。文字列でなければ拒否する" },
+  "引数": { "value": "読む値" },
+  "戻り値": { "string": "文字列" },
+  "エラー": { "std::invalid_argument": "文字列でない時" },
+  "副作用": "なし"
+}
+*/
+std::string result_string(const JsonValue& value) {
+    if (value.kind != JsonValue::Kind::String) {
+        throw std::invalid_argument("checkpoint の結果は文字列である必要があります");
+    }
+    return value.string;
+}
+
+/*
+{
+  "責務": { "result_bool": "JSON の値を真偽値として取り出す。真偽値でなければ拒否する" },
+  "引数": { "value": "読む値" },
+  "戻り値": { "bool": "真偽値" },
+  "エラー": { "std::invalid_argument": "真偽値でない時" },
+  "副作用": "なし"
+}
+*/
+bool result_bool(const JsonValue& value) {
+    if (value.kind != JsonValue::Kind::Bool) {
+        throw std::invalid_argument("checkpoint の結果は真偽値である必要があります");
+    }
+    return value.boolean;
+}
+
+/*
+{
+  "責務": { "result_number": "JSON の値を数値として取り出す。数値でなければ拒否する" },
+  "引数": { "value": "読む値" },
+  "戻り値": { "double": "数値" },
+  "エラー": { "std::invalid_argument": "数値でない時" },
+  "副作用": "なし"
+}
+*/
+double result_number(const JsonValue& value) {
+    if (value.kind != JsonValue::Kind::Number) {
+        throw std::invalid_argument("checkpoint の結果は数値である必要があります");
+    }
+    return value.number;
+}
+
+/*
+{
+  "責務": { "result_size": "JSON の値を非負の整数として取り出す" },
+  "引数": { "value": "読む値" },
+  "戻り値": { "size_t": "整数" },
+  "エラー": { "std::invalid_argument": "非負の整数でない、または大きすぎる時" },
+  "副作用": "なし"
+}
+*/
+std::size_t result_size(const JsonValue& value) {
+    const double number = result_number(value);
+    if (number < 0.0 || std::floor(number) != number ||
+        number > 9007199254740992.0) {
+        throw std::invalid_argument("checkpoint の結果は非負の整数である必要があります");
+    }
+    return static_cast<std::size_t>(number);
+}
+
+/*
+{
+  "責務": { "result_int": "JSON の値を int の整数として取り出す" },
+  "引数": { "value": "読む値" },
+  "戻り値": { "int": "整数" },
+  "エラー": { "std::invalid_argument": "整数でない、または int に収まらない時" },
+  "副作用": "なし"
+}
+*/
+int result_int(const JsonValue& value) {
+    const double number = result_number(value);
+    if (std::floor(number) != number ||
+        number < static_cast<double>(std::numeric_limits<int>::min()) ||
+        number > static_cast<double>(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument("checkpoint の結果は int の整数である必要があります");
+    }
+    return static_cast<int>(number);
+}
+
+/*
+{
+  "責務": { "result_u64": "10進数の文字列から64bit 整数を取り出す（精度を失わない）" },
+  "引数": { "value": "読む値（10進数の文字列）" },
+  "戻り値": { "uint64_t": "整数" },
+  "エラー": { "std::invalid_argument": "文字列でない、空、数字以外を含む、または範囲外の時" },
+  "副作用": "なし"
+}
+*/
+std::uint64_t result_u64(const JsonValue& value) {
+    const std::string text = result_string(value);
+    std::uint64_t out = 0;
+    const char* first = text.data();
+    const char* last = text.data() + text.size();
+    const auto parsed = std::from_chars(first, last, out);
+    if (text.empty() || parsed.ec != std::errc{} || parsed.ptr != last) {
+        throw std::invalid_argument("checkpoint の結果の整数が不正です");
+    }
+    return out;
+}
+
+/*
+{
+  "責務": { "result_optional": "null なら空、それ以外は read で読んだ値を入れる" },
+  "引数": {
+    "value": "読む値（null もありうる）",
+    "read": "値を読む関数"
+  },
+  "戻り値": { "optional": "読んだ値、または null の時は空" },
+  "エラー": { "std::invalid_argument": "read が拒否した時" },
+  "副作用": "なし"
+}
+*/
+template <typename Read>
+auto result_optional(const JsonValue& value, Read read)
+    -> std::optional<decltype(read(value))> {
+    if (value.kind == JsonValue::Kind::Null) {
+        return std::nullopt;
+    }
+    return read(value);
+}
+
+/*
+{
+  "責務": { "result_position": "JSON の {row, col} から盤上の位置を読む" },
+  "引数": { "value": "読む値" },
+  "戻り値": { "Position": "位置" },
+  "エラー": { "std::invalid_argument": "形式が違う時" },
+  "副作用": "なし"
+}
+*/
+Position result_position(const JsonValue& value) {
+    Position position;
+    position.row = result_size(result_member(value, "row"));
+    position.col = result_size(result_member(value, "col"));
+    return position;
+}
+
+/*
+{
+  "責務": { "result_score": "JSON から ScoreValue を読み戻す（意味・視点・確かさを含む）" },
+  "引数": { "value": "読む値" },
+  "戻り値": { "ScoreValue": "スコア" },
+  "エラー": { "std::invalid_argument": "形式が違う、または意味・視点・確かさの名前が不明な時" },
+  "副作用": "なし"
+}
+*/
+ScoreValue result_score(const JsonValue& value) {
+    ScoreValue score;
+    score.value = result_number(result_member(value, "value"));
+    const auto semantic = parse_score_semantic(result_string(result_member(value, "semantic")));
+    const auto perspective = parse_score_perspective(result_string(result_member(value, "perspective")));
+    const auto certainty = parse_score_certainty(result_string(result_member(value, "certainty")));
+    if (!semantic || !perspective || !certainty) {
+        throw std::invalid_argument("checkpoint の結果のスコアの名前が不明です");
+    }
+    score.semantic = *semantic;
+    score.perspective = *perspective;
+    score.certainty = *certainty;
+    score.scale_id = result_string(result_member(value, "scale_id"));
+    return score;
+}
+
+/*
+{
+  "責務": { "result_candidates": "JSON の候補の配列を読み戻す（順序を保つ）" },
+  "引数": { "value": "読む配列" },
+  "戻り値": { "vector<RelabelCandidateEvaluation>": "候補の並び" },
+  "エラー": { "std::invalid_argument": "形式が違う時" },
+  "副作用": "なし"
+}
+*/
+std::vector<RelabelCandidateEvaluation> result_candidates(const JsonValue& value) {
+    std::vector<RelabelCandidateEvaluation> candidates;
+    for (const JsonValue& row : result_array(value)) {
+        RelabelCandidateEvaluation candidate;
+        candidate.move = result_position(result_member(row, "move"));
+        candidate.value = result_optional(result_member(row, "value"), result_score);
+        candidate.policy = result_optional(result_member(row, "policy"), result_number);
+        candidate.q = result_optional(result_member(row, "q"), result_number);
+        candidate.exact = result_bool(result_member(row, "exact"));
+        candidates.push_back(std::move(candidate));
+    }
+    return candidates;
+}
+
+/*
+{
+  "責務": { "engine_result_from_checkpoint_json": "checkpoint に保存された engine の結果を読み戻す" },
+  "処理": [
+    "kind が engine であることを確かめる",
+    "保存時と同じ項目を読み、候補と診断の順序を保つ"
+  ],
+  "引数": { "text": "保存された JSON 文字列" },
+  "戻り値": { "RelabelEngineResult": "読み戻した engine の結果" },
+  "エラー": { "std::invalid_argument": "JSON が不正、形式が違う、または項目が欠ける時" },
+  "副作用": "なし"
+}
+*/
+RelabelEngineResult engine_result_from_checkpoint_json(std::string_view text) {
+    const JsonValue root = parse_json_strict(text);
+    if (result_string(result_member(root, "kind")) != "engine") {
+        throw std::invalid_argument("checkpoint の結果が engine の形式ではありません");
+    }
+    RelabelEngineResult engine;
+    engine.model_id = result_string(result_member(root, "model_id"));
+    engine.model_version = result_string(result_member(root, "model_version"));
+    engine.rating = result_number(result_member(root, "rating"));
+    engine.rating_deviation = result_number(result_member(root, "rating_deviation"));
+    engine.search_config = result_string(result_member(root, "search_config"));
+    engine.seed = result_u64(result_member(root, "seed"));
+    engine.selected_move = result_position(result_member(root, "selected_move"));
+    engine.selected_move_legal = result_bool(result_member(root, "selected_move_legal"));
+    const JsonValue& metrics = result_member(root, "metrics");
+    engine.metrics.nodes = result_optional(result_member(metrics, "nodes"), result_u64);
+    engine.metrics.simulations = result_optional(result_member(metrics, "simulations"), result_u64);
+    engine.metrics.depth = result_optional(result_member(metrics, "depth"), result_size);
+    engine.metrics.search_effort = result_optional(result_member(metrics, "search_effort"), result_number);
+    engine.metrics.elapsed_ms = result_optional(result_member(metrics, "elapsed_ms"), result_number);
+    engine.candidates = result_candidates(result_member(root, "candidates"));
+    for (const JsonValue& row : result_array(result_member(root, "diagnostics"))) {
+        AIDiagnostic diagnostic;
+        diagnostic.key = result_string(result_member(row, "key"));
+        diagnostic.value = result_string(result_member(row, "value"));
+        engine.diagnostics.push_back(std::move(diagnostic));
+    }
+    return engine;
+}
+
+/*
+{
+  "責務": { "exact_result_from_checkpoint_json": "checkpoint に保存された exact の結果を読み戻す" },
+  "引数": { "text": "保存された JSON 文字列" },
+  "戻り値": { "RelabelExactResult": "読み戻した exact の結果" },
+  "エラー": { "std::invalid_argument": "JSON が不正、形式が違う、または項目が欠ける時" },
+  "副作用": "なし"
+}
+*/
+RelabelExactResult exact_result_from_checkpoint_json(std::string_view text) {
+    const JsonValue root = parse_json_strict(text);
+    if (result_string(result_member(root, "kind")) != "exact") {
+        throw std::invalid_argument("checkpoint の結果が exact の形式ではありません");
+    }
+    RelabelExactResult exact;
+    exact.attempted = result_bool(result_member(root, "attempted"));
+    exact.completed = result_bool(result_member(root, "completed"));
+    exact.budget_exhausted = result_bool(result_member(root, "budget_exhausted"));
+    exact.nodes = result_u64(result_member(root, "nodes"));
+    exact.selected_move = result_optional(result_member(root, "selected_move"), result_position);
+    exact.final_disc_difference = result_optional(result_member(root, "final_disc_difference"), result_int);
+    exact.candidates = result_candidates(result_member(root, "candidates"));
+    return exact;
+}
+
+/*
+{
+  "責務": { "validate_saved_work_results": "checkpoint の各完了済み結果が、読み戻せる正しい形かを確かめる" },
+  "処理": [
+    "engine の結果は engine の形式で読め、モデルの識別子が work item の engine_id と一致すること",
+    "exact の結果は exact の形式で読めること"
+  ],
+  "引数": { "checkpoint": "確かめる checkpoint" },
+  "エラー": { "std::invalid_argument": "上の規則に反する時（この checkpoint は使わず最初から実行する）" },
+  "副作用": "なし",
+  "補足": ["結果が壊れた checkpoint を使うと、再開後の記録が欠けるため、fail closed にする"]
+}
+*/
+void validate_saved_work_results(const RelabelCheckpoint& checkpoint) {
+    for (const CompletedWorkItem& entry : checkpoint.completed) {
+        if (entry.item.kind == WorkKind::Engine) {
+            const RelabelEngineResult engine =
+                engine_result_from_checkpoint_json(entry.result_json);
+            if (engine.model_id != entry.item.engine_id) {
+                throw std::invalid_argument("checkpoint の engine 結果のモデルが work item と一致しません");
+            }
+        } else {
+            static_cast<void>(exact_result_from_checkpoint_json(entry.result_json));
+        }
+    }
+}
+
 // checkpoint ファイルを読み、今回の run に使うものを決める
 // 戻り値の status は disabled 以外の resumed・fresh・restarted_after_invalid_checkpoint
 /*
@@ -1255,13 +1770,18 @@ ResolvedCheckpoint resolve_checkpoint(
                 "別の run の checkpoint を上書きしないため中止します: " +
                 path);
         }
-        return {
-            std::move(load.checkpoint),
-            "resumed",
-            std::string{},
-        };
-    }
-    if (load.status == CheckpointFileStatus::Missing) {
+        // 完了済みの結果が読めない checkpoint は、記録を欠くため使わない（fail closed）
+        try {
+            validate_saved_work_results(load.checkpoint);
+            return {
+                std::move(load.checkpoint),
+                "resumed",
+                std::string{},
+            };
+        } catch (const std::invalid_argument& error) {
+            load.rejection_reason = error.what();
+        }
+    } else if (load.status == CheckpointFileStatus::Missing) {
         return {
             RelabelCheckpoint{base_run_id, {}},
             "fresh",
@@ -1405,6 +1925,9 @@ ResumableRun prepare_resumable_run(
     run.path = options.checkpoint_path;
     run.run_id = resolved.checkpoint.run_id;
     run.checkpoint = std::move(resolved.checkpoint);
+    for (const auto& done : run.checkpoint.completed) {
+        run.saved_results[work_item_key(done.item)] = done.result_json;
+    }
     run.position_limits = options.position_limits;
     run.run_limits = options.run_limits;
     run.run_usage = resume.carried_usage;
@@ -1550,7 +2073,8 @@ void record_completed_work(
     ResumableRun& run,
     std::size_t selection_index,
     const WorkItem& item,
-    const WorkItemUsage& usage) {
+    const WorkItemUsage& usage,
+    const std::string& result_json) {
     run.run_usage =
         charge_work_item(run.run_usage, item, usage);
     run.position_usage[selection_index] =
@@ -1562,7 +2086,9 @@ void record_completed_work(
         run.checkpoint,
         run.run_id,
         item,
-        usage);
+        usage,
+        result_json);
+    run.saved_results[work_item_key(item)] = result_json;
     write_relabel_checkpoint_file(
         run.path,
         run.checkpoint);
@@ -1981,14 +2507,30 @@ RelabelBatchResult relabel_positions(
             ++resumable.run_usage.full_legal_uses;
         }
 
+        bool executed_now = false;
         for (std::size_t engine_index = 0;
              engine_index < engines.size();
              ++engine_index) {
-            // 完了済みの work item は再実行せず、消費量も加えない
+            // 完了済みの work item は再実行せず、消費量も加えない。保存済みの結果を記録へ戻す（#209）
             if (checkpoint_enabled &&
                 !is_pending(
                     resumable,
                     plan->engine_keys[engine_index])) {
+                const auto saved =
+                    resumable.saved_results.find(
+                        plan->engine_keys[engine_index]);
+                if (saved == resumable.saved_results.end()) {
+                    throw std::runtime_error(
+                        "checkpoint に完了済み engine の結果がありません: " +
+                        plan->engine_keys[engine_index]);
+                }
+                RelabelEngineResult restored =
+                    engine_result_from_checkpoint_json(
+                        saved->second);
+                record.provenance.push_back(
+                    provenance_engine(restored));
+                record.engines.push_back(
+                    std::move(restored));
                 continue;
             }
             if (batch.engine_calls >=
@@ -2128,12 +2670,19 @@ RelabelBatchResult relabel_positions(
                     });
             }
 
+            // 結果の JSON は記録へ移す前に作る（移した後は空になる）
+            const std::string engine_json =
+                checkpoint_enabled
+                    ? engine_result_to_checkpoint_json(
+                          engine_result)
+                    : std::string();
             record.provenance.push_back(
                 provenance_engine(
                     engine_result));
             record.engines.push_back(
                 std::move(
                     engine_result));
+            executed_now = true;
             if (checkpoint_enabled) {
                 // 消費を加えてから記録し、その後で上限を確かめる
                 const WorkItem item{
@@ -2145,7 +2694,8 @@ RelabelBatchResult relabel_positions(
                     resumable,
                     sel_index,
                     item,
-                    engine_usage);
+                    engine_usage,
+                    engine_json);
                 ++batch.completed_work_items;
                 const StopDecision decision =
                     decide_stop(resumable, sel_index);
@@ -2170,6 +2720,25 @@ RelabelBatchResult relabel_positions(
                 board_parameters
                     .exact_endgame_empty_threshold;
 
+        // 完了済みの exact は保存済みの結果を記録へ戻す（再実行しない）
+        if (checkpoint_enabled &&
+            !plan->exact_key.empty()) {
+            const auto saved =
+                resumable.saved_results.find(
+                    plan->exact_key);
+            if (saved != resumable.saved_results.end()) {
+                record.exact =
+                    exact_result_from_checkpoint_json(
+                        saved->second);
+                if (record.exact.attempted) {
+                    record.provenance.push_back(
+                        record.exact.completed
+                            ? "exact_endgame=completed"
+                            : "exact_endgame=incomplete");
+                }
+            }
+        }
+
         // exact の候補判定は計画と同じ式。checkpoint が有効な時は pending の exact だけを実行する
         bool exact_run =
             exact_candidate &&
@@ -2190,6 +2759,7 @@ RelabelBatchResult relabel_positions(
         }
 
         if (exact_run) {
+            executed_now = true;
             const std::uint64_t remaining_nodes =
                 batch.exact_nodes >=
                         budget.max_exact_nodes
@@ -2249,7 +2819,9 @@ RelabelBatchResult relabel_positions(
                                     exact_end -
                                     exact_start)
                                     .count()),
-                        });
+                        },
+                        exact_result_to_checkpoint_json(
+                            record.exact));
                     ++batch.completed_work_items;
                     const StopDecision decision =
                         decide_stop(resumable, sel_index);
@@ -2269,9 +2841,6 @@ RelabelBatchResult relabel_positions(
         }
         // checkpoint が有効で、計画に work item があるのに今回1件も実行しなかった局面は出力しない
         // （前の run で完了済み、または上限で実行前に打ち切られた）。計画が空の局面は従来どおり出力する
-        const bool executed_now =
-            !record.engines.empty() ||
-            record.exact.attempted;
         const bool has_planned_work =
             checkpoint_enabled &&
             (plan->has_skipped || plan->has_pending);

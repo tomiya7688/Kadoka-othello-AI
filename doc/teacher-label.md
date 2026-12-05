@@ -326,15 +326,16 @@ position 単位（1局面）と run 単位（relabel の1回の実行）で、�
 - `check_full_legal_admission()` は、局面の合法手数が position 単位の `full_legal_cap` を超えるか、run 単位の full-legal 局面数が上限に達しているかを調べる。拒否後に別の候補モードへ落とすかどうかは呼び出し側が決める。
 - 消費量の加算は `charge_work_item()` が行う。exact の作業は消費ノードを `exact_nodes` にも数え、engine の作業は engine_id を使用エンジンの集合へ加える。
 
-### checkpoint（`kadoka.relabel_checkpoint.v1`）
+### checkpoint（`kadoka.relabel_checkpoint.v2`）
 
 ```text
-{"format":"kadoka.relabel_checkpoint.v1","run_id":"<run の識別子>","completed":[{"family_id":"<10進数>","engine_id":"<エンジン>","kind":"engine","nodes":"<10進数>","elapsed_ms":"<10進数>"}]}
+{"format":"kadoka.relabel_checkpoint.v2","run_id":"<run の識別子>","completed":[{"family_id":"<10進数>","engine_id":"<エンジン>","kind":"engine","nodes":"<10進数>","elapsed_ms":"<10進数>","result":"<結果の JSON オブジェクトの文字列>"}]}
 ```
 
-- `completed` は完了済みの work item と、その消費量の組の並びである。key の昇順に並べ、同じ key は2件入れない。
+- `completed` は完了済みの work item と、その消費量・結果の組の並びである。key の昇順に並べ、同じ key は2件入れない。
+- `result` は完了した work item の結果（engine は `RelabelEngineResult`、exact は `RelabelExactResult` を JSON にした文字列）である。空、または JSON オブジェクトでない結果は拒否する。再開時は、この結果を記録へ戻し、完了済みの work item を再実行しない（#209）。
 - `family_id`・`nodes`・`elapsed_ms` は精度を失わないよう、10進数の文字列で書く。
-- `format` が無い、または `kadoka.relabel_checkpoint.v1` 以外の旧形式・未知の形式は読み替えず拒否する（安全側）。
+- `format` が無い、または `kadoka.relabel_checkpoint.v2` 以外の旧形式・未知の形式は読み替えず拒否する（安全側）。v1 は結果を持たないため、再開に使わず最初から実行する。
 
 ### 再開の規則（`plan_resume()`）
 

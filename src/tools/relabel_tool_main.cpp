@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -301,21 +302,21 @@ std::vector<RecordLine> load_record_sidecar(
   "処理": [
     "今回の記録を validate_relabel_record_schema で検査し、違反があれば何も書かず例外を投げる",
     "checkpoint が再開（resumed）の時だけ、保存済みの記録を先に並べる。それ以外は空から始める",
-    "今回の記録のうち、同じ (game_id, ply) が既にあるものは追加せず、件数を duplicates_kept に数える",
+    "今回の記録は、同じ (game_id, ply) の前の記録があればそれを置き換え、件数を replaced_records に数える（前の run の部分的な記録を、保存済みの結果を含む完成した記録に替える）",
     "出力先へ JSONL を、checkpoint 有効時は記録の保存先へ、それぞれ一時ファイル経由で置き換える"
   ],
   "引数": {
     "result": "書き出す relabel の結果",
     "output_path": "出力先のパス",
     "checkpoint_path": "checkpoint のパス。空なら記録の保存をしない",
-    "duplicates_kept": "同じ (game_id, ply) で追加しなかった件数（呼び出し側が報告に使う）"
+    "replaced_records": "前の記録を置き換えた件数（呼び出し側が報告に使う）"
   },
   "戻り値": "なし",
   "副作用": "出力先と記録の保存先（checkpoint_path + .records.jsonl）を置き換える",
   "エラー": "schema 違反や書き込み・置き換えの失敗は std::runtime_error",
   "補足": [
     "途中で落ちても出力先には前回の完成した内容が残る",
-    "engine 結果が途中で分かれた局面は、再開前後の記録を結合できない（checkpoint に engine 結果を残していないため）。この場合は先に残った記録を保つ"
+    "途中で止まった局面は、前の run では一部の engine の記録になる。再開した run は保存済みの engine 結果を戻して完成した記録を作るため、それで置き換える（#209）"
   ]
 }
 */
@@ -323,7 +324,7 @@ void write_relabel_artifact_atomically(
     const RelabelBatchResult& result,
     const std::string& output_path,
     const std::string& checkpoint_path,
-    std::size_t& duplicates_kept) {
+    std::size_t& replaced_records) {
     for (const auto& record : result.records) {
         const auto violations =
             validate_relabel_record_schema(record);
@@ -343,21 +344,26 @@ void write_relabel_artifact_atomically(
         lines = load_record_sidecar(sidecar_path);
     }
 
-    std::set<std::string> keys;
-    for (const auto& line : lines) {
-        keys.insert(line.key);
+    std::map<std::string, std::size_t> index_by_key;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        index_by_key[lines[i].key] = i;
     }
-    duplicates_kept = 0;
+    replaced_records = 0;
     for (const auto& record : result.records) {
         const std::string key = record_key(record);
-        if (!keys.insert(key).second) {
-            ++duplicates_kept;
-            continue;
-        }
-        lines.push_back(RecordLine{
+        RecordLine line{
             key,
             relabel_record_to_json(record),
-        });
+        };
+        const auto found = index_by_key.find(key);
+        if (found != index_by_key.end()) {
+            // 前の run の記録は一部の engine だけを持つことがある。今回の記録は保存済みの結果を含む完成したものなので替える
+            lines[found->second] = std::move(line);
+            ++replaced_records;
+            continue;
+        }
+        index_by_key[key] = lines.size();
+        lines.push_back(std::move(line));
     }
 
     std::string output_text;
@@ -520,12 +526,12 @@ int main(int argc, char** argv) {
                 sampler_seed);
 
         // 出力は schema を検査してから一時ファイル経由で置き換える（#209）。checkpoint 有効時は前回までの記録と合わせる
-        std::size_t duplicates_kept = 0;
+        std::size_t replaced_records = 0;
         write_relabel_artifact_atomically(
             result,
             argv[4],
             checkpoint_path,
-            duplicates_kept);
+            replaced_records);
 
         if (result.checkpoint_status != "disabled") {
             std::cout
@@ -540,7 +546,7 @@ int main(int argc, char** argv) {
                 << (result.budget_stop_reason.empty()
                         ? "none"
                         : result.budget_stop_reason)
-                << " duplicates_kept=" << duplicates_kept
+                << " replaced_records=" << replaced_records
                 << "\n";
         }
 

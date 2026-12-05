@@ -9,7 +9,7 @@
 
 namespace kadoka::othello {
 
-inline constexpr const char* kRelabelCheckpointFormat = "kadoka.relabel_checkpoint.v1";
+inline constexpr const char* kRelabelCheckpointFormat = "kadoka.relabel_checkpoint.v2";
 
 // work item の既定の上限（安全側）。position 単位と run 単位で別々に使う
 inline constexpr std::uint64_t kDefaultPositionMaxNodes = 1000000;
@@ -125,16 +125,19 @@ enum class BudgetVerdict {
 
 /*
 {
-  "責務": { "CompletedWorkItem": "checkpoint に記録された完了済みの work item と、その消費量の組" },
+  "責務": { "CompletedWorkItem": "checkpoint に記録された完了済みの work item と、その消費量・結果の組" },
   "フィールド": {
     "item": "完了した work item",
-    "usage": "その work item が消費した量"
-  }
+    "usage": "その work item が消費した量",
+    "result_json": "その work item の結果（JSON オブジェクトの文字列）。再開時に記録へ戻すために使う。checkpoint は中身の意味を解釈しない"
+  },
+  "補足": ["結果を持たない完了は拒否する。結果が無いと、再開側の記録に engine 結果が欠けるため"]
 }
 */
 struct CompletedWorkItem {
     WorkItem item;
     WorkItemUsage usage;
+    std::string result_json;
 };
 
 /*
@@ -142,7 +145,7 @@ struct CompletedWorkItem {
   "責務": { "RelabelCheckpoint": "中断再開用の checkpoint。完了済み work item の集合と各消費量を保持する" },
   "フィールド": {
     "run_id": "この checkpoint が属する run の識別子。再開時に一致を確かめる",
-    "completed": "完了済みの work item。work item key の昇順で、key は重複しない"
+    "completed": "完了済みの work item。work item key の昇順で、key は重複しない。各項目は結果（result_json）を持つ"
   },
   "補足": ["同じ work item を2回記録すると拒否する。これにより消費量を二重計上しない"]
 }
@@ -339,10 +342,11 @@ void validate_relabel_checkpoint(const RelabelCheckpoint& checkpoint);
     "checkpoint": "記録する前の checkpoint",
     "run_id": "この work item を実行した run の識別子",
     "item": "完了した work item",
-    "usage": "その消費量"
+    "usage": "その消費量",
+    "result_json": "その work item の結果（JSON オブジェクトの文字列）。空や JSON として不正なら拒否する"
   },
   "戻り値": { "RelabelCheckpoint": "記録した後の checkpoint" },
-  "エラー": { "std::invalid_argument": "run_id が違う、既に記録済み、または入力が不正な時" },
+  "エラー": { "std::invalid_argument": "run_id が違う、既に記録済み、結果が不正、または入力が不正な時" },
   "副作用": "なし（引数は変更しない）"
 }
 */
@@ -350,7 +354,8 @@ void validate_relabel_checkpoint(const RelabelCheckpoint& checkpoint);
     const RelabelCheckpoint& checkpoint,
     std::string_view run_id,
     const WorkItem& item,
-    const WorkItemUsage& usage);
+    const WorkItemUsage& usage,
+    std::string_view result_json);
 
 /*
 {

@@ -260,6 +260,14 @@ void validate_relabel_checkpoint(const RelabelCheckpoint& checkpoint) {
             // 昇順かつ一意であることを同時に確かめる（重複は二重計上の原因になる）
             throw std::invalid_argument("checkpoint の work item が重複、または昇順ではありません: " + key);
         }
+        // 結果は再開時に記録へ戻すため必須。JSON オブジェクトとして読めることを確かめる
+        if (entry.result_json.empty()) {
+            throw std::invalid_argument("checkpoint の work item に結果がありません: " + key);
+        }
+        const JsonValue result = parse_json_strict(entry.result_json);
+        if (result.kind != JsonValue::Kind::Object) {
+            throw std::invalid_argument("checkpoint の work item の結果は JSON オブジェクトである必要があります: " + key);
+        }
         previous_key = key;
         first = false;
     }
@@ -283,7 +291,9 @@ std::string relabel_checkpoint_to_json(const RelabelCheckpoint& checkpoint) {
         json += ",\"engine_id\":" + json_quote(entry.item.engine_id);
         json += ",\"kind\":\"" + std::string(work_kind_name(entry.item.kind)) + "\"";
         json += ",\"nodes\":\"" + std::to_string(entry.usage.nodes) + "\"";
-        json += ",\"elapsed_ms\":\"" + std::to_string(entry.usage.elapsed_ms) + "\"}";
+        json += ",\"elapsed_ms\":\"" + std::to_string(entry.usage.elapsed_ms) + "\"";
+        // 結果は JSON の文字列として書く（中身は relabel 側が読む）
+        json += ",\"result\":" + json_quote(entry.result_json) + "}";
     }
     json += "]}";
     return json;
@@ -314,6 +324,7 @@ RelabelCheckpoint relabel_checkpoint_from_json(std::string_view text) {
             require_field(row, "nodes", JsonValue::Kind::String).string, "nodes");
         entry.usage.elapsed_ms = parse_decimal_uint64(
             require_field(row, "elapsed_ms", JsonValue::Kind::String).string, "elapsed_ms");
+        entry.result_json = require_field(row, "result", JsonValue::Kind::String).string;
         checkpoint.completed.push_back(std::move(entry));
     }
     validate_relabel_checkpoint(checkpoint);
@@ -324,7 +335,8 @@ RelabelCheckpoint record_completed_work_item(
     const RelabelCheckpoint& checkpoint,
     std::string_view run_id,
     const WorkItem& item,
-    const WorkItemUsage& usage) {
+    const WorkItemUsage& usage,
+    std::string_view result_json) {
     validate_run_id(run_id);
     validate_relabel_checkpoint(checkpoint);
     if (checkpoint.run_id != run_id) {
@@ -339,8 +351,10 @@ RelabelCheckpoint record_completed_work_item(
     }
 
     RelabelCheckpoint next = checkpoint;
-    next.completed.push_back(CompletedWorkItem{item, usage});
+    next.completed.push_back(CompletedWorkItem{item, usage, std::string(result_json)});
     std::sort(next.completed.begin(), next.completed.end(), completed_key_less);
+    // 結果も含めて検査する（空や不正な結果を checkpoint に入れない）
+    validate_relabel_checkpoint(next);
     return next;
 }
 
