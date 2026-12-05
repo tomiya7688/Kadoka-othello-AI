@@ -353,7 +353,7 @@ HoldoutSide assign_game_split(std::string_view game_id, const HoldoutSplitRule& 
   "処理": [
     "先頭の BoardState（初期局面）を最初の要素にする",
     "aux_events を順に読み、move は手を指し、pass は手番だけを相手に替える",
-    "指した後の手番は相手。各局面の ply は、その事象の ply に1を足した値",
+    "指した後の手番は相手。各局面の ply は、その事象の ply をそのまま使う（事象の ply は指した後の手数）",
     "terminal で止める。event_type が未知の時は読み進めず、そこまでの局面を返す"
   ],
   "引数": { "record": "PGN 変換で得た GameRecord" },
@@ -395,7 +395,8 @@ std::vector<BoardStateRecord> replay_game_states(const GameRecord& record) {
 
         BoardStateRecord state;
         state.game_id = record.game_id;
-        state.ply = event.ply + 1;
+        // 事象の ply は指した後の手数。そのまま局面の ply にする（Recorder と取り込みの規約）
+        state.ply = event.ply;
         const CoreStateView view{&board, side, start.state.time, start.state.rules};
         state.state = make_core_state(view);
         states.push_back(std::move(state));

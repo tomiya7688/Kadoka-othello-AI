@@ -662,10 +662,13 @@ void test_recorder_accepted_moves_enter_import_path() {
     KADOKA_REQUIRE(legacy_summary.inserted == summary.inserted);
 
     // holdout の再生も、accepted_move を読み進めて最後まで再生する（以前は最初の手で打ち切っていた）。
-    // 最後の局面は Recorder が書いた最終盤面と一致する（ply の表記は規約が異なるため比べない）
+    // 再生した各局面の ply は、Recorder が書いた BoardState の ply（指した後の手数）と一致する
     const std::vector<BoardStateRecord> states = holdout::replay_game_states(record);
     KADOKA_REQUIRE(states.size() == played + 1);
-    KADOKA_REQUIRE(states.back().state.cells == record.board_states.back().state.cells);
+    for (std::size_t index = 0; index < states.size(); ++index) {
+        KADOKA_REQUIRE(states[index].ply == record.board_states[index].ply);
+        KADOKA_REQUIRE(states[index].state.cells == record.board_states[index].state.cells);
+    }
     KADOKA_REQUIRE(states.back().state.side_to_move == record.board_states.back().state.side_to_move);
 }
 

@@ -181,7 +181,7 @@ struct PgnImportSummary {
     "std::invalid_argument": "game_id が空"
   },
   "補足": [
-    "ply は、その事象より前に行われた指し手とパスの数",
+    "ply は、その事象を行った後の手数（指し手とパスの数）。Recorder の accepted_move と同じ規約",
     "GameAuxRecord の event_type は既存の取り込み（import_game_record）と同じ move・pass・terminal を使う",
     "未終局は既定で捨てる。include_unfinished が真なら terminal の無い記録を返す"
   ]

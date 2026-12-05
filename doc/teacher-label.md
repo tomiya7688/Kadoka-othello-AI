@@ -455,7 +455,7 @@ family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;t
 ### 局面の再生（`replay_game_states()`）
 
 - `convert_pgn_game()` が返す `GameRecord` の `board_states` は初期局面の1件だけである。途中の局面は、`aux_events` の `move`・`pass` を初期局面から順に再生して作る。
-- 各事象の後の局面を、その事象の ply に1を足した ply で並べる。`terminal` で止める。
+- 各事象の後の局面を、その事象の ply をそのまま ply にして並べる（事象の ply は指した後の手数）。`terminal` で止める。
 - 手番側に合法手が無い局面（パスが必要な局面）は、パスの事象が記録される前の状態として残る。評価では `excluded_no_move` として外す。
 
 ### 厳密読みの規約（`solve_exact_root()`）

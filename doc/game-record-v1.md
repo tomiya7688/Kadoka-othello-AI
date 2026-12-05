@@ -131,6 +131,8 @@ Core の出来事（`accepted_move`・`illegal_move`・`pass`・`terminal`）と
 
 - 指し手の事象は `accepted_move`（Core の受理）と `move`（外部取り込みの変換）の両方を指し手として読む（`is_move_event_type`）。書く側は `accepted_move` を正本として書き続ける。
 - 取り込み（`import_game_record`）と holdout の再生（`replay_game_states`）は、この判定を使う。
+- 事象の `ply` は、その事象を行った後の手数である。Recorder の `accepted_move`・`pass` と、外部取り込み（pgn 変換）の `move`・`pass` は同じ規約で書く。読む側は `ply` をそのまま局面の ply に使い、`ply + 1` のような加算をしない。
+- 規約を統一したのは、Core の join 規則（GameAux と同じ `game_id + ply` の BoardState がある）に合わせるため。以前の pgn 変換は手の前の ply を書いていたため、その時期に変換した記録は変換し直す（同じ JSONL からは規約の違いを判別できないため、読む側で両方を扱わない）。
 
 ### 不変条件（`validate_game_record`）
 

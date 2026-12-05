@@ -12,6 +12,8 @@
 
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/game.hpp"
+#include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/pgn_import.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "test_support.hpp"
@@ -112,6 +114,14 @@ void test_replay_yields_every_ply_of_a_converted_game() {
         pgn::convert_pgn_game(game, "pgn-replay-test-1", pgn::PgnConversionOptions{true});
     KADOKA_REQUIRE(conversion.record.has_value());
 
+    // 事象の ply は指した後の手数。i 手目の事象は ply i+1 になる（この5手は未終局なので terminal は無い）
+    const std::vector<GameAuxRecord>& events = conversion.record->aux_events;
+    KADOKA_REQUIRE(events.size() == 5);
+    for (std::size_t index = 0; index < events.size(); ++index) {
+        KADOKA_REQUIRE(events[index].event_type == "move");
+        KADOKA_REQUIRE(events[index].ply == index + 1);
+    }
+
     const std::vector<BoardStateRecord> states = holdout::replay_game_states(*conversion.record);
     KADOKA_REQUIRE(states.size() == 6);
     for (std::size_t index = 0; index < states.size(); ++index) {
@@ -120,6 +130,47 @@ void test_replay_yields_every_ply_of_a_converted_game() {
     }
     // 5手指した後は白番
     KADOKA_REQUIRE(states.back().state.side_to_move == Player::White);
+}
+
+/*
+{
+  "責務": { "test_recorder_ply_matches_replay": "Recorder が書いた対局を再生すると、各事象の ply と盤面が Recorder の書いた局面と一致することを確かめる" },
+  "処理": [
+    "Game に合法手を順に指し、Recorder で記録する",
+    "accepted_move の ply が 1 から順に増えることを検査する",
+    "再生した局面の ply と盤面・手番が、Recorder の BoardState と1件ずつ一致することを検査する"
+  ]
+}
+*/
+void test_recorder_ply_matches_replay() {
+    Game game(8);
+    GameRecordRecorder recorder(game, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    std::size_t played = 0;
+    while (game.status() == GameStatus::Playing && played < 12) {
+        const std::vector<Position> moves = rules::legal_moves(game.board(), game.current_player());
+        if (moves.empty()) break;
+        KADOKA_REQUIRE(game.play(moves.front()));
+        ++played;
+    }
+    KADOKA_REQUIRE(played > 0);
+
+    const GameRecord& record = recorder.record();
+    std::size_t ordinal = 0;
+    for (const GameAuxRecord& event : record.aux_events) {
+        if (event.event_type != "accepted_move") continue;
+        ++ordinal;
+        KADOKA_REQUIRE(event.ply == ordinal);
+    }
+    KADOKA_REQUIRE(ordinal == played);
+
+    const std::vector<BoardStateRecord> states = holdout::replay_game_states(record);
+    KADOKA_REQUIRE(states.size() == record.board_states.size());
+    for (std::size_t index = 0; index < states.size(); ++index) {
+        KADOKA_REQUIRE(states[index].ply == record.board_states[index].ply);
+        KADOKA_REQUIRE(states[index].ply == index);
+        KADOKA_REQUIRE(states[index].state.cells == record.board_states[index].state.cells);
+        KADOKA_REQUIRE(states[index].state.side_to_move == record.board_states[index].state.side_to_move);
+    }
 }
 
 /*
@@ -435,6 +486,7 @@ void test_reference_teacher_is_legal_and_deterministic() {
 
 int main() {
     test_replay_yields_every_ply_of_a_converted_game();
+    test_recorder_ply_matches_replay();
     test_split_is_deterministic_and_game_level();
     test_split_extremes_and_balance();
     test_split_depends_on_seed();

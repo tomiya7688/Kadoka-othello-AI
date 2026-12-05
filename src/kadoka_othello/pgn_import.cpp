@@ -358,9 +358,10 @@ PgnConversion convert_pgn_game(
 
         // 手番側に打てる手が無く、相手には打てる時だけ、パスとして記録して相手番にする
         if (!rules::has_legal_move(board, side) && rules::has_legal_move(board, opponent(side))) {
+            // 事象の ply は、そのパスを行った後の手数（Recorder の Pass と同じ）
+            ++ply;
             append_event("pass", side, GameAuxAction{GameAuxActionType::Pass, std::nullopt}, std::nullopt);
             ++out.passes;
-            ++ply;
             side = opponent(side);
         }
 
@@ -383,10 +384,11 @@ PgnConversion convert_pgn_game(
             return out;
         }
 
+        // 事象の ply は、その指した後の手数（Recorder の accepted_move と同じ）
+        ++ply;
         append_event("move", side, GameAuxAction{GameAuxActionType::Move, position}, std::nullopt);
         rules::apply_move(board, position, side);
         ++out.moves;
-        ++ply;
         side = opponent(side);
     }
 
