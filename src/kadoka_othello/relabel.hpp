@@ -179,6 +179,23 @@ struct RelabelInput {
 
 /*
 {
+  "責務": { "RelabelEngineFailure": "読み込みに失敗した engine の記録を保持する（#204）" },
+  "フィールド": {
+    "engine_id": "失敗した engine の manifest の id",
+    "engine_version": "失敗した engine の manifest の version",
+    "reason": "読み込みに失敗した理由"
+  },
+  "補足": ["失敗は run 全体を止めず、他の engine の結果は残す"]
+}
+*/
+struct RelabelEngineFailure {
+    std::string engine_id;
+    std::string engine_version;
+    std::string reason;
+};
+
+/*
+{
   "責務": {
     "RelabelBatchResult": "再ラベルの結果。記録・上限の到達状況と、checkpoint の状態を保持する"
   },
@@ -196,7 +213,10 @@ struct RelabelInput {
     "skipped_work_items": "再実行しなかった完了済みの work item 数",
     "completed_work_items": "今回完了し記録した work item 数",
     "work_usage": "再開前からの分を含む run 全体の消費量（checkpoint 有効時のみ）",
-    "budget_stop_reason": "run 全体の上限で打ち切った時の超過した上限名。無ければ空"
+    "budget_stop_reason": "run 全体の上限で打ち切った時の超過した上限名。無ければ空",
+    "engine_failures": "読み込みに失敗した engine の一覧（engine ごとに1件）",
+    "engine_package_loads": "engine の package を読み込んだ回数（run 中に engine ごとに1回）",
+    "engine_package_reuses": "読み込み済みの package を再利用した回数"
   },
   "補足": [
     "checkpoint が無効な時、checkpoint_status は disabled で、他の checkpoint 関連の欄は空または 0"
@@ -225,6 +245,11 @@ struct RelabelBatchResult {
     BudgetUsage work_usage;
     // run 全体の上限に達して打ち切った時の超過した上限名（budget_verdict_name）。打ち切りが無ければ空
     std::string budget_stop_reason;
+    // 読み込みに失敗した engine。結果からは除くが、run は続ける（#204）
+    std::vector<RelabelEngineFailure> engine_failures;
+    // engine の package の読み込みと再利用の回数（#204）
+    std::size_t engine_package_loads{};
+    std::size_t engine_package_reuses{};
 };
 
 [[nodiscard]] RelabelPosition make_relabel_position(

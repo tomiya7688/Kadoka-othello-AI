@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iomanip>
+#include <map>
 #include <limits>
 #include <optional>
 #include <ostream>
@@ -16,6 +17,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "kadoka_othello/engine_pool.hpp"
 #include "kadoka_othello/hard_negative.hpp"
 #include "kadoka_othello/package_loader.hpp"
 #include "kadoka_othello/relabel_checkpoint_file.hpp"
@@ -1752,6 +1754,11 @@ RelabelBatchResult relabel_positions(
                 inputs.size()),
             sampler_seed);
 
+    // engine の metadata を読み込みの前に検査する（#204）
+    for (const auto& engine : engines) {
+        validate_relabel_engine_spec(engine);
+    }
+
     std::vector<AIPackageManifest> manifests;
     manifests.reserve(engines.size());
     for (const auto& engine : engines) {
@@ -1759,6 +1766,22 @@ RelabelBatchResult relabel_positions(
             load_ai_manifest(
                 engine.manifest_path));
     }
+
+    // 同じ manifest（id と version が同じ）は1つの package として読み、run 中は再利用する（#204）
+    std::vector<std::string> engine_keys;
+    engine_keys.reserve(manifests.size());
+    std::map<std::string, std::size_t> manifest_index_by_key;
+    for (std::size_t i = 0; i < manifests.size(); ++i) {
+        std::string key = manifests[i].id + "@" + manifests[i].version;
+        manifest_index_by_key.emplace(key, i);
+        engine_keys.push_back(std::move(key));
+    }
+    EngineAdapterPool<LoadedAIPackage> engine_pool(
+        [&manifests, &manifest_index_by_key](const std::string& key) {
+            return load_ai_package(manifests[manifest_index_by_key.at(key)]);
+        });
+    // 失敗した engine は局面ごとに何度も報告しない。報告済みの key を覚える
+    std::set<std::string> reported_engine_failures;
 
     RelabelBatchResult batch;
     batch.selected_positions =
@@ -1939,11 +1962,23 @@ RelabelBatchResult relabel_positions(
                     input.position,
                     engine_index);
 
-            LoadedAIPackage package =
-                load_ai_package(manifest);
+            // package は run 中に1回だけ読み、以後は pool から再利用する（#204）。
+            // 読み込みに失敗した engine はこの局面では使わず、他の engine を続ける
+            std::string pool_error;
+            LoadedAIPackage* package =
+                engine_pool.try_acquire(
+                    engine_keys[engine_index],
+                    pool_error);
+            if (package == nullptr) {
+                if (reported_engine_failures.insert(engine_keys[engine_index]).second) {
+                    batch.engine_failures.push_back(
+                        RelabelEngineFailure{manifest.id, manifest.version, pool_error});
+                }
+                continue;
+            }
             // 1 局面 1 推論の単位で実体を作る。前の局面の状態を持ち越さない（#444）
             const auto engine =
-                package.create_match_instance(
+                package->create_match_instance(
                     MatchAIContext{"", manifest.id, seed});
             // 元の局面が持つ規則の識別子をそのまま AI 入力へ渡す
             const AIInput ai_input{
@@ -2196,6 +2231,9 @@ RelabelBatchResult relabel_positions(
     if (checkpoint_enabled) {
         batch.work_usage = resumable.run_usage;
     }
+    const EnginePoolStats pool_stats = engine_pool.stats();
+    batch.engine_package_loads = pool_stats.loads;
+    batch.engine_package_reuses = pool_stats.reuses;
     return batch;
 }
 

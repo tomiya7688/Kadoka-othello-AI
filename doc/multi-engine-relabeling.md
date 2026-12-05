@@ -63,6 +63,18 @@ Game Record v1 の Board State JSONL から局面を1行ずつ取り出す部品
 
 pass の判別（GameAux の `pass` 事象）は Board State だけでは行えないため、この部品では扱わない。必要な時は GameAux 側を別に読む。
 
+## Engine adapter pool（#204）
+
+engine の package を局面ごとに読み直さないための部品。`src/kadoka_othello/engine_pool.*` に置く。
+
+- `EngineAdapterPool<Package>` は key（manifest の `id@version`）ごとに package を1回だけ読み込み、以後は再利用する。relabel の1 run に1つ作る。
+- 同じ manifest を複数の engine 指定で使っても、読み込みは1回で済む。
+- 読み込みに失敗した engine は、その key を失敗として記録し、再試行しない。他の engine は続けて使う（失敗の隔離）。失敗は `RelabelBatchResult::engine_failures` に engine ごとに1件残す。
+- engine の metadata は読み込みの前に検査する（`validate_relabel_engine_spec`）。manifest_path は空でなく、rating は有限、rating_deviation は有限で正であること。
+- 結果の `engine_package_loads`・`engine_package_reuses` で、読み込みと再利用の回数を確かめられる。
+
+未実施: 外部 engine（Edax 等）の adapter と、batch evaluate の専用フック、性能ベンチマーク。外部 engine はライセンスを確認したうえで、この pool に差し込む。
+
 ## Active selection
 
 #2で実装した `select_reanalysis_samples()` をそのまま利用する。

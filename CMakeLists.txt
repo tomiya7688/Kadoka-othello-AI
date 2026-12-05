@@ -168,6 +168,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/kadoka_othello/relabel_checkpoint.cpp
         src/kadoka_othello/relabel_checkpoint_file.cpp
         src/kadoka_othello/position_source.cpp
+        src/kadoka_othello/engine_pool.cpp
     )
 
     target_include_directories(kadoka_othello_creator_support
@@ -1395,6 +1396,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_position_source_tests
             COMMAND kadoka_position_source_tests
+        )
+
+        add_executable(kadoka_engine_pool_tests
+            src/tests/engine_pool_tests.cpp
+        )
+
+        target_link_libraries(kadoka_engine_pool_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_engine_pool_tests
+            COMMAND kadoka_engine_pool_tests
         )
 
         target_link_libraries(kadoka_candidate_coverage_tests

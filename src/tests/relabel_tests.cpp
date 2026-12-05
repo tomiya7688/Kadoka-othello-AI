@@ -990,10 +990,52 @@ void test_checkpoint_resume_suite() {
     std::filesystem::remove_all(directory);
 }
 
+// 同じ manifest の engine を2つ指定しても、package は run 中に1回だけ読み、残りは再利用する（#204）
+void test_engine_packages_are_loaded_once_per_run(
+    const std::string& random_manifest) {
+    BaselineConfidenceCalculator calculator;
+    const auto confidence_parameters =
+        default_confidence_board_parameters();
+    const auto relabel_parameters =
+        default_relabel_board_parameters();
+
+    std::vector<RelabelInput> inputs;
+    for (const char* game_id : {"01ARZ3NDEKTSV4RRFFQ69G5FAY",
+                                "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+                                "01ARZ3NDEKTSV4RRFFQ69G5FA0"}) {
+        inputs.push_back(make_initial_input(8, game_id, "pool-dataset"));
+    }
+
+    RelabelBudget budget;
+    budget.max_positions = inputs.size();
+    budget.max_engine_calls = 100;
+    budget.max_elapsed_ms = 60000;
+    budget.enable_exact_endgame = false;
+    budget.candidate_mode = RelabelCandidateMode::AllLegal;
+
+    const RelabelBatchResult result = relabel_positions(
+        inputs,
+        {
+            make_engine(random_manifest, 2001, 1500.0, 350.0, "mode=pool-a"),
+            make_engine(random_manifest, 2002, 1500.0, 350.0, "mode=pool-b"),
+        },
+        calculator,
+        confidence_parameters,
+        relabel_parameters,
+        budget,
+        99);
+
+    KADOKA_REQUIRE(result.engine_failures.empty());
+    KADOKA_REQUIRE(result.engine_package_loads == 1);
+    KADOKA_REQUIRE(result.engine_package_reuses == result.engine_calls - 1);
+    KADOKA_REQUIRE(result.engine_calls == 2 * inputs.size());
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 3);
     const std::string random_manifest = argv[1];
     const std::string obake_manifest = argv[2];
+    test_engine_packages_are_loaded_once_per_run(random_manifest);
 
     test_multi_engine_preserves_provenance(
         random_manifest,
