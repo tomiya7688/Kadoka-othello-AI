@@ -314,6 +314,20 @@ if(BUILD_TESTING)
         COMMAND kadoka_seed_context_tests
     )
 
+    add_executable(kadoka_random_ai_tests
+        src/tests/random_ai_tests.cpp
+    )
+
+    target_link_libraries(kadoka_random_ai_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_random_ai_tests
+        COMMAND kadoka_random_ai_tests
+    )
+
     add_executable(kadoka_position_identity_tests
         src/tests/position_identity_tests.cpp
     )
