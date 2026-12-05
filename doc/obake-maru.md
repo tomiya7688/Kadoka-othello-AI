@@ -58,3 +58,18 @@ build\Release\kadoka_othello_ai_creator.exe analyze ^
 ## Target-band gate
 
 強さの帯の判定は [target-band gate](character-band-gate.md)（#299） に従う。
+
+## Behavior fixture（#297）
+
+`src/tests/obake_maru_behavior_tests.cpp`（`kadoka_obake_maru_behavior_tests`）で、Maru の性格を次の fixture として固定する。
+
+| 項目 | 確かめること |
+| --- | --- |
+| fixed-seed replay | 同じ seed の 40 手の trace は一致し、別 seed の trace は一致しない |
+| high randomness | 8x8 の初期局面で 300 回選ぶと、20 種類以上のマスが選ばれる |
+| reject memory | 同じ盤面で 2 回目を選ぶと `last_rejected` が `true` になり、直前の 1 マスを選ぶ率が、別 seed の基準より明らかに低い |
+| 忘却 | 盤面が変われば `last_rejected` は `false` になり、古い失敗を持ち越さない |
+| legal final output | 合法手を知らない Maru でも、Game が拒否した手は同じ盤面で選び直し、局は最後まで進む |
+
+`inspect` の `last_rejected` 診断は、判定を記録する前の値を使う（#297 で修正。以前は記録の後の値を出していた）。
+regression artifact（JSON）は、League の記録形式を決めてから別の作業で作る（保留）。

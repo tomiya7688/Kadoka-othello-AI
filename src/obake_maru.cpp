@@ -84,6 +84,8 @@ AIInspection ObakeMaruAI::inspect(const AIInput& input) {
     for (std::size_t i = 0; i < count; ++i) total += candidates[i].weight;
 
     const Position move = choose(candidates, count);
+    // remember の前に、今回の reject 推定を退避する（remember は推定を次の手のために消す）
+    const bool rejected_this_turn = last_rejected_;
     remember(move, hash);
 
     AIInspection inspection;
@@ -104,7 +106,7 @@ AIInspection ObakeMaruAI::inspect(const AIInput& input) {
     inspection.diagnostics.push_back({"strategy", "simple_local_interest_plus_high_randomness"});
     inspection.diagnostics.push_back({"legal_moves_used", "false"});
     inspection.diagnostics.push_back({"memory_depth", "1"});
-    inspection.diagnostics.push_back({"last_rejected", last_rejected_ ? "true" : "false"});
+    inspection.diagnostics.push_back({"last_rejected", rejected_this_turn ? "true" : "false"});
     return inspection;
 }
 

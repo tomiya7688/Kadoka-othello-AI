@@ -372,6 +372,20 @@ if(BUILD_TESTING)
         COMMAND kadoka_character_band_tests
     )
 
+    add_executable(kadoka_obake_maru_behavior_tests
+        src/tests/obake_maru_behavior_tests.cpp
+    )
+
+    target_link_libraries(kadoka_obake_maru_behavior_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_obake_maru_behavior_tests
+        COMMAND kadoka_obake_maru_behavior_tests
+    )
+
     add_executable(kadoka_position_identity_tests
         src/tests/position_identity_tests.cpp
     )
