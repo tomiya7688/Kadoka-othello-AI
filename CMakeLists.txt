@@ -126,6 +126,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/calibration_eval.cpp
         src/risk_calibration.cpp
         src/defensive_selection.cpp
+        src/pessimistic_search.cpp
         src/relabel.cpp
         src/teacher_label.cpp
         src/kadoka_othello/candidate_coverage.cpp
@@ -863,6 +864,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_defensive_selection_tests
             COMMAND kadoka_defensive_selection_tests
+        )
+
+        add_executable(kadoka_pessimistic_search_tests
+            src/tests/pessimistic_search_tests.cpp
+        )
+
+        target_link_libraries(kadoka_pessimistic_search_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_pessimistic_search_tests
+            COMMAND kadoka_pessimistic_search_tests
         )
 
         add_executable(kadoka_model_record_tests

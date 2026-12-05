@@ -490,6 +490,76 @@ hard reject の指標（`RiskHardMetrics`）は次を数えます。
 - 通常評価値の tie-break の有効・無効と、一部だけ評価値がある時に使わないこと。
 - 同じ入力で同じ結果になること、合法手が無い時の Pass、不正な入力の拒否、JSON の内容。
 
+## 悲観的な浅い探索と CVaR 方式（#282）
+
+根の合法手を、相手の報復を見た悲観的なスコアで評価する層です。実装は `src/kadoka_othello/pessimistic_search.hpp` と `src/pessimistic_search.cpp` にあります。局面の評価は外から渡す `PositionValueFunction` に任せ、本層は探索・スコア化・予算・診断だけを持ちます。危険手の除外は #280 の `decide_risk_filter()` と #281 の `select_defensive_move()` を再利用します。
+
+```text
+根の合法手
+  -> 1手評価（相手の応手を見ない。予算の対象外）  探索順と fallback に使う
+  -> 相手の応手ごとの葉（depth 2 では自分の最善の返し）  予算と期限で有界
+  -> スコア（normal_value・worst_case・lower_quantile・cvar）
+  -> 破局の証明（catastrophe_threshold 以下）
+  -> apply_pessimistic_risk_filter()  学習 risk と合わせ、#281 の規則で危険手を除く
+```
+
+### 方式
+
+- `normal_value`: 1手評価そのものをスコアにする比較用の既定方式。探索をしません。
+- `worst_case`: 相手の全応手の中で最も悪い値（worst-case baseline）。
+- `lower_quantile`: 応手の値を昇順に並べた時の `quantile_alpha` 分位の値（alpha が 0 なら最悪値）。
+- `cvar`: 最悪側 `quantile_alpha` 割の平均（最低1件）。alpha が 0 のものは不正として拒否します。
+
+方式は `PessimisticOptions::scoring` で差し替えます。同じ入力で方式だけを替えると、選ぶ手が変わり得ます。
+
+### 報復の深さ
+
+- `punishment_depth` が 1 の時は、相手の応手の後の評価を見ます。
+- 2 の時は、加えて相手の応手の後に根の側が返せる手のうち、最善の返しの評価を見ます（返せない時は応手の後の評価）。
+- 1 か 2 以外は `std::invalid_argument` で拒否します。
+
+### 有界性
+
+- 探索のノード数は `SearchBudget::max_nodes`、時間は `max_time_ms`（期限が無い時だけ開始時刻から換算）と `SearchDeadline` で制限します。判定は `decide_completion()` を葉ごとに行います。
+- 1手評価は合法手の件数分だけ行い、予算の対象外です（`one_ply_evaluations` として計上）。
+- 途中で止まった候補は破棄し、スコアを持たせません。確定した候補が1件も無い時は、1手評価の最大の手を fallback として使い `fallback_used` を真にします。
+- 結果は `status`（`CompletionStatus`）を持ち、`is_exact()` は `Complete` の時だけ真です。
+
+### 選択と risk filter への統合
+
+- 候補の選択は、確定した候補のうち破局と証明されていないものを優先し、その中でスコアが最大の手を選びます（同点は盤上の添字が小さい方）。
+- `catastrophe_threshold` 以下のスコアの手は破局と証明されます。`apply_pessimistic_risk_filter()` では、その手の `p_catastrophic` を 1、`p_safe_within_regret` を 0 に上書きします。これは学習モデルの校正値ではなく探索の結果による上書きです。
+- 探索が途中で止まっていた時は、学習 risk との統合を行わず `std::nullopt` を返します。呼び出し側は `search.decision`（fallback を含む）を使います。
+- 全手が危険な時（least_bad）は #281 の結果をそのまま使います。
+
+### 遅延の指標
+
+`PessimisticSearchResult::metrics`（`PessimisticLatencyMetrics`）は次を持ちます。
+
+- `elapsed_ms`: 探索の開始から終了までの経過時間（`now` 関数で測る）。
+- `root_move_count`・`one_ply_evaluations`・`search_nodes`・`evaluated_candidates`: 合法手、1手評価、葉の評価、確定した候補の件数。
+
+`pessimistic_search_to_json()` は上の内容を `kadoka.pessimistic_search.v1` の JSON 文字列にします。
+
+### 検証
+
+`kadoka_pessimistic_search_tests` は次を確かめます。
+
+- 方式の差し替えで選ぶ手が変わること（通常評価と worst-case の違いを、隅を奪う応手がある決定的な局面で確かめる）。
+- 分位と CVaR の alpha が 0 に近い時、worst-case と一致すること。
+- 深さ 2 が深さ 1 より多くの葉を評価し、完了した深さを 2 と報告すること。
+- ノード数の上限と期限（fake clock）で止まり、fallback を返すこと。`max_time_ms` が期限の無い時に換算されること。
+- 遅延の指標が件数と経過時間を返すこと。合法手が無い時の Pass。
+- 探索が証明した破局が、安全な校正値を持っていても risk filter で選ばれないこと。
+- 途中で止まった探索は学習 risk と統合されないこと。
+- 不正な設定と非有限の評価値の拒否、JSON の内容。
+
+### 残件
+
+- 報復の深さは 1 と 2 のみです。より深い探索は、有界性の規則を保ったまま別に設計します。
+- 既定の alpha（0.25）と破局の閾値は、実データで決めるまでの初期値です。
+- 実際の学習モデルの risk と評価関数（script evaluator）の接続は、評価を行う層で別に行います。
+
 ## 盤面size別parameter
 
 `ConfidenceBoardParameters` を6x6 / 8x8 / 10x10で別設定できる。
