@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 同梱の Standard AI と、外部から導入する重い Advanced model を、同じ宣言・検証・選択の仕組みで扱えるようにする（親 #173）。Advanced は強さの保証ではなく、資源を多く使う別の区分であることを、宣言と表示で分けて示す。
-- 状態: 2026-12-05 時点で、#334（manifest の resource/capability schema）・#335（registry・catalog）・#336（導入・削除）・#337（checksum・版・署名 hook）・#338（lazy load・lifetime）・#339（資源検出・選択ガード）を実装し、ctest で検査した。残りの項目は各節の「未完了」に書く。
+- 状態: 2026-12-05 時点で、#334（manifest の resource/capability schema）・#335（registry・catalog）・#336（導入・削除）・#337（checksum・版・署名 hook）・#338（lazy load・lifetime）・#339（資源検出・選択ガード）・#340（benchmark artifact）・#341（UI 表示）を実装し、ctest で検査した。残りの項目は各節の「未完了」に書く。
 - 最終確認日: 2026-12-05
 - 関連文書: [Capability Descriptor](capability.md)（#456）、[Artifact Envelope](artifact-envelope.md)（#457 の `ModelPack` 種類）、[AI Package仕様](ai-package.md)（#445）。
 - 範囲: model pack の宣言（schema v1）、正規の JSON 化と fingerprint、Standard/Advanced の区分、対応（盤面・規則・役割）の互換判定、導入済みと利用可能の一覧。
@@ -90,16 +90,38 @@ Advanced model は重みファイルが大きく、導入・資源・選択の�
   - VRAM は GPU を使う時だけ確かめる。未宣言の資源は確かめない（0 とはみなさない）。
 - 止める理由と警告は別の項目で返す。
 
+## 性能の記録（#340）
+
+実装は `src/kadoka_othello/model_pack_benchmark.hpp` と `src/model_pack_benchmark.cpp` にあります。
+
+- 計測の成果物（`kadoka.model_pack_benchmark` v1、機械可読な JSON）は、機械情報（CPU・スレッド数・メモリ・GPU・VRAM・OS）と、モデルごとの計測の一覧を持つ。
+- 計測の項目: 成果物サイズ、読み込み時間、ピークのメモリと VRAM、1 手の時間、ノード数と playout 数の毎秒、rating（リンク用）。
+- 状態は `cold`（読み込み直後の 1 回目）と `warm`（読み込み済みで繰り返した時）で分ける。比較は状態が同じ記録どうしだけ行う。
+- 未計測の項目は `null` と書く。0 と混同させない。
+- `compare_benchmarks` は、前回と今回を同じ id と状態で比べ、許容（例: 20%）を超えた悪化だけを返す。時間とメモリは増えたら悪化、ノード数は減ったら悪化。
+- `is_same_benchmark_hardware` は、機械構成が同じかを判定する。不明な項目は同じとみなさない。機械が違う計測は比べない。
+
+## 表示（#341）
+
+実装は `src/kadoka_othello/model_pack_view.hpp` と `src/model_pack_view.cpp` にあります（`build_model_pack_view`）。
+
+- 区分（標準・Advanced）と強さの目安（`strength_estimate`、無ければ「未評価」）は別の項目にする。Advanced の表示には、資源の区分であり強さの保証ではない旨（`kAdvancedNotice`）を付ける。
+- 資源（メモリ・VRAM・GPU の扱い・CPU スレッド・想定時間）は、宣言された項目だけを書く。未宣言は「未宣言」と書き、0 と表示しない。
+- 未導入の Advanced は「取得が必要」（`download_required`）と示す。選べない理由の文は `UnavailableLabelHook` で作れる。hook が空の文を返せば既定の文を使う。
+
 ## テスト
 
 - `src/tests/model_pack_catalog_tests.cpp`（ctest 名 `kadoka_model_pack_catalog_tests`）。round-trip、未知の版・キー、区分と成果物の規則、値の制約、パスと sha256 の形式、一覧の絞り込み、重複と衝突、fingerprint の内容依存を確かめる。
 - `src/tests/model_pack_store_tests.cpp`（ctest 名 `kadoka_model_pack_store_tests`）。SHA-256 の既知のベクタと分割入力、検証の各失敗、取得の検証後の配置、導入・再導入・欠落と改変時の後始末、中断からの回復、参照中の削除拒否、Standard の同梱物の不変を確かめる。
 - `src/tests/model_pack_runtime_tests.cpp`（ctest 名 `kadoka_model_pack_runtime_tests`）。起動時に読まないこと、切り替えの繰り返しと解放、使用中の保護、読み込み失敗時の維持と fallback、GPU 必須・資源不足・VRAM・未宣言の判定を確かめる。
+- `src/tests/model_pack_benchmark_tests.cpp`（ctest 名 `kadoka_model_pack_benchmark_tests`）。計測の JSON の round-trip と null、不正な識別名・状態・負の値の拒否、機械構成の同一性、cold・warm を混ぜない悪化の検出を確かめる。
+- `src/tests/model_pack_view_tests.cpp`（ctest 名 `kadoka_model_pack_view_tests`）。強さと区分の分離、未宣言の表示、取得の表示と理由の hook、標準の表示を確かめる。
 
 ## 未完了（保留）
 
-- #340 benchmark、#341 UI 表示、#342 CI/release は後続で扱う。
+- #342 CI/release は後続で扱う。
 - 実際のモデルの読み込み（重みの読み込み関数）と、実機のメモリ・VRAM の検出は、実モデルと実機が必要なため保留。hook の実装のみ。
+- 実機での benchmark の計測（cold・warm の実測、ピークメモリの採取）と、前回の計測（baseline）の保存先の決定は保留。比較の関数は実装済み。
 - 実際のネットワーク取得、実際の release からの導入、署名方式の決定と実装は保留（実データと配布先が必要）。
 
 ## 判断記録

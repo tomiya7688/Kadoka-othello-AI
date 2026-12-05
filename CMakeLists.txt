@@ -57,6 +57,8 @@ add_library(kadoka_othello_runtime
     src/model_pack_verify.cpp
     src/model_pack_store.cpp
     src/model_pack_runtime.cpp
+    src/model_pack_benchmark.cpp
+    src/model_pack_view.cpp
     src/sha256.cpp
     src/control_profile.cpp
     src/character_band.cpp
@@ -311,6 +313,34 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_model_pack_runtime_tests
         COMMAND kadoka_model_pack_runtime_tests
+    )
+
+    add_executable(kadoka_model_pack_benchmark_tests
+        src/tests/model_pack_benchmark_tests.cpp
+    )
+
+    target_link_libraries(kadoka_model_pack_benchmark_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_model_pack_benchmark_tests
+        COMMAND kadoka_model_pack_benchmark_tests
+    )
+
+    add_executable(kadoka_model_pack_view_tests
+        src/tests/model_pack_view_tests.cpp
+    )
+
+    target_link_libraries(kadoka_model_pack_view_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_model_pack_view_tests
+        COMMAND kadoka_model_pack_view_tests
     )
 
     add_executable(kadoka_model_pack_catalog_tests
