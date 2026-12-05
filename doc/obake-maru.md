@@ -73,3 +73,27 @@ build\Release\kadoka_othello_ai_creator.exe analyze ^
 
 `inspect` の `last_rejected` 診断は、判定を記録する前の値を使う（#297 で修正。以前は記録の後の値を出していた）。
 regression artifact（JSON）は、League の記録形式を決めてから別の作業で作る（保留）。
+
+## Telemetry と役割 metadata（#298）
+
+`ObakeMaruAI::telemetry()` は次の計測値を返す。
+
+| 項目 | 意味 |
+| --- | --- |
+| `attempts` | 選んだ手の回数（think と inspect の両方） |
+| `rejected` | 直前の手が reject されたと推定された回数 |
+| `rejected_retry_count` | reject の後に、直前に避けるべきだったマスを選び直した回数 |
+| `distinct_squares` | これまでに選ばれた異なるマスの数 |
+| `diversity` | `distinct_squares` を `attempts` で割った値（0 から 1） |
+
+`inspect` の診断にも `attempt_count`・`rejected_count`・`rejected_retry_count`・`distinct_squares`・`diversity` と `role`（`weak_character`）を出す。
+
+役割は `src/packages/obake_maru/metadata.json` の `character` に書く。role は `weak_character`、band gate は `random_neighborhood_below_kadoka`（[character-band-gate.md](character-band-gate.md)）、参照 AI は `kadoka.random` と `kadoka.obake_kadoka`、`legal_moves_used` は `false` とする。
+
+participant の同一性は League が manifest と metadata の内容から作る（[ai-league.md](ai-league.md) の participant identity）。テストは両ファイルの fingerprint が形式どおりに作れることだけを確かめる。
+
+テストは `src/tests/obake_maru_telemetry_tests.cpp`（`kadoka_obake_maru_telemetry_tests`）。
+
+### 未完了（保留）
+
+- League での実際の登録と、実対局の telemetry の記録は保留する。
