@@ -1145,6 +1145,9 @@ if(BUILD_TESTING)
     set_tests_properties(kadoka_league_regression_run_a PROPERTIES DEPENDS kadoka_league_regression_copy_a)
     set_tests_properties(kadoka_league_regression_run_b PROPERTIES DEPENDS kadoka_league_regression_copy_b)
     set_tests_properties(kadoka_league_regression_reproducible PROPERTIES DEPENDS "kadoka_league_regression_run_a;kadoka_league_regression_run_b")
+    # reset（rm -rf）と stage（copy_directory）は同じ regression_missing を書くため、必ず reset の後に stage する。
+    # 並列（ctest -j）では両者に順序が無いと、削除が生成途中の複製と競合して失敗する
+    set_tests_properties(kadoka_league_regression_missing_stage PROPERTIES DEPENDS kadoka_league_regression_missing_reset)
     set_tests_properties(kadoka_league_regression_missing_add PROPERTIES DEPENDS "kadoka_league_regression_missing_reset;kadoka_league_regression_missing_stage")
     set_tests_properties(kadoka_league_regression_missing_remove PROPERTIES DEPENDS kadoka_league_regression_missing_add)
     set_tests_properties(kadoka_league_regression_missing_check PROPERTIES DEPENDS kadoka_league_regression_missing_remove)
