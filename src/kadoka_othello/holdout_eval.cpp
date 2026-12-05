@@ -7,25 +7,11 @@
 #include <string>
 
 #include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/strong_search.hpp"
 
 namespace kadoka::othello::holdout {
 
 namespace {
-
-// 標準の 8x8 重み。角を高く、角の隣（X/C マス）を低くする
-constexpr std::array<int, 64> kStandardWeights8x8{
-    100, -20, 10, 5, 5, 10, -20, 100,
-    -20, -50, -2, -2, -2, -2, -50, -20,
-    10, -2, -1, -1, -1, -1, -2, 10,
-    5, -2, -1, -1, -1, -1, -2, 5,
-    5, -2, -1, -1, -1, -1, -2, 5,
-    10, -2, -1, -1, -1, -1, -2, 10,
-    -20, -50, -2, -2, -2, -2, -50, -20,
-    100, -20, 10, 5, 5, 10, -20, 100,
-};
-
-// 終局の評価を葉の評価より十分大きくして、勝敗を優先させる係数
-constexpr int kTerminalScale = 1000;
 
 /*
 {
@@ -183,106 +169,6 @@ std::optional<int> exact_search(
             beta = std::min(beta, best);
         }
         if (beta <= alpha) {
-            break;
-        }
-    }
-    return best;
-}
-
-/*
-{
-  "責務": { "static_evaluation": "盤面を、視点の側の重み付き石の合計で評価する" },
-  "処理": [
-    "8x8 は標準の重み、それ以外の盤面は全マス1の重みを使う",
-    "視点の側の石は加算し、相手の石は減算する"
-  ],
-  "引数": {
-    "board": "評価する盤面",
-    "perspective": "視点の側"
-  },
-  "戻り値": { "int": "評価値。大きいほど視点の側が有利" }
-}
-*/
-int static_evaluation(const Board& board, Player perspective) {
-    const std::size_t size = board.size();
-    const bool standard = size == 8;
-    const Cell own = to_cell(perspective);
-    const Cell other = to_cell(opponent(perspective));
-    int score = 0;
-    for (std::size_t row = 0; row < size; ++row) {
-        for (std::size_t col = 0; col < size; ++col) {
-            const Cell cell = board.at(Position{row, col});
-            if (cell == Cell::Empty) continue;
-            const int weight = standard ? kStandardWeights8x8[row * 8 + col] : 1;
-            if (cell == own) {
-                score += weight;
-            } else if (cell == other) {
-                score -= weight;
-            }
-        }
-    }
-    return score;
-}
-
-/*
-{
-  "責務": { "reference_search": "参照教師の固定深さ探索。手番側視点の値を返す" },
-  "処理": [
-    "両者とも打てない時は、石数差に係数を掛けて終局の値にする",
-    "深さが0の時は葉評価を返す",
-    "合法手を順に指し、alpha-beta で枝を刈る（パスは直前がパスなら終局扱い）"
-  ],
-  "引数": {
-    "board": "盤面",
-    "side_to_move": "手番",
-    "depth": "残りの深さ",
-    "alpha": "下限の窓",
-    "beta": "上限の窓",
-    "previous_pass": "直前の手がパスだったか"
-  },
-  "戻り値": { "int": "手番側視点の値" }
-}
-*/
-int reference_search(
-    const Board& board,
-    Player side_to_move,
-    std::size_t depth,
-    int alpha,
-    int beta,
-    bool previous_pass) {
-    const auto legal = rules::legal_moves(board, side_to_move);
-    if (legal.empty()) {
-        if (previous_pass || !rules::has_legal_move(board, opponent(side_to_move))) {
-            return kTerminalScale * terminal_disc_difference(board, side_to_move);
-        }
-        return -reference_search(
-            board,
-            opponent(side_to_move),
-            depth,
-            -beta,
-            -alpha,
-            true);
-    }
-    if (depth == 0) {
-        return static_evaluation(board, side_to_move);
-    }
-
-    int best = std::numeric_limits<int>::min() / 2;
-    for (const Position move : legal) {
-        Board child = board;
-        if (!rules::apply_move(child, move, side_to_move)) {
-            throw std::logic_error("reference search received an illegal generated move");
-        }
-        const int value = -reference_search(
-            child,
-            opponent(side_to_move),
-            depth - 1,
-            -beta,
-            -alpha,
-            false);
-        best = std::max(best, value);
-        alpha = std::max(alpha, best);
-        if (alpha >= beta) {
             break;
         }
     }
@@ -526,14 +412,21 @@ std::optional<Position> reference_teacher_move(const CoreState& state, std::size
         if (!rules::apply_move(child, move, state.side_to_move)) {
             throw std::logic_error("reference teacher received an illegal candidate");
         }
-        // 最善を更新できるかだけを見るため、現在の最善を下限にした窓で探す
-        const int value = -reference_search(
+        // 最善を更新できるかだけを見るため、現在の最善を下限にした窓で探す（上限なしの共有探索）
+        strong_search::SearchCounter counter;
+        const auto child_value = strong_search::negamax_fixed_depth(
             child,
             opponent(state.side_to_move),
             depth,
             -kFullHigh,
             -best,
-            false);
+            false,
+            counter,
+            nullptr);
+        if (!child_value) {
+            throw std::logic_error("reference search stopped without a node limit");
+        }
+        const int value = -*child_value;
         if (!best_move || value > best) {
             best = value;
             best_move = move;

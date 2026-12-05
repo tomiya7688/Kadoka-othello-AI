@@ -80,6 +80,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/slime_experience.cpp
     src/kadoka_othello/pgn_import.cpp
     src/kadoka_othello/holdout_eval.cpp
+    src/kadoka_othello/strong_search.cpp
     src/misere/features.cpp
     src/misere/selfplay.cpp
     src/misere/learner.cpp
@@ -222,15 +223,6 @@ add_executable(kadoka_holdout_extract_tool
 )
 
 target_link_libraries(kadoka_holdout_extract_tool
-    PRIVATE
-        kadoka_othello_runtime
-)
-
-add_executable(kadoka_holdout_eval_tool
-    src/tools/holdout_eval_tool.cpp
-)
-
-target_link_libraries(kadoka_holdout_eval_tool
     PRIVATE
         kadoka_othello_runtime
 )
@@ -1346,6 +1338,30 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_teacher_label_tests
             COMMAND kadoka_teacher_label_tests
+        )
+
+        # 強い教師（反復深化）と holdout 評価の CLI は、判定関数を持つ創作支援ライブラリに依存する
+        add_executable(kadoka_strong_search_tests
+            src/tests/strong_search_tests.cpp
+        )
+
+        target_link_libraries(kadoka_strong_search_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_strong_search_tests
+            COMMAND kadoka_strong_search_tests
+        )
+
+        add_executable(kadoka_holdout_eval_tool
+            src/tools/holdout_eval_tool.cpp
+        )
+
+        target_link_libraries(kadoka_holdout_eval_tool
+            PRIVATE
+                kadoka_othello_creator_support
         )
 
         add_executable(kadoka_family_label_merge_tests
