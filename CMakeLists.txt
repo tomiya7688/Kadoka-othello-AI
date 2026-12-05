@@ -343,6 +343,17 @@ if(BUILD_TESTING)
         COMMAND kadoka_model_pack_view_tests
     )
 
+    # Advanced model pack の release ツールの自己検査と、標準ソースに重みが無いことの検査（#342）
+    add_test(
+        NAME model_pack_release_selftest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/model_pack_release.py selftest
+    )
+
+    add_test(
+        NAME model_pack_standard_source_has_no_weights
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/model_pack_release.py check-source --root ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
     add_executable(kadoka_model_pack_catalog_tests
         src/tests/model_pack_catalog_tests.cpp
     )

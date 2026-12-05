@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 同梱の Standard AI と、外部から導入する重い Advanced model を、同じ宣言・検証・選択の仕組みで扱えるようにする（親 #173）。Advanced は強さの保証ではなく、資源を多く使う別の区分であることを、宣言と表示で分けて示す。
-- 状態: 2026-12-05 時点で、#334（manifest の resource/capability schema）・#335（registry・catalog）・#336（導入・削除）・#337（checksum・版・署名 hook）・#338（lazy load・lifetime）・#339（資源検出・選択ガード）・#340（benchmark artifact）・#341（UI 表示）を実装し、ctest で検査した。残りの項目は各節の「未完了」に書く。
+- 状態: 2026-12-05 時点で、#334（manifest の resource/capability schema）・#335（registry・catalog）・#336（導入・削除）・#337（checksum・版・署名 hook）・#338（lazy load・lifetime）・#339（資源検出・選択ガード）・#340（benchmark artifact）・#341（UI 表示）・#342（release の生成と検査）を実装し、ctest で検査した。実モデルと実機が要る部分は保留（各節の「未完了」）。
 - 最終確認日: 2026-12-05
 - 関連文書: [Capability Descriptor](capability.md)（#456）、[Artifact Envelope](artifact-envelope.md)（#457 の `ModelPack` 種類）、[AI Package仕様](ai-package.md)（#445）。
 - 範囲: model pack の宣言（schema v1）、正規の JSON 化と fingerprint、Standard/Advanced の区分、対応（盤面・規則・役割）の互換判定、導入済みと利用可能の一覧。
@@ -109,6 +109,18 @@ Advanced model は重みファイルが大きく、導入・資源・選択の�
 - 資源（メモリ・VRAM・GPU の扱い・CPU スレッド・想定時間）は、宣言された項目だけを書く。未宣言は「未宣言」と書き、0 と表示しない。
 - 未導入の Advanced は「取得が必要」（`download_required`）と示す。選べない理由の文は `UnavailableLabelHook` で作れる。hook が空の文を返せば既定の文を使う。
 
+## Release の生成と検査（#342）
+
+実装は `tools/model_pack_release.py`（標準ライブラリのみ）にあります。
+
+- `pack`: metadata（区分・対応・資源・成果物の相対パス・ライセンス）と、build の出力先の成果物から、宣言（`model_pack.json`、サイズと sha256 は実体から計算）、アーカイブ（`<id>-<version>.tar.gz`）、`SHA256SUMS` を出力先に作る。
+- 再現性: 同じ入力から同じバイト列を作る。アーカイブの entry は名前順、gzip の mtime・tar の mtime・uid・gid を 0 に固定する。タイムスタンプや実行環境は入れない。
+- ソースとビルドの分離: 成果物（重み）は build の出力から読み、出力先が `src`・`tools`・`doc` の中なら拒否する。
+- `check-source`: 標準ソースパッケージ（git の追跡ファイル）に、重みらしい拡張子（`.bin`・`.onnx`・`.pt` など）や 1 MiB を超えるファイルが無いことを確かめる。違反があれば失敗する。
+- `selftest`: 一時フォルダで、生成の再現性、宣言の sha256 と実体の一致、ソースツリーへの出力の拒否、重みの検出を確かめる。
+- ctest には `model_pack_release_selftest` と `model_pack_standard_source_has_no_weights` を登録した。CI（ctest を実行する workflow）でも走る。
+- install と load の smoke は、C++ の `kadoka_model_pack_store_tests` と `kadoka_model_pack_runtime_tests` が、導入・検証・読み込みの経路を偽の読み込み器で通している。
+
 ## テスト
 
 - `src/tests/model_pack_catalog_tests.cpp`（ctest 名 `kadoka_model_pack_catalog_tests`）。round-trip、未知の版・キー、区分と成果物の規則、値の制約、パスと sha256 の形式、一覧の絞り込み、重複と衝突、fingerprint の内容依存を確かめる。
@@ -116,13 +128,15 @@ Advanced model は重みファイルが大きく、導入・資源・選択の�
 - `src/tests/model_pack_runtime_tests.cpp`（ctest 名 `kadoka_model_pack_runtime_tests`）。起動時に読まないこと、切り替えの繰り返しと解放、使用中の保護、読み込み失敗時の維持と fallback、GPU 必須・資源不足・VRAM・未宣言の判定を確かめる。
 - `src/tests/model_pack_benchmark_tests.cpp`（ctest 名 `kadoka_model_pack_benchmark_tests`）。計測の JSON の round-trip と null、不正な識別名・状態・負の値の拒否、機械構成の同一性、cold・warm を混ぜない悪化の検出を確かめる。
 - `src/tests/model_pack_view_tests.cpp`（ctest 名 `kadoka_model_pack_view_tests`）。強さと区分の分離、未宣言の表示、取得の表示と理由の hook、標準の表示を確かめる。
+- `tools/model_pack_release.py selftest` と `check-source`（ctest 名 `model_pack_release_selftest`・`model_pack_standard_source_has_no_weights`）。
 
 ## 未完了（保留）
 
-- #342 CI/release は後続で扱う。
-- 実際のモデルの読み込み（重みの読み込み関数）と、実機のメモリ・VRAM の検出は、実モデルと実機が必要なため保留。hook の実装のみ。
-- 実機での benchmark の計測（cold・warm の実測、ピークメモリの採取）と、前回の計測（baseline）の保存先の決定は保留。比較の関数は実装済み。
-- 実際のネットワーク取得、実際の release からの導入、署名方式の決定と実装は保留（実データと配布先が必要）。
+- 実モデルの学習と実際の重みの生成（実データが必要）。
+- 実際のネットワーク取得、release への upload（release upload の hook は後続）、署名方式の決定と実装（hook のみ）。
+- 実機の資源検出（メモリ・VRAM・GPU の実値）と、実機での benchmark の計測（cold・warm の実測、ピークメモリの採取）。前回の計測（baseline）の保存先の決定。比較の関数は実装済み。
+- 実モデルの読み込み関数（重みを読む本体）。lifetime manager は hook 経由で動く。
+- 生成した宣言を C++ の `parse_model_pack_manifest` で読み直す CI の段（現在は Python 側の検証と C++ 側の別の検証が同じ規則を持つ）。
 
 ## 判断記録
 
