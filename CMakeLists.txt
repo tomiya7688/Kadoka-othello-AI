@@ -52,6 +52,7 @@ add_library(kadoka_othello_runtime
     src/package.cpp
     src/artifact_fingerprint.cpp
     src/artifact_envelope.cpp
+    src/control_profile.cpp
     src/package_loader.cpp
     src/headless.cpp
 )
@@ -340,6 +341,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_random_uniformity_tests
         COMMAND kadoka_random_uniformity_tests
+    )
+
+    add_executable(kadoka_control_profile_tests
+        src/tests/control_profile_tests.cpp
+    )
+
+    target_link_libraries(kadoka_control_profile_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_control_profile_tests
+        COMMAND kadoka_control_profile_tests
     )
 
     add_executable(kadoka_position_identity_tests

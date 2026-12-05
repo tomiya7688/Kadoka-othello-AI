@@ -47,3 +47,22 @@ Random AI は他の AI の強さの下限と、character の距離を測る基�
 
 RandomAI は代表局面すべてで棄却されない。検定の結果（統計量と限界）は標準出力に出し、ctest のログで確かめる。
 保存する regression artifact（JSON）は、League の記録形式を決めてから別の作業で作る（保留）。
+
+## Control profile と fingerprint（#293）
+
+Random AI は他の character AI の比較基準（control）なので、strategy と版を固定し、強化されていないことを監査できるようにする。
+
+| 項目 | 内容 |
+| --- | --- |
+| 型 | `ControlProfile`（`src/kadoka_othello/control_profile.hpp`）。id・version・strategy・uses_legal_moves・declared_inputs |
+| 既定の profile | `random_control_profile()`。id `kadoka.random`、version `0.1.0`、strategy `uniform_legal_sample`、合法手を使う、入力は board・side_to_move・legal_moves |
+| 正準な文字列 | `kadoka.control.v1\|id=...\|version=...\|strategy=...\|legal=1\|inputs=...`。値に `\|` `=` `,` と改行を含めることは拒否する |
+| fingerprint | 正準な文字列を `fingerprint_bytes`（FNV-1a 64 bit）へ渡した `fnv1a64:` の値。版 0.1.0 の値は `fnv1a64:a2c2b188e7685651` で固定する |
+| 監査 | `audit_no_strengthening` は、戦略名に feature・eval・book・search・minimax・mcts・rollout を含むこと、合法手の前提を外すこと、既定外の入力を宣言することを違反にする |
+| 観測の監査 | `audit_observed_inputs` は、実行時に観測した入力が宣言の外にあれば違反にする。意図しない特徴量への依存を検出する |
+
+テストは `src/tests/control_profile_tests.cpp`（`kadoka_control_profile_tests`）。正準な文字列と fingerprint を固定し、版を変えると fingerprint が変わること、強化した profile と宣言外の入力が監査で拒否されること、区切り文字を含む値が拒否されることを確かめる。
+
+### 未完了（保留）
+
+- League の baseline 登録は、実際の League 対局の記録（registry-add の実行結果）が必要なため保留する。fingerprint の値は登録の入力として使える状態にある。
