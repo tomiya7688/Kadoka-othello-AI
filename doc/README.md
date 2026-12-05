@@ -21,6 +21,7 @@
 | [AI Package仕様](ai-package.md) | （要約なし） |
 | [AI Protocol](ai-protocol.md) | （要約なし） |
 | [Kadoka Othello AI Architecture](architecture.md) | （要約なし） |
+| [Advanced Model Pack](advanced-model-pack.md) | Advanced model の宣言（資源・区分・成果物）、登録と一覧、導入・検証・選択・benchmark・CI の設計と実装範囲（Parent #173） |
 | [Artifact Envelope](artifact-envelope.md) | （要約なし） |
 | [Build](build.md) | （要約なし） |
 | [Capability Descriptor](capability.md) | （要約なし） |

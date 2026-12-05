@@ -52,6 +52,8 @@ add_library(kadoka_othello_runtime
     src/package.cpp
     src/artifact_fingerprint.cpp
     src/artifact_envelope.cpp
+    src/model_pack_manifest.cpp
+    src/model_pack_catalog.cpp
     src/control_profile.cpp
     src/character_band.cpp
     src/package_loader.cpp
@@ -277,6 +279,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_othello_core_tests
         COMMAND kadoka_othello_core_tests
+    )
+
+    add_executable(kadoka_model_pack_catalog_tests
+        src/tests/model_pack_catalog_tests.cpp
+    )
+
+    target_link_libraries(kadoka_model_pack_catalog_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_model_pack_catalog_tests
+        COMMAND kadoka_model_pack_catalog_tests
     )
 
     add_executable(kadoka_capability_tests
