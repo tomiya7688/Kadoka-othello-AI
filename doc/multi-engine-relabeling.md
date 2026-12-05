@@ -337,6 +337,18 @@ format = kadoka.relabel_record.v1
 
 1 position / 1 JSON lineで `write_relabel_jsonl()` から出力できる。
 
+### 記録の検証（#206）
+
+`validate_relabel_record_schema()`（`src/kadoka_othello/relabel_record_schema.*`）は、記録が schema の不変条件を満たすかを検査し、違反を理由の一覧で返す。記録は書き換えない。
+
+- engine ごとの結果を潰さない。同じ `model_id`・`model_version`・`seed` の結果が2つあれば重複として拒否する。
+- rating は有限、rating_deviation は有限で正。候補の value・q は有限、policy は 0〜1。
+- 同じ engine が同じ手を2回持つ候補は拒否する。
+- disagreement は有限で、相違の手数は engine の数以下。
+- exact が完了していれば選んだ手と石差を持つ。after が exact なら exact が完了している。
+
+未実施: 記録の JSON から読み戻す parser（round-trip）、`kadoka.relabel_record.v1` 以外の版を拒否する検査。
+
 ## Dataset Pool provenance
 
 `make_relabelled_dataset_entry()` はRelabel結果から親Datasetの派生entryを作る。

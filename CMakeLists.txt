@@ -171,6 +171,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/kadoka_othello/engine_pool.cpp
         src/kadoka_othello/relabel_planner.cpp
         src/kadoka_othello/exact_handoff.cpp
+        src/kadoka_othello/relabel_record_schema.cpp
     )
 
     target_include_directories(kadoka_othello_creator_support
@@ -1440,6 +1441,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_exact_handoff_tests
             COMMAND kadoka_exact_handoff_tests
+        )
+
+        add_executable(kadoka_relabel_record_schema_tests
+            src/tests/relabel_record_schema_tests.cpp
+        )
+
+        target_link_libraries(kadoka_relabel_record_schema_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_relabel_record_schema_tests
+            COMMAND kadoka_relabel_record_schema_tests
         )
 
         target_link_libraries(kadoka_candidate_coverage_tests
