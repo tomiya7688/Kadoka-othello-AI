@@ -33,6 +33,7 @@
 | [Model Data Conversion](data-conversion.md) | （要約なし） |
 | [State / Dataset Format](data-format.md) | （要約なし） |
 | [有段者型AI の候補単位 diagnostics と human-style fixture](dan-diagnostics.md) | 有段者型AIの候補ごとの trace（phase・中盤・parity・終盤・選択）の形式と、特徴の関係で検査する fixture の形式、完了条件の状況（#332） |
+| [有段者型AI の strength gate（target-band・League 基準）](dan-strength-gate.md) | 有段者型AIが Random・Obake・#80 に対して明確に上回るか、phase slice の誤魔化しや計算量・探索非依存を守れているかを判定する規則と、人間校正（#441）の併記を定める（Issue #333）。実対局の測定値による判定は保留。 |
 | [Dataset Pool / Dataset Recipe](dataset-pool.md) | （要約なし） |
 | [文書言語ポリシー](document-language-policy.md) | （要約なし） |
 | [External AI Protocol](external-ai-protocol.md) | （要約なし） |

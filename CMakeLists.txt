@@ -67,6 +67,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/candidate_randomizer.cpp
     src/kadoka_othello/dan_diagnostics.cpp
     src/kadoka_othello/dan_fixture.cpp
+    src/kadoka_othello/dan_strength_gate.cpp
     src/kadoka_othello/slime_experience.cpp
     src/misere/features.cpp
     src/misere/selfplay.cpp
@@ -441,6 +442,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_dan_diagnostics_extended
         COMMAND kadoka_dan_diagnostics_tests extended
+    )
+
+    # 有段者型 AI の strength gate（#333）。判定規則と fixture の検査のみで、実対局は行わない
+    add_executable(kadoka_dan_strength_gate_tests
+        src/tests/dan_strength_gate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_dan_strength_gate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_dan_strength_gate_tests
+        COMMAND kadoka_dan_strength_gate_tests
     )
 
     add_executable(kadoka_slime_memory_tests
