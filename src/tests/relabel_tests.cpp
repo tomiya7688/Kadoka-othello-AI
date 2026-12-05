@@ -973,6 +973,58 @@ void test_checkpoint_disabled_keeps_default_behavior() {
 /*
 {
   "責務": {
+    "test_duplicate_game_ply_is_suppressed_with_reason": "同じ (game_id, ply) の2件目を再評価から外し、理由と計画の provenance を残すことを確かめる（#208）"
+  },
+  "副作用": "なし"
+}
+*/
+void test_duplicate_game_ply_is_suppressed_with_reason() {
+    BaselineConfidenceCalculator calculator;
+    auto inputs = make_distinct_late_6x6_inputs(3);
+    // 4件目は1件目と同じ (game_id, ply) の重複
+    inputs.push_back(inputs[0]);
+
+    const auto result = relabel_positions(
+        inputs,
+        {},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        make_checkpoint_test_budget(""),
+        7);
+
+    KADOKA_REQUIRE(result.suppressed_inputs.size() == 1);
+    KADOKA_REQUIRE(result.suppressed_inputs[0].input_index == 3);
+    KADOKA_REQUIRE(result.suppressed_inputs[0].reason ==
+                   "duplicate_game_ply");
+    KADOKA_REQUIRE(result.suppressed_inputs[0].game_id ==
+                   inputs[0].position.game_id);
+    KADOKA_REQUIRE(result.suppressed_inputs[0].ply ==
+                   inputs[0].position.ply);
+    KADOKA_REQUIRE(result.selected_positions == 3);
+    KADOKA_REQUIRE(result.records.size() == 3);
+    KADOKA_REQUIRE(!result.reanalysis_plan_json.empty());
+    // 重複を除いた入力だけで計画すると、選ばれる局面の記録は同じになる
+    const auto unique = relabel_positions(
+        std::vector<RelabelInput>(inputs.begin(), inputs.begin() + 3),
+        {},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        make_checkpoint_test_budget(""),
+        7);
+    KADOKA_REQUIRE(unique.suppressed_inputs.empty());
+    KADOKA_REQUIRE(unique.records.size() == result.records.size());
+    for (std::size_t i = 0; i < result.records.size(); ++i) {
+        KADOKA_REQUIRE(
+            relabel_record_to_json(result.records[i]) ==
+            relabel_record_to_json(unique.records[i]));
+    }
+}
+
+/*
+{
+  "責務": {
     "test_checkpoint_resume_suite": "checkpoint と再開に関する試験をまとめて実行する"
   },
   "副作用": "作業ディレクトリを作り、終了時に消す"
@@ -1036,6 +1088,7 @@ int main(int argc, char** argv) {
     const std::string random_manifest = argv[1];
     const std::string obake_manifest = argv[2];
     test_engine_packages_are_loaded_once_per_run(random_manifest);
+    test_duplicate_game_ply_is_suppressed_with_reason();
 
     test_multi_engine_preserves_provenance(
         random_manifest,

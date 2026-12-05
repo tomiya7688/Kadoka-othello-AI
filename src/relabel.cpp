@@ -1737,22 +1737,78 @@ RelabelBatchResult relabel_positions(
         validate_relabel_input(input);
     }
 
-    std::vector<ConfidenceSample> confidence_samples;
-    confidence_samples.reserve(inputs.size());
-    for (const auto& input : inputs) {
-        confidence_samples.push_back(
-            input.confidence);
+    // 同じ (game_id, ply) の2件目以降は再評価に入れず、理由を残す（#208）
+    std::vector<RelabelSuppressedInput> suppressed_inputs;
+    std::vector<std::size_t> unique_indices;
+    unique_indices.reserve(inputs.size());
+    {
+        std::set<std::pair<std::string, std::size_t>> seen_positions;
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            const RelabelPosition& position =
+                inputs[i].position;
+            if (seen_positions.insert(
+                    {position.game_id, position.ply})
+                    .second) {
+                unique_indices.push_back(i);
+                continue;
+            }
+            suppressed_inputs.push_back(
+                RelabelSuppressedInput{
+                    i,
+                    position.game_id,
+                    position.ply,
+                    "duplicate_game_ply",
+                });
+        }
     }
 
-    const auto selections =
-        select_reanalysis_samples(
-            confidence_samples,
+    // 再評価の選択は plan_reanalysis_queue（priority・random audit・quota・source 飢餓防止）で行う（#208）
+    // 来歴に使う source が無い入力は、まとめて既定の source として扱う
+    constexpr std::string_view kUnspecifiedSource =
+        "unspecified";
+    std::vector<ReanalysisInput> reanalysis_inputs;
+    reanalysis_inputs.reserve(unique_indices.size());
+    for (const std::size_t index : unique_indices) {
+        const RelabelInput& input = inputs[index];
+        ReanalysisInput item;
+        item.source_id =
+            input.position.source_dataset_id.empty()
+                ? std::string(kUnspecifiedSource)
+                : input.position.source_dataset_id;
+        item.sample = input.confidence;
+        item.compute_cost = 1.0;
+        reanalysis_inputs.push_back(std::move(item));
+    }
+    ReanalysisBudget reanalysis_budget;
+    reanalysis_budget.max_samples =
+        std::min(
+            budget.max_positions,
+            unique_indices.size());
+    reanalysis_budget.quota = budget.reanalysis_quota;
+    const ReanalysisPlan reanalysis_plan =
+        plan_reanalysis_queue(
+            reanalysis_inputs,
             confidence_calculator,
             confidence_parameters,
-            std::min(
-                budget.max_positions,
-                inputs.size()),
+            budget.reanalysis_policy,
+            reanalysis_budget,
             sampler_seed);
+    const std::string reanalysis_plan_json =
+        reanalysis_plan_to_json(reanalysis_plan);
+
+    std::vector<ReanalysisSelection> selections;
+    selections.reserve(reanalysis_plan.items.size());
+    for (const ReanalysisPlanItem& item :
+         reanalysis_plan.items) {
+        ReanalysisSelection selection;
+        // 計画の番号は unique_indices の位置なので、入力の番号へ戻す
+        selection.sample_index =
+            unique_indices[item.input_index];
+        selection.estimate = item.estimate;
+        selection.random_audit =
+            item.stage == ReanalysisStage::kRandomAudit;
+        selections.push_back(selection);
+    }
 
     // engine の metadata を読み込みの前に検査する（#204）
     for (const auto& engine : engines) {
@@ -1786,6 +1842,10 @@ RelabelBatchResult relabel_positions(
     RelabelBatchResult batch;
     batch.selected_positions =
         selections.size();
+    batch.suppressed_inputs =
+        std::move(suppressed_inputs);
+    batch.reanalysis_plan_json =
+        reanalysis_plan_json;
     batch.records.reserve(
         selections.size());
 

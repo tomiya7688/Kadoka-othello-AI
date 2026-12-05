@@ -68,6 +68,10 @@ struct RelabelBudget {
     bool enable_exact_endgame{true};
     // 中断再開の設定。既定では無効で、従来どおり動く
     RelabelCheckpointOptions checkpoint{};
+    // 再評価計画の理由加点・監査率の設定（#208）。既定値は差替え可能な初期値
+    ReanalysisPolicy reanalysis_policy{};
+    // source単位・slice単位の件数上限（#208）。既定は無制限
+    ReanalysisQuota reanalysis_quota{};
 };
 
 struct RelabelEngineSpec {
@@ -179,6 +183,25 @@ struct RelabelInput {
 
 /*
 {
+  "責務": { "RelabelSuppressedInput": "重複などの理由で再評価から外した入力の記録を保持する（#208）" },
+  "フィールド": {
+    "input_index": "入力配列での位置",
+    "game_id": "外した入力の対局識別子",
+    "ply": "外した入力の手数",
+    "reason": "外した理由（duplicate_game_ply: 同じ (game_id, ply) の2件目以降）"
+  },
+  "補足": ["同じ (game_id, ply) の入力は最初の1件だけを残し、以降は選ばず本記録に残す"]
+}
+*/
+struct RelabelSuppressedInput {
+    std::size_t input_index{};
+    std::string game_id;
+    std::size_t ply{};
+    std::string reason;
+};
+
+/*
+{
   "責務": { "RelabelEngineFailure": "読み込みに失敗した engine の記録を保持する（#204）" },
   "フィールド": {
     "engine_id": "失敗した engine の manifest の id",
@@ -216,7 +239,9 @@ struct RelabelEngineFailure {
     "budget_stop_reason": "run 全体の上限で打ち切った時の超過した上限名。無ければ空",
     "engine_failures": "読み込みに失敗した engine の一覧（engine ごとに1件）",
     "engine_package_loads": "engine の package を読み込んだ回数（run 中に engine ごとに1回）",
-    "engine_package_reuses": "読み込み済みの package を再利用した回数"
+    "engine_package_reuses": "読み込み済みの package を再利用した回数",
+    "suppressed_inputs": "重複などで再評価から外した入力の一覧（#208）",
+    "reanalysis_plan_json": "再評価計画の provenance 付き JSON（理由・推定値・枠の段階）（#208）"
   },
   "補足": [
     "checkpoint が無効な時、checkpoint_status は disabled で、他の checkpoint 関連の欄は空または 0"
@@ -250,6 +275,10 @@ struct RelabelBatchResult {
     // engine の package の読み込みと再利用の回数（#204）
     std::size_t engine_package_loads{};
     std::size_t engine_package_reuses{};
+    // 重複などで再評価から外した入力。理由は RelabelSuppressedInput::reason に残す（#208）
+    std::vector<RelabelSuppressedInput> suppressed_inputs;
+    // 再評価計画の provenance 付き JSON（plan_reanalysis_queue の結果）。計画が空の時は空文字（#208）
+    std::string reanalysis_plan_json;
 };
 
 [[nodiscard]] RelabelPosition make_relabel_position(

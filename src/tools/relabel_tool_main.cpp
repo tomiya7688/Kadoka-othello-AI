@@ -354,6 +354,8 @@ int main(int argc, char** argv) {
             << "matched_inputs=" << inputs.size()
             << " selected_positions="
             << result.selected_positions
+            << " suppressed_inputs="
+            << result.suppressed_inputs.size()
             << " records=" << result.records.size()
             << " engine_calls="
             << result.engine_calls

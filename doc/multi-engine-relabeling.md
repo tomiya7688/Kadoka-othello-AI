@@ -90,7 +90,14 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 
 ## Active selection
 
-#2で実装した `select_reanalysis_samples()` をそのまま利用する。
+relabel runner は `plan_reanalysis_queue()`（#200・#201）で再評価対象を選ぶ（#208）。旧 `select_reanalysis_samples()` は使わない。
+
+- 入力は `ReanalysisInput` にし、`source_id` は `RelabelPosition::source_dataset_id`（空なら `unspecified`）、`compute_cost` は 1 とする。
+- 件数は `min(max_positions, 重複を除いた入力数)` とする。`RelabelBudget::reanalysis_policy`（理由の閾値・加点・監査率）と `RelabelBudget::reanalysis_quota`（source・slice ごとの上限）で調整する。既定は差替え可能な初期値で、quota は無制限。
+- 選ばれた項目は `ReanalysisSelection` へ戻す。`stage` が random audit なら `random_audit` を立てる。
+- 計画の provenance（理由・推定値・段階）は `RelabelBatchResult::reanalysis_plan_json` に残す。
+- 同じ `(game_id, ply)` の2件目以降は選ばず、`RelabelBatchResult::suppressed_inputs` に `duplicate_game_ply` の理由で残す（#208）。checkpoint 有効時は同じ局面が同じ family となって拒否されていた。これは重複を外すことで起きないようにした。
+
 
 優先対象:
 
