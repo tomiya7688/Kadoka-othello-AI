@@ -1,0 +1,61 @@
+# 設計書の目次
+
+> この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
+
+## 要約
+
+- 目的: 設計書の入口として、機能別の親ページと全文書へのリンクを一覧にする。
+- 状態: 機能ごとの親ページを表にまとめた。新しい文書を追加したら、この表にも行を足す。
+- 最終確認日: 2026-12-05
+
+## 使い方
+
+読みたい機能の行を選び、リンク先の要約から読み始めてください。
+
+## 機能別設計の表
+
+| 文書 | 何が分かるか |
+| --- | --- |
+| [AI Creator](ai-creator.md) | （要約なし） |
+| [AI League](ai-league.md) | （要約なし） |
+| [AI Package仕様](ai-package.md) | （要約なし） |
+| [AI Protocol](ai-protocol.md) | （要約なし） |
+| [Kadoka Othello AI Architecture](architecture.md) | （要約なし） |
+| [Artifact Envelope](artifact-envelope.md) | （要約なし） |
+| [Build](build.md) | （要約なし） |
+| [Capability Descriptor](capability.md) | （要約なし） |
+| [Character target-band gate](character-band-gate.md) | character AI（Obake Maru・Obake Kadoka）の強さが、狙った帯の中にあるかを rating で判定する gate を定める（Parent #84・#8 |
+| [Coding Rules](coding-rules.md) | （要約なし） |
+| [Confidence / Uncertainty / 再評価優先度](confidence-uncertainty.md) | （要約なし） |
+| [Context Routing](context-routing.md) | （要約なし） |
+| [Canonical Core API](core-api.md) | （要約なし） |
+| [現在実装](current-state.md) | （要約なし） |
+| [Model Data Conversion](data-conversion.md) | （要約なし） |
+| [State / Dataset Format](data-format.md) | （要約なし） |
+| [Dataset Pool / Dataset Recipe](dataset-pool.md) | （要約なし） |
+| [文書言語ポリシー](document-language-policy.md) | （要約なし） |
+| [External AI Protocol](external-ai-protocol.md) | （要約なし） |
+| [Persistent External AI Session](external-ai-session.md) | （要約なし） |
+| [Kadoka AI Family Model Metadata](family-model-metadata.md) | （要約なし） |
+| [Game Record v1](game-record-v1.md) | （要約なし） |
+| [負けオセロ AI（Misère Othello）](misere-ai.md) | 負けオセロ（石が少ない側が勝ち）専用の評価関数・自己対戦・学習・浅い探索 AI を作る（Parent #158、子 #318〜#325）。標準オセロの評価を符号反転して使わない。 |
+| [Kadoka Model Record v2](model-data.md) | （要約なし） |
+| [Kadoka Model Format](model-format.md) | （要約なし） |
+| [Multi-engine Relabeling / Active Re-evaluation](multi-engine-relabeling.md) | （要約なし） |
+| [Obake Kadoka AI](obake-kadoka.md) | （要約なし） |
+| [Obake Maru AI](obake-maru.md) | （要約なし） |
+| [Position Identity](position-identity.md) | （要約なし） |
+| [Random AI](random-ai.md) | Random AI（`kadoka.random`）を、合法手の一様 sampler として固定し、他の character AI と比べる基準（control）にする（Paren |
+| [AI Runtime / AI Creator境界](runtime-creator-boundary.md) | （要約なし） |
+| [ScoreValue](score-value.md) | （要約なし） |
+| [Script Evaluator Runtime](script-evaluator-runtime.md) | （要約なし） |
+| [Script Evaluator](script-evaluator.md) | （要約なし） |
+| [SearchBudget / SearchDeadline](search-budget.md) | （要約なし） |
+| [SeedContext と Seed 導出](seed-context.md) | （要約なし） |
+| [兄弟プロジェクト連携方針](sibling-project-alignment.md) | （要約なし） |
+| [スライムAI: 魔素記憶（Core）](slime-memory.md) | 局面と指し手の記憶を、有限の魔素（mana）ノードの経路として保持する。記憶の配置・再経験・忘却・想起時間・棋譜の取り込み・保存・検査を、乱数の種で再現できる形で実装する。 |
+| [Teacher Label（教師品質・派生値・昇格履歴）](teacher-label.md) | relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。 |
+
+## 正本と更新ルール
+
+設計変更と同じ作業で、該当文書を更新してください。文書の検査は `python3 tools/check_docs.py`、リンクの検査は `python3 tools/check_links.py doc/*.md` で行います。

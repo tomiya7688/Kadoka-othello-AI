@@ -59,6 +59,12 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/slime_memory.cpp
     src/kadoka_othello/slime_recall.cpp
     src/kadoka_othello/slime_experience.cpp
+    src/misere/features.cpp
+    src/misere/selfplay.cpp
+    src/misere/learner.cpp
+    src/misere/search.cpp
+    src/misere/runtime.cpp
+    src/misere/strength.cpp
 )
 
 add_dependencies(kadoka_othello_runtime kadoka_rule_check)
@@ -490,6 +496,34 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_search_budget_tests
         COMMAND kadoka_search_budget_tests
+    )
+
+    add_executable(kadoka_misere_variant_tests
+        src/tests/misere_variant_tests.cpp
+    )
+
+    target_link_libraries(kadoka_misere_variant_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_misere_variant_tests
+        COMMAND kadoka_misere_variant_tests
+    )
+
+    add_executable(kadoka_misere_ai_tests
+        src/tests/misere_ai_tests.cpp
+    )
+
+    target_link_libraries(kadoka_misere_ai_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_misere_ai_tests
+        COMMAND kadoka_misere_ai_tests
     )
 
     add_executable(kadoka_core_state_v2_tests
