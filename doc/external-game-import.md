@@ -101,8 +101,9 @@ kadoka_pgn_import_tool PGN_FILE...
 
 ## 既知の不整合（別件）
 
-- `GameRecordRecorder`（`src/game_record.cpp`）は、受理された指し手の事象の `event_type` を `accepted_move` とする。一方で、取り込み（`import_game_record`、`src/kadoka_othello/slime_experience.cpp`）は `event_type` が `move` の事象だけを指し手として読む。このため、Recorder が書いた記録の指し手は取り込みで数えられない（エラーにもならず、黙って飛ばされる）。
-- 本変換は `event_type` を `move` と `pass` で書くので、この不整合の影響は受けない。Recorder 側の名前は本作業では変えていない。修正の方針（Recorder を `move` に揃える、または取り込みで両方を読む）は別の作業で決める。
+- 以前は、`GameRecordRecorder` が受理された指し手を `accepted_move` で書くのに対し、取り込み（`import_game_record`）が `move` だけを指し手として読んだため、Recorder の記録の指し手が黙って飛ばされていた。
+- 解消方針: Recorder 側の名前は変えない。`accepted_move` は `doc/game-record-v1.md` が定める Core の正本の名前であり、既存の JSONL もこの名前で書かれているため。代わりに読む側で両方を指し手として受け付ける（`is_move_event_type`、`src/kadoka_othello/game_record.hpp`）。取り込み（`import_game_record`）と holdout の再生（`replay_game_states`）が、この判定を使う。
+- 旧い記録（`move` で書かれたもの）も、同じ内訳で取り込める。回帰テストは `test_recorder_accepted_moves_enter_import_path`（`src/tests/slime_memory_tests.cpp`）。
 
 ## 検証
 

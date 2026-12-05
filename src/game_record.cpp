@@ -555,6 +555,11 @@ bool is_known_game_aux_reason(std::string_view reason) noexcept {
            reason == kAuxReasonPassNotAllowed;
 }
 
+bool is_move_event_type(std::string_view event_type) noexcept {
+    // Core の受理した指し手（accepted_move）と、外部取り込みの指し手（move）を同じ指し手として扱う
+    return event_type == "accepted_move" || event_type == "move";
+}
+
 bool validate_game_record(const GameRecord& record) {
     if (record.game_id.empty()) return false;
 

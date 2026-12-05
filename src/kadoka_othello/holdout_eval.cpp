@@ -375,7 +375,8 @@ std::vector<BoardStateRecord> replay_game_states(const GameRecord& record) {
         if (event.event_type == "terminal") {
             break;
         }
-        if (event.event_type == "move") {
+        // Recorder の accepted_move と外部取り込みの move は同じ指し手として再生する（取り込みと揃える）
+        if (is_move_event_type(event.event_type)) {
             if (!event.actor || !event.action || !event.action->move) {
                 throw std::runtime_error("replay move event lacks actor or move");
             }

@@ -11,7 +11,9 @@
 
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/game.hpp"
 #include "kadoka_othello/game_record.hpp"
+#include "kadoka_othello/holdout_eval.hpp"
 #include "kadoka_othello/position_identity.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/slime_experience.hpp"
@@ -620,6 +622,53 @@ void test_illegal_move_record_is_rejected() {
     }));
 }
 
+// Recorder が書いた accepted_move の棋譜も取り込みで指し手として数えられ、
+// 旧い名前の move で書かれた同じ棋譜と同じ内訳になる（回帰: 指し手が黙って飛ばされていた）
+void test_recorder_accepted_moves_enter_import_path() {
+    Game game(8);
+    GameRecordRecorder recorder(game, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    std::size_t played = 0;
+    while (game.status() == GameStatus::Playing && played < 12) {
+        const std::vector<Position> moves = legal_moves(game.board(), game.current_player());
+        if (moves.empty()) break;
+        KADOKA_REQUIRE(game.play(moves.front()));
+        ++played;
+    }
+    KADOKA_REQUIRE(played > 0);
+
+    const GameRecord& record = recorder.record();
+    std::size_t accepted = 0;
+    for (const GameAuxRecord& event : record.aux_events) {
+        if (event.event_type == "accepted_move") ++accepted;
+    }
+    KADOKA_REQUIRE(accepted == played);
+
+    ExperienceImportOptions options;
+    options.source = ExperienceSource::Teacher;
+    options.repeat_exposure = 1;
+    SlimeMemoryStore store(400, 3);
+    const ExperienceImportSummary summary = import_game_record(store, record, options);
+    KADOKA_REQUIRE(summary.moves == played);
+    KADOKA_REQUIRE(summary.inserted + summary.refreshed + summary.unplaced == played);
+
+    // 旧い名前（move）で書かれた同じ棋譜も、同じ内訳で取り込める（読み込みの互換）
+    GameRecord legacy = record;
+    for (GameAuxRecord& event : legacy.aux_events) {
+        if (event.event_type == "accepted_move") event.event_type = "move";
+    }
+    SlimeMemoryStore legacy_store(400, 3);
+    const ExperienceImportSummary legacy_summary = import_game_record(legacy_store, legacy, options);
+    KADOKA_REQUIRE(legacy_summary.moves == summary.moves);
+    KADOKA_REQUIRE(legacy_summary.inserted == summary.inserted);
+
+    // holdout の再生も、accepted_move を読み進めて最後まで再生する（以前は最初の手で打ち切っていた）。
+    // 最後の局面は Recorder が書いた最終盤面と一致する（ply の表記は規約が異なるため比べない）
+    const std::vector<BoardStateRecord> states = holdout::replay_game_states(record);
+    KADOKA_REQUIRE(states.size() == played + 1);
+    KADOKA_REQUIRE(states.back().state.cells == record.board_states.back().state.cells);
+    KADOKA_REQUIRE(states.back().state.side_to_move == record.board_states.back().state.side_to_move);
+}
+
 // ---- #308 メトリクス・inspect・保存 ----
 
 // メトリクスは表の内容と一致し、inspect は状態を変えない
@@ -726,6 +775,7 @@ int main() {
         test_illegal_remembered_move_is_skipped();
         test_lookup_replays_with_fixed_seed_and_clock();
         test_import_game_and_repeat_exposure_refreshes();
+        test_recorder_accepted_moves_enter_import_path();
         test_self_output_reimport_does_not_copy();
         test_pass_semantics();
         test_illegal_move_record_is_rejected();

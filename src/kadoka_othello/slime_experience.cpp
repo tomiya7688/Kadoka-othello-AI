@@ -74,8 +74,8 @@ ExperienceImportSummary import_game_record(
     ExperienceImportSummary summary;
     summary.games = 1;
     for (const GameAuxRecord& event : record.aux_events) {
-        // 手順に関係するのは指し手とパスだけ
-        const bool is_move = event.event_type == "move";
+        // 手順に関係するのは指し手とパスだけ。指し手は Recorder の accepted_move と外部取り込みの move の両方を読む
+        const bool is_move = is_move_event_type(event.event_type);
         const bool is_pass = event.event_type == "pass";
         if (!is_move && !is_pass) {
             continue;

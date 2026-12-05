@@ -127,6 +127,11 @@ Core の出来事（`accepted_move`・`illegal_move`・`pass`・`terminal`）と
 - `forfeit` の直後には必ず `terminal` が続く。勝者は相手側で、石数は投了時点の盤面から書く。
 - `result.detail` は AI が報告した失敗コードを入れる任意の追加キー。理由の分岐には使わない。v1 の旧い記録には無いので、読むときは無くてもよい。
 
+### 読む側の規約
+
+- 指し手の事象は `accepted_move`（Core の受理）と `move`（外部取り込みの変換）の両方を指し手として読む（`is_move_event_type`）。書く側は `accepted_move` を正本として書き続ける。
+- 取り込み（`import_game_record`）と holdout の再生（`replay_game_states`）は、この判定を使う。
+
 ### 不変条件（`validate_game_record`）
 
 - `game_id` は空でなく、全記録で同じである。
