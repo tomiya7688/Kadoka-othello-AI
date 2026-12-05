@@ -170,6 +170,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/kadoka_othello/position_source.cpp
         src/kadoka_othello/engine_pool.cpp
         src/kadoka_othello/relabel_planner.cpp
+        src/kadoka_othello/exact_handoff.cpp
     )
 
     target_include_directories(kadoka_othello_creator_support
@@ -1425,6 +1426,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_relabel_planner_tests
             COMMAND kadoka_relabel_planner_tests
+        )
+
+        add_executable(kadoka_exact_handoff_tests
+            src/tests/exact_handoff_tests.cpp
+        )
+
+        target_link_libraries(kadoka_exact_handoff_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_exact_handoff_tests
+            COMMAND kadoka_exact_handoff_tests
         )
 
         target_link_libraries(kadoka_candidate_coverage_tests

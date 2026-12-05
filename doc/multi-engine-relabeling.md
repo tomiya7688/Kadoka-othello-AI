@@ -249,6 +249,16 @@ Creator側にbudget付きexact solverを実装する。
 
 budget途中で切れた場合、完了済みcandidateは残してもderived labelをexactとは扱わない。
 
+### exact の投入判定（#207）
+
+`decide_exact_handoff()`（`src/kadoka_othello/exact_handoff.*`）は、exact solver を投入するかを決める純粋関数。
+
+- 理由コード: `accepted`・`empties_above_threshold`・`branching_too_high`（分岐数 8 超）・`budget_too_small`・`invalid_board_size`。
+- nodes の見込みは分岐数の（空きマス÷2）乗。置換表が温まっていれば半分、奇数の空き領域があれば2倍とする。v1 の固定式で、実測による校正は残件。
+- exact の結果は heuristic より常に優先される（既存の relabel の規則）。timeout や予算切れは `completed=false` の partial として扱い、exact ではないラベルにする（既存の動作）。
+
+未実施: 投入判定の relabel runner への接続、mismatch の診断、pass・終局局面の専用テスト。
+
 ## 盤面size別exact threshold
 
 `RelabelBoardParameters` で6x6 / 8x8 / 10x10別に設定する。
