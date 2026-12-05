@@ -409,6 +409,7 @@ manifest の削除・差し替えで fingerprint が合わない参加者は、�
 
 - `src/tests/league_tests.cpp` の `test_champion_hall_of_fame_regression`: 組の選び方、チャンピオンか HOF が無い時の拒否、報告のバイト列の再現性、manifest 欠落時の拒否を確かめます。
 - `CMakeLists.txt` の `kadoka_league_regression_*`: CLI で登録 → 検査 → 二回の回帰（同じ入力から同じ報告）を実行します。manifest を消した後の `registry-check` と `registry-regress` は失敗が期待値です（`WILL_FAIL`）。
+- 先行テストへの依存は `DEPENDS` ではなく `FIXTURES_SETUP` / `FIXTURES_REQUIRED` で明示します。`DEPENDS` は `ctest -R` で絞ると先行テストが実行されず、`kadoka_league_registry_add_candidate` などが単独で失敗するためです。fixture なら `-R` で後続だけを選んでも先行テストが補われます。
 
 ### CLI
 

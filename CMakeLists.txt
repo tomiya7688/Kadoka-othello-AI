@@ -921,9 +921,9 @@ if(BUILD_TESTING)
             "${kadoka_league_summary_first}"
             "${kadoka_league_summary_second}"
     )
-    set_tests_properties(kadoka_league_summary_first PROPERTIES DEPENDS kadoka_ai_league_smoke)
-    set_tests_properties(kadoka_league_summary_second PROPERTIES DEPENDS kadoka_ai_league_smoke)
-    set_tests_properties(kadoka_league_summary_reproducible PROPERTIES DEPENDS "kadoka_league_summary_first;kadoka_league_summary_second")
+    set_tests_properties(kadoka_league_summary_first PROPERTIES FIXTURES_REQUIRED "kadoka_ai_league_smoke_fx")
+    set_tests_properties(kadoka_league_summary_second PROPERTIES FIXTURES_REQUIRED "kadoka_ai_league_smoke_fx")
+    set_tests_properties(kadoka_league_summary_reproducible PROPERTIES FIXTURES_REQUIRED "kadoka_league_summary_first_fx;kadoka_league_summary_second_fx")
 
     add_test(
         NAME kadoka_league_registry_reset
@@ -981,22 +981,10 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_registry.jsonl"
     )
 
-    set_tests_properties(
-        kadoka_league_registry_add_champion
-        PROPERTIES DEPENDS kadoka_league_registry_reset
-    )
-    set_tests_properties(
-        kadoka_league_registry_add_candidate
-        PROPERTIES DEPENDS kadoka_league_registry_add_champion
-    )
-    set_tests_properties(
-        kadoka_league_registry_run_candidate
-        PROPERTIES DEPENDS kadoka_league_registry_add_candidate
-    )
-    set_tests_properties(
-        kadoka_league_registry_table
-        PROPERTIES DEPENDS kadoka_league_registry_run_candidate
-    )
+    set_tests_properties(kadoka_league_registry_add_champion PROPERTIES FIXTURES_REQUIRED "kadoka_league_registry_reset_fx")
+    set_tests_properties(kadoka_league_registry_add_candidate PROPERTIES FIXTURES_REQUIRED "kadoka_league_registry_add_champion_fx")
+    set_tests_properties(kadoka_league_registry_run_candidate PROPERTIES FIXTURES_REQUIRED "kadoka_league_registry_add_candidate_fx")
+    set_tests_properties(kadoka_league_registry_table PROPERTIES FIXTURES_REQUIRED "kadoka_league_registry_run_candidate_fx")
 
     # 回帰（#197）: 現チャンピオンと Hall of Fame の対局・報告が同じ入力から同じバイト列になることと、
     # manifest が欠けた参加者があれば回帰を始めないこと（fail closed）を確かめる
@@ -1134,21 +1122,44 @@ if(BUILD_TESTING)
     set_tests_properties(kadoka_league_regression_missing_check PROPERTIES WILL_FAIL TRUE)
     set_tests_properties(kadoka_league_regression_missing_regress PROPERTIES WILL_FAIL TRUE)
 
-    set_tests_properties(kadoka_league_regression_add_champion PROPERTIES DEPENDS kadoka_league_regression_reset)
-    set_tests_properties(kadoka_league_regression_add_hall_of_fame PROPERTIES DEPENDS kadoka_league_regression_add_champion)
-    set_tests_properties(kadoka_league_regression_check PROPERTIES DEPENDS kadoka_league_regression_add_hall_of_fame)
-    set_tests_properties(kadoka_league_regression_copy_a PROPERTIES DEPENDS kadoka_league_regression_check)
-    set_tests_properties(kadoka_league_regression_copy_b PROPERTIES DEPENDS kadoka_league_regression_check)
-    set_tests_properties(kadoka_league_regression_run_a PROPERTIES DEPENDS kadoka_league_regression_copy_a)
-    set_tests_properties(kadoka_league_regression_run_b PROPERTIES DEPENDS kadoka_league_regression_copy_b)
-    set_tests_properties(kadoka_league_regression_reproducible PROPERTIES DEPENDS "kadoka_league_regression_run_a;kadoka_league_regression_run_b")
+    set_tests_properties(kadoka_league_regression_add_champion PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_reset_fx")
+    set_tests_properties(kadoka_league_regression_add_hall_of_fame PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_add_champion_fx")
+    set_tests_properties(kadoka_league_regression_check PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_add_hall_of_fame_fx")
+    set_tests_properties(kadoka_league_regression_copy_a PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_check_fx")
+    set_tests_properties(kadoka_league_regression_copy_b PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_check_fx")
+    set_tests_properties(kadoka_league_regression_run_a PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_copy_a_fx")
+    set_tests_properties(kadoka_league_regression_run_b PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_copy_b_fx")
+    set_tests_properties(kadoka_league_regression_reproducible PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_run_a_fx;kadoka_league_regression_run_b_fx")
     # reset（rm -rf）と stage（copy_directory）は同じ regression_missing を書くため、必ず reset の後に stage する。
     # 並列（ctest -j）では両者に順序が無いと、削除が生成途中の複製と競合して失敗する
-    set_tests_properties(kadoka_league_regression_missing_stage PROPERTIES DEPENDS kadoka_league_regression_missing_reset)
-    set_tests_properties(kadoka_league_regression_missing_add PROPERTIES DEPENDS "kadoka_league_regression_missing_reset;kadoka_league_regression_missing_stage")
-    set_tests_properties(kadoka_league_regression_missing_remove PROPERTIES DEPENDS kadoka_league_regression_missing_add)
-    set_tests_properties(kadoka_league_regression_missing_check PROPERTIES DEPENDS kadoka_league_regression_missing_remove)
-    set_tests_properties(kadoka_league_regression_missing_regress PROPERTIES DEPENDS kadoka_league_regression_missing_check)
+    set_tests_properties(kadoka_league_regression_missing_stage PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_missing_reset_fx")
+    set_tests_properties(kadoka_league_regression_missing_add PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_missing_reset_fx;kadoka_league_regression_missing_stage_fx")
+    set_tests_properties(kadoka_league_regression_missing_remove PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_missing_add_fx")
+    set_tests_properties(kadoka_league_regression_missing_check PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_missing_remove_fx")
+    set_tests_properties(kadoka_league_regression_missing_regress PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_missing_check_fx")
+
+    # 依存は FIXTURES で明示する（#209 の league 修正）。DEPENDS は ctest -R で絞ると先行テストが実行されず失敗するため使わない
+    # 先行テストは FIXTURES_SETUP で fixture を作り、後続は FIXTURES_REQUIRED で要求する。ctest -R で後続だけ選んでも先行テストが補われる
+    set_tests_properties(kadoka_ai_league_smoke PROPERTIES FIXTURES_SETUP "kadoka_ai_league_smoke_fx")
+    set_tests_properties(kadoka_league_registry_add_candidate PROPERTIES FIXTURES_SETUP "kadoka_league_registry_add_candidate_fx")
+    set_tests_properties(kadoka_league_registry_add_champion PROPERTIES FIXTURES_SETUP "kadoka_league_registry_add_champion_fx")
+    set_tests_properties(kadoka_league_registry_reset PROPERTIES FIXTURES_SETUP "kadoka_league_registry_reset_fx")
+    set_tests_properties(kadoka_league_registry_run_candidate PROPERTIES FIXTURES_SETUP "kadoka_league_registry_run_candidate_fx")
+    set_tests_properties(kadoka_league_regression_add_champion PROPERTIES FIXTURES_SETUP "kadoka_league_regression_add_champion_fx")
+    set_tests_properties(kadoka_league_regression_add_hall_of_fame PROPERTIES FIXTURES_SETUP "kadoka_league_regression_add_hall_of_fame_fx")
+    set_tests_properties(kadoka_league_regression_check PROPERTIES FIXTURES_SETUP "kadoka_league_regression_check_fx")
+    set_tests_properties(kadoka_league_regression_copy_a PROPERTIES FIXTURES_SETUP "kadoka_league_regression_copy_a_fx")
+    set_tests_properties(kadoka_league_regression_copy_b PROPERTIES FIXTURES_SETUP "kadoka_league_regression_copy_b_fx")
+    set_tests_properties(kadoka_league_regression_missing_add PROPERTIES FIXTURES_SETUP "kadoka_league_regression_missing_add_fx")
+    set_tests_properties(kadoka_league_regression_missing_check PROPERTIES FIXTURES_SETUP "kadoka_league_regression_missing_check_fx")
+    set_tests_properties(kadoka_league_regression_missing_remove PROPERTIES FIXTURES_SETUP "kadoka_league_regression_missing_remove_fx")
+    set_tests_properties(kadoka_league_regression_missing_reset PROPERTIES FIXTURES_SETUP "kadoka_league_regression_missing_reset_fx")
+    set_tests_properties(kadoka_league_regression_missing_stage PROPERTIES FIXTURES_SETUP "kadoka_league_regression_missing_stage_fx")
+    set_tests_properties(kadoka_league_regression_reset PROPERTIES FIXTURES_SETUP "kadoka_league_regression_reset_fx")
+    set_tests_properties(kadoka_league_regression_run_a PROPERTIES FIXTURES_SETUP "kadoka_league_regression_run_a_fx")
+    set_tests_properties(kadoka_league_regression_run_b PROPERTIES FIXTURES_SETUP "kadoka_league_regression_run_b_fx")
+    set_tests_properties(kadoka_league_summary_first PROPERTIES FIXTURES_SETUP "kadoka_league_summary_first_fx")
+    set_tests_properties(kadoka_league_summary_second PROPERTIES FIXTURES_SETUP "kadoka_league_summary_second_fx")
 
     add_test(
         NAME kadoka_script_evaluator_in_process_smoke
