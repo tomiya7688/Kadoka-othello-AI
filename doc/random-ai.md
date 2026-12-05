@@ -34,7 +34,16 @@ Random AI は他の AI の強さの下限と、character の距離を測る基�
 - 同じ seed の 2 局は手の列が一致し、別の seed の局は一致しない（fixed seed）。
 - 空きマスが無く合法手が無い盤面では `think` が `std::invalid_argument` を投げる。
 
-## 未完了
+## 一様性検定（#292）
 
-- 一様性の統計検査は #292 で扱う。
-- control profile と fingerprint は #293 で扱う。
+`src/tests/random_uniformity_tests.cpp`（`kadoka_random_uniformity_tests`）は、カイ二乗検定で一様性を検査する。
+
+| 項目 | 内容 |
+| --- | --- |
+| 代表局面 | 6・8・10 の初期局面と、先頭の合法手を選んで 6 手進めた局面（合法手 2 手以上）。乱数を使わず作る |
+| 抽出数 | 1 seed あたり 6000 回。seed は固定（3 組・5 組）なので結果は毎回同じになり、flaky にならない |
+| 棄却限界 | 自由度（手の数 - 1）の Wilson-Hilferty 近似で、片側 p=0.001（z=3.09）を使う |
+| 検出力 | 先頭の手を確率 0.5 で選ぶ偏ったサンプラーは、すべての代表局面で棄却される |
+
+RandomAI は代表局面すべてで棄却されない。検定の結果（統計量と限界）は標準出力に出し、ctest のログで確かめる。
+保存する regression artifact（JSON）は、League の記録形式を決めてから別の作業で作る（保留）。
