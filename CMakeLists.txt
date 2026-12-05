@@ -78,6 +78,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/dan_fixture.cpp
     src/kadoka_othello/dan_strength_gate.cpp
     src/kadoka_othello/slime_experience.cpp
+    src/kadoka_othello/pgn_import.cpp
     src/misere/features.cpp
     src/misere/selfplay.cpp
     src/misere/learner.cpp
@@ -205,6 +206,15 @@ if(KADOKA_BUILD_AI_CREATOR)
             kadoka_othello_creator_support
     )
 endif()
+
+add_executable(kadoka_pgn_import_tool
+    src/tools/pgn_import_tool.cpp
+)
+
+target_link_libraries(kadoka_pgn_import_tool
+    PRIVATE
+        kadoka_othello_runtime
+)
 
 add_executable(kadoka_script_evaluator_probe
     src/tools/script_evaluator_probe.cpp
@@ -575,6 +585,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_slime_memory_tests
         COMMAND kadoka_slime_memory_tests
+    )
+
+    add_executable(kadoka_pgn_import_tests
+        src/tests/pgn_import_tests.cpp
+    )
+
+    target_link_libraries(kadoka_pgn_import_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_pgn_import_tests
+        COMMAND kadoka_pgn_import_tests
     )
 
     add_executable(kadoka_random_ai_tests
