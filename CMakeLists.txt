@@ -59,6 +59,7 @@ add_library(kadoka_othello_runtime
     src/model_pack_runtime.cpp
     src/model_pack_benchmark.cpp
     src/model_pack_view.cpp
+    src/advanced_candidate.cpp
     src/sha256.cpp
     src/control_profile.cpp
     src/character_band.cpp
@@ -341,6 +342,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_model_pack_view_tests
         COMMAND kadoka_model_pack_view_tests
+    )
+
+    add_executable(kadoka_advanced_candidate_tests
+        src/tests/advanced_candidate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_advanced_candidate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_advanced_candidate_tests
+        COMMAND kadoka_advanced_candidate_tests
     )
 
     # Advanced model pack の release ツールの自己検査と、標準ソースに重みが無いことの検査（#342）

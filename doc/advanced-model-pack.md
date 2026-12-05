@@ -121,6 +121,20 @@ Advanced model は重みファイルが大きく、導入・資源・選択の�
 - ctest には `model_pack_release_selftest` と `model_pack_standard_source_has_no_weights` を登録した。CI（ctest を実行する workflow）でも走る。
 - install と load の smoke は、C++ の `kadoka_model_pack_store_tests` と `kadoka_model_pack_runtime_tests` が、導入・検証・読み込みの経路を偽の読み込み器で通している。
 
+## Advanced 候補の定義と登録の門（#343〜#347）
+
+実装は `src/kadoka_othello/advanced_candidate.hpp` と `src/advanced_candidate.cpp` にあります。
+
+- 5 件の候補（大型盤面評価 #343、large policy/value #344、large history/path #345、heavy endgame #346、高予算の並列 MC profile #347）の定義を持つ。
+- 各定義は資源の目安（全項目を宣言する）、比較対象の Standard 側の説明、未完了の完了条件（`pending_checks`）を持つ。資源の値は未計測の設計値であり、実測値ではない。
+- MC profile（#347）はモデルではなく探索の設定である。標準 MC の core を再利用し（`standard_core_id` 必須）、標準の profile と別の識別名を持つ（`validate_high_budget_mc_profile`）。
+- `register_advanced_pack` は、Advanced 以外・資源の未宣言・成果物（重み）の欠落・ハッシュ不一致の時は登録せず、全て通った時だけ導入済みとしてカタログに追加する。偽の重みを本物として登録させない門である。
+- テストは `src/tests/advanced_candidate_tests.cpp`（ctest 名 `kadoka_advanced_candidate_tests`）。合成 fixture（実モデルではない固定のバイト列）で、門の拒否と通過を確かめる。
+
+## 未完了（候補ごと・保留）
+
+完了条件は `pending_checks` に残し、未実施のものはチェックしない。実データ（自己対戦・League・厳密読みラベル）から学習して重みを作る作業は、次の単位で行う。
+
 ## テスト
 
 - `src/tests/model_pack_catalog_tests.cpp`（ctest 名 `kadoka_model_pack_catalog_tests`）。round-trip、未知の版・キー、区分と成果物の規則、値の制約、パスと sha256 の形式、一覧の絞り込み、重複と衝突、fingerprint の内容依存を確かめる。
