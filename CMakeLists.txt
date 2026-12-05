@@ -56,6 +56,9 @@ add_library(kadoka_othello_runtime
     src/character_band.cpp
     src/package_loader.cpp
     src/headless.cpp
+    src/kadoka_othello/slime_memory.cpp
+    src/kadoka_othello/slime_recall.cpp
+    src/kadoka_othello/slime_experience.cpp
 )
 
 add_dependencies(kadoka_othello_runtime kadoka_rule_check)
@@ -314,6 +317,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_seed_context_tests
         COMMAND kadoka_seed_context_tests
+    )
+
+    add_executable(kadoka_slime_memory_tests
+        src/tests/slime_memory_tests.cpp
+    )
+
+    target_link_libraries(kadoka_slime_memory_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_slime_memory_tests
+        COMMAND kadoka_slime_memory_tests
     )
 
     add_executable(kadoka_random_ai_tests
