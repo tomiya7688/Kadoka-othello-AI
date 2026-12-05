@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 同梱の Standard AI と、外部から導入する重い Advanced model を、同じ宣言・検証・選択の仕組みで扱えるようにする（親 #173）。Advanced は強さの保証ではなく、資源を多く使う別の区分であることを、宣言と表示で分けて示す。
-- 状態: 2026-12-05 時点で、#334（manifest の resource/capability schema）・#335（registry・catalog）・#336（導入・削除）・#337（checksum・版・署名 hook）を実装し、ctest で検査した。残りの項目は各節の「未完了」に書く。
+- 状態: 2026-12-05 時点で、#334（manifest の resource/capability schema）・#335（registry・catalog）・#336（導入・削除）・#337（checksum・版・署名 hook）・#338（lazy load・lifetime）・#339（資源検出・選択ガード）を実装し、ctest で検査した。残りの項目は各節の「未完了」に書く。
 - 最終確認日: 2026-12-05
 - 関連文書: [Capability Descriptor](capability.md)（#456）、[Artifact Envelope](artifact-envelope.md)（#457 の `ModelPack` 種類）、[AI Package仕様](ai-package.md)（#445）。
 - 範囲: model pack の宣言（schema v1）、正規の JSON 化と fingerprint、Standard/Advanced の区分、対応（盤面・規則・役割）の互換判定、導入済みと利用可能の一覧。
@@ -68,14 +68,38 @@ Advanced model は重みファイルが大きく、導入・資源・選択の�
 - `recover_interrupted` は起動時に中断された導入の一時フォルダを消す。
 - 取得は `download_pack_asset`。取得 hook（`PackDownloader`）が `destination.part` へ書き、サイズと sha256 を確かめてから `destination` へ改名する。失敗すれば `.part` を消し、`destination` は現れない。
 
+## 読み込みと解放（#338）
+
+実装は `src/kadoka_othello/model_pack_runtime.hpp` と `src/model_pack_runtime.cpp` にあります（`ModelLifetimeManager`）。
+
+- 起動時は `register_model` で登録するだけで、読み込まない。Advanced を全部読むことはしない。
+- `select` は選んだモデルを読み込み、成功したら選択を切り替える。前のモデルは使用中でなければ解放する。同じモデルを選び直しても読み直さない。
+- 読み込みに失敗したら、読み込み済みの前の選択を維持する（`ok=false`、`selected` は前のモデル）。前の選択が無ければ、代わりのモデル（`fallback_key`、Standard を想定）を読み、`fallback_used` を立てる。要求が通らなかったことは `ok=false` で示す。
+- `acquire` と `release` で使用中の数を数える。使用中のモデルは選択から外れても解放されず、使用が終わると解放される。
+- 読み込みの時間と成否は `metrics()` に残す（`load_ms` は steady_clock で計測）。
+- 単一スレッドで使う前提。
+
+## 資源の検出と選択ガード（#339）
+
+- `detect_hardware_profile` は CPU のスレッド数を標準ライブラリから取る。メモリと VRAM・GPU の有無は `ResourceProbe` の hook から受ける。hook が無ければ、メモリ・VRAM は不明、GPU は無しとする（安全側）。
+- `decide_selection` は、宣言された資源（`ModelResourceRequirements`）と環境を照らし、`SelectionDecision` を返す。
+  - GPU 必須（`gpu_required`）で GPU が無ければ、方針によらず止める（`gpu_required_without_gpu`）。
+  - GPU 推奨で GPU が無ければ警告にする。
+  - メモリ・VRAM・スレッドが不足すれば、方針 `Reject` は止め、`WarnOnly` は警告にする。
+  - 利用可能量が不明なら止めず、不明である警告を出す。
+  - VRAM は GPU を使う時だけ確かめる。未宣言の資源は確かめない（0 とはみなさない）。
+- 止める理由と警告は別の項目で返す。
+
 ## テスト
 
 - `src/tests/model_pack_catalog_tests.cpp`（ctest 名 `kadoka_model_pack_catalog_tests`）。round-trip、未知の版・キー、区分と成果物の規則、値の制約、パスと sha256 の形式、一覧の絞り込み、重複と衝突、fingerprint の内容依存を確かめる。
 - `src/tests/model_pack_store_tests.cpp`（ctest 名 `kadoka_model_pack_store_tests`）。SHA-256 の既知のベクタと分割入力、検証の各失敗、取得の検証後の配置、導入・再導入・欠落と改変時の後始末、中断からの回復、参照中の削除拒否、Standard の同梱物の不変を確かめる。
+- `src/tests/model_pack_runtime_tests.cpp`（ctest 名 `kadoka_model_pack_runtime_tests`）。起動時に読まないこと、切り替えの繰り返しと解放、使用中の保護、読み込み失敗時の維持と fallback、GPU 必須・資源不足・VRAM・未宣言の判定を確かめる。
 
 ## 未完了（保留）
 
-- #338 lazy load、#339 資源検出、#340 benchmark、#341 UI 表示、#342 CI/release は後続で扱う。
+- #340 benchmark、#341 UI 表示、#342 CI/release は後続で扱う。
+- 実際のモデルの読み込み（重みの読み込み関数）と、実機のメモリ・VRAM の検出は、実モデルと実機が必要なため保留。hook の実装のみ。
 - 実際のネットワーク取得、実際の release からの導入、署名方式の決定と実装は保留（実データと配布先が必要）。
 
 ## 判断記録

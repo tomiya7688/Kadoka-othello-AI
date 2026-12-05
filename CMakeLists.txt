@@ -56,6 +56,7 @@ add_library(kadoka_othello_runtime
     src/model_pack_catalog.cpp
     src/model_pack_verify.cpp
     src/model_pack_store.cpp
+    src/model_pack_runtime.cpp
     src/sha256.cpp
     src/control_profile.cpp
     src/character_band.cpp
@@ -296,6 +297,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_model_pack_store_tests
         COMMAND kadoka_model_pack_store_tests
+    )
+
+    add_executable(kadoka_model_pack_runtime_tests
+        src/tests/model_pack_runtime_tests.cpp
+    )
+
+    target_link_libraries(kadoka_model_pack_runtime_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_model_pack_runtime_tests
+        COMMAND kadoka_model_pack_runtime_tests
     )
 
     add_executable(kadoka_model_pack_catalog_tests
