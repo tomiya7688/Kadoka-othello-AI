@@ -54,3 +54,7 @@ build\Release\kadoka_othello_ai_creator.exe analyze ^
   src\packages\obake_maru\manifest.json ^
   samples\position_8x8.txt
 ```
+
+## Target-band gate
+
+強さの帯の判定は [target-band gate](character-band-gate.md)（#299） に従う。

@@ -81,3 +81,7 @@ hot `think()` path:
 `inspect()` はanalysis pathなのでcandidate/diagnostics用allocationを許可する。
 
 大量self-playでは通常Game/Headlessの `think()` pathを使う。
+
+## Target-band gate
+
+強さの帯の判定は [target-band gate](character-band-gate.md)（#296） に従う。
