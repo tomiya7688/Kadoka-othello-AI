@@ -1,0 +1,36 @@
+{
+  "id": "phase-parity-001",
+  "tier": "fast",
+  "fixture_version": 1,
+  "provenance": {
+    "source_kind": "artificial",
+    "created_by": "claude-agent (#332)",
+    "expected_theory": "空きマス 14 で偶数理論の weight が 1.0 になり、PARITY が代表 phase になる"
+  },
+  "phase_profile": "dan_like_standard",
+  "selection_profile": "dan_like_standard",
+  "seed": 1,
+  "side": "B",
+  "board": [
+    ".WWW....",
+    ".WWBW..B",
+    "WWWWBWB.",
+    "WWBWWBWB",
+    "WBWWWWBB",
+    "WWBWBWWB",
+    "W.BBBBWB",
+    "..BW.W.W"
+  ],
+  "assertions": [
+    {
+      "type": "phase_is",
+      "value": "PARITY"
+    },
+    {
+      "type": "phase_weight_range",
+      "phase": "parity",
+      "min": 0.999,
+      "max": 1.0
+    }
+  ]
+}

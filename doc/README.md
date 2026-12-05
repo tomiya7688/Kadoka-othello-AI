@@ -32,6 +32,7 @@
 | [現在実装](current-state.md) | （要約なし） |
 | [Model Data Conversion](data-conversion.md) | （要約なし） |
 | [State / Dataset Format](data-format.md) | （要約なし） |
+| [有段者型AI の候補単位 diagnostics と human-style fixture](dan-diagnostics.md) | 有段者型AIの候補ごとの trace（phase・中盤・parity・終盤・選択）の形式と、特徴の関係で検査する fixture の形式、完了条件の状況（#332） |
 | [Dataset Pool / Dataset Recipe](dataset-pool.md) | （要約なし） |
 | [文書言語ポリシー](document-language-policy.md) | （要約なし） |
 | [External AI Protocol](external-ai-protocol.md) | （要約なし） |

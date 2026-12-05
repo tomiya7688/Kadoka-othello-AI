@@ -1,0 +1,41 @@
+{
+  "id": "mid-corner-001",
+  "tier": "fast",
+  "fixture_version": 1,
+  "provenance": {
+    "source_kind": "artificial",
+    "created_by": "claude-agent (#332)",
+    "expected_theory": "角が取れる局面では、角を取る手が合成 score の最上位になる（定石的な角の価値）"
+  },
+  "phase_profile": "dan_like_standard",
+  "selection_profile": "dan_like_standard",
+  "seed": 1,
+  "side": "B",
+  "board": [
+    ".WWWW...",
+    "WWWW....",
+    ".WBWW...",
+    "W.WBW...",
+    ".WWWBB..",
+    ".BWBW...",
+    "WBBWBB..",
+    "WB..W..."
+  ],
+  "assertions": [
+    {
+      "type": "phase_is",
+      "value": "MIDGAME"
+    },
+    {
+      "type": "preferred_any_of",
+      "values": [
+        "a1"
+      ]
+    },
+    {
+      "type": "candidate_eligible",
+      "move": "a1",
+      "value": true
+    }
+  ]
+}

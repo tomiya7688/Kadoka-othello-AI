@@ -1,0 +1,30 @@
+{
+  "id": "selection-deterministic-001",
+  "tier": "fast",
+  "fixture_version": 1,
+  "provenance": {
+    "source_kind": "artificial",
+    "created_by": "claude-agent (#332)",
+    "expected_theory": "deterministic の選択は合成 score の最上位を選ぶ（gap は 0）"
+  },
+  "phase_profile": "dan_like_standard",
+  "selection_profile": "deterministic",
+  "seed": 1,
+  "side": "B",
+  "board": [
+    ".WWWW...",
+    "WWWW....",
+    ".WBWW...",
+    "W.WBW...",
+    ".WWWBB..",
+    ".BWBW...",
+    "WBBWBB..",
+    "WB..W..."
+  ],
+  "assertions": [
+    {
+      "type": "selected_score_gap_max",
+      "value": 0.0
+    }
+  ]
+}

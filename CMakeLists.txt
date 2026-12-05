@@ -65,6 +65,8 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/parity_evaluator.cpp
     src/kadoka_othello/late_evaluator.cpp
     src/kadoka_othello/candidate_randomizer.cpp
+    src/kadoka_othello/dan_diagnostics.cpp
+    src/kadoka_othello/dan_fixture.cpp
     src/kadoka_othello/slime_experience.cpp
     src/misere/features.cpp
     src/misere/selfplay.cpp
@@ -414,6 +416,31 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_candidate_randomizer_tests
         COMMAND kadoka_candidate_randomizer_tests
+    )
+
+    # 有段者型 AI の診断と human-style fixture（#332）。fast は通常 CI、extended は拡張 CI
+    add_executable(kadoka_dan_diagnostics_tests
+        src/tests/dan_diagnostics_tests.cpp
+    )
+
+    target_compile_definitions(kadoka_dan_diagnostics_tests
+        PRIVATE
+            KADOKA_DAN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/tests/fixtures/dan"
+    )
+
+    target_link_libraries(kadoka_dan_diagnostics_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_dan_diagnostics_fast
+        COMMAND kadoka_dan_diagnostics_tests fast
+    )
+
+    add_test(
+        NAME kadoka_dan_diagnostics_extended
+        COMMAND kadoka_dan_diagnostics_tests extended
     )
 
     add_executable(kadoka_slime_memory_tests

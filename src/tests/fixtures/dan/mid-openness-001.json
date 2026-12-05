@@ -1,0 +1,41 @@
+{
+  "id": "mid-openness-001",
+  "tier": "fast",
+  "fixture_version": 1,
+  "provenance": {
+    "source_kind": "artificial",
+    "created_by": "claude-agent (#332)",
+    "expected_theory": "解放度（空きに接する数）が 0〜1 の静かな手は、4 以上の大量返しより優先される"
+  },
+  "phase_profile": "dan_like_standard",
+  "selection_profile": "deterministic",
+  "seed": 1,
+  "side": "B",
+  "board": [
+    "........",
+    "........",
+    "..BW..W.",
+    "B.BWWWW.",
+    "BBWWBWW.",
+    "B..WWB..",
+    "..WW.W..",
+    "...W...."
+  ],
+  "assertions": [
+    {
+      "type": "phase_is",
+      "value": "MIDGAME"
+    },
+    {
+      "type": "feature_lt",
+      "move": "e7",
+      "feature": "openness_unique_post",
+      "than_move": "g8"
+    },
+    {
+      "type": "score_gt",
+      "a": "e7",
+      "b": "g8"
+    }
+  ]
+}
