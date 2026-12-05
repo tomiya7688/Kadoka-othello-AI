@@ -446,6 +446,50 @@ hard reject の指標（`RiskHardMetrics`）は次を数えます。
 - 実データの holdout（exact・strong search を教師にした sample）への接続と、6x6・8x8・10x10 の全 phase での評価は、holdout の生成後に行います。
 - 既定の閾値（0.9・0.5 など）は実データで決めるまでの初期値です。
 
+## 防御的な候補選択（#281）
+
+合法手の候補群に #280 の `decide_risk_filter()` を適用し、危険な手を候補から外して1手を選ぶ層です。実装は `src/kadoka_othello/defensive_selection.hpp` と `src/defensive_selection.cpp` にあります。閾値判定そのものは #280 の規則を再利用し、ここでは候補集合の作成・同点の扱い・診断だけを追加します。
+
+```text
+合法手の候補（DefensiveCandidate: 位置・校正済み risk・routing・任意の通常評価値）
+  -> decide_risk_filter()          hard reject・安全手・least_bad（#280 の規則）
+  -> 同点の tie-break               任意。通常評価値の高い手を選ぶ
+  -> 除外後の候補集合               hard reject されずに残った候補（least_bad 時は全候補）
+  -> AIDecision（Move）・診断・JSON  kadoka.defensive_selection.v1
+```
+
+### 規則
+
+- 候補が空の時は合法手が無いものとして `Pass` を返します。候補集合が空になるのはこの場合だけです。
+- hard reject された候補は候補集合から除きます。ただし全候補が危険（all-risky）の時や、安全手が `minimum_safe_moves` に足りない時は least_bad fallback になり、全候補を残したうえで `p_catastrophic` が最小の手を選びます。
+- 同点の扱いは次の通りです。
+  - 既定では、同じ順序キーの候補のうち盤上の添字が最も小さい手を選ぶ。
+  - `use_normal_value_tie_break` が真で、同点の全候補に通常評価値がある時は、その評価値が最大の手を選ぶ（同値なら添字の小さい方）。
+  - least_bad の同点も同じ規則で決まり、決定的です。
+- 盤上の位置の重複、通常評価値の非有限、profile の不正は `std::invalid_argument` で拒否します。
+- 入力を変更せず、同じ入力からは同じ結果を返します。
+
+### 診断
+
+`DefensiveSelectionResult` は次を持ちます。
+
+- `decision`（Move または Pass）。`validate_ai_decision()` の不変条件を満たします。
+- `chosen_index`・`remaining_indices`（除外後の候補の添字）。
+- `candidates`（候補ごとの `reason`（`hard_reject`・`soft_penalty`・`safe`・`neutral`）、`removed`、判定フラグ）。
+- `diagnostics`（使った閾値、候補・信頼・hard reject・soft penalty・安全・残りの件数、`all_risky`、`least_bad_used`）。
+
+`defensive_selection_to_json()` は上の内容を `kadoka.defensive_selection.v1` の JSON 文字列にします。
+
+### 検証
+
+`kadoka_defensive_selection_tests` は次を確かめます。
+
+- 危険な手の除外と安全手の選択、信頼できない高リスクは除外しないこと。
+- all-risky の fixture で最小 risk の手を選び、候補集合を空にしないこと。
+- 安全手が最低数に足りない時の least_bad。
+- 通常評価値の tie-break の有効・無効と、一部だけ評価値がある時に使わないこと。
+- 同じ入力で同じ結果になること、合法手が無い時の Pass、不正な入力の拒否、JSON の内容。
+
 ## 盤面size別parameter
 
 `ConfidenceBoardParameters` を6x6 / 8x8 / 10x10で別設定できる。
