@@ -79,6 +79,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/dan_strength_gate.cpp
     src/kadoka_othello/slime_experience.cpp
     src/kadoka_othello/pgn_import.cpp
+    src/kadoka_othello/holdout_eval.cpp
     src/misere/features.cpp
     src/misere/selfplay.cpp
     src/misere/learner.cpp
@@ -212,6 +213,24 @@ add_executable(kadoka_pgn_import_tool
 )
 
 target_link_libraries(kadoka_pgn_import_tool
+    PRIVATE
+        kadoka_othello_runtime
+)
+
+add_executable(kadoka_holdout_extract_tool
+    src/tools/holdout_extract_tool.cpp
+)
+
+target_link_libraries(kadoka_holdout_extract_tool
+    PRIVATE
+        kadoka_othello_runtime
+)
+
+add_executable(kadoka_holdout_eval_tool
+    src/tools/holdout_eval_tool.cpp
+)
+
+target_link_libraries(kadoka_holdout_eval_tool
     PRIVATE
         kadoka_othello_runtime
 )
@@ -599,6 +618,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_pgn_import_tests
         COMMAND kadoka_pgn_import_tests
+    )
+
+    add_executable(kadoka_holdout_eval_tests
+        src/tests/holdout_eval_tests.cpp
+    )
+
+    target_link_libraries(kadoka_holdout_eval_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_holdout_eval_tests
+        COMMAND kadoka_holdout_eval_tests
     )
 
     add_executable(kadoka_random_ai_tests

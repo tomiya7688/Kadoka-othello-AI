@@ -3,8 +3,8 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続。第11単位: work item の識別・budget 判定・checkpoint と再開の純粋規則。第12単位: relabel runner への budget・checkpoint の接続、checkpoint のファイル書き出しと読み込み、run_id の採番。第13単位: 6・8・10 の盤面サイズごとの統合検証（テストのみ）。第14単位: 探索側の深さごとの書き出し（`StrongSearchTrace`）と、Dataset Pool 向けの family 単位の分割つき書き出し）。exact holdout 評価は実データが無いため未実施（保留）。
-- 最終確認日: 2026-12-04
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続。第11単位: work item の識別・budget 判定・checkpoint と再開の純粋規則。第12単位: relabel runner への budget・checkpoint の接続、checkpoint のファイル書き出しと読み込み、run_id の採番。第13単位: 6・8・10 の盤面サイズごとの統合検証（テストのみ）。第14単位: 探索側の深さごとの書き出し（`StrongSearchTrace`）と、Dataset Pool 向けの family 単位の分割つき書き出し）。第15単位: exact holdout による teacher 精度評価（対局単位の分割・残り空き範囲の局面抽出・厳密読みと教師の手の照合・集計ツール）。実データでの評価の結果は下の「exact holdout による teacher 精度評価」の節を参照。
+- 最終確認日: 2026-12-05
 - 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
 ## 要約
@@ -437,15 +437,113 @@ family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;t
 - 派生 Entry の `usage`（training か validation か）の決め方。現状は親の usage を継承する想定で、学習用 Recipe に固定評価 Dataset を混ぜない規則（用途分離）と合わせて決める。Entry 単位の `usage` は変えていないため、この残件は Recipe 側の設計に属する。
 - 側ごとの JSON Lines を Dataset Pool の artifact として登録する経路（ファイル名・保存先）。
 
+## exact holdout による teacher 精度評価
+
+### 目的と範囲
+
+- 目的: 人間の対局から取った局面（holdout）で、厳密読み（exact）の最善手・勝敗・最終石差を正解として、教師の手の精度（最善手一致率・regret・勝敗の符号の一致）を測る。
+- 範囲: holdout の分割、局面の再生と抽出、厳密値の求め方、教師の手との照合、集計と CLI。教師の手は、この節では固定深さの参照教師だけを評価する（強い教師は後述の残件）。
+- 対象の盤面は 8x8 の標準規則の対局だけ（PGN 取り込みの規則に従う）。
+
+### 対局単位の分割（`assign_game_split()`）
+
+- 分割は対局 ID（`game_id`）で決める。同じ対局のすべての局面は同じ側（train か holdout）に入るため、同一対局が両方に混ざらない。
+- 規則: `game_id` を FNV-1a 64 bit で畳み込み、`seed` を splitmix64 で混ぜ、その値を 1000 で割った余りが `holdout_permille` 未満なら holdout、それ以外は train。乱数の状態を持たず、同じ入力なら常に同じ結果になる。
+- 既定値は `holdout_permille=100`（約 10%）、`seed=1`。`holdout_permille` が 1000 を超えれば拒否する。
+- 局面単位での振り分けはしない。
+
+### 局面の再生（`replay_game_states()`）
+
+- `convert_pgn_game()` が返す `GameRecord` の `board_states` は初期局面の1件だけである。途中の局面は、`aux_events` の `move`・`pass` を初期局面から順に再生して作る。
+- 各事象の後の局面を、その事象の ply に1を足した ply で並べる。`terminal` で止める。
+- 手番側に合法手が無い局面（パスが必要な局面）は、パスの事象が記録される前の状態として残る。評価では `excluded_no_move` として外す。
+
+### 厳密読みの規約（`solve_exact_root()`）
+
+- 手番側の全合法手について、その手を指した後の局面を全窓の alpha-beta で完全読みし、終局時の石数差（手番側の石数マイナス相手の石数）を求める。空きマスは石数に数えない（`relabel` の exact と同じ規約）。
+- 上限はノード数だけで決める（合法手の合計ノード数が `--max-nodes` に達したら打ち切り、`completed` を偽にする）。時間では決めないため、同じ入力なら結果は再現する。
+- 計算時間の実測（作業データ、1局面あたり。ノード数は約 6.6 μs/ノード）:
+
+| 残り空き | 1局面の計算時間（目安） | 扱い |
+|---|---|---|
+| 6 | 約 1 ms | 評価対象 |
+| 8 | 約 4 ms | 評価対象 |
+| 10 | 約 84 ms | 評価対象 |
+| 12 | 約 0.8 秒（最大 約 6 秒） | 評価対象（上限は `--max-nodes 2000000`、約 14 秒以内） |
+| 14 | 約 127 秒（1,870 万ノード） | 対象外（1局面でも時間が大きすぎる） |
+
+- 残り空き 14 以上は評価の対象から外す。残り空き 12 以下の範囲で、ノード上限に達した局面は `excluded_budget` として数える（今回の実測では 0 件）。
+
+### 参照教師と照合
+
+- 参照教師（`reference_teacher_move()`）は、合法手を1手指した後の固定深さ（既定 3 手）の alpha-beta で、標準の 8x8 重み付き盤評価により手を選ぶ。同点は合法手の並びで先の手。
+- これは非 exact の基準線であり、relabel の強い教師（engine manifest を使う教師）の代わりではない。強い教師の精度は後述の残件で測る。
+- 照合（`score_teacher_move()`）: 最善値を全合法手の厳密値の最大とし、教師の手の厳密値との差を regret（0 以上）とする。`best_match` は教師の手が最善値と同点なら真（最善手の集合に含まれる）。`wdl_match` は教師の手の厳密値の符号（勝ち・引き分け・負け）と最善値の符号が一致するか。教師の手が合法手に無い時は照合できず `illegal_teacher` として数える。
+
+### 集計と指標
+
+| 指標 | 意味 |
+|---|---|
+| `positions` | 入力の局面数 |
+| `excluded_budget` | 厳密読みがノード上限に達した局面数（評価から外す） |
+| `excluded_no_move` | 手番側に合法手が無い局面数（評価から外す） |
+| `evaluated` | 教師の手と照合した局面数（率と平均の分母） |
+| `best_match_rate` | 最善手（最善値と同点の手を含む）と一致した割合 |
+| `wdl_match_rate` | 勝敗の符号が一致した割合 |
+| `regret_mean` | regret の平均（regret MAE。最善との石差の平均） |
+| `regret_max` | regret の最大値 |
+| `exact_nodes`・`exact_ms_total`・`exact_ms_max` | 厳密読みのノード数・経過時間（合計と最大） |
+
+- 残り空きマス数ごとの集計を `empties_<k>_` の接頭辞で併せて出す。
+
+### CLI
+
+- `kadoka_holdout_extract_tool`: PGN（引数で受ける。リポジトリ内のデータは使わない）から、残り空き範囲の局面を抜き出し、対局単位で holdout と train の BoardState JSONL に分けて書く。`--empties MIN-MAX`（既定 1-16）・`--holdout-permille`（既定 100）・`--seed`（既定 1）・`--holdout-out`・`--train-out` を受ける。件数を key=value で出す。
+- `kadoka_holdout_eval_tool`: holdout の BoardState JSONL を読み、厳密読みと参照教師の手を照合して集計を key=value で出す。`--max-nodes`（既定 2000000）・`--teacher-depth`（既定 3）・`--limit` を受ける。
+
+### 作業データでの実行（リポジトリ外）
+
+- 作業データは年別の PGN 50 件（138,599 局。変換できた局は 138,186 局）。出力は作業用ディレクトリに置き、リポジトリには入れない。
+- 抽出（残り空き 1〜16、`holdout_permille=100`、`seed=1`）: holdout は 13,776 局・234,619 局面、train は 124,278 局・2,117,037 局面。両者に共通の対局は 0 件（対局 ID の交わりで確認）。残り空きごとの holdout 件数は 1 空きで 16,918、16 空きで 13,915 である。
+- 評価（残り空き 1〜12 の各 60 局面、計 720 局面を `seed=1` で無作為抽出。残り空き 13 以上は計算時間の都合で抽出しない）:
+
+| 残り空き | 評価 | 手番パス（除外） | 最善手一致率 | regret 平均 | regret 最大 |
+|---|---|---|---|---|---|
+| 1 | 51 | 9 | 1.000 | 0.00 | 0 |
+| 2 | 53 | 7 | 1.000 | 0.00 | 0 |
+| 3 | 45 | 15 | 1.000 | 0.00 | 0 |
+| 4 | 52 | 8 | 1.000 | 0.00 | 0 |
+| 5 | 52 | 8 | 0.481 | 5.35 | 26 |
+| 6 | 58 | 2 | 0.707 | 3.33 | 40 |
+| 7 | 58 | 2 | 0.690 | 2.26 | 18 |
+| 8 | 59 | 1 | 0.373 | 5.75 | 24 |
+| 9 | 58 | 2 | 0.569 | 2.57 | 16 |
+| 10 | 57 | 3 | 0.439 | 4.77 | 24 |
+| 11 | 60 | 0 | 0.600 | 4.03 | 42 |
+| 12 | 60 | 0 | 0.483 | 5.53 | 40 |
+
+- 全体: `positions=720`・`excluded_budget=0`・`excluded_no_move=57`・`illegal_teacher=0`・`evaluated=663`・`best_match_rate=0.6818`・`wdl_match_rate=0.9095`・`regret_mean=2.92`・`regret_max=42`。厳密読みの合計は約 161 秒（24,257,958 ノード）、1局面の最大は約 5.8 秒。
+- 残り空き 1〜4 の一致率が 1.000 なのは、合法手が少なく選択の余地が小さいためである（評価数が少ないことに注意）。
+
+### 既知の制限
+
+- 評価した教師は固定深さの参照教師だけである。relabel の強い教師（engine の探索結果）の精度は、この環境に engine の manifest が無いため測っていない。
+- 教師の手を外部ファイルから読む経路は無い。強い教師の評価は、同じ BoardState を `kadoka_relabel_tool` に与えた結果から手を取り出す入口を追加して行う。
+- 残り空き 13 以上は、1局面の厳密読みが数分かかるため評価していない。残り空き 14 は 1 局面で約 127 秒（1,870 万ノード）であった。
+- 手番側に合法手が無い局面は、パスの扱いで評価から外す（57 件、約 8%）。
+
 ## 未実装（残件）
 
 - 探索エンジン自体の深さごとの記録の生成。`StrongSearchTrace` の入力型と変換は作ったが、反復深化探索を実際に動かして trace を埋める経路は未実装である（既存の `RelabelEngineResult` は深さを1つ（`metrics.depth`）しか持たないため）。
-- exact holdout による teacher 精度評価（best move match・regret MAE 等）。実データが必要で、この環境では実施できないため保留。評価の入口も未実装。
+- 強い教師（relabel の engine 結果）の exact holdout 評価。engine の manifest が要るため、この環境では未実施。教師の手を外部ファイルから読む入口も未実装（参照教師の評価は「exact holdout による teacher 精度評価」の節）。
 - 側ごとの JSON Lines を Dataset Pool の artifact として登録する経路（上の「未決（残件）」を参照）。
 
 ## 関連コード
 
 - `src/kadoka_othello/teacher_label.hpp` / `src/teacher_label.cpp`（T1 の判定 `judge_strong_search()` と割り当て `build_strong_teacher_label()` を含む）
+- `src/kadoka_othello/holdout_eval.hpp` / `src/kadoka_othello/holdout_eval.cpp`（対局単位の分割・局面の再生・厳密読み・参照教師・照合と集計）
+- `src/tests/holdout_eval_tests.cpp`（`kadoka_holdout_eval_tests`。分割の決定性・範囲の両端・再生の ply・1手局面の厳密値・素朴な全探索との一致・予算の打ち切り・照合の一致と regret・集計）
+- `src/tools/holdout_extract_tool.cpp`（`kadoka_holdout_extract_tool`）・`src/tools/holdout_eval_tool.cpp`（`kadoka_holdout_eval_tool`）
 - `src/tests/teacher_label_tests.cpp`（`kadoka_teacher_label_tests`。T1 の採用・閾値の境界・反転・境界不完全・PV/ノード欠落・T0 優先・JSON 往復を検査する。探索の trace の変換（止まった反復・深さの欠け・完了が無い時）と、family 単位の書き出し（側の混入が無いこと・family_id 欠落の拒否）も検査する）
 - `src/kadoka_othello/candidate_coverage.hpp` / `src/kadoka_othello/candidate_coverage.cpp`
 - `src/tests/candidate_coverage_tests.cpp`（`kadoka_candidate_coverage_tests`。hard negative の枠・上限・決定性・不正入力を含む）
