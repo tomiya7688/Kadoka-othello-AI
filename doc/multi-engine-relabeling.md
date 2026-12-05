@@ -75,6 +75,19 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 
 未実施: 外部 engine（Edax 等）の adapter と、batch evaluate の専用フック、性能ベンチマーク。外部 engine はライセンスを確認したうえで、この pool に差し込む。
 
+## Relabel planner（#205）
+
+1局面ぶんの評価計画を決める純粋関数。`src/kadoka_othello/relabel_planner.*` に置く。乱数を使わず、同じ入力からは同じ計画と JSON を作る。
+
+- 候補モード: 合法手の数が `full_legal_cap` 以下なら `full_legal`。超えて負例の枠があれば `top_k_plus_random_negatives`、無ければ `top_k`。`played_plus_top_k`・`hard_negative_probe` は呼び出し側が指定する。
+- 達成できる教師レベル: exact の対象で exact が有効なら T0、engine が2つ以上なら T2、1つなら T3。
+- 状態: 達成レベルが要求レベル以上なら `complete`。足りなければ `partial` とし、`usable_level` に達成レベルを入れる。partial は完全ラベルと混同しない。
+- 予算の検査: engine 数・nodes・exact ノードの上限を超えたら `over_budget` と超過した上限名（`max_engines`・`max_nodes`・`exact_nodes`）を返す。`over_budget` の計画は実行しない。
+- 中断再開の識別子 `work_id` は `局面|モード|要求レベル|seed` から決まる。
+- 見込みと実績は `compare_plan_to_actual()` で比べる（nodes の比を返す）。
+
+未実施: 経過時間（`max_elapsed_ms`）の見込み（実行時に上限を強制する）、`relabel_positions()` への計画の接続（現状は runner が従来の budget で動く）。
+
 ## Active selection
 
 #2で実装した `select_reanalysis_samples()` をそのまま利用する。
