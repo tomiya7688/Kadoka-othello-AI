@@ -47,6 +47,7 @@
 | [定石 adapter（general opening book）](opening-book-adapter.md) | 8x8 の序盤で定石を引き、候補を選び、外れたら midgame へ渡す adapter の設計を定める（Issue #326）。定石の中身と contract（#440・#391）は未実装で保留。 |
 | [Phase Profile（局面 phase と評価 weight の blend）](phase-profile.md) | 有段者型AIの序盤・中盤・偶数理論・終盤の切り替えを、root position から決まる phase と連続 blend として定める（Issue #327）。評価器（#328〜#330）と strategy asset（#439）は未実装で、注入の形に留める。 |
 | [中盤評価器（解放度中心の midgame evaluator）](midgame-evaluator.md) | 有段者型AIの中盤の主評価器を、解放度（unique 数を標準、sum は別名）を中心に定める。候補ごとの raw feature・寄与・診断を純粋関数で出し、深い探索は使わない（Issue #328）。IAIEngine への接続と stable primitive（#394）は未接続。 |
+| [偶数理論 / parity evaluator（空き領域分解と parity heuristic）](parity-evaluator.md) | 有段者型AIの終盤の偶数理論を、4 近傍の空き領域分解・着手後の再分解・相手の到達可能性・即時 pass・逆 parity の信頼度で定量化する。候補ごとの score と診断を純粋関数で出す（Issue #329）。weight の最終値は #333、共通 primitive は #394 へ委ねる。 |
 | [Position Identity](position-identity.md) | （要約なし） |
 | [Random AI](random-ai.md) | Random AI（`kadoka.random`）を、合法手の一様 sampler として固定し、他の character AI と比べる基準（control）にする（Paren |
 | [AI Runtime / AI Creator境界](runtime-creator-boundary.md) | （要約なし） |

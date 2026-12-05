@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 有段者型AIの「序盤は定石 / 中盤は解放度 / 終盤は偶数理論 / 最後は石数」の切り替えを、再現できる phase profile として定める（Issue #327）。
-- 状態: phase の判定（root position から一意に決める）、連続 blend、定石 book-off の扱い、閾値の検査、設定の canonical 文字列と fingerprint、診断（`phase.*`）は実装済み。中盤の評価器（#328）は [中盤評価器](midgame-evaluator.md) として純粋関数で実装済み。偶数理論・終盤の評価器（#329・#330）と strategy asset（#439）は本リポジトリに無いため、評価器は注入の形に留めている。
+- 状態: phase の判定（root position から一意に決める）、連続 blend、定石 book-off の扱い、閾値の検査、設定の canonical 文字列と fingerprint、診断（`phase.*`）は実装済み。中盤の評価器（#328）は [中盤評価器](midgame-evaluator.md) として純粋関数で実装済み。偶数理論の評価器（#329）は [偶数理論 / parity evaluator](parity-evaluator.md) として純粋関数で実装済み。終盤の評価器（#330）と strategy asset（#439）は本リポジトリに無いため、注入の形に留めている。
 - 最終確認日: 2026-12-05
 - 関連文書: [定石 adapter（general opening book）](opening-book-adapter.md)（定石の状態を渡す側）、[Position Identity](position-identity.md)、[Canonical Core API](core-api.md)。
 - 範囲: 8x8 盤面で、root position の手数・空きマス数・定石の状態から、phase と評価 weight の blend を決めること。
@@ -144,7 +144,7 @@ opening_weight  = 0
 
 ## 注入の範囲
 
-本リポジトリには #328・#329・#330 の評価器が無い。このため、本 Issue では次の範囲に限る。
+本 Issue の時点では #328・#329・#330 の評価器が無かった。#328 と #329 は後に実装済み（[中盤評価器](midgame-evaluator.md)・[偶数理論](parity-evaluator.md)）。このため、本 Issue では次の範囲に限る。
 
 - phase の判定と blend の値、診断、設定の検査と再現性まで
 - 評価器は、blend の weight を掛けて合計する呼び出し側へ渡す形にする（weight の掛け方は各評価器の Issue で決める）
