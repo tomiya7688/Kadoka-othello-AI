@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 有段者型AIの「序盤は定石 / 中盤は解放度 / 終盤は偶数理論 / 最後は石数」の切り替えを、再現できる phase profile として定める（Issue #327）。
-- 状態: phase の判定（root position から一意に決める）、連続 blend、定石 book-off の扱い、閾値の検査、設定の canonical 文字列と fingerprint、診断（`phase.*`）は実装済み。中盤・偶数理論・終盤の評価器（#328・#329・#330）と strategy asset（#439）は本リポジトリに無いため、評価器は注入の形に留めている。
+- 状態: phase の判定（root position から一意に決める）、連続 blend、定石 book-off の扱い、閾値の検査、設定の canonical 文字列と fingerprint、診断（`phase.*`）は実装済み。中盤の評価器（#328）は [中盤評価器](midgame-evaluator.md) として純粋関数で実装済み。偶数理論・終盤の評価器（#329・#330）と strategy asset（#439）は本リポジトリに無いため、評価器は注入の形に留めている。
 - 最終確認日: 2026-12-05
 - 関連文書: [定石 adapter（general opening book）](opening-book-adapter.md)（定石の状態を渡す側）、[Position Identity](position-identity.md)、[Canonical Core API](core-api.md)。
 - 範囲: 8x8 盤面で、root position の手数・空きマス数・定石の状態から、phase と評価 weight の blend を決めること。

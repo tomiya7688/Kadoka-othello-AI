@@ -1,0 +1,174 @@
+# 中盤評価器（解放度中心の midgame evaluator）
+
+> この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
+
+## 要約
+
+- 目的: 有段者型AIの中盤（MIDGAME）の主評価器を定める。中心は解放度（openness）で、解放度を第一判断、mobility・潜在 mobility・frontier・位置の安全性を補助判断にする（Issue #328）。
+- 状態: 候補手ごとの raw feature、weight 付きの寄与、mid_score、診断項目を純粋関数として実装済み。深い探索は使わない（相手の応手は 1 手分だけ見る）。IAIEngine への接続と、#394 の stable primitive・#403 の最適化版は本リポジトリに無いため未接続。
+- 最終確認日: 2026-12-05
+- 関連文書: [Phase Profile](phase-profile.md)（中盤 weight を渡す側）、[ScoreValue](score-value.md)（score の意味と視点）、[定石 adapter](opening-book-adapter.md)（外れた後に midgame へ渡す側）、[Canonical Core API](core-api.md)。
+- 範囲: 8x8 盤面で、手番のプレイヤーの全合法手を評価し、候補ごとの raw feature・寄与・mid_score を返すこと。
+- 対象外: 探索（minimax・alpha-beta）、終盤の石数評価、偶数理論の評価（#329）、終盤（#330）、bitboard 等の最適化（#403 の後）、strategy asset への保存（#439）、IAIEngine としての接続。
+
+## 目的と基本フロー
+
+中盤の手は「石を多く取る」ではなく「相手に打てる場所を増やさず、自分の石を内側に保つ」ことで選ぶ。解放度の小さい手（内側の空きに接する手）を第一に選び、補助 feature で同点を崩す。
+
+```text
+board + side_to_move（候補手は受け取らない）
+  -> rules::legal_moves で合法手を派生する
+  -> 候補ごとに board の copy へ手を適用する
+  -> raw feature を作る（解放度・相手の合法手数・潜在 mobility・frontier・隅・X/C・安定石・石数）
+  -> enable_reply_openness なら相手の各合法手の後の解放度の最小値を 1 手分だけ求める
+  -> 各 feature に weight を掛けて寄与にする
+  -> 寄与の合計を mid_score とし、ScoreValue（Heuristic・SideToMove）にする
+```
+
+## 解放度の定義
+
+解放度の定義は 2 つあり、名前を分けて管理する。混ぜて使わない。
+
+| 名前 | 定義 | 使い道 |
+| --- | --- | --- |
+| `openness_unique_post`（標準） | 返った石に 8 近傍で接する、着手後も空いているマスの unique 数 | 標準の評価に使う。小さいほど良い |
+| `openness_sum_pre`（互換） | 着手前の盤面で、各返却石の周囲の空きを個別に数えた和 | 資料との比較用。`enable_sum_pre_metric` が true の時だけ計算し、判断には使わない |
+
+- 同じ空きが複数の返却石に接しても、標準は 1 回だけ数える。互換は重複を数えるため、標準以上になる（`openness_unique_post <= openness_sum_pre`）。
+- 着手したマスは、標準では着手後に埋まっているので数えない。互換では着手前は空きなので、返却石の周囲にあれば数える（互換の定義どおり）。
+- 中割り（`is_zero_openness`）は標準の解放度が 0 の手とする。`flipped_count` は返した石の数で、大量返しを加点しないために weight を 0 にした石数（`disc_gain`）と分けて持つ。
+
+## 特徴量と寄与
+
+| feature | 定義 | 寄与（weight の既定値） | 向き |
+| --- | --- | --- | --- |
+| `openness_unique_post` | 上の標準解放度 | `-1.0` / マス | 小さいほど良い |
+| `opp_mobility` | 着手後の相手の合法手数 | `-1.0` / 手 | 小さいほど良い |
+| `pass_pressure` | 相手の合法手が 0 の時だけ 1 | `+6.0` | 大きいほど良い |
+| `opp_best_openness` | 相手の各合法手の後の解放度の最小値（1 応答） | `+0.5` / マス | 大きいほど良い |
+| `potential_delta` | 自分の潜在 mobility - 相手の潜在 mobility | `+0.5` / 単位 | 大きいほど良い |
+| `frontier_delta` | 自分の frontier 石の増加数（着手後 - 着手前） | `-0.7` / 石 | 増えるほど悪い |
+| `corner_gain` | 今回の手で隅を取った数 | `+8.0` | 大きいほど良い |
+| `corner_concession` | 着手前は相手が打てず、着手後に相手が打てるようになった隅の数 | `-10.0` / 隅 | 小さいほど良い |
+| `unsafe_x` | 隣接隅が空の自分の X 石の数 | `-6.0` / 石 | 小さいほど良い（soft） |
+| `unsafe_c` | 隣接隅が空の自分の C 石の数 | `-3.0` / 石 | 小さいほど良い（soft） |
+| `safe_edge` | 自分の辺の石のうち、隅と C・X を除いたもの | `+0.3` / 石 | 大きいほど良い |
+| `stable_delta` | 自分の隅の石の増加数（隅は反転しないため確実に安定） | `+0.5` / 石 | 大きいほど良い |
+| `forced_pressure` | 相手の合法手がちょうど 1 手か | `+1.0` | 真の時に良い |
+| `is_zero_openness` | 標準解放度が 0（中割り） | `+1.0` | 真の時に良い |
+| `flipped_count` | 返した石の数（`disc_gain`） | `0.0` | 中盤では加点しない |
+| 石差 | 着手後の自分の石数 - 相手の石数（`disc_difference`） | `0.0` | 中盤では加点しない |
+
+- 符号は手番側から見て大きいほど良いように揃える（寄与の符号は表のとおり）。
+- weight はすべて `MidgameWeights` の明示フィールドで、魔法の数で隠さない。既定値は初期値であり、最終値は評価による調整で決める（未解決事項を参照）。
+- `pass_pressure` は `opp_mobility` とは別の寄与にする。相手の合法手 0 は即時の pass 圧力、1 は強制圧力として補助的に扱う。
+
+### 1 応答分析（opp_best_openness）
+
+- 候補手の後の相手の各合法手 r について、r の後の標準解放度（相手の手として数える）を求め、その最小値を `opp_best_openness` とする。
+- 相手は小さい解放度を選びたいと見て、この値が大きい候補を好む。full minimax ではなく、1 応答の feature である。
+- 相手に合法手が無い時は空にし、寄与は 0 にする（pass は `pass_pressure` が扱う）。
+- `enable_reply_openness` が false なら計算しない。計算 budget が厳しい時に無効化できる。
+
+### 潜在 mobility
+
+- 自分の潜在 mobility（`own_potential_mobility`）: 着手後、相手の石に 8 近傍で接する空きマスの unique 数。
+- 相手の潜在 mobility（`opp_potential_mobility`）: 着手後、自分の石に 8 近傍で接する空きマスの unique 数。
+- `potential_delta` は前者から後者を引いた値とする。
+
+### frontier
+
+- frontier 石は、8 近傍に空きを 1 つ以上持つ石とする。
+- `frontier_delta` は、自分の frontier 石の数が着手後に着手前より増えた分とする。増えすぎる手を抑える。
+
+### 隅と X / C
+
+- 隅は (0,0)・(0,7)・(7,0)・(7,7) とする。
+- X 石は隅の斜め隣（例: (1,1)）、C 石は隅の辺の隣（例: (0,1)・(1,0)）とする。
+- X / C の危険は、対応する隅が空の時だけ数える。隅が既に自分の石なら、X / C を一律に減点しない。
+- `corner_concession` は、相手が隅へ打てる合法手の数が着手後に着手前より増えた分とする。隅を渡す手は強く減点する。
+- 位置の危険は soft にする。禁止（hard ban）にせず、weight で減点する。
+
+### 安定石
+
+- 本リポジトリに #394 の proven stable primitive が無いため、確実に安定な石として隅の石だけを数える。
+- 辺や内側の石を推測で安定石にしない（false positive を避けるため）。
+- 隅の石は必ず安定なので、`stable_delta` は `corner_gain` と重なる。重複加点を避けるため weight を小さくしている。
+
+### 石数
+
+- 中盤では石数で選ばない。`disc_gain` と `disc_difference` の weight は 0 にする。
+- 「たくさん取れる手を選ぶ」評価に戻らないことを、テストで固定する。
+
+## 入力と検査（fail closed）
+
+| 対象 | 検査 | 失敗時 |
+| --- | --- | --- |
+| 盤面 | 8x8 であること、全マスが有効な Cell であること | `std::invalid_argument` |
+| 候補手 | `rules::flips_for_move` で合法であること | `std::invalid_argument` |
+| 設定 | profile_id が空でなく英数字と `_ . -` だけであること、版が 1 以上であること、全 weight が有限であること | `std::invalid_argument` |
+| mid_score | 有限であること | `std::domain_error` |
+
+- 不正な入力は score の対象にせず例外にする。NaN や Inf の score を返さない。
+- 候補手は呼び出し側から受け取らず、盤面と手番から派生する。
+
+## 診断（inspect）
+
+候補ごとに次の値を出す。`midgame_diagnostic_fields` が名前付きの数値の列にする。
+
+- raw feature: `midgame.raw.*`（`flipped_count`・`openness_unique_post`・`is_zero_openness`・`opp_mobility`・`potential_delta`・`frontier_delta`・`corner_gain`・`opponent_corner_count`・`corner_concession`・`unsafe_x`・`unsafe_c`・`safe_edge`・`stable_delta`・`forced_pressure`・`disc_difference`。有効な時だけ `openness_sum_pre`・`opp_best_openness`）
+- 寄与: `midgame.contribution.*`（16 項目）
+- 合計: `midgame.mid_score`
+
+## 再現性と最適化
+
+- reference 実装（この文書と `src/kadoka_othello/midgame_evaluator.cpp`）を正とする（#403 の方針）。
+- 将来 bitboard や incremental 化する場合は、同一の局面集合で raw feature が完全一致することを要求する。
+- 評価は同じ入力に対して同じ結果を返す（乱数・時刻・探索状態に依存しない）。
+
+## テスト
+
+`src/tests/midgame_evaluator_tests.cpp`（CTest 名 `kadoka_midgame_evaluator_tests`）で次を検査する。
+
+- 標準の解放度（unique）と互換（sum_pre）が、同じ着手で別の値になること（手で数えた値 9 と 14）
+- 中割り（解放度 0）と、相手の合法手 0 による pass 圧力（全マス埋まった局面）
+- 解放度だけを評価に使う時、解放度の低い手の方が高く評価されること
+- 相手の合法手数（0 と多数）と、強制圧力のフラグ
+- X 打ちは、隣接隅が空の時だけ減点されること
+- 隅を既に取っている時、同じ X 打ちを一律に減点しないこと
+- C 打ちは、隣接隅が空の時だけ減点されること
+- 隅を取る手の加点と、安定石の数
+- 隅の譲渡（相手が隅へ打てるようになる手）の検出と減点
+- 大量返しの手が、解放度の低い中割りより高く評価されないこと
+- 全合法手の評価（順序・score の意味・視点・確からしさ）と、合法手が無い局面の空の結果
+- 不正な入力（非合法手・6x6 の盤面・NaN の weight・空の profile_id）の拒否
+- 診断項目の出力と mid_score の一致
+- 決定的に進めた対局の各局面での不変条件:
+  - 寄与の合計と mid_score の一致、有限であること
+  - 相手の合法手数と独立に数えた値の一致
+  - 強制圧力と pass 圧力のフラグの一致
+  - `openness_unique_post <= openness_sum_pre`
+  - 1 応答分析が、相手の各合法手の後の解放度の最小値と一致すること（1 手分だけの応答）
+  - 色の反転に対する対称性（盤面の色と手番を入れ替えると mid_score が一致する）
+
+## 判断記録
+
+| 判断 | 理由 |
+| --- | --- |
+| 解放度は unique 数を標準にし、sum は別名で管理する | 同じ空きを重複して数えると、接する石の多い手が不当に不利になるため。定義差の事故を防ぐため名前も分ける |
+| 相手の応答は 1 手分だけ見る | 深い探索を禁止するため。解放度の応答評価は 1 手で足りる |
+| 石数の weight は 0 にする | 中盤で「たくさん取る AI」に戻らないため。大量返しは解放度で罰する |
+| 安定石は隅の石だけを数える | #394 の primitive が無く、推測の安定石は false positive になるため |
+| X / C は soft にする | 隅の状態によっては危険でない場合があるため。隅が自分の石なら危険としない |
+| 寄与と raw feature を分ける | weight の調整と診断を、feature の定義と独立に行えるようにするため |
+| 候補手は盤面と手番から派生する | 呼び出し側の候補が不正でも、評価の対象を合法手に限るため |
+
+## 未解決事項
+
+- weight の最終値（#441 系の評価で決める）。既定値は初期値である
+- IAIEngine への接続と、Phase Profile の blend への掛け方（#328 の接続は後続で決める）
+- #394 の proven stable primitive への置き換え（本リポジトリに無い。来た時に `stable_delta` の定義を差し替える）
+- #384 の score semantics の詳細（本リポジトリでは ScoreValue の既存の定義を使う）
+- 偶数理論の評価（#329）と終盤の評価（#330）との境界の調整
+- 1 応答分析の計算 budget の実測値
+- bitboard・incremental の最適化（#403 の方針で後日、raw feature の完全一致を要求する）
