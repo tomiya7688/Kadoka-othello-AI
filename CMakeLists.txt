@@ -880,6 +880,25 @@ if(BUILD_TESTING)
         COMMAND kadoka_obake_maru_telemetry_tests
     )
 
+    add_executable(kadoka_obake_kadoka_telemetry_tests
+        src/tests/obake_kadoka_telemetry_tests.cpp
+    )
+
+    target_link_libraries(kadoka_obake_kadoka_telemetry_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    target_compile_definitions(kadoka_obake_kadoka_telemetry_tests
+        PRIVATE
+            KADOKA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
+    add_test(
+        NAME kadoka_obake_kadoka_telemetry_tests
+        COMMAND kadoka_obake_kadoka_telemetry_tests
+    )
+
     add_executable(kadoka_position_identity_tests
         src/tests/position_identity_tests.cpp
     )
