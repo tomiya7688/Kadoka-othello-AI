@@ -72,7 +72,8 @@ build\Release\kadoka_othello_ai_creator.exe analyze ^
 | legal final output | 合法手を知らない Maru でも、Game が拒否した手は同じ盤面で選び直し、局は最後まで進む |
 
 `inspect` の `last_rejected` 診断は、判定を記録する前の値を使う（#297 で修正。以前は記録の後の値を出していた）。
-regression artifact（JSON）は、League の記録形式を決めてから別の作業で作る（保留）。
+regression artifact は `src/tests/fixtures/obake_maru/behavior-artifact-001.json`（スキーマ `obake-maru-behavior-artifact-v1`）に置く。
+seed 77 の 8x8 trace（40 手）、seed 2026 の 300 回の異なるマス数、seed 1〜1500 の reject memory の一致数（直前の手と 2 回目の手が同じ回数と、初見 engine の基準）を書く。テストは生成結果を fixture と一字一句比べ、差があれば生成結果を標準エラーに出して失敗する。
 
 ## Telemetry と役割 metadata（#298）
 
@@ -96,4 +97,5 @@ participant の同一性は League が manifest と metadata の内容から作�
 
 ### 未完了（保留）
 
-- League での実際の登録と、実対局の telemetry の記録は保留する。
+- League identity（完了）: 6 盤面・seed 9401 で `registry-add`（role `standard`、checkpoint `obake-maru-0`、manifest `src/packages/obake_maru/manifest.json`）を行い、participant `kadoka.obake_maru@0.1.0:b6:s9401:h1b4facf20f16b48b` を得た。同じ registry に `obake_kadoka`（seed 9402）と `random`（seed 9403）を登録し、`registry-run round_robin 6 2 9401` で自己対局 12 局を行った。`registry-check` は 3 件すべて利用可能と判定した。registry と対局記録はリポジトリへ入れない。
+- League の対局記録へ telemetry を書き出すことは、この単位の範囲外（保留）。

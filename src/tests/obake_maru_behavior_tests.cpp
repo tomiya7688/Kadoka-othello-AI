@@ -1,8 +1,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <fstream>
 #include <iostream>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -136,6 +138,110 @@ void test_final_output_is_legal_after_retries() {
 
 }  // namespace
 
+/*
+{
+  "責務": { "BehaviorArtifact": "Maru の決定的な振る舞いの要約を保持する（#297）" },
+  "フィールド": {
+    "trace": "固定 seed で同じ盤面を 40 回選んだ手の列",
+    "distinct_spread": "seed 2026 で 300 回選んだ時に現れた異なるマスの数",
+    "retried_same": "2 回目の選択が直前の手と同じになった回数（reject memory の効き）",
+    "fresh_same": "初見の engine が同じ手を選んだ回数（基準）",
+    "reject_seeds": "reject memory を調べた seed 数"
+  },
+  "副作用": "なし",
+  "補足": ["数値は固定 seed から決まるので、同じ実装なら毎回同じ値になる"]
+}
+*/
+struct BehaviorArtifact {
+    std::vector<Position> trace;
+    std::size_t distinct_spread = 0;
+    std::size_t retried_same = 0;
+    std::size_t fresh_same = 0;
+    std::size_t reject_seeds = 0;
+};
+
+/*
+{
+  "責務": { "measure_behavior": "Maru の振る舞いを、テストと同じ条件で測り直す（#297）" },
+  "処理": [
+    "8x8 の初期局面で、seed 77 の trace を 40 回取る",
+    "seed 2026 で 300 回選び、異なるマスの数を数える",
+    "seed 1..1500 で直前の手と 2 回目の手を比べ、初見 engine との一致率を取る"
+  ],
+  "戻り値": "BehaviorArtifact"
+}
+*/
+BehaviorArtifact measure_behavior() {
+    BehaviorArtifact artifact;
+    const Board board(8);
+    ObakeMaruAI first(77);
+    artifact.trace = trace_on_same_board(first, board, 40);
+
+    ObakeMaruAI spread(2026);
+    std::set<std::pair<std::size_t, std::size_t>> distinct;
+    for (const Position move : trace_on_same_board(spread, board, 300)) {
+        distinct.insert({move.row, move.col});
+    }
+    artifact.distinct_spread = distinct.size();
+
+    constexpr std::uint64_t kSeeds = 1500;
+    artifact.reject_seeds = kSeeds;
+    for (std::uint64_t seed = 1; seed <= kSeeds; ++seed) {
+        ObakeMaruAI engine(seed);
+        const Position first_move = *ai_output_selected_move(
+            engine.think(AIInput{&board, Player::Black, {}}));
+        const AIInspection second = engine.inspect(AIInput{&board, Player::Black, {}});
+        if (*ai_output_selected_move(second.output) == first_move) ++artifact.retried_same;
+
+        ObakeMaruAI fresh(seed + 1000000);
+        if (*ai_output_selected_move(fresh.think(AIInput{&board, Player::Black, {}})) == first_move) {
+            ++artifact.fresh_same;
+        }
+    }
+    return artifact;
+}
+
+/*
+{
+  "責務": { "behavior_artifact_json": "振る舞いの要約を、固定の書式の JSON 文字列にする（#297）" },
+  "戻り値": "regression artifact の JSON 文字列（末尾に改行）",
+  "補足": ["キーの順と空白は固定し、fixture と一字一句比べられるようにする"]
+}
+*/
+std::string behavior_artifact_json() {
+    const BehaviorArtifact artifact = measure_behavior();
+    std::ostringstream out;
+    out << "{\n  \"schema\": \"obake-maru-behavior-artifact-v1\",\n";
+    out << "  \"trace_seed\": 77,\n  \"trace_board\": 8,\n";
+    out << "  \"trace\": [";
+    for (std::size_t i = 0; i < artifact.trace.size(); ++i) {
+        out << (i == 0 ? "" : ", ") << "[" << artifact.trace[i].row << ", " << artifact.trace[i].col << "]";
+    }
+    out << "],\n";
+    out << "  \"spread\": {\"seed\": 2026, \"calls\": 300, \"distinct\": " << artifact.distinct_spread << "},\n";
+    out << "  \"reject_memory\": {\"seeds\": " << artifact.reject_seeds
+        << ", \"retried_same\": " << artifact.retried_same
+        << ", \"fresh_same\": " << artifact.fresh_same << "}\n";
+    out << "}\n";
+    return out.str();
+}
+
+// 振る舞いの要約が、リポジトリに置いた fixture と一致することを確かめる（回帰検出）
+void test_behavior_artifact_matches_fixture() {
+    const std::string path = std::string(KADOKA_SOURCE_DIR) +
+        "/src/tests/fixtures/obake_maru/behavior-artifact-001.json";
+    std::ifstream input(path);
+    KADOKA_REQUIRE(static_cast<bool>(input));
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    const std::string generated = behavior_artifact_json();
+    if (generated != buffer.str()) {
+        // 差分確認と fixture の更新のため、生成結果を標準エラーに出してから失敗させる
+        std::cerr << generated;
+        KADOKA_REQUIRE(generated == buffer.str());
+    }
+}
+
 int main() {
     try {
         test_fixed_seed_trace_replays();
@@ -143,6 +249,7 @@ int main() {
         test_immediate_reject_is_inferred_and_penalized();
         test_memory_is_forgotten_after_board_changes();
         test_final_output_is_legal_after_retries();
+        test_behavior_artifact_matches_fixture();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
