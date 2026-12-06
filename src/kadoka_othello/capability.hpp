@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -65,6 +66,8 @@ enum class CapabilityError {
     NotPlayerSelectableVariant,
     UnsupportedVariant,
     UnsupportedRole,
+    // 製品上の選択の許可一覧（ModePolicy）が、この AI の 10x10 プレイヤーを許さない（#310）
+    ModePolicyDenied,
 };
 
 /*
@@ -101,6 +104,40 @@ struct CapabilityCheck {
 [[nodiscard]] CapabilityCheck check_compatibility(
     const CapabilityDescriptor& capability,
     const MatchRequest& request);
+
+/*
+{
+  "責務": { "check_mode_selection": "宣言の互換性に加え、AI の id による製品上の選択の許可一覧（ModePolicy）を確かめる（#310）" },
+  "処理": [
+    "check_compatibility で技術上の対応を確かめる。拒否なら、その理由をそのまま返す",
+    "役割が Player で盤面が 10x10 の時は、AI の id が 10x10 の許可一覧に入っているかを確かめる",
+    "許可一覧に無ければ mode_policy_denied で拒否する。宣言の player_selectable_board_sizes が 10 を含んでいても拒否する"
+  ],
+  "引数": {
+    "ai_id": "AI package の id（manifest の id）。許可一覧の判定に使う",
+    "capability": "AI の宣言",
+    "request": "対局の要求"
+  },
+  "戻り値": { "CapabilityCheck": "判定結果と理由。許可一覧による拒否は ModePolicyDenied" },
+  "補足": [
+    "package 自身の自己申告だけでは 10x10 のプレイヤーに公開しない（#310 の ModeSelectionPolicy）",
+    "内部用途の役割（Benchmark・Teacher など）は許可一覧を受けない"
+  ]
+}
+*/
+[[nodiscard]] CapabilityCheck check_mode_selection(
+    std::string_view ai_id,
+    const CapabilityDescriptor& capability,
+    const MatchRequest& request);
+
+/*
+{
+  "責務": { "parse_ai_role_name": "役割の機械可読な名前（player・benchmark・teacher など）を AIRole にする（#311）" },
+  "引数": { "name": "役割の名前。大文字小文字は区別する" },
+  "戻り値": { "optional<AIRole>": "既知の名前なら役割。未知の名前なら空" }
+}
+*/
+[[nodiscard]] std::optional<AIRole> parse_ai_role_name(std::string_view name) noexcept;
 
 // 10x10 の対局でプレイヤーが選べるのは標準規則だけ（#153・#456）
 inline constexpr std::size_t kTenByTenBoardSize = 10;

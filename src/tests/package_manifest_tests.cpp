@@ -225,6 +225,43 @@ void test_load_from_file_sets_source_directory() {
     std::filesystem::remove_all(directory);
 }
 
+// 通常の対局の開始前に、10x10 のプレイヤーを許可一覧で判定する。拒否は読み込みの前に理由付きで起こる（#311）
+void test_admission_gates_ten_by_ten_player_before_play() {
+    const AIPackageManifest random = parse_ai_manifest(kV1Random, ".");
+    const char* kV1Maru = R"({
+  "id": "kadoka.obake_maru",
+  "name": "Obake Maru",
+  "version": "1.0.0",
+  "protocol_version": 1,
+  "board_sizes": [6, 8, 10],
+  "interface": "native",
+  "entry": "builtin:kadoka.obake_maru",
+  "capabilities": ["move"]
+})";
+    const AIPackageManifest maru = parse_ai_manifest(kV1Maru, ".");
+
+    // 許可一覧に無い random は、10x10 のプレイヤーで拒否される。理由は固定の文字列になる
+    bool threw = false;
+    try {
+        require_ai_admission(random, MatchRequest{10, GameVariant::Standard, AIRole::Player});
+    } catch (const std::invalid_argument& error) {
+        threw = true;
+        KADOKA_REQUIRE(std::string(error.what()) ==
+                       "reject=not_player_selectable ai=kadoka.random board_size=10 role=player");
+    }
+    KADOKA_REQUIRE(threw);
+
+    // 同じ random でも、内部用途の役割と 6・8 のプレイヤーは通る
+    require_ai_admission(random, MatchRequest{10, GameVariant::Standard, AIRole::Benchmark});
+    require_ai_admission(random, MatchRequest{8, GameVariant::Standard, AIRole::Player});
+    require_ai_admission(random, MatchRequest{6, GameVariant::Standard, AIRole::Player});
+    // 許可一覧の AI は 10x10 のプレイヤーになれる
+    require_ai_admission(maru, MatchRequest{10, GameVariant::Standard, AIRole::Player});
+    // v1 の宣言は標準規則だけなので、ミゼールは規則の段階で拒否する
+    KADOKA_REQUIRE(check_ai_admission(maru, MatchRequest{10, GameVariant::Misere, AIRole::Player}).error ==
+                   CapabilityError::UnsupportedVariant);
+}
+
 // 成果物参照を持つ v2 の宣言を作る。artifacts の中身は呼び出し側が与える
 std::string v2_with_artifacts(const std::string& artifacts_json) {
     return std::string(R"({
@@ -348,6 +385,7 @@ int main() {
     try {
         test_v1_is_migrated_to_standard_all_roles();
         test_v1_allowlisted_ai_keeps_ten_by_ten_player();
+        test_admission_gates_ten_by_ten_player_before_play();
         test_v2_ten_by_ten_player_requires_allowlist();
         test_v2_reads_structured_capability();
         test_v2_rejects_unknown_top_level_key();

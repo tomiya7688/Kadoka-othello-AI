@@ -1,5 +1,6 @@
 #include <exception>
 #include <iostream>
+#include <optional>
 
 #include "kadoka_othello/capability.hpp"
 
@@ -90,6 +91,47 @@ void test_check_role_and_names() {
     KADOKA_REQUIRE(capability_error_name(CapabilityError::None) == "none");
 }
 
+// 製品上の許可一覧は AI の id で判定する。宣言が 10 を選べると言っても、一覧に無い AI は 10x10 のプレイヤーにしない（#310）
+void test_mode_selection_applies_allowlist_by_id() {
+    CapabilityDescriptor declared = full_descriptor();
+    declared.player_selectable_board_sizes = {8, 10};
+
+    const auto denied = check_mode_selection(
+        "kadoka.random", declared, MatchRequest{10, GameVariant::Standard, AIRole::Player});
+    KADOKA_REQUIRE(!denied.ok);
+    KADOKA_REQUIRE(denied.error == CapabilityError::ModePolicyDenied);
+    KADOKA_REQUIRE(capability_error_name(denied.error) == "mode_policy_denied");
+
+    // 許可一覧の AI は、同じ宣言で 10x10 のプレイヤーになれる
+    KADOKA_REQUIRE(check_mode_selection(
+        "kadoka.obake_maru", declared, MatchRequest{10, GameVariant::Standard, AIRole::Player}).ok);
+    // 内部用途の役割は、許可一覧を受けない
+    KADOKA_REQUIRE(check_mode_selection(
+        "kadoka.random", declared, MatchRequest{10, GameVariant::Standard, AIRole::Benchmark}).ok);
+    // 6x6・8x8 のプレイヤーは、一覧に無い AI でも技術上の対応があれば通る
+    KADOKA_REQUIRE(check_mode_selection(
+        "kadoka.random", declared, MatchRequest{8, GameVariant::Standard, AIRole::Player}).ok);
+
+    // 技術上の拒否は、許可一覧より先に、その理由で返す
+    CapabilityDescriptor eight_only = full_descriptor();
+    eight_only.supported_board_sizes = {8};
+    eight_only.player_selectable_board_sizes = {8};
+    KADOKA_REQUIRE(check_mode_selection(
+        "kadoka.obake_maru", eight_only, MatchRequest{10, GameVariant::Standard, AIRole::Player})
+                       .error == CapabilityError::UnsupportedBoardSize);
+    KADOKA_REQUIRE(check_mode_selection(
+        "kadoka.random", eight_only, MatchRequest{8, GameVariant::Standard, AIRole::Player}).ok);
+}
+
+// 役割の名前は機械可読な文字列で決まり、未知の名前は拒否される（#311）
+void test_parse_ai_role_name() {
+    KADOKA_REQUIRE(parse_ai_role_name("player") == std::optional<AIRole>(AIRole::Player));
+    KADOKA_REQUIRE(parse_ai_role_name("benchmark") == std::optional<AIRole>(AIRole::Benchmark));
+    KADOKA_REQUIRE(parse_ai_role_name("trainer_support") == std::optional<AIRole>(AIRole::TrainerSupport));
+    KADOKA_REQUIRE(!parse_ai_role_name("Player").has_value());
+    KADOKA_REQUIRE(!parse_ai_role_name("").has_value());
+}
+
 }  // namespace
 
 int main() {
@@ -100,6 +142,8 @@ int main() {
         test_ten_by_ten_allowlist_by_id();
         test_unknown_capability_version_is_rejected();
         test_check_role_and_names();
+        test_mode_selection_applies_allowlist_by_id();
+        test_parse_ai_role_name();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

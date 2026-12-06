@@ -130,4 +130,50 @@ struct AIPackageManifest {
 
 [[nodiscard]] std::string package_interface_name(AIPackageInterface type);
 
+/*
+{
+  "責務": { "migrate_v1_capability": "v1 の board_sizes から v2 の宣言を作る（#445 の移行規則・#153 の許可一覧）" },
+  "処理": [
+    "対応盤面は board_sizes と同じにする",
+    "選択可能盤面は board_sizes と同じにし、ただし許可一覧に無い AI からは 10x10 を外す",
+    "対応規則は標準規則だけにする",
+    "役割は全役割を許可する（v1 には役割の宣言が無いため）"
+  ],
+  "引数": {
+    "ai_id": "AI package の id（許可一覧の判定に使う）",
+    "board_sizes": "v1 の盤面一覧"
+  },
+  "戻り値": { "CapabilityDescriptor": "移行後の宣言" }
+}
+*/
+[[nodiscard]] CapabilityDescriptor migrate_v1_capability(
+    std::string_view ai_id,
+    const std::vector<std::size_t>& board_sizes);
+
+/*
+{
+  "責務": { "check_ai_admission": "manifest の AI が対局の要求で使えるかを、製品上の許可一覧も含めて確かめる（#311）" },
+  "引数": {
+    "manifest": "検証済みの宣言",
+    "request": "対局の要求"
+  },
+  "戻り値": { "CapabilityCheck": "判定結果と理由" },
+  "補足": ["読み込みの前に呼ぶ。AI の実体・モデル・外部プロセスは作らない"]
+}
+*/
+[[nodiscard]] CapabilityCheck check_ai_admission(const AIPackageManifest& manifest, const MatchRequest& request);
+
+/*
+{
+  "責務": { "require_ai_admission": "対局の要求で AI が使えなければ、機械可読な理由を含めて拒否する（#311）" },
+  "引数": {
+    "manifest": "検証済みの宣言",
+    "request": "対局の要求"
+  },
+  "副作用": "なし",
+  "エラー": { "invalid_argument": "拒否された時。メッセージは reject=<理由> ai=<id> board_size=<n> role=<役割> の形" }
+}
+*/
+void require_ai_admission(const AIPackageManifest& manifest, const MatchRequest& request);
+
 }  // namespace kadoka::othello

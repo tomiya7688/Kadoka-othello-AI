@@ -114,11 +114,7 @@ void reject_unknown_keys(const JsonValue& object, const std::set<std::string>& a
 }
 
 AIRole parse_role(const std::string& value) {
-    if (value == "player") return AIRole::Player;
-    if (value == "benchmark") return AIRole::Benchmark;
-    if (value == "teacher") return AIRole::Teacher;
-    if (value == "relabeler") return AIRole::Relabeler;
-    if (value == "trainer_support") return AIRole::TrainerSupport;
+    if (const auto role = parse_ai_role_name(value)) return *role;
     throw std::invalid_argument("unknown AI role: " + value);
 }
 
@@ -207,46 +203,6 @@ void validate_player_allowlist(std::string_view ai_id, const CapabilityDescripto
         throw std::invalid_argument(
             "10x10 player selection is not allowed for AI: " + std::string(ai_id));
     }
-}
-
-/*
-{
-  "責務": { "migrate_v1_capability": "v1 の board_sizes から v2 の宣言を作る（#445 の移行規則・#153 の許可一覧）" },
-  "処理": [
-    "対応盤面は board_sizes と同じにする",
-    "選択可能盤面は board_sizes と同じにし、ただし許可一覧に無い AI からは 10x10 を外す",
-    "対応規則は標準規則だけにする",
-    "役割は全役割を許可する（v1 には役割の宣言が無いため）"
-  ],
-  "引数": {
-    "ai_id": "AI package の id（許可一覧の判定に使う）",
-    "board_sizes": "v1 の盤面一覧"
-  },
-  "戻り値": { "CapabilityDescriptor": "移行後の宣言" }
-}
-*/
-CapabilityDescriptor migrate_v1_capability(
-    std::string_view ai_id,
-    const std::vector<std::size_t>& board_sizes) {
-    CapabilityDescriptor capability;
-    capability.supported_board_sizes = board_sizes;
-    capability.player_selectable_board_sizes = board_sizes;
-    // 許可一覧に無い AI は 10x10 をプレイヤーに選ばせない（安全側の既定値）
-    if (!is_ten_by_ten_player_allowed(ai_id)) {
-        auto& selectable = capability.player_selectable_board_sizes;
-        selectable.erase(std::remove(selectable.begin(), selectable.end(), kTenByTenBoardSize),
-                         selectable.end());
-    }
-    capability.supported_variants = {GameVariant::Standard};
-    capability.roles = {
-        AIRole::Player,
-        AIRole::Benchmark,
-        AIRole::Teacher,
-        AIRole::Relabeler,
-        AIRole::TrainerSupport,
-    };
-    capability.capability_version = 1;
-    return capability;
 }
 
 void parse_common(const JsonValue& root, AIPackageManifest& manifest) {
@@ -486,6 +442,90 @@ std::string render_manifest_v2(const AIPackageManifest& manifest) {
 }
 
 }  // namespace
+
+/*
+{
+  "責務": { "migrate_v1_capability": "v1 の board_sizes から v2 の宣言を作る（#445 の移行規則・#153 の許可一覧）" },
+  "処理": [
+    "対応盤面は board_sizes と同じにする",
+    "選択可能盤面は board_sizes と同じにし、ただし許可一覧に無い AI からは 10x10 を外す",
+    "対応規則は標準規則だけにする",
+    "役割は全役割を許可する（v1 には役割の宣言が無いため）"
+  ],
+  "引数": {
+    "ai_id": "AI package の id（許可一覧の判定に使う）",
+    "board_sizes": "v1 の盤面一覧"
+  },
+  "戻り値": { "CapabilityDescriptor": "移行後の宣言" }
+}
+*/
+CapabilityDescriptor migrate_v1_capability(
+    std::string_view ai_id,
+    const std::vector<std::size_t>& board_sizes) {
+    CapabilityDescriptor capability;
+    capability.supported_board_sizes = board_sizes;
+    capability.player_selectable_board_sizes = board_sizes;
+    // 許可一覧に無い AI は 10x10 をプレイヤーに選ばせない（安全側の既定値）
+    if (!is_ten_by_ten_player_allowed(ai_id)) {
+        auto& selectable = capability.player_selectable_board_sizes;
+        selectable.erase(std::remove(selectable.begin(), selectable.end(), kTenByTenBoardSize),
+                         selectable.end());
+    }
+    capability.supported_variants = {GameVariant::Standard};
+    capability.roles = {
+        AIRole::Player,
+        AIRole::Benchmark,
+        AIRole::Teacher,
+        AIRole::Relabeler,
+        AIRole::TrainerSupport,
+    };
+    capability.capability_version = 1;
+    return capability;
+}
+
+/*
+{
+  "責務": { "check_ai_admission": "manifest の AI が対局の要求で使えるかを、製品上の許可一覧も含めて確かめる（#311）" },
+  "処理": [
+    "manifest の id と宣言を check_mode_selection に渡す",
+    "読み込みの前に呼ぶ。AI の実体・モデル・外部プロセスは作らない"
+  ],
+  "引数": {
+    "manifest": "検証済みの宣言",
+    "request": "対局の要求（盤面の一辺・規則・役割）"
+  },
+  "戻り値": { "CapabilityCheck": "判定結果と理由" }
+}
+*/
+CapabilityCheck check_ai_admission(const AIPackageManifest& manifest, const MatchRequest& request) {
+    return check_mode_selection(manifest.id, manifest.capability, request);
+}
+
+/*
+{
+  "責務": { "require_ai_admission": "対局の要求で AI が使えなければ、機械可読な理由を含めて拒否する（#311）" },
+  "処理": [
+    "check_ai_admission で判定する",
+    "拒否なら、理由の名前・AI の id・盤面の一辺・役割を含む invalid_argument を投げる",
+    "拒否の時は、AI の読み込みや対局の開始へ進ませない"
+  ],
+  "引数": {
+    "manifest": "検証済みの宣言",
+    "request": "対局の要求"
+  },
+  "副作用": "なし",
+  "エラー": { "invalid_argument": "判定で拒否された時。メッセージは reject=<理由> の形で固定する" }
+}
+*/
+void require_ai_admission(const AIPackageManifest& manifest, const MatchRequest& request) {
+    const CapabilityCheck check = check_ai_admission(manifest, request);
+    if (check.ok) return;
+    throw std::invalid_argument(
+        "reject=" + std::string(capability_error_name(check.error)) +
+        " ai=" + manifest.id +
+        " board_size=" + std::to_string(request.board_size) +
+        " role=" + std::string(role_name(request.role)));
+}
 
 AIPackageManifest parse_ai_manifest(std::string_view json, const std::string& source_directory) {
     const JsonValue root = parse_json_strict(json);

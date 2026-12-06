@@ -1498,6 +1498,7 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
     )
 
+    # 10x10 の内部用途（ベンチマーク）の対局。random は 10x10 のプレイヤーに選べないため、役割を benchmark にする（#311）
     add_test(
         NAME kadoka_obake_10x10_headless_smoke
         COMMAND kadoka_othello_headless
@@ -1507,7 +1508,43 @@ if(BUILD_TESTING)
             10001
             "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            -
+            -
+            benchmark
     )
+
+    # 10x10 の通常の対局（player）。許可一覧の AI 同士は通る（#311）
+    add_test(
+        NAME kadoka_obake_10x10_player_smoke
+        COMMAND kadoka_othello_headless
+            1
+            10
+            "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/obake_10x10_player.jsonl"
+            10002
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            -
+            -
+            player
+    )
+
+    # 10x10 の通常の対局で、許可一覧に無い random を選んだら開始前に拒否される（#311）
+    add_test(
+        NAME kadoka_random_10x10_player_reject_smoke
+        COMMAND kadoka_othello_headless
+            1
+            10
+            "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/random_10x10_player_reject.jsonl"
+            10003
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            -
+            -
+            player
+    )
+    # 終了コードは 2 だが、拒否の機械可読な理由が出ることを合格の条件にする
+    set_tests_properties(kadoka_random_10x10_player_reject_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "reject=not_player_selectable side=black ai=kadoka.random board_size=10 role=player")
 
     if(KADOKA_BUILD_AI_CREATOR)
         add_test(

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 
 namespace kadoka::othello {
 
@@ -60,6 +61,30 @@ CapabilityCheck check_compatibility(
     return {true, CapabilityError::None};
 }
 
+CapabilityCheck check_mode_selection(
+    std::string_view ai_id,
+    const CapabilityDescriptor& capability,
+    const MatchRequest& request) {
+    const CapabilityCheck compatibility = check_compatibility(capability, request);
+    if (!compatibility.ok) return compatibility;
+    // 10x10 のプレイヤーは許可一覧の AI だけ。宣言の自己申告では通さない（#310）
+    if (request.role == AIRole::Player &&
+        request.board_size == kTenByTenBoardSize &&
+        !is_ten_by_ten_player_allowed(ai_id)) {
+        return {false, CapabilityError::ModePolicyDenied};
+    }
+    return {true, CapabilityError::None};
+}
+
+std::optional<AIRole> parse_ai_role_name(std::string_view name) noexcept {
+    if (name == "player") return AIRole::Player;
+    if (name == "benchmark") return AIRole::Benchmark;
+    if (name == "teacher") return AIRole::Teacher;
+    if (name == "relabeler") return AIRole::Relabeler;
+    if (name == "trainer_support") return AIRole::TrainerSupport;
+    return std::nullopt;
+}
+
 bool check_role(const CapabilityDescriptor& capability, AIRole role) {
     return contains(capability.roles, role);
 }
@@ -82,6 +107,8 @@ std::string_view capability_error_name(CapabilityError error) noexcept {
             return "unsupported_variant";
         case CapabilityError::UnsupportedRole:
             return "unsupported_role";
+        case CapabilityError::ModePolicyDenied:
+            return "mode_policy_denied";
     }
     return "unsupported_capability_version";
 }

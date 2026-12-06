@@ -88,7 +88,7 @@ clang++で行う場合は `-DCMAKE_CXX_COMPILER=clang++` に変え、ビルド�
 kadoka_othello_headless \
   <games> <board_size> <legacy-state-output|-> <seed> \
   <black-manifest|-> <white-manifest|-> \
-  <board-state.jsonl|-> <game-aux.jsonl|->
+  <board-state.jsonl|-> <game-aux.jsonl|-> [role|-]
 ```
 
 legacy stateだけ出す例:
@@ -108,6 +108,7 @@ build\Release\kadoka_othello_headless.exe 100 8 - 12345 - - board-state.jsonl ga
 - `legacy-state-output`: compatibility用canonical state JSONL。不要なら `-`
 - `seed`: 0ならnon-deterministic、固定値なら再現可能
 - black/white manifest: 省略または `-` でRandom AI
+- role: 省略または `-` で `player`（通常の対局）。10x10 のプレイヤーは許可一覧の AI だけで、random は `not_player_selectable` で拒否される。内部用途は `benchmark` などを明示する（[Capability Descriptor](capability.md)）
 - BoardState/GameAux: Game Record v1。2本同時指定する
 
 Record仕様は `doc/game-record-v1.md`。
