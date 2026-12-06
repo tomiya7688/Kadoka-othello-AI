@@ -22,8 +22,12 @@
 
 namespace kadoka::othello {
 
-inline constexpr const char* kRelabelRecordFormat =
+// 旧の記録の版（ScoreValue を数値だけで書く）。読み込みのみ受け付け、既定値で変換する（#206）
+inline constexpr const char* kRelabelRecordFormatV1 =
     "kadoka.relabel_record.v1";
+// 書き出しの版。ScoreValue の意味・視点・確かさ・scale を値と一緒に書く（#206）
+inline constexpr const char* kRelabelRecordFormat =
+    "kadoka.relabel_record.v2";
 
 enum class RelabelCandidateMode {
     AllLegal,
@@ -450,7 +454,7 @@ default_relabel_board_parameters();
 {
   "責務": { "relabel_record_from_json": "relabel_record_to_json で書いた1行の記録を読み戻す（#206）" },
   "処理": [
-    "format が kadoka.relabel_record.v1 でなければ拒否する（未知の版は読まない）",
+    "format が kadoka.relabel_record.v2 か v1 でなければ拒否する（未知の版は読まない）。v1 は ScoreValue の既定値で変換して読む（#206）",
     "読み戻した記録は validate_relabel_record_schema と同じ検査を通す",
     "整数は字句から読むため、2^53 を超える seed・nodes も失わない"
   ],
@@ -461,7 +465,8 @@ default_relabel_board_parameters();
   },
   "副作用": "なし",
   "補足": [
-    "v1 の形式は ScoreValue の意味・視点・確かさを書かないため、読み戻した値は既定の確かさ（推定）になる",
+    "v1 の記録は ScoreValue の意味・視点・確かさ・scale を持たないため、読み戻した値は既定値（Heuristic・側番・Estimated）になり、scale_id は空（記録に無い）になる",
+    "v2 の記録は値の意味・視点・確かさ・scale_id をすべて読み戻す。書き直すと同じ JSON になる（round-trip）",
     "読み戻して書き直した JSON は元の JSON と一致する（round-trip）"
   ]
 }

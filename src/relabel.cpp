@@ -156,14 +156,24 @@ void write_optional_double(
 
 /*
 {
-  "責務": { "write_optional_score": "任意の ScoreValue の数値部分を JSON へ書き出す（出力形式は従来と同じ）" },
+  "責務": { "write_optional_score": "任意の ScoreValue を v2 の JSON オブジェクト（値・意味・視点・確かさ・scale_id）へ書き出す（#206）" },
   "引数": { "out": "出力先", "score": "書き出す値" }
 }
 */
 void write_optional_score(
     std::ostringstream& out,
     const std::optional<ScoreValue>& score) {
-    write_optional_double(out, score_number(score));
+    // 値は意味・視点・確かさ・scale と一緒に書く（v2。#206）。無い時は null
+    if (!score) {
+        out << "null";
+        return;
+    }
+    out << "{\"value\":";
+    write_optional_double(out, std::optional<double>(score->value));
+    out << ",\"semantic\":\"" << to_string(score->semantic) << "\"";
+    out << ",\"perspective\":\"" << to_string(score->perspective) << "\"";
+    out << ",\"certainty\":\"" << to_string(score->certainty) << "\"";
+    out << ",\"scale_id\":\"" << escape_json(score->scale_id) << "\"}";
 }
 
 void write_optional_u64(
@@ -3697,7 +3707,8 @@ namespace {
 {
   "責務": { "record_score": "記録 JSON の数値（スコアの数値部分）を ScoreValue にする（#206）" },
   "処理": [
-    "v1 の記録は意味・視点・確かさを書かないため、既定値（Heuristic・側番視点・Estimated）を入れる",
+    "v1 の数値だけの記録は意味・視点・確かさを書かないため、既定値（Heuristic・側番視点・Estimated）を入れ、scale_id は空にする（記録に無いことを示す）",
+    "v2 のオブジェクトは5項目をすべて読み、不正な意味・視点・確かさは拒否する",
     "数値は書き出しと同じなので、読み戻して書き直すと同じ JSON になる"
   ],
   "引数": { "value": "記録の数値" },
@@ -3708,7 +3719,22 @@ namespace {
 */
 ScoreValue record_score(const JsonValue& value) {
     ScoreValue score;
-    score.value = result_number(value);
+    // v1 の数値だけの記録は既定値で変換する。scale_id は空のまま（記録に無いことを示す）
+    if (value.kind == JsonValue::Kind::Number) {
+        score.value = value.number;
+        return score;
+    }
+    score.value = result_number(result_member(value, "value"));
+    const auto semantic = parse_score_semantic(result_string(result_member(value, "semantic")));
+    const auto perspective = parse_score_perspective(result_string(result_member(value, "perspective")));
+    const auto certainty = parse_score_certainty(result_string(result_member(value, "certainty")));
+    if (!semantic || !perspective || !certainty) {
+        throw std::invalid_argument("relabel 記録の ScoreValue の意味・視点・確かさが不正です");
+    }
+    score.semantic = *semantic;
+    score.perspective = *perspective;
+    score.certainty = *certainty;
+    score.scale_id = result_string(result_member(value, "scale_id"));
     return score;
 }
 
@@ -3840,7 +3866,8 @@ std::vector<RelabelCandidateEvaluation> record_exact_candidates(const JsonValue&
 RelabelRecord relabel_record_from_json(std::string_view text) {
     const JsonValue root = parse_json_strict(text);
     // 版（format）が v1 でなければ拒否する。未知の版を読み違えないため
-    if (result_string(result_member(root, "format")) != kRelabelRecordFormat) {
+    const std::string format = result_string(result_member(root, "format"));
+    if (format != kRelabelRecordFormat && format != kRelabelRecordFormatV1) {
         throw std::invalid_argument("未対応の relabel 記録の版です");
     }
 

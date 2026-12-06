@@ -25,7 +25,7 @@ disagreement計算
   ↓
 before / after label + provenance
   ↓
-kadoka.relabel_record.v1
+kadoka.relabel_record.v2（v1 は読み込みのみ）
   ↓
 派生Dataset / relabel_history
 ```
@@ -327,7 +327,7 @@ budget途中で切れた場合、完了済みcandidateは残してもderived lab
 - checkpoint から復元した exact にも、今回の run の同じ行を付ける。
 - 投入判定の方針の版は `kExactHandoffPolicyVersion`（1）で、run の指紋（`handoff=1`）に入る。
 - 指紋に `exact_solver=` の行を入れたため、この変更より前の checkpoint は run_id が一致せず、別の run の checkpoint として拒否される（上書きしない）。新しい run は新しい checkpoint で始める。
-- 記録の schema（`kadoka.relabel_record.v1`）は変えない。provenance は文字列の並びで、schema は内容を検査しないため、行を足しても v1 のまま読める。
+- 記録の schema は `kadoka.relabel_record.v2` に上げた（#206）。ScoreValue の意味・視点・確かさ・scale を値と一緒に書くため。v1 は読み込みだけ受け付け、既定値で変換する（拒否はしない。数値は既存のデータで失われないため）。決定理由: provenance に行を足す案は、ScoreValue を持つ全箇所（before・after・engine の候補・exact の候補）を別々に対応づける必要があり、対応がずれやすいため採らない。
 
 #### pass・終局の局面
 
@@ -407,7 +407,7 @@ derived label:
 ## Record format
 
 ```text
-format = kadoka.relabel_record.v1
+format = kadoka.relabel_record.v2
 ```
 
 主なfield:
@@ -440,10 +440,11 @@ format = kadoka.relabel_record.v1
 
 読み戻し: `relabel_record_from_json()`（`src/kadoka_othello/relabel.hpp`）は `relabel_record_to_json()` の1行を `RelabelRecord` に戻す。
 
-- `format` が `kadoka.relabel_record.v1` 以外（版の無い記録を含む）は拒否する。
+- `format` が `kadoka.relabel_record.v2` と `kadoka.relabel_record.v1` 以外（版の無い記録と、未知の版を含む）は拒否する。
 - 読み戻した記録も同じ `validate_relabel_record_schema()` の検査を通す。違反があれば拒否する。
 - 整数（seed・nodes）は JSON の数値の字句から読むため、2^53 を超える値も失わない（`JsonValue::number_token`）。
-- v1 の形式は ScoreValue の意味・視点・確かさを書かないため、読み戻した値は既定の確かさ（推定）になる。数値は失わない。
+- v1 の記録は ScoreValue を数値だけで書くため、読み戻すと既定値（意味 Heuristic・視点 側番・確かさ Estimated）を入れ、`scale_id` は空にする（記録に無いことを示す）。数値は失わない。既定値は元の意味を表さないため、v1 から変換した値は意味を推定しない扱いにする。変換のあと書き直すと v2 になる。
+- v2 の記録は、ScoreValue を `{"value","semantic","perspective","certainty","scale_id"}` として書き、5 項目をすべて読み戻す。不正な意味・視点・確かさは拒否する。
 - 読み戻して書き直した JSON は元の JSON と一致する（round-trip）。
 - 書き出しの制御文字は `\u00XX` で書く（生の制御文字は JSON として読めないため）。
 
@@ -495,7 +496,7 @@ CLI のメモリは局面数に比例しない。入力は1件ずつ読み、選
 history例:
 
 ```text
-run=relabel-run-001;format=kadoka.relabel_record.v1;records=100;engine_calls=300;exact_nodes=250000
+run=relabel-run-001;format=kadoka.relabel_record.v2;records=100;engine_calls=300;exact_nodes=250000
 ```
 
 Dataset Pool側のparent/subset validationをそのまま利用する。

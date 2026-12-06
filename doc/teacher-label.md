@@ -9,7 +9,7 @@
 
 ## 要約
 
-`RelabelRecord`（`kadoka.relabel_record.v1`）は、engine 別の結果と exact 結果を保存する。この文書の `TeacherLabel`（`kadoka.teacher_label.v1`）は、その記録を教師として使う形へ派生する。
+`RelabelRecord`（`kadoka.relabel_record.v2`。v1 は読み込みのみ）は、engine 別の結果と exact 結果を保存する。この文書の `TeacherLabel`（`kadoka.teacher_label.v1`）は、その記録を教師として使う形へ派生する。
 
 - 品質は T0〜T4 で表し、完全読みを最優先する。
 - 候補ごとに、評価元の平均値・不一致（標準偏差）・regret・policy 目標・rank を持つ。

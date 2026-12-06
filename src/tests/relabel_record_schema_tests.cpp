@@ -1,5 +1,6 @@
 #include <cmath>
 #include <limits>
+#include <regex>
 #include <stdexcept>
 #include <string>
 
@@ -186,22 +187,22 @@ void test_round_trip_accepts_empty_optional_fields() {
     KADOKA_REQUIRE(relabel_record_to_json(restored) == json);
 }
 
-// 版が v1 以外の記録と、版の無い記録は拒否する
+// 版が v1・v2 以外の記録と、版の無い記録は拒否する（#206）
 void test_unknown_format_is_rejected() {
     const std::string json = relabel_record_to_json(full_record());
-    std::string v2 = json;
-    const std::string v1_name = "kadoka.relabel_record.v1";
-    v2.replace(v2.find(v1_name), v1_name.size(), "kadoka.relabel_record.v2");
+    std::string v3 = json;
+    const std::string v2_name = "kadoka.relabel_record.v2";
+    v3.replace(v3.find(v2_name), v2_name.size(), "kadoka.relabel_record.v3");
     bool rejected = false;
     try {
-        (void)relabel_record_from_json(v2);
+        (void)relabel_record_from_json(v3);
     } catch (const std::invalid_argument&) {
         rejected = true;
     }
     KADOKA_REQUIRE(rejected);
 
     std::string no_format = json;
-    const std::string format_item = "\"format\":\"kadoka.relabel_record.v1\",";
+    const std::string format_item = "\"format\":\"kadoka.relabel_record.v2\",";
     no_format.erase(no_format.find(format_item), format_item.size());
     rejected = false;
     try {
@@ -210,6 +211,27 @@ void test_unknown_format_is_rejected() {
         rejected = true;
     }
     KADOKA_REQUIRE(rejected);
+}
+
+// v1 の記録（ScoreValue が数値だけ）は既定値で読め、書き直すと v2 になる。再読込は同じ JSON になる（#206）
+void test_v1_record_is_read_with_defaults() {
+    const std::string json = relabel_record_to_json(full_record());
+    // v2 のオブジェクトを数値へ戻して v1 の記録を作る（テスト用の変換）
+    const std::regex score_object(
+        "\\{\"value\":([^,]+),\"semantic\":\"[^\"]*\",\"perspective\":\"[^\"]*\",\"certainty\":\"[^\"]*\",\"scale_id\":\"[^\"]*\"\\}");
+    std::string v1 = std::regex_replace(json, score_object, "$1");
+    const std::string v2_name = "kadoka.relabel_record.v2";
+    v1.replace(v1.find(v2_name), v2_name.size(), "kadoka.relabel_record.v1");
+    KADOKA_REQUIRE(v1 != json);
+
+    const RelabelRecord converted = relabel_record_from_json(v1);
+    KADOKA_REQUIRE(converted.before.value.has_value());
+    KADOKA_REQUIRE(converted.before.value->semantic == ScoreSemantic::Heuristic);
+    KADOKA_REQUIRE(converted.before.value->scale_id.empty());
+
+    const std::string rewritten = relabel_record_to_json(converted);
+    KADOKA_REQUIRE(rewritten.find("\"format\":\"kadoka.relabel_record.v2\"") != std::string::npos);
+    KADOKA_REQUIRE(relabel_record_to_json(relabel_record_from_json(rewritten)) == rewritten);
 }
 
 // 不正な JSON（末尾の余分な文字）と、schema に違反する記録は拒否する
@@ -245,6 +267,7 @@ void test_duplicate_diagnostic_key_is_rejected() {
 }  // namespace
 
 int main() {
+    test_v1_record_is_read_with_defaults();
     test_valid_record_has_no_problems();
     test_duplicate_engine_result_is_rejected();
     test_non_finite_metadata_is_rejected();

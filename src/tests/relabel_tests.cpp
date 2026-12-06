@@ -239,7 +239,7 @@ void test_multi_engine_preserves_provenance(
         json);
     KADOKA_REQUIRE(
         json.find(
-            "\"format\":\"kadoka.relabel_record.v1\"") !=
+            "\"format\":\"kadoka.relabel_record.v2\"") !=
         std::string::npos);
     KADOKA_REQUIRE(
         json.find("\"before\"") != std::string::npos);

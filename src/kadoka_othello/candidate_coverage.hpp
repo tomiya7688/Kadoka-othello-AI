@@ -238,7 +238,7 @@ struct CandidateCoverage {
   "責務": { "candidate_coverage_to_json": "候補 coverage を kadoka.candidate_coverage.v1 の1行 JSON 文字列にする" },
   "引数": { "coverage": "書き出す coverage" },
   "戻り値": { "string": "JSON 文字列（改行なし）" },
-  "補足": ["既存の relabel 記録の形式（kadoka.relabel_record.v1）は変更しない"]
+  "補足": ["relabel 記録の形式（kadoka.relabel_record.v2）は変更しない（この JSON は記録に含めない）"]
 }
 */
 [[nodiscard]] std::string candidate_coverage_to_json(const CandidateCoverage& coverage);
