@@ -284,7 +284,7 @@ void validate_work_budget_limits(const WorkBudgetLimits& limits);
 
 /*
 {
-  "責務": { "relabel_checkpoint_to_json": "checkpoint を kadoka.relabel_checkpoint.v1 の JSON 文字列にする" },
+  "責務": { "relabel_checkpoint_to_json": "checkpoint を kadoka.relabel_checkpoint.v2 の JSON 文字列にする" },
   "処理": [
     "format・run_id・completed を書く",
     "nodes と elapsed_ms は精度を失わないよう10進数の文字列で書く",
@@ -300,10 +300,10 @@ void validate_work_budget_limits(const WorkBudgetLimits& limits);
 
 /*
 {
-  "責務": { "relabel_checkpoint_from_json": "kadoka.relabel_checkpoint.v1 の JSON 文字列を checkpoint に読む" },
+  "責務": { "relabel_checkpoint_from_json": "kadoka.relabel_checkpoint.v2 の JSON 文字列を checkpoint に読む" },
   "処理": [
     "厳密な JSON として読む",
-    "format が kadoka.relabel_checkpoint.v1 と一致しなければ拒否する（旧形式・未知の形式を取り違えない）",
+    "format が kadoka.relabel_checkpoint.v2 と一致しなければ拒否する（旧形式・未知の形式を取り違えない）",
     "読んだ内容を validate_relabel_checkpoint で確かめる"
   ],
   "引数": { "text": "読む JSON 文字列" },

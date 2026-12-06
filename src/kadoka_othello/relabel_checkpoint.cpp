@@ -306,7 +306,7 @@ RelabelCheckpoint relabel_checkpoint_from_json(std::string_view text) {
     }
     // 旧形式や未知の形式は読み替えず拒否する（安全側）
     if (require_field(root, "format", JsonValue::Kind::String).string != kRelabelCheckpointFormat) {
-        throw std::invalid_argument("checkpoint の format が kadoka.relabel_checkpoint.v1 ではありません");
+        throw std::invalid_argument(std::string("checkpoint の format が ") + kRelabelCheckpointFormat + " ではありません");
     }
 
     RelabelCheckpoint checkpoint;
