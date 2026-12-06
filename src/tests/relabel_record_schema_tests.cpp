@@ -1,7 +1,9 @@
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <string>
 
+#include "kadoka_othello/relabel.hpp"
 #include "kadoka_othello/relabel_record_schema.hpp"
 
 #include "test_support.hpp"
@@ -98,6 +100,139 @@ void test_distinct_moves_and_board_size() {
     KADOKA_REQUIRE(!validate_relabel_record_schema(record).empty());
 }
 
+
+// 全項目を埋めた記録を作る（診断・exact 完了・制御文字を含む provenance・2^53 を超える seed）
+RelabelRecord full_record() {
+    RelabelRecord record = valid_record();
+    record.side_to_move = Player::White;
+    record.source_dataset_id = "dataset \"A\"\tline\x01";
+    record.before.selected_move = Position{2, 3};
+    record.before.value = ScoreValue{0.25, ScoreSemantic::Value, ScorePerspective::SideToMove, ScoreCertainty::Estimated, "x"};
+    record.before.source = "engine:kadoka.test";
+    record.confidence_before.confidence = 0.75;
+    record.confidence_before.uncertainty = 0.125;
+    record.confidence_before.reanalysis_priority = 3.0;
+    record.confidence_before.exact_endgame_candidate = true;
+    record.board_analysis.legal_move_count = 4;
+    record.board_analysis.mobility_difference = -2;
+    record.board_analysis.parity = 1;
+    record.legal_moves = {Position{2, 3}, Position{3, 2}};
+    record.engines.front().seed = (1ULL << 60) + 3ULL;
+    record.engines.front().metrics.nodes = (1ULL << 55) + 7ULL;
+    record.engines.front().metrics.depth = 6;
+    record.engines.front().metrics.elapsed_ms = 12.5;
+    record.engines.front().selected_move = Position{2, 3};
+    record.engines.front().selected_move_legal = true;
+    record.engines.front().diagnostics = {{"depth", "6"}, {"tt", "on"}};
+    record.engines.front().candidates.front().value = ScoreValue{-0.3, ScoreSemantic::Value, ScorePerspective::SideToMove, ScoreCertainty::Estimated, "y"};
+    record.disagreement.move_disagreement = 0.5;
+    record.disagreement.selected_value_stddev = 0.0625;
+    record.exact.attempted = true;
+    record.exact.completed = true;
+    record.exact.nodes = 1234;
+    record.exact.selected_move = Position{2, 3};
+    record.exact.final_disc_difference = -4;
+    record.exact.candidates.push_back(RelabelCandidateEvaluation{Position{2, 3}, ScoreValue{-4.0, ScoreSemantic::DiscDifference, ScorePerspective::SideToMove, ScoreCertainty::Exact, "e"}, std::nullopt, std::nullopt, true});
+    record.after.selected_move = Position{2, 3};
+    record.after.value = ScoreValue{-4.0, ScoreSemantic::DiscDifference, ScorePerspective::SideToMove, ScoreCertainty::Exact, "e"};
+    record.after.exact = true;
+    record.after.source = "exact:kadoka.exact";
+    record.provenance = {"relabel:v1", "line\nbreak"};
+    return record;
+}
+
+// 書いた記録を読み戻すと、項目が一致し、書き直した JSON も同じになる（round-trip）
+void test_round_trip_keeps_every_field() {
+    const RelabelRecord original = full_record();
+    const std::string json = relabel_record_to_json(original);
+    const RelabelRecord restored = relabel_record_from_json(json);
+
+    KADOKA_REQUIRE(restored.game_id == original.game_id);
+    KADOKA_REQUIRE(restored.side_to_move == Player::White);
+    KADOKA_REQUIRE(restored.source_dataset_id == original.source_dataset_id);
+    KADOKA_REQUIRE(restored.engines.size() == 1);
+    KADOKA_REQUIRE(restored.engines.front().seed == (1ULL << 60) + 3ULL);
+    KADOKA_REQUIRE(restored.engines.front().metrics.nodes == (1ULL << 55) + 7ULL);
+    KADOKA_REQUIRE(restored.engines.front().diagnostics.size() == 2);
+    KADOKA_REQUIRE(restored.engines.front().candidates.front().value->value == -0.3);
+    KADOKA_REQUIRE(restored.exact.final_disc_difference == -4);
+    KADOKA_REQUIRE(restored.after.exact);
+    KADOKA_REQUIRE(restored.provenance.size() == 2);
+    KADOKA_REQUIRE(restored.provenance[1] == "line\nbreak");
+    KADOKA_REQUIRE(restored.confidence_before.exact_endgame_candidate);
+    KADOKA_REQUIRE(restored.board_analysis.mobility_difference == -2);
+
+    // 読み戻した記録を書き直すと、元の JSON と一字違わず一致する
+    KADOKA_REQUIRE(relabel_record_to_json(restored) == json);
+}
+
+// 空の任意項目（null）と空の並びも読み戻せる
+void test_round_trip_accepts_empty_optional_fields() {
+    RelabelRecord record = valid_record();
+    const std::string json = relabel_record_to_json(record);
+    const RelabelRecord restored = relabel_record_from_json(json);
+    KADOKA_REQUIRE(!restored.before.value.has_value());
+    KADOKA_REQUIRE(!restored.exact.selected_move.has_value());
+    KADOKA_REQUIRE(!restored.engines.front().metrics.nodes.has_value());
+    KADOKA_REQUIRE(relabel_record_to_json(restored) == json);
+}
+
+// 版が v1 以外の記録と、版の無い記録は拒否する
+void test_unknown_format_is_rejected() {
+    const std::string json = relabel_record_to_json(full_record());
+    std::string v2 = json;
+    const std::string v1_name = "kadoka.relabel_record.v1";
+    v2.replace(v2.find(v1_name), v1_name.size(), "kadoka.relabel_record.v2");
+    bool rejected = false;
+    try {
+        (void)relabel_record_from_json(v2);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+
+    std::string no_format = json;
+    const std::string format_item = "\"format\":\"kadoka.relabel_record.v1\",";
+    no_format.erase(no_format.find(format_item), format_item.size());
+    rejected = false;
+    try {
+        (void)relabel_record_from_json(no_format);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
+// 不正な JSON（末尾の余分な文字）と、schema に違反する記録は拒否する
+void test_invalid_json_and_schema_violations_are_rejected() {
+    const std::string json = relabel_record_to_json(full_record());
+    bool rejected = false;
+    try {
+        (void)relabel_record_from_json(json + "x");
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+
+    // 同じ engine の結果が2つある記録は、書けても読み戻しで拒否する
+    RelabelRecord duplicate = valid_record();
+    duplicate.engines.push_back(duplicate.engines.front());
+    rejected = false;
+    try {
+        (void)relabel_record_from_json(relabel_record_to_json(duplicate));
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
+// 診断のキーが重複した記録は schema 検査で拒否する
+void test_duplicate_diagnostic_key_is_rejected() {
+    RelabelRecord record = valid_record();
+    record.engines.front().diagnostics = {{"depth", "6"}, {"depth", "7"}};
+    KADOKA_REQUIRE(!validate_relabel_record_schema(record).empty());
+}
+
 }  // namespace
 
 int main() {
@@ -107,5 +242,10 @@ int main() {
     test_duplicate_candidate_move_is_rejected();
     test_exact_flags_must_be_consistent();
     test_distinct_moves_and_board_size();
+    test_round_trip_keeps_every_field();
+    test_round_trip_accepts_empty_optional_fields();
+    test_unknown_format_is_rejected();
+    test_invalid_json_and_schema_violations_are_rejected();
+    test_duplicate_diagnostic_key_is_rejected();
     return 0;
 }

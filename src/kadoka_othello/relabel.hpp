@@ -5,6 +5,7 @@
 #include <iosfwd>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "kadoka_othello/score_value.hpp"
@@ -349,6 +350,29 @@ default_relabel_board_parameters();
 
 [[nodiscard]] std::string relabel_record_to_json(
     const RelabelRecord& record);
+
+/*
+{
+  "責務": { "relabel_record_from_json": "relabel_record_to_json で書いた1行の記録を読み戻す（#206）" },
+  "処理": [
+    "format が kadoka.relabel_record.v1 でなければ拒否する（未知の版は読まない）",
+    "読み戻した記録は validate_relabel_record_schema と同じ検査を通す",
+    "整数は字句から読むため、2^53 を超える seed・nodes も失わない"
+  ],
+  "引数": { "text": "1行の JSON 文字列" },
+  "戻り値": { "RelabelRecord": "読み戻した記録" },
+  "エラー": {
+    "std::invalid_argument": "JSON が不正、版が違う、形式が違う、または schema 検査に違反する時"
+  },
+  "副作用": "なし",
+  "補足": [
+    "v1 の形式は ScoreValue の意味・視点・確かさを書かないため、読み戻した値は既定の確かさ（推定）になる",
+    "読み戻して書き直した JSON は元の JSON と一致する（round-trip）"
+  ]
+}
+*/
+[[nodiscard]] RelabelRecord relabel_record_from_json(
+    std::string_view text);
 
 void write_relabel_jsonl(
     const RelabelBatchResult& result,

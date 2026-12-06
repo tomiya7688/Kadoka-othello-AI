@@ -228,6 +228,10 @@ void test_multi_engine_preserves_provenance(
 
     const std::string json =
         relabel_record_to_json(record);
+    // 実際の run の記録も読み戻して同じ JSON になる（#206 の round-trip）
+    KADOKA_REQUIRE(
+        relabel_record_to_json(relabel_record_from_json(json)) ==
+        json);
     KADOKA_REQUIRE(
         json.find(
             "\"format\":\"kadoka.relabel_record.v1\"") !=

@@ -100,6 +100,7 @@ private:
         JsonValue value;
         value.kind = JsonValue::Kind::Number;
         value.number = std::strtod(token.c_str(), nullptr);
+        value.number_token = token;
         if (!std::isfinite(value.number)) fail("number out of range");
         return value;
     }

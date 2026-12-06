@@ -14,6 +14,7 @@ namespace kadoka::othello {
     "盤面サイズは 6・8・10 のいずれか",
     "engine ごとに model_id が空でなく、rating は有限、rating_deviation は有限で正",
     "同じ model_id・model_version・seed の engine が2つ以上あれば重複として拒否する（engine 別の結果を潰さないため、重複は作らせない）",
+    "engine の診断のキーは重複させない（JSON のオブジェクトとして読み戻せるように）",
     "engine の候補は同じ手を2回持たない。value と q は有限、policy は 0 以上 1 以下",
     "disagreement の値は有限で、distinct_selected_moves は engine の数以下",
     "exact が完了していれば selected_move と final_disc_difference を持つ。after が exact なら exact が完了していなければならない"

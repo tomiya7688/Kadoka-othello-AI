@@ -354,7 +354,16 @@ format = kadoka.relabel_record.v1
 - disagreement は有限で、相違の手数は engine の数以下。
 - exact が完了していれば選んだ手と石差を持つ。after が exact なら exact が完了している。
 
-未実施: 記録の JSON から読み戻す parser（round-trip）、`kadoka.relabel_record.v1` 以外の版を拒否する検査。
+- engine の診断のキーは重複させない（記録の JSON は診断をオブジェクトで書くため）。
+
+読み戻し: `relabel_record_from_json()`（`src/kadoka_othello/relabel.hpp`）は `relabel_record_to_json()` の1行を `RelabelRecord` に戻す。
+
+- `format` が `kadoka.relabel_record.v1` 以外（版の無い記録を含む）は拒否する。
+- 読み戻した記録も同じ `validate_relabel_record_schema()` の検査を通す。違反があれば拒否する。
+- 整数（seed・nodes）は JSON の数値の字句から読むため、2^53 を超える値も失わない（`JsonValue::number_token`）。
+- v1 の形式は ScoreValue の意味・視点・確かさを書かないため、読み戻した値は既定の確かさ（推定）になる。数値は失わない。
+- 読み戻して書き直した JSON は元の JSON と一致する（round-trip）。
+- 書き出しの制御文字は `\u00XX` で書く（生の制御文字は JSON として読めないため）。
 
 ## 中断再開と成果物（#209）
 

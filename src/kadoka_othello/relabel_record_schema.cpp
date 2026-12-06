@@ -35,6 +35,14 @@ std::vector<std::string> validate_relabel_record_schema(const RelabelRecord& rec
             problems.push_back("duplicate engine result: " + engine.model_id);
         }
 
+        // 診断のキーは重複させない（記録の JSON は診断をオブジェクトで書くため、重複は読み戻せない）
+        std::set<std::string> seen_keys;
+        for (const auto& diagnostic : engine.diagnostics) {
+            if (!seen_keys.insert(diagnostic.key).second) {
+                problems.push_back("duplicate diagnostic key in engine " + engine.model_id);
+            }
+        }
+
         // 候補の重複と値の範囲を検査する
         std::set<std::pair<std::size_t, std::size_t>> seen_moves;
         for (const auto& candidate : engine.candidates) {

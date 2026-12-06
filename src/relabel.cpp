@@ -24,6 +24,7 @@
 #include "kadoka_othello/hard_negative.hpp"
 #include "kadoka_othello/package_loader.hpp"
 #include "kadoka_othello/relabel_checkpoint_file.hpp"
+#include "kadoka_othello/relabel_record_schema.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/teacher_label.hpp"
 
@@ -55,7 +56,18 @@ std::string escape_json(std::string_view value) {
             case '\n': escaped += "\\n"; break;
             case '\r': escaped += "\\r"; break;
             case '\t': escaped += "\\t"; break;
-            default: escaped += ch; break;
+            default:
+                // 制御文字は JSON の文字列に生で書けないため \u00XX にする（読み戻しで拒否されないように）
+                if (static_cast<unsigned char>(ch) < 0x20) {
+                    constexpr char kHex[] = "0123456789abcdef";
+                    const auto code = static_cast<unsigned char>(ch);
+                    escaped += "\\u00";
+                    escaped += kHex[code >> 4U];
+                    escaped += kHex[code & 0x0FU];
+                } else {
+                    escaped += ch;
+                }
+                break;
         }
     }
     return escaped;
@@ -3209,6 +3221,233 @@ std::string relabel_record_to_json(
     }
     out << "]}";
     return out.str();
+}
+
+namespace {
+
+/*
+{
+  "責務": { "record_score": "記録 JSON の数値（スコアの数値部分）を ScoreValue にする（#206）" },
+  "処理": [
+    "v1 の記録は意味・視点・確かさを書かないため、既定値（Heuristic・側番視点・Estimated）を入れる",
+    "数値は書き出しと同じなので、読み戻して書き直すと同じ JSON になる"
+  ],
+  "引数": { "value": "記録の数値" },
+  "戻り値": { "ScoreValue": "数値だけを持つスコア" },
+  "エラー": { "std::invalid_argument": "数値でない時" },
+  "副作用": "なし"
+}
+*/
+ScoreValue record_score(const JsonValue& value) {
+    ScoreValue score;
+    score.value = result_number(value);
+    return score;
+}
+
+/*
+{
+  "責務": { "record_u64": "記録 JSON の整数を、double を経由せず 64bit 整数として読む（#206）" },
+  "処理": ["数値の元の字句を使い、2^53 を超える seed や nodes も失わない"],
+  "引数": { "value": "読む数値" },
+  "戻り値": { "uint64_t": "整数" },
+  "エラー": { "std::invalid_argument": "数値でない、符号・小数・指数を含む、または範囲外の時" },
+  "副作用": "なし"
+}
+*/
+std::uint64_t record_u64(const JsonValue& value) {
+    if (value.kind != JsonValue::Kind::Number) {
+        throw std::invalid_argument("relabel 記録の整数は数値である必要があります");
+    }
+    const std::string& token = value.number_token;
+    std::uint64_t out = 0;
+    const char* last = token.data() + token.size();
+    const auto parsed = std::from_chars(token.data(), last, out);
+    if (token.empty() || parsed.ec != std::errc{} || parsed.ptr != last) {
+        throw std::invalid_argument("relabel 記録の整数が不正です");
+    }
+    return out;
+}
+
+/*
+{
+  "責務": { "record_side": "記録の側番（black・white）を読む" },
+  "引数": { "value": "読む文字列" },
+  "戻り値": { "Player": "側番" },
+  "エラー": { "std::invalid_argument": "black・white 以外の時" },
+  "副作用": "なし"
+}
+*/
+Player record_side(const JsonValue& value) {
+    const std::string name = result_string(value);
+    if (name == "black") return Player::Black;
+    if (name == "white") return Player::White;
+    throw std::invalid_argument("relabel 記録の側番が不正です: " + name);
+}
+
+/*
+{
+  "責務": { "record_candidates": "記録 JSON の候補の配列を読む（順序を保つ）" },
+  "引数": { "value": "読む配列" },
+  "戻り値": { "vector<RelabelCandidateEvaluation>": "候補の並び" },
+  "エラー": { "std::invalid_argument": "形式が違う時" },
+  "副作用": "なし"
+}
+*/
+std::vector<RelabelCandidateEvaluation> record_candidates(const JsonValue& value) {
+    std::vector<RelabelCandidateEvaluation> candidates;
+    for (const JsonValue& row : result_array(value)) {
+        RelabelCandidateEvaluation candidate;
+        candidate.move = result_position(result_member(row, "move"));
+        candidate.value = result_optional(result_member(row, "value"), record_score);
+        candidate.policy = result_optional(result_member(row, "policy"), result_number);
+        candidate.q = result_optional(result_member(row, "q"), result_number);
+        candidate.exact = result_bool(result_member(row, "exact"));
+        candidates.push_back(std::move(candidate));
+    }
+    return candidates;
+}
+
+/*
+{
+  "責務": { "record_engines": "記録 JSON の engine の配列を読む（engine 別の結果を潰さない）" },
+  "引数": { "value": "読む配列" },
+  "戻り値": { "vector<RelabelEngineResult>": "engine の結果の並び" },
+  "エラー": { "std::invalid_argument": "形式が違う時" },
+  "副作用": "なし"
+}
+*/
+std::vector<RelabelEngineResult> record_engines(const JsonValue& value) {
+    std::vector<RelabelEngineResult> engines;
+    for (const JsonValue& row : result_array(value)) {
+        RelabelEngineResult engine;
+        engine.model_id = result_string(result_member(row, "model_id"));
+        engine.model_version = result_string(result_member(row, "model_version"));
+        engine.rating = result_number(result_member(row, "rating"));
+        engine.rating_deviation = result_number(result_member(row, "rating_deviation"));
+        engine.search_config = result_string(result_member(row, "search_config"));
+        engine.seed = record_u64(result_member(row, "seed"));
+        engine.selected_move = result_position(result_member(row, "selected_move"));
+        engine.selected_move_legal = result_bool(result_member(row, "selected_move_legal"));
+        const JsonValue& metrics = result_member(row, "metrics");
+        engine.metrics.nodes = result_optional(result_member(metrics, "nodes"), record_u64);
+        engine.metrics.simulations = result_optional(result_member(metrics, "simulations"), record_u64);
+        engine.metrics.depth = result_optional(result_member(metrics, "depth"), result_size);
+        engine.metrics.search_effort = result_optional(result_member(metrics, "search_effort"), result_number);
+        engine.metrics.elapsed_ms = result_optional(result_member(metrics, "elapsed_ms"), result_number);
+        engine.candidates = record_candidates(result_member(row, "candidates"));
+        for (const auto& entry : result_member(row, "diagnostics").object) {
+            AIDiagnostic diagnostic;
+            diagnostic.key = entry.first;
+            diagnostic.value = result_string(entry.second);
+            engine.diagnostics.push_back(std::move(diagnostic));
+        }
+        engines.push_back(std::move(engine));
+    }
+    return engines;
+}
+
+/*
+{
+  "責務": { "record_exact_candidates": "記録 JSON の exact 候補の配列を読む（exact の候補は policy・q を書かない）" },
+  "引数": { "value": "読む配列" },
+  "戻り値": { "vector<RelabelCandidateEvaluation>": "候補の並び（policy・q は空）" },
+  "エラー": { "std::invalid_argument": "形式が違う時" },
+  "副作用": "なし"
+}
+*/
+std::vector<RelabelCandidateEvaluation> record_exact_candidates(const JsonValue& value) {
+    std::vector<RelabelCandidateEvaluation> candidates;
+    for (const JsonValue& row : result_array(value)) {
+        RelabelCandidateEvaluation candidate;
+        candidate.move = result_position(result_member(row, "move"));
+        candidate.value = result_optional(result_member(row, "value"), record_score);
+        candidate.exact = result_bool(result_member(row, "exact"));
+        candidates.push_back(std::move(candidate));
+    }
+    return candidates;
+}
+
+}  // namespace
+
+RelabelRecord relabel_record_from_json(std::string_view text) {
+    const JsonValue root = parse_json_strict(text);
+    // 版（format）が v1 でなければ拒否する。未知の版を読み違えないため
+    if (result_string(result_member(root, "format")) != kRelabelRecordFormat) {
+        throw std::invalid_argument("未対応の relabel 記録の版です");
+    }
+
+    RelabelRecord record;
+    record.game_id = result_string(result_member(root, "game_id"));
+    record.ply = result_size(result_member(root, "ply"));
+    record.board_size = result_size(result_member(root, "board_size"));
+    record.side_to_move = record_side(result_member(root, "side_to_move"));
+    record.source_dataset_id = result_string(result_member(root, "source_dataset_id"));
+
+    const JsonValue& before = result_member(root, "before");
+    record.before.selected_move = result_optional(result_member(before, "selected_move"), result_position);
+    record.before.value = result_optional(result_member(before, "value"), record_score);
+    record.before.source = result_string(result_member(before, "source"));
+
+    const JsonValue& confidence = result_member(root, "confidence_before");
+    record.confidence_before.confidence = result_number(result_member(confidence, "confidence"));
+    record.confidence_before.uncertainty = result_number(result_member(confidence, "uncertainty"));
+    record.confidence_before.reanalysis_priority = result_number(result_member(confidence, "priority"));
+    record.confidence_before.exact_endgame_candidate =
+        result_bool(result_member(confidence, "exact_endgame_candidate"));
+
+    const JsonValue& analysis = result_member(root, "board_analysis");
+    RelabelBoardAnalysis& board = record.board_analysis;
+    board.legal_move_count = result_size(result_member(analysis, "legal_move_count"));
+    board.opponent_legal_move_count = result_size(result_member(analysis, "opponent_legal_move_count"));
+    board.potential_mobility_self = result_size(result_member(analysis, "potential_mobility_self"));
+    board.potential_mobility_opponent = result_size(result_member(analysis, "potential_mobility_opponent"));
+    board.frontier_self = result_size(result_member(analysis, "frontier_self"));
+    board.frontier_opponent = result_size(result_member(analysis, "frontier_opponent"));
+    board.stable_corner_self = result_size(result_member(analysis, "stable_corner_self"));
+    board.stable_corner_opponent = result_size(result_member(analysis, "stable_corner_opponent"));
+    board.empty_count = result_size(result_member(analysis, "empty_count"));
+    board.mobility_difference = result_int(result_member(analysis, "mobility_difference"));
+    board.potential_mobility_difference = result_int(result_member(analysis, "potential_mobility_difference"));
+    board.frontier_difference = result_int(result_member(analysis, "frontier_difference"));
+    board.stable_corner_difference = result_int(result_member(analysis, "stable_corner_difference"));
+    board.corner_availability_difference = result_int(result_member(analysis, "corner_availability_difference"));
+    board.parity = result_int(result_member(analysis, "parity"));
+
+    for (const JsonValue& move : result_array(result_member(root, "legal_moves"))) {
+        record.legal_moves.push_back(result_position(move));
+    }
+    record.engines = record_engines(result_member(root, "engines"));
+
+    const JsonValue& disagreement = result_member(root, "disagreement");
+    record.disagreement.move_disagreement = result_number(result_member(disagreement, "move"));
+    record.disagreement.selected_value_stddev = result_number(result_member(disagreement, "selected_value_stddev"));
+    record.disagreement.distinct_selected_moves = result_size(result_member(disagreement, "distinct_selected_moves"));
+
+    const JsonValue& exact = result_member(root, "exact");
+    record.exact.attempted = result_bool(result_member(exact, "attempted"));
+    record.exact.completed = result_bool(result_member(exact, "completed"));
+    record.exact.budget_exhausted = result_bool(result_member(exact, "budget_exhausted"));
+    record.exact.nodes = record_u64(result_member(exact, "nodes"));
+    record.exact.selected_move = result_optional(result_member(exact, "selected_move"), result_position);
+    record.exact.final_disc_difference = result_optional(result_member(exact, "final_disc_difference"), result_int);
+    record.exact.candidates = record_exact_candidates(result_member(exact, "candidates"));
+
+    const JsonValue& after = result_member(root, "after");
+    record.after.selected_move = result_optional(result_member(after, "selected_move"), result_position);
+    record.after.value = result_optional(result_member(after, "value"), record_score);
+    record.after.exact = result_bool(result_member(after, "exact"));
+    record.after.source = result_string(result_member(after, "source"));
+
+    for (const JsonValue& item : result_array(result_member(root, "provenance"))) {
+        record.provenance.push_back(result_string(item));
+    }
+
+    // 読み戻した記録も書き出し前と同じ schema 検査を通す（違反があれば拒否する）
+    const std::vector<std::string> problems = validate_relabel_record_schema(record);
+    if (!problems.empty()) {
+        throw std::invalid_argument("relabel 記録が schema に違反しています: " + problems.front());
+    }
+    return record;
 }
 
 void write_relabel_jsonl(
