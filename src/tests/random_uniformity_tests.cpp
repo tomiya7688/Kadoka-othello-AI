@@ -2,10 +2,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <random>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "kadoka_othello/ai.hpp"
@@ -89,7 +93,29 @@ double chi_square_critical(std::size_t df) {
 
 /*
 {
-  "責務": { "is_uniform_enough": "抽出器が局面の合法手を一様に選んでいるかを、カイ二乗検定で判定する（#292）" },
+  "責務": { "UniformityReport": "1 局面・1 抽出器の検定結果を保持する（#292）" },
+  "フィールド": {
+    "moves": "合法手の数",
+    "draws": "抽出した総回数（seed 数 × kDrawsPerSeed）",
+    "statistic": "カイ二乗統計量",
+    "critical": "棄却限界の近似値",
+    "uniform": "棄却限界を超えなければ true"
+  },
+  "副作用": "なし",
+  "補足": ["regression artifact の JSON 化に使う"]
+}
+*/
+struct UniformityReport {
+    std::size_t moves = 0;
+    std::size_t draws = 0;
+    double statistic = 0.0;
+    double critical = 0.0;
+    bool uniform = false;
+};
+
+/*
+{
+  "責務": { "measure_uniformity": "抽出器の回数を数え、カイ二乗検定の結果を返す（#292）" },
   "処理": [
     "局面の合法手を数え、各 seed で kDrawsPerSeed 回抽出する",
     "抽出した手が合法手に無ければ例外にする",
@@ -100,11 +126,11 @@ double chi_square_critical(std::size_t df) {
     "factory": "seed ごとの抽出器を作る関数",
     "seeds": "使う seed の一覧"
   },
-  "戻り値": { "bool": "棄却限界を超えなければ true（一様とみなす）" },
+  "戻り値": "UniformityReport（統計量、棄却限界、判定を含む）",
   "エラー": "抽出した手が合法手に無い時は test requirement の例外"
 }
 */
-bool is_uniform_enough(
+UniformityReport measure_uniformity(
     const Game& game,
     const DrawFactory& factory,
     const std::vector<std::uint64_t>& seeds) {
@@ -127,12 +153,39 @@ bool is_uniform_enough(
         }
     }
 
-    const double statistic = chi_square_statistic(counts);
-    const double critical = chi_square_critical(legal.size() - 1);
-    std::cout << "  chi2=" << statistic << " critical=" << critical
-              << " moves=" << legal.size() << '\n';
-    return statistic <= critical;
+    UniformityReport report;
+    report.moves = legal.size();
+    report.draws = seeds.size() * kDrawsPerSeed;
+    report.statistic = chi_square_statistic(counts);
+    report.critical = chi_square_critical(legal.size() - 1);
+    report.uniform = report.statistic <= report.critical;
+    return report;
 }
+
+/*
+{
+  "責務": { "is_uniform_enough": "抽出器が局面の合法手を一様に選んでいるかを、カイ二乗検定で判定する（#292）" },
+  "処理": ["measure_uniformity の結果を表示し、判定だけを返す"],
+  "引数": {
+    "game": "検査する局面（合法手は 2 手以上）",
+    "factory": "seed ごとの抽出器を作る関数",
+    "seeds": "使う seed の一覧"
+  },
+  "戻り値": { "bool": "棄却限界を超えなければ true（一様とみなす）" },
+  "エラー": "抽出した手が合法手に無い時は test requirement の例外"
+}
+*/
+bool is_uniform_enough(
+    const Game& game,
+    const DrawFactory& factory,
+    const std::vector<std::uint64_t>& seeds) {
+    const UniformityReport report = measure_uniformity(game, factory, seeds);
+    std::cout << "  chi2=" << report.statistic << " critical=" << report.critical
+              << " moves=" << report.moves << '\n';
+    return report.uniform;
+}
+
+
 
 /*
 {
@@ -215,6 +268,78 @@ Draw biased_factory(const Game& game, std::uint64_t seed) {
     };
 }
 
+/*
+{
+  "責務": { "format_fixed": "小数を固定桁で文字列にする。artifact の比較を環境差に強くするために使う（#292）" },
+  "引数": {
+    "value": "文字列にする値",
+    "digits": "小数点以下の桁数"
+  },
+  "戻り値": "固定桁の文字列"
+}
+*/
+std::string format_fixed(double value, int digits) {
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(digits) << value;
+    return out.str();
+}
+
+/*
+{
+  "責務": { "uniformity_artifact_json": "代表局面ごとの検定結果を、固定の書式の JSON 文字列にする（#292）" },
+  "処理": [
+    "代表局面ごとに RandomAI と偏ったサンプラーを検定する",
+    "統計量は小数 3 桁で書き、環境差で値がぶれないようにする",
+    "キーの順は固定し、末尾に改行を付ける"
+  ],
+  "戻り値": "regression artifact の JSON 文字列",
+  "補足": ["seed は固定なので、同じ実装なら同じ文字列になる"]
+}
+*/
+std::string uniformity_artifact_json() {
+    const std::vector<std::uint64_t> seeds{11, 22, 33};
+    std::ostringstream out;
+    out << "{\n  \"schema\": \"random-uniformity-artifact-v1\",\n";
+    out << "  \"draws_per_seed\": " << kDrawsPerSeed << ",\n";
+    out << "  \"seeds\": [11, 22, 33],\n";
+    out << "  \"positions\": [\n";
+    const std::vector<Game> games = representative_games();
+    for (std::size_t i = 0; i < games.size(); ++i) {
+        const UniformityReport random =
+            measure_uniformity(games[i], random_ai_factory, seeds);
+        const UniformityReport biased =
+            measure_uniformity(games[i], biased_factory, seeds);
+        out << "    {\n";
+        out << "      \"index\": " << i << ",\n";
+        out << "      \"moves\": " << random.moves << ",\n";
+        out << "      \"random_ai\": {\"chi2\": " << format_fixed(random.statistic, 3)
+            << ", \"critical\": " << format_fixed(random.critical, 3)
+            << ", \"uniform\": " << (random.uniform ? "true" : "false") << "},\n";
+        out << "      \"biased_sampler\": {\"chi2\": " << format_fixed(biased.statistic, 3)
+            << ", \"critical\": " << format_fixed(biased.critical, 3)
+            << ", \"uniform\": " << (biased.uniform ? "true" : "false") << "}\n";
+        out << "    }" << (i + 1 < games.size() ? "," : "") << "\n";
+    }
+    out << "  ]\n}\n";
+    return out.str();
+}
+
+// 生成した artifact が、リポジトリに置いた fixture と一致することを確かめる（回帰検出）
+void test_uniformity_artifact_matches_fixture() {
+    const std::string path = std::string(KADOKA_SOURCE_DIR) +
+        "/src/tests/fixtures/random/uniformity-artifact-001.json";
+    std::ifstream input(path);
+    KADOKA_REQUIRE(static_cast<bool>(input));
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    const std::string generated = uniformity_artifact_json();
+    if (generated != buffer.str()) {
+        // 差分確認と fixture の更新のため、生成結果を標準エラーに出してから失敗させる
+        std::cerr << generated;
+        KADOKA_REQUIRE(generated == buffer.str());
+    }
+}
+
 // RandomAI が代表局面で一様とみなされることを確かめる
 void test_random_ai_is_uniform_on_representative_positions() {
     const std::vector<std::uint64_t> seeds{11, 22, 33};
@@ -246,6 +371,7 @@ int main() {
         test_random_ai_is_uniform_on_representative_positions();
         test_biased_sampler_is_detected();
         test_other_seed_sets_do_not_flake();
+        test_uniformity_artifact_matches_fixture();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

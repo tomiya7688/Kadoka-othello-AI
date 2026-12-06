@@ -785,6 +785,11 @@ if(BUILD_TESTING)
             kadoka_othello_runtime
     )
 
+    target_compile_definitions(kadoka_random_uniformity_tests
+        PRIVATE
+            KADOKA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
     add_test(
         NAME kadoka_random_uniformity_tests
         COMMAND kadoka_random_uniformity_tests

@@ -1,0 +1,43 @@
+{
+  "schema": "random-uniformity-artifact-v1",
+  "draws_per_seed": 6000,
+  "seeds": [11, 22, 33],
+  "positions": [
+    {
+      "index": 0,
+      "moves": 4,
+      "random_ai": {"chi2": 1.463, "critical": 16.549, "uniform": true},
+      "biased_sampler": {"chi2": 13138.490, "critical": 16.549, "uniform": false}
+    },
+    {
+      "index": 1,
+      "moves": 8,
+      "random_ai": {"chi2": 2.596, "critical": 24.525, "uniform": true},
+      "biased_sampler": {"chi2": 31062.604, "critical": 24.525, "uniform": false}
+    },
+    {
+      "index": 2,
+      "moves": 4,
+      "random_ai": {"chi2": 1.463, "critical": 16.549, "uniform": true},
+      "biased_sampler": {"chi2": 13138.490, "critical": 16.549, "uniform": false}
+    },
+    {
+      "index": 3,
+      "moves": 3,
+      "random_ai": {"chi2": 0.604, "critical": 14.131, "uniform": true},
+      "biased_sampler": {"chi2": 8779.545, "critical": 14.131, "uniform": false}
+    },
+    {
+      "index": 4,
+      "moves": 4,
+      "random_ai": {"chi2": 1.463, "critical": 16.549, "uniform": true},
+      "biased_sampler": {"chi2": 13138.490, "critical": 16.549, "uniform": false}
+    },
+    {
+      "index": 5,
+      "moves": 4,
+      "random_ai": {"chi2": 1.463, "critical": 16.549, "uniform": true},
+      "biased_sampler": {"chi2": 13138.490, "critical": 16.549, "uniform": false}
+    }
+  ]
+}

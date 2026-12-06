@@ -45,8 +45,11 @@ Random AI は他の AI の強さの下限と、character の距離を測る基�
 | 棄却限界 | 自由度（手の数 - 1）の Wilson-Hilferty 近似で、片側 p=0.001（z=3.09）を使う |
 | 検出力 | 先頭の手を確率 0.5 で選ぶ偏ったサンプラーは、すべての代表局面で棄却される |
 
-RandomAI は代表局面すべてで棄却されない。検定の結果（統計量と限界）は標準出力に出し、ctest のログで確かめる。
-保存する regression artifact（JSON）は、League の記録形式を決めてから別の作業で作る（保留）。
+RandomAI は代表局面すべてで棄却されない。検定の結果（統計量と限界）は標準出力に出す。
+
+regression artifact は `src/tests/fixtures/random/uniformity-artifact-001.json`（スキーマ `random-uniformity-artifact-v1`）に置く。
+代表局面ごとに、RandomAI と偏ったサンプラーの `chi2`・`critical`・`uniform` を小数 3 桁で書く。テストは生成結果を fixture と一字一句比べ、差があれば生成結果を標準エラーに出して失敗する。
+fixture を更新するのは、統計の計算や代表局面を意図して変えた時だけにする。
 
 ## Control profile と fingerprint（#293）
 
@@ -65,4 +68,7 @@ Random AI は他の character AI の比較基準（control）なので、strateg
 
 ### 未完了（保留）
 
-- League の baseline 登録は、実際の League 対局の記録（registry-add の実行結果）が必要なため保留する。fingerprint の値は登録の入力として使える状態にある。
+- League の baseline 登録（完了）: 6 盤面・seed 9301 で `registry-add`（role `standard`、checkpoint `random-control-0.1.0`、manifest `src/packages/random/manifest.json`）を行い、participant `kadoka.random@0.1.0:b6:s9301:h7d30aacfffa87f59` を得た。
+  - 同じ registry に比較相手（`src/packages/obake_kadoka/manifest.json`）を登録し、`registry-run round_robin 6 2 9301` で自己対局 4 局を行った。`registry-check` は両方を利用可能と判定した。
+  - registry と対局記録は一時ディレクトリに残し、リポジトリへはコミットしない（データは置かない）。
+  - 手順: `kadoka_ai_league registry-add <registry.jsonl> standard 6 9301 - random-control-0.1.0 src/packages/random/manifest.json`。
