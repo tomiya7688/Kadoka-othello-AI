@@ -1343,6 +1343,8 @@ std::string relabel_run_fingerprint(
             << policy.nodes_per_engine_call << ','
             << policy.elapsed_ms_per_engine_call << ','
             << policy.exact_nodes_estimate << '\n';
+        // 負例の数は計画の固定数（#205）。旧版（割合で負例を選んでいた checkpoint）とは取り違えないよう版を入れる
+        out << "negative_selection=fixed_count:v1\n";
     } else {
         out << "candidate_mode="
             << static_cast<int>(budget.candidate_mode) << '\n';
@@ -2932,9 +2934,12 @@ RelabelBatchResult relabel_selected_positions(
                     position_mode = RelabelCandidateMode::TopK;
                     break;
                 default:
-                    // 負例を含む候補は coverage の選択に任せ、候補数は計画の見込みに合わせる
+                    // 負例を含む候補は coverage の選択に任せ、候補数は計画の見込みに合わせる。
+                    // 上位の数と負例の数は計画の値を固定して使う（割合では決めない）（#205）
                     position_mode = RelabelCandidateMode::Coverage;
                     position_coverage.max_candidates = plan.candidate_count;
+                    position_coverage.top_k = budget.top_k;
+                    position_coverage.negative_count = budget.teacher_plan->negative_count;
                     break;
             }
             record.provenance.push_back(
@@ -3078,7 +3083,7 @@ RelabelBatchResult relabel_selected_positions(
             }
             const auto engine_end =
                 std::chrono::steady_clock::now();
-            const AIInspection& inspection = inspections.front();
+            AIInspection inspection = inspections.front();
             ++batch.engine_calls;
 
             RelabelEngineResult engine_result;

@@ -73,10 +73,12 @@ struct MoveScore {
     "top_k": "並び順の上位から選ぶ手の数（上限まで）",
     "policy_top_k": "方策の上位から選ぶ手の数（方策が無ければ選ばない）",
     "negative_ratio_percent": "合法手数に対する負例の割合（%）。切り上げ。0 から 100 まで",
-    "hard_negative_ratio_percent": "合法手数に対する危険そうな手（hard negative）の割合（%）。切り上げ。負例の枠の内側に充てる。0 から 100 まで"
+    "hard_negative_ratio_percent": "合法手数に対する危険そうな手（hard negative）の割合（%）。切り上げ。負例の枠の内側に充てる。0 から 100 まで",
+    "negative_count": "負例の目標数を直接指定する（#205）。指定時は negative_ratio_percent より優先する。空なら割合で決める。上限や残りの手で届かない分は decision.negative_shortfall に残す"
   },
   "補足": [
     "既定値は max_candidates 12・top_k 6・policy_top_k 2・負例 20%・hard negative 5% とする（保守的な値）",
+    "negative_count を指定した時、全合法手を評価する（Full）なら負例の目標は 0 とする（全手を評価するため負例の区別が無い）",
     "負例の枠は top-k より先に確保し、上位だけで枠が埋まらないようにする",
     "hard negative は負例の枠を超えない。危険な手が無ければ枠の分は通常の負例になる"
   ]
@@ -88,6 +90,8 @@ struct CandidateCoverageBudget {
     std::size_t policy_top_k{2};
     std::size_t negative_ratio_percent{20};
     std::size_t hard_negative_ratio_percent{5};
+    // 負例の目標数を直接指定する（#205）。空なら negative_ratio_percent から決める
+    std::optional<std::size_t> negative_count{};
 };
 
 /*
@@ -142,6 +146,10 @@ struct CoverageCandidate {
     "max_candidates / top_k / policy_top_k / negative_ratio_percent / hard_negative_ratio_percent": "使った budget の値",
     "negative_quota": "負例として確保した枠の数（hard negative を含む）",
     "hard_negative_quota": "負例の枠のうち危険そうな手に充てる枠の数",
+    "negative_target": "負例の目標数（固定数または割合から決めた数）。全合法手を評価する時は 0（#205）",
+    "negative_selected": "実際に選んだ負例の数（hard negative を含む）（#205）",
+    "negative_shortfall": "目標に届かなかった負例の数（目標 - 選んだ数。上限と残りの手で決まる）（#205）",
+    "negative_count_fixed": "負例の数を直接指定したか（#205）",
     "dangerous_count": "合法手のうち危険そうな手の数",
     "played_included": "棋譜の着手を候補に入れたか",
     "ignored_score_count": "合法手でない手に付いていた点数として無視した件数",
@@ -161,6 +169,10 @@ struct CandidateCoverageDecision {
     std::size_t hard_negative_ratio_percent{};
     std::size_t negative_quota{};
     std::size_t hard_negative_quota{};
+    std::size_t negative_target{};
+    std::size_t negative_selected{};
+    std::size_t negative_shortfall{};
+    bool negative_count_fixed{false};
     std::size_t dangerous_count{};
     bool played_included{false};
     std::size_t ignored_score_count{};

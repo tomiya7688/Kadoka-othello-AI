@@ -136,7 +136,9 @@ T1 は `strong_search` を必ず持つ。JSON 読み込みでは、T1 なのに 
 
 負例は `SeedContext`（`purpose=sampling`、`component_id=candidate_coverage`、`game_id`・`ply`・`root_seed`）から作る乱数で選ぶ。乱数は `mt19937_64` の出力を剰余で使う部分 Fisher-Yates とし、標準ライブラリの分布実装に依存させない。同じ入力と `root_seed` なら同じ結果になる。
 
-負例の枠を上位より先に確保するのは、上位だけで候補が埋まり「上位以外を一定割合で評価する」規則が崩れるのを防ぐためである。部分選択では、1手の理由は原則として最初に選ばれた1つになる（`full` と `played` の併記だけは例外）。
+負例の枠を上位より先に確保するのは、上位だけで候補が埋まり「上位以外を一定割合で評価する」規則が崩れるのを防ぐためである。
+
+負例の数を計画から固定する時（#205）は、`CandidateCoverageBudget::negative_count` に目標数を入れる。割合の代わりに、その数を枠にする。上限や残りの手で届かない分は水増しせず、`decision.negative_shortfall` に残す。全合法手を評価する時の目標は 0 である。詳細は `doc/multi-engine-relabeling.md` の「負例数の固定（#205）」を参照する。部分選択では、1手の理由は原則として最初に選ばれた1つになる（`full` と `played` の併記だけは例外）。
 
 ### 危険そうな手（hard negative）
 

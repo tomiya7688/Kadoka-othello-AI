@@ -227,8 +227,10 @@ CandidateCoverage select_candidate_coverage(const CandidateCoverageInput& input)
         dangerous[idx] = true;
     }
 
-    // 負例の目標数。合法手数に対する割合を切り上げる
-    const std::size_t negative_target = (branching * budget.negative_ratio_percent + 99) / 100;
+    // 負例の目標数。指定された固定数があればそれを使い、無ければ合法手数に対する割合を切り上げる（#205）
+    const std::size_t negative_target = budget.negative_count.has_value()
+                                            ? *budget.negative_count
+                                            : (branching * budget.negative_ratio_percent + 99) / 100;
     // hard negative の目標数。負例の枠の内側に充てる
     const std::size_t hard_negative_target = (branching * budget.hard_negative_ratio_percent + 99) / 100;
 
@@ -249,6 +251,7 @@ CandidateCoverage select_candidate_coverage(const CandidateCoverageInput& input)
     decision.dangerous_count = static_cast<std::size_t>(std::count(dangerous.begin(), dangerous.end(), true));
     decision.ignored_score_count = ignored;
     decision.candidate_order = std::string(candidate_order_name(CandidateOrderPolicy::MovePositionAscendingV1));
+    decision.negative_count_fixed = budget.negative_count.has_value();
 
     SeedContext seed;
     seed.root_seed = input.root_seed;
@@ -278,6 +281,7 @@ CandidateCoverage select_candidate_coverage(const CandidateCoverageInput& input)
     } else {
         decision.mode = CoverageMode::Partial;
         decision.decision_reason = "budget_limited";
+        decision.negative_target = negative_target;
 
         // 1. 棋譜の着手は必ず入れる（合法な時だけ）
         if (decision.played_included) {
@@ -359,6 +363,18 @@ CandidateCoverage select_candidate_coverage(const CandidateCoverageInput& input)
             std::swap(negative_pool[i], negative_pool[j]);
             choose(negative_pool[i], CandidateReason::Negative);
         }
+
+        // 選んだ負例の数と、目標に届かなかった数を記録する（#205）
+        std::size_t negative_selected = 0;
+        for (std::size_t i = 0; i < branching; ++i) {
+            const bool is_negative = std::any_of(reasons[i].begin(), reasons[i].end(), [](CandidateReason reason) {
+                return reason == CandidateReason::Negative || reason == CandidateReason::HardNegative;
+            });
+            if (chosen[i] && is_negative)
+                ++negative_selected;
+        }
+        decision.negative_selected = negative_selected;
+        decision.negative_shortfall = negative_target > negative_selected ? negative_target - negative_selected : 0;
     }
 
     CandidateCoverage result;
@@ -390,6 +406,10 @@ std::string candidate_coverage_to_json(const CandidateCoverage& coverage) {
         << ",\"hard_negative_ratio_percent\":" << d.hard_negative_ratio_percent << "}";
     out << ",\"negative_quota\":" << d.negative_quota;
     out << ",\"hard_negative_quota\":" << d.hard_negative_quota;
+    out << ",\"negative_target\":" << d.negative_target;
+    out << ",\"negative_selected\":" << d.negative_selected;
+    out << ",\"negative_shortfall\":" << d.negative_shortfall;
+    out << ",\"negative_count_fixed\":" << (d.negative_count_fixed ? "true" : "false");
     out << ",\"dangerous_count\":" << d.dangerous_count;
     out << ",\"played_included\":" << (d.played_included ? "true" : "false");
     out << ",\"ignored_score_count\":" << d.ignored_score_count;

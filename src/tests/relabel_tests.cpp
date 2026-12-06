@@ -1104,6 +1104,47 @@ bool has_provenance_containing(
         });
 }
 
+// 負例数の固定（coverage_budget.negative_count）が runner を通り、診断に目標・選んだ数として残る（#205）
+void test_fixed_negative_count_reaches_runner(
+    const std::string& random_manifest) {
+    BaselineConfidenceCalculator calculator;
+    const RelabelInput input = make_initial_input(8, "01ARZ3NDEKTSV4RRFFQ69G5FAY", "fixed-negative");
+
+    RelabelBudget budget;
+    budget.max_positions = 1;
+    budget.max_engine_calls = 1;
+    budget.max_elapsed_ms = 10000;
+    budget.enable_exact_endgame = false;
+    budget.candidate_mode = RelabelCandidateMode::Coverage;
+    // 初期局面の合法手は 4 手。上限 2 で部分選択にし、負例は割合ではなく固定の 1 手にする
+    budget.coverage_budget.max_candidates = 2;
+    budget.coverage_budget.negative_count = 1;
+
+    const RelabelBatchResult result = relabel_positions(
+        {input},
+        {make_engine(random_manifest, 1, 1800.0, 60.0, "mode=random-control")},
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        budget,
+        555);
+    KADOKA_REQUIRE(result.records.size() == 1);
+    bool saw_coverage = false;
+    for (const auto& engine : result.records.front().engines) {
+        for (const auto& diagnostic : engine.diagnostics) {
+            if (diagnostic.key != "candidate_coverage") {
+                continue;
+            }
+            KADOKA_REQUIRE(diagnostic.value.find("\"negative_count_fixed\":true") != std::string::npos);
+            KADOKA_REQUIRE(diagnostic.value.find("\"negative_target\":1") != std::string::npos);
+            KADOKA_REQUIRE(diagnostic.value.find("\"negative_selected\":1") != std::string::npos);
+            KADOKA_REQUIRE(diagnostic.value.find("\"negative_shortfall\":0") != std::string::npos);
+            saw_coverage = true;
+        }
+    }
+    KADOKA_REQUIRE(saw_coverage);
+}
+
 // 計測（benchmark_engines）は記録を変えず、engine ごとに計測を1件ずつ残し、読み込みは1回だけ行う（#204）
 void test_engine_benchmark_connects_to_runner(
     const std::string& random_manifest,
@@ -1810,6 +1851,7 @@ int main(int argc, char** argv) {
     test_engine_benchmark_connects_to_runner(
         random_manifest,
         obake_manifest);
+    test_fixed_negative_count_reaches_runner(random_manifest);
     test_teacher_plan_drives_runner(
         random_manifest,
         obake_manifest);

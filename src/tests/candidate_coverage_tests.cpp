@@ -367,7 +367,67 @@ void test_invalid_hard_ratio_and_duplicate_dangerous_are_rejected() {
 
 } // namespace
 
+// 負例の数を固定すると、割合（20%）によらず指定した数だけ選ぶ。seed を変えても数は同じ（#205）
+void test_fixed_negative_count_is_exact_for_every_seed() {
+    for (std::uint64_t seed = 1; seed <= 30; ++seed) {
+        CandidateCoverageInput input = make_input(40);
+        input.root_seed = seed;
+        input.budget.max_candidates = 12;
+        input.budget.top_k = 6;
+        input.budget.policy_top_k = 0;
+        input.budget.negative_count = 4;
+        input.ordering = {{Position{2, 2}, 9.0}, {Position{2, 3}, 8.0}, {Position{2, 4}, 7.0},
+                          {Position{2, 5}, 6.0}, {Position{2, 6}, 5.0}, {Position{2, 7}, 4.0}};
+        const CandidateCoverage coverage = select_candidate_coverage(input);
+
+        KADOKA_REQUIRE(coverage.decision.mode == CoverageMode::Partial);
+        KADOKA_REQUIRE(coverage.decision.negative_count_fixed);
+        KADOKA_REQUIRE(coverage.decision.negative_target == 4);
+        KADOKA_REQUIRE(coverage.decision.negative_selected == 4);
+        KADOKA_REQUIRE(coverage.decision.negative_shortfall == 0);
+        // 割合なら 40 手の 20% で 8 手になるため、固定数が効いていることを確かめる
+        KADOKA_REQUIRE(count_reason(coverage, CandidateReason::Negative) == 4);
+        KADOKA_REQUIRE(count_reason(coverage, CandidateReason::TopK) == 6);
+        KADOKA_REQUIRE(coverage.candidates.size() == 10);
+    }
+}
+
+// 上限が小さく目標に届かない時は、上限まで取り、不足を記録する（水増ししない）（#205）
+void test_fixed_negative_shortfall_is_recorded() {
+    CandidateCoverageInput input = make_input(40);
+    input.budget.max_candidates = 6;
+    input.budget.top_k = 2;
+    input.budget.policy_top_k = 0;
+    input.budget.negative_count = 10;
+    const CandidateCoverage coverage = select_candidate_coverage(input);
+
+    KADOKA_REQUIRE(coverage.decision.negative_target == 10);
+    KADOKA_REQUIRE(coverage.decision.negative_selected == 6);
+    KADOKA_REQUIRE(coverage.decision.negative_shortfall == 4);
+    KADOKA_REQUIRE(coverage.candidates.size() == 6);
+    KADOKA_REQUIRE(candidate_coverage_to_json(coverage).find("\"negative_shortfall\":4") != std::string::npos);
+    KADOKA_REQUIRE(candidate_coverage_to_json(coverage).find("\"negative_count_fixed\":true") != std::string::npos);
+}
+
+// 全合法手を評価する時は負例の目標は 0 で、不足も出ない（#205）
+void test_fixed_negative_count_is_zero_target_when_full() {
+    CandidateCoverageInput input = make_input(5);
+    input.budget.max_candidates = 12;
+    input.budget.negative_count = 3;
+    const CandidateCoverage coverage = select_candidate_coverage(input);
+
+    KADOKA_REQUIRE(coverage.decision.mode == CoverageMode::Full);
+    KADOKA_REQUIRE(coverage.decision.negative_target == 0);
+    KADOKA_REQUIRE(coverage.decision.negative_selected == 0);
+    KADOKA_REQUIRE(coverage.decision.negative_shortfall == 0);
+    KADOKA_REQUIRE(coverage.decision.negative_count_fixed);
+    KADOKA_REQUIRE(coverage.candidates.size() == 5);
+}
+
 int main() {
+    test_fixed_negative_count_is_exact_for_every_seed();
+    test_fixed_negative_shortfall_is_recorded();
+    test_fixed_negative_count_is_zero_target_when_full();
     test_full_when_within_budget();
     test_full_at_exact_cap();
     test_no_legal_move_gives_empty_none();

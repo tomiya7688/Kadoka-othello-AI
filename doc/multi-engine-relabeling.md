@@ -121,7 +121,22 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 
 制約: engine を1つ以上指定する必要がある。CLI（`kadoka_relabel_tool`）からは `--teacher-plan=<T0〜T4>[,negatives=N][,nodes-per-call=N][,elapsed-ms-per-call=N][,exact-nodes=N]` で指定する。1局面の上限は既定値（`kDefaultPosition*`）で、engine の数だけを指定された engine の数に合わせる。指定時は `<all|top-k|coverage>` と `<top-k>` を使わない（計画が決める）。
 
-残件（#205）: 負例の数の厳密な固定。候補の数が要求より少ない時の扱い、coverage の比率との関係など設計判断が要るため、今回は対象外とした。
+### 負例数の固定（#205）
+
+決定（既定の割合ではなく、計画の負例数 N を正確に使う）:
+
+1. 負例の目標数: 計画が有効な時は `CandidateCoverageBudget::negative_count` に計画の N を入れ、割合（`negative_ratio_percent`）は使わない。割合は計画の無い従来の Coverage モードだけで使う。
+2. 届かない時の扱い: 上限（top-k + N）や残りの手で N に届かない分は水増しせず、取れた数までにする。不足は `decision.negative_shortfall` に残す。不足があっても教師レベルは下げない（教師の品質の問題ではなく候補数の問題のため）。
+3. 全合法手を評価する時（合法手が上限以下の Full）は、負例の目標を 0 とする（全手を評価するため負例の区別が無い）。
+4. 割合との関係: 固定数の内側では、危険そうな手（hard negative）の割合（既定 5%）は従来どおり使う。上位は計画の top-k（`RelabelBudget::top_k`）を数える。方策の上位（`policy_top_k`）は上位の枠の中で使う。
+5. seed の決め方: 負例は既存の `SeedContext`（purpose=sampling、component=candidate_coverage、game_id・ply・root_seed）から作る mt19937_64 で選ぶ。root_seed は計画と同じ `sampler_seed`。同じ入力と seed なら同じ負例になる。
+6. checkpoint: 計画が有効な時の指紋に `negative_selection=fixed_count:v1` を入れる。割合で負例を選んでいた旧 checkpoint は指紋が合わず、別の run として拒否される（上書きしない）。
+
+記録: `decision` に `negative_target`・`negative_selected`・`negative_shortfall`・`negative_count_fixed` を足した（`kadoka.candidate_coverage.v1` の追加のキーであり、形式名は変えない）。RelabelRecord の形式は変えない。
+
+検査: `kadoka_candidate_coverage_tests`（seed 30 通りで負例がちょうど N 件、上限不足の不足記録、Full の目標 0）、`kadoka_relabel_tests`（coverage の固定数が runner の診断に届く）。
+
+残り: 計画を経由した runner（`teacher_plan`）の負例数は、合法手が上限を超える中盤の局面で直接検査していない。計画の候補モードは初期局面では Full になるため、中盤の局面を使う検査は今回は作らなかった。
 
 ## Active selection
 
