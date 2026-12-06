@@ -136,7 +136,9 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 
 検査: `kadoka_candidate_coverage_tests`（seed 30 通りで負例がちょうど N 件、上限不足の不足記録、Full の目標 0）、`kadoka_relabel_tests`（coverage の固定数が runner の診断に届く）。
 
-残り: 計画を経由した runner（`teacher_plan`）の負例数は、合法手が上限を超える中盤の局面で直接検査していない。計画の候補モードは初期局面では Full になるため、中盤の局面を使う検査は今回は作らなかった。
+計画を経由した検査（#205、残件の解消）: `kadoka_relabel_tests` の `test_teacher_plan_negative_count_on_midgame` は、合成の中盤局面（8x8、合法手 9 手以上）で、`teacher_plan` の固定数 3 が候補選択で「ちょうど 3 件」になり、候補の記録が上位 2 手と合わせて 5 手になることを確かめる。
+計画の候補モードの規則（#205 の追加）: 候補数（上位 k + N。合法手で頭打ち）が合法手数に届くなら、計画は `full_legal` にする。候補選択の Full 判定（上限が合法手以上）と揃え、「負例つきと書いてあるのに全手を評価する」食い違いを無くす。この判定は `kadoka_relabel_planner_tests` で検査する。
+上限不足の不足記録は、計画経由では起きない（計画の候補数は合法手で頭打ちなので、上位以外の手は N 件を十分に供給する。候補数が足りない時は計画が Full になる）。不足の記録は候補選択の層（`kadoka_candidate_coverage_tests`）で検査する。
 
 ## Active selection
 

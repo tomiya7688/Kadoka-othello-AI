@@ -1105,6 +1105,141 @@ bool has_provenance_containing(
         });
 }
 
+/*
+{
+  "責務": { "make_midgame_input": "決定的に指した手順で中盤の局面を作り、合法手が多い入力を返す（#205）" },
+  "処理": [
+    "盤を初期化し、固定 seed の乱数で合法手を指す（打てない側はパス）",
+    "8 手以上進み、合法手が min_legal 手以上になった局面で止める",
+    "入力は initial と同じ作り方で組み、合法手数を legal_out に返す"
+  ],
+  "引数": {
+    "board_size": "盤面の一辺",
+    "game_id": "局面の game_id",
+    "source_dataset_id": "元データの id",
+    "min_legal": "止める条件の合法手数の下限",
+    "seed": "手順を決める乱数の seed",
+    "legal_out": "止めた局面の合法手数の出力先"
+  },
+  "戻り値": { "RelabelInput": "作った中盤の入力" },
+  "副作用": { "legal_out": "合法手数を書く" },
+  "エラー": { "std::runtime_error": "合法手の多い局面が作れなかった時（テストの前提が崩れた）" }
+}
+*/
+RelabelInput make_midgame_input(
+    std::size_t board_size,
+    std::string game_id,
+    std::string source_dataset_id,
+    std::size_t min_legal,
+    std::uint32_t seed,
+    std::size_t& legal_out) {
+    std::mt19937 rng(seed);
+    Board board(board_size);
+    board.reset();
+    Player side = Player::Black;
+    for (int step = 0; step < 200; ++step) {
+        const auto legal = rules::legal_moves(board, side);
+        if (!legal.empty() && legal.size() >= min_legal && step >= 8) {
+            break;
+        }
+        if (legal.empty()) {
+            if (!rules::has_legal_move(board, opponent(side))) break;
+            side = opponent(side);
+            continue;
+        }
+        rules::apply_move(board, legal[rng() % legal.size()], side);
+        side = opponent(side);
+    }
+    legal_out = rules::legal_moves(board, side).size();
+    if (legal_out < min_legal) {
+        throw std::runtime_error("midgame position with enough legal moves was not reached");
+    }
+
+    BoardStateRecord board_state;
+    board_state.game_id = game_id;
+    board_state.ply = 8;
+    board_state.state = make_core_state(CoreStateView{&board, side, {}});
+
+    RelabelOriginalLabel original;
+    original.selected_move = rules::legal_moves(board, side).back();
+    original.value = ScoreValue{-0.25, ScoreSemantic::Heuristic, ScorePerspective::SideToMove, ScoreCertainty::Estimated, "test.v1"};
+    original.source = "obake_generated_label";
+
+    RelabelInput input;
+    input.position = make_relabel_position(board_state, original, std::move(source_dataset_id));
+    input.confidence.game_id = board_state.game_id;
+    input.confidence.ply = board_state.ply;
+    input.confidence.board_size = board_size;
+    input.confidence.factors.set(confidence_factor::kExactEndgameAvailable, 0.0);
+    return input;
+}
+
+// 計画経由（teacher_plan）の負例数が、中盤の局面でちょうど固定数になり、足りない分は shortfall に残る（#205）
+void test_teacher_plan_negative_count_on_midgame(
+    const std::string& random_manifest) {
+    BaselineConfidenceCalculator calculator;
+    std::size_t legal = 0;
+    const RelabelInput input = make_midgame_input(8, "01ARZ3NDEKTSV4RRFFQ69G5FAZ", "midgame-negative", 9, 4242, legal);
+    KADOKA_REQUIRE(legal >= 9);
+
+    auto run_with_negatives = [&](std::size_t negative_count) {
+        RelabelBudget budget;
+        budget.max_positions = 1;
+        budget.max_engine_calls = 1;
+        budget.max_elapsed_ms = 10000;
+        budget.enable_exact_endgame = false;
+        budget.top_k = 2;
+        RelabelTeacherPlanPolicy policy;
+        policy.requested_level = TeacherQuality::T3SingleEngine;
+        policy.nodes_per_engine_call = 1000;
+        policy.elapsed_ms_per_engine_call = 1000;
+        // 上限 2 を超えるので、計画は全手ではなく負例つきの候補モードになる
+        policy.limits.full_legal_cap = 2;
+        policy.negative_count = negative_count;
+        budget.teacher_plan = policy;
+        return relabel_positions(
+            {input},
+            {make_engine(random_manifest, 1, 1800.0, 60.0, "mode=random-control")},
+            calculator,
+            default_confidence_board_parameters(),
+            default_relabel_board_parameters(),
+            budget,
+            888);
+    };
+    const auto diagnostic_of = [](const RelabelBatchResult& result) -> std::string {
+        KADOKA_REQUIRE(result.records.size() == 1);
+        for (const auto& engine : result.records.front().engines) {
+            for (const auto& diagnostic : engine.diagnostics) {
+                if (diagnostic.key == "candidate_coverage") {
+                    return diagnostic.value;
+                }
+            }
+        }
+        return {};
+    };
+
+    // 余裕のある固定数 3 は、ちょうど 3 件選ばれ、不足は 0 になる
+    const RelabelBatchResult exact = run_with_negatives(3);
+    KADOKA_REQUIRE(has_provenance_containing(exact.records.front(), "\"mode\":\"top_k_plus_random_negatives\""));
+    const std::string exact_diag = diagnostic_of(exact);
+    KADOKA_REQUIRE(exact_diag.find("\"negative_count_fixed\":true") != std::string::npos);
+    KADOKA_REQUIRE(exact_diag.find("\"negative_target\":3") != std::string::npos);
+    KADOKA_REQUIRE(exact_diag.find("\"negative_selected\":3") != std::string::npos);
+    KADOKA_REQUIRE(exact_diag.find("\"negative_shortfall\":0") != std::string::npos);
+    // 記録の候補は上位 2 手と負例 3 手の計 5 手
+    for (const auto& engine : exact.records.front().engines) {
+        KADOKA_REQUIRE(engine.candidates.size() == 5);
+    }
+
+    // 固定数が上位以外の手の数（legal - 2）を超える時は、計画が全手評価（Full）になる。負例の目標は 0 とし、不足も残さない
+    const RelabelBatchResult full_run = run_with_negatives(legal);
+    KADOKA_REQUIRE(has_provenance_containing(full_run.records.front(), "\"mode\":\"full_legal\""));
+    // 全手評価の経路は候補選択を通らないため、評価した手の数が合法手数と等しいことで確かめる
+    for (const auto& engine : full_run.records.front().engines) {
+        KADOKA_REQUIRE(engine.candidates.size() == legal);
+    }
+}
+
 // 負例数の固定（coverage_budget.negative_count）が runner を通り、診断に目標・選んだ数として残る（#205）
 void test_fixed_negative_count_reaches_runner(
     const std::string& random_manifest) {
@@ -1795,7 +1930,9 @@ void test_teacher_plan_with_checkpoint_resumes(
     RelabelBudget changed_estimate = make_budget(4, path);
     changed_estimate.teacher_plan->elapsed_ms_per_engine_call = 1500;
     RelabelBudget changed_mode = make_budget(4, path);
+    // 上位 2 手だけに絞ると、4 手の局面でも計画の候補数が変わる（全手に届く時は Full になり変わらないため）
     changed_mode.teacher_plan->limits.full_legal_cap = 2;
+    changed_mode.top_k = 2;
     for (const RelabelBudget* changed : {&changed_estimate, &changed_mode}) {
         bool rejected = false;
         try {
@@ -1921,6 +2058,7 @@ int main(int argc, char** argv) {
         random_manifest,
         obake_manifest);
     test_fixed_negative_count_reaches_runner(random_manifest);
+    test_teacher_plan_negative_count_on_midgame(random_manifest);
     test_teacher_plan_drives_runner(
         random_manifest,
         obake_manifest);

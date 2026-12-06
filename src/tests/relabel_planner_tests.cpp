@@ -121,6 +121,28 @@ void test_candidate_counts_per_mode() {
     KADOKA_REQUIRE(small.candidate_count == 4);
 }
 
+/*
+{
+  "責務": { "test_negative_plan_becomes_full_when_it_covers_all_moves": "負例つきの候補数が合法手数に届く時は FullLegal になり、届かない時は負例つきのままになることを確かめる（#205）" },
+  "処理": ["合法手 12、上限 2、上位 2 の時、負例 10 は全手（Full）、負例 9 は候補 11 の負例つきになることを検査する"]
+}
+*/
+void test_negative_plan_becomes_full_when_it_covers_all_moves() {
+    RelabelPlanRequest covering = base_request(8, 12);
+    covering.limits.full_legal_cap = 2;
+    covering.top_k = 2;
+    covering.negative_count = 10;
+    const RelabelPlan full = plan_relabel_position(covering);
+    KADOKA_REQUIRE(full.mode == RelabelPlanMode::FullLegal);
+    KADOKA_REQUIRE(full.candidate_count == 12);
+
+    RelabelPlanRequest partial = covering;
+    partial.negative_count = 9;
+    const RelabelPlan sampled = plan_relabel_position(partial);
+    KADOKA_REQUIRE(sampled.mode == RelabelPlanMode::TopKPlusRandomNegatives);
+    KADOKA_REQUIRE(sampled.candidate_count == 11);
+}
+
 // 同じ入力からは同じ計画と JSON を作り、seed が違えば識別子が変わる
 void test_plan_is_deterministic() {
     const RelabelPlanRequest request = base_request(10, 40);
@@ -234,6 +256,7 @@ int main() {
     test_elapsed_overrun_is_reported();
     test_cost_telemetry_adds_up();
     test_candidate_counts_per_mode();
+    test_negative_plan_becomes_full_when_it_covers_all_moves();
     test_plan_is_deterministic();
     test_plan_json_contains_status_and_mode();
     test_telemetry_compares_estimate_and_actual();

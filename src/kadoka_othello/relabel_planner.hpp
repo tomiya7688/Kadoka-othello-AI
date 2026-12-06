@@ -187,7 +187,7 @@ struct RelabelCostTelemetry {
   "責務": { "plan_relabel_position": "1局面の評価計画を決める純粋関数（#205）" },
   "処理": [
     "盤面サイズと合法手の数を検査する。盤面サイズは 6・8・10 のみ受理する",
-    "候補モードを選び、評価する手の数と engine の呼び出し回数を見込む",
+    "候補モードを選び、評価する手の数と engine の呼び出し回数を見込む。候補数が合法手数に届くなら FullLegal にする（候補選択の Full 判定と揃える）",
     "達成できる教師レベルを決める。exact の対象で exact が有効なら T0、engine が2つ以上なら T2、1つなら T3",
     "要求レベルを達成できない時は Partial とし、利用できるレベルを achievable_level にする",
     "上限（engine 数・nodes・full-legal の合法手数・exact ノード）を超えたら OverBudget と超過した上限名を返す",

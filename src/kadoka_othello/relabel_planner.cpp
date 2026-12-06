@@ -146,6 +146,11 @@ RelabelPlan plan_relabel_position(const RelabelPlanRequest& request) {
         request.legal_move_count,
         request.limits.full_legal_cap,
         request.negative_count);
+    // 候補数が合法手数に届くなら、全手を評価することになる。候補選択も Full と判定するので、計画も揃える（#205）
+    if (plan.mode != RelabelPlanMode::FullLegal &&
+        candidate_count_for(request, plan.mode) >= request.legal_move_count) {
+        plan.mode = RelabelPlanMode::FullLegal;
+    }
     plan.target_level = request.requested_level;
     plan.achievable_level = achievable_level_for(request);
     plan.candidate_count = candidate_count_for(request, plan.mode);
