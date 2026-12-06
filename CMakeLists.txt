@@ -70,6 +70,8 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/opening_book.cpp
     src/kadoka_othello/defensive_regression_gate.cpp
     src/kadoka_othello/custom_opening_book.cpp
+    src/kadoka_othello/candidate_score_bundle.cpp
+    src/kadoka_othello/book_proposal.cpp
     src/kadoka_othello/phase_profile.cpp
     src/kadoka_othello/midgame_evaluator.cpp
     src/kadoka_othello/empty_region.cpp
@@ -629,6 +631,34 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_custom_opening_book_tests
         COMMAND kadoka_custom_opening_book_tests
+    )
+
+    add_executable(kadoka_candidate_score_bundle_tests
+        src/tests/candidate_score_bundle_tests.cpp
+    )
+
+    target_link_libraries(kadoka_candidate_score_bundle_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_candidate_score_bundle_tests
+        COMMAND kadoka_candidate_score_bundle_tests
+    )
+
+    add_executable(kadoka_book_proposal_tests
+        src/tests/book_proposal_tests.cpp
+    )
+
+    target_link_libraries(kadoka_book_proposal_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_book_proposal_tests
+        COMMAND kadoka_book_proposal_tests
     )
 
     add_executable(kadoka_slime_memory_tests
