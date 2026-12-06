@@ -73,7 +73,12 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 - engine の metadata は読み込みの前に検査する（`validate_relabel_engine_spec`）。manifest_path は空でなく、rating は有限、rating_deviation は有限で正であること。
 - 結果の `engine_package_loads`・`engine_package_reuses` で、読み込みと再利用の回数を確かめられる。
 
-未実施: 外部 engine（Edax 等）の adapter と、batch evaluate の専用フック、性能ベンチマーク。外部 engine はライセンスを確認したうえで、この pool に差し込む。
+### 計測と一括評価の差し込み口（#204）
+
+- `benchmark_engine_pool()` は、key ごとに読み込みの時間（読み込み済みなら再利用の時間）と、評価 1 回ごとの時間を測る。読み込みに失敗した key は評価せず、失敗として残す。結果は `EngineBenchmarkReport`（key の順）。時間は steady_clock で測り、合否の閾値には使わない。
+- `batch_evaluate<Result>()` は、1 つの engine に局面の列を一度に渡す差し込み口（hook）を呼ぶ。結果は局面と同じ順で、数が違えば拒否する。読み込みに失敗した engine は hook を呼ばず、理由を `error` に残す。
+
+外部 engine（Edax 等）は、この hook（局面の列 → 評価の列）の実装として後から差し込む。ライセンスの確認が済むまで実装は入れない。今回は枠（差し込み口）だけを作り、relabel の runner は従来どおり局面ごとに評価する。
 
 ## Relabel planner（#205）
 

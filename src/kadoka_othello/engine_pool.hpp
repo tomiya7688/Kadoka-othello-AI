@@ -1,12 +1,15 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <functional>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "kadoka_othello/relabel.hpp"
 
@@ -122,5 +125,141 @@ private:
     std::map<std::string, std::string> failures_;
     EnginePoolStats stats_{};
 };
+
+/*
+{
+  "責務": { "EngineBenchmarkSample": "engine 1 件の読み込みと評価の計測値を保持する（#204）" },
+  "フィールド": {
+    "engine_key": "計測した engine の key（manifest の id と version から作る）",
+    "failed": "読み込みに失敗したか。失敗した時は評価を行わず、時間は 0",
+    "load_ms": "読み込みにかかった時間（ミリ秒）。読み込み済みの key なら再利用の時間",
+    "evaluations": "評価を行った回数",
+    "evaluate_ms_total": "評価に使った時間の合計（ミリ秒）",
+    "evaluate_ms_max": "1 回の評価の最大時間（ミリ秒）"
+  },
+  "補足": ["時間は steady_clock で測る。CI の計測値は揺れるため、合否の閾値には使わない"]
+}
+*/
+struct EngineBenchmarkSample {
+    std::string engine_key;
+    bool failed{false};
+    double load_ms{0.0};
+    std::size_t evaluations{0};
+    double evaluate_ms_total{0.0};
+    double evaluate_ms_max{0.0};
+};
+
+/*
+{
+  "責務": { "EngineBenchmarkReport": "engine ごとの計測の一覧を保持する（#204）" },
+  "フィールド": {
+    "samples": "key の順に並んだ計測。同じ key を2回並べれば2件になる"
+  }
+}
+*/
+struct EngineBenchmarkReport {
+    std::vector<EngineBenchmarkSample> samples;
+};
+
+/*
+{
+  "責務": { "benchmark_engine_pool": "engine の読み込みと評価の時間を計測する枠を回す（#204）" },
+  "処理": [
+    "key ごとに pool から package を取り、読み込みの時間を測る（読み込み済みなら再利用の時間）",
+    "読み込みに失敗した key は失敗として記録し、評価を行わない（他の key は続ける）",
+    "成功した key では評価を repetitions 回行い、1 回ごとの時間を測る"
+  ],
+  "型引数": { "Package": "pool が保持する package の型" },
+  "引数": {
+    "pool": "計測に使う pool（読み込みの回数も pool の統計に残る）",
+    "keys": "計測する engine の key の並び",
+    "repetitions": "1 engine あたりの評価の回数",
+    "evaluate": "package に対して1回の評価を行う関数（差し込み口）"
+  },
+  "戻り値": { "EngineBenchmarkReport": "key の順の計測結果" },
+  "副作用": "pool の読み込み・統計を更新する。evaluate の副作用は evaluate に従う"
+}
+*/
+template <class Package>
+EngineBenchmarkReport benchmark_engine_pool(
+    EngineAdapterPool<Package>& pool,
+    const std::vector<std::string>& keys,
+    std::size_t repetitions,
+    const std::function<void(Package&)>& evaluate) {
+    using Clock = std::chrono::steady_clock;
+    EngineBenchmarkReport report;
+    for (const std::string& key : keys) {
+        EngineBenchmarkSample sample;
+        sample.engine_key = key;
+        std::string error;
+        const auto load_start = Clock::now();
+        Package* package = pool.try_acquire(key, error);
+        sample.load_ms = std::chrono::duration<double, std::milli>(Clock::now() - load_start).count();
+        if (package == nullptr) {
+            sample.failed = true;
+            sample.load_ms = 0.0;
+            report.samples.push_back(sample);
+            continue;
+        }
+        for (std::size_t i = 0; i < repetitions; ++i) {
+            const auto eval_start = Clock::now();
+            evaluate(*package);
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - eval_start).count();
+            sample.evaluations += 1;
+            sample.evaluate_ms_total += ms;
+            if (ms > sample.evaluate_ms_max) {
+                sample.evaluate_ms_max = ms;
+            }
+        }
+        report.samples.push_back(sample);
+    }
+    return report;
+}
+
+/*
+{
+  "責務": { "batch_evaluate": "1 つの engine で局面の列をまとめて評価する差し込み口を呼ぶ（#204）" },
+  "処理": [
+    "pool から key の package を取る。読み込めなければ失敗を error に残し、空を返す（hook は呼ばない）",
+    "差し込まれた hook に局面の列を一度に渡し、局面と同じ順の評価を受け取る",
+    "評価の数が局面の数と違えば、順序を合わせられないため拒否する"
+  ],
+  "型引数": {
+    "Result": "局面1つぶんの評価の型",
+    "Package": "pool が保持する package の型（推定される）",
+    "Input": "局面の型（推定される）"
+  },
+  "引数": {
+    "pool": "package を取り出す pool",
+    "key": "評価する engine の key",
+    "inputs": "評価する局面の列",
+    "hook": "package と局面の列から評価の列を作る差し込み口。外部 engine はここから繋ぐ",
+    "error": "読み込みに失敗した時の理由の受け取り先"
+  },
+  "戻り値": { "vector<Result>": "局面と同じ順の評価。失敗時は空" },
+  "エラー": { "logic_error": "hook が返した評価の数が局面の数と違う時" },
+  "副作用": "pool の読み込み・統計を更新する"
+}
+*/
+template <class Result, class Package, class Input>
+std::vector<Result> batch_evaluate(
+    EngineAdapterPool<Package>& pool,
+    const std::string& key,
+    const std::vector<Input>& inputs,
+    const std::function<std::vector<Result>(Package&, const std::vector<Input>&)>& hook,
+    std::string& error) {
+    if (!hook) {
+        throw std::invalid_argument("batch_evaluate requires a hook");
+    }
+    Package* package = pool.try_acquire(key, error);
+    if (package == nullptr) {
+        return {};
+    }
+    std::vector<Result> results = hook(*package, inputs);
+    if (results.size() != inputs.size()) {
+        throw std::logic_error("batch_evaluate hook returned a different number of results");
+    }
+    return results;
+}
 
 }  // namespace kadoka::othello
