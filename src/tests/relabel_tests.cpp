@@ -1660,6 +1660,77 @@ void test_teacher_plan_with_checkpoint_resumes(
     std::filesystem::remove_all(directory);
 }
 
+// exact の版と設定を provenance に残し、checkpoint から復元した exact にも同じ行を付けることを確かめる（#207）
+/*
+{
+  "責務": {
+    "test_exact_provenance_records_solver_config": "exact の結果に solver の名前・版・盤面サイズ・閾値・ノード上限の provenance を付け、復元した結果にも付けることを検査する"
+  },
+  "処理": [
+    "1回目は engine 呼び出し上限0で実行し、exact だけを完了させて checkpoint に残す（engine は未完了）",
+    "1回目の記録の provenance に exact_solver の行があることを確かめる",
+    "2回目は engine を1回実行する。exact は復元され、復元した結果にも exact_solver の行が付くことを確かめる"
+  ],
+  "引数": {
+    "directory": "checkpoint を置く作業ディレクトリ",
+    "random_manifest": "random engine の manifest"
+  },
+  "副作用": "作業ディレクトリに checkpoint ファイルを作って消す"
+}
+*/
+void test_exact_provenance_records_solver_config(
+    const std::string& random_manifest) {
+    const std::filesystem::path directory = "relabel_exact_provenance_work";
+    std::filesystem::create_directories(directory);
+    const std::string expected_prefix =
+        "exact_solver=kadoka-exact-alphabeta/1;board_size=6;empty_threshold=";
+    const std::string expected_node_limit = ";node_limit=2000000";
+    BaselineConfidenceCalculator calculator;
+    const auto inputs = make_distinct_late_6x6_inputs(1);
+    const std::vector<RelabelEngineSpec> engines = {
+        make_engine(random_manifest, 3001, 1800.0, 60.0, "mode=random-control"),
+    };
+    const std::string path = (directory / "exact_provenance.json").string();
+    std::filesystem::remove(path);
+
+    // 1回目: engine は呼ばず（上限0）、exact だけを完了させる
+    const RelabelBatchResult first = relabel_positions(
+        inputs,
+        engines,
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        make_checkpoint_test_budget(path),
+        11);
+    KADOKA_REQUIRE(first.records.size() == 1);
+    KADOKA_REQUIRE(first.records.front().exact.completed);
+    KADOKA_REQUIRE(first.records.front().engines.empty());
+    KADOKA_REQUIRE(has_provenance_containing(first.records.front(), expected_prefix));
+    KADOKA_REQUIRE(has_provenance_containing(first.records.front(), expected_node_limit));
+
+    // 2回目: exact は復元し、engine を1回実行する。復元した exact にも同じ provenance を付ける
+    RelabelBudget resume_budget = make_checkpoint_test_budget(path);
+    resume_budget.max_engine_calls = 1;
+    const RelabelBatchResult resumed = relabel_positions(
+        inputs,
+        engines,
+        calculator,
+        default_confidence_board_parameters(),
+        default_relabel_board_parameters(),
+        resume_budget,
+        11);
+    KADOKA_REQUIRE(resumed.checkpoint_status == "resumed");
+    KADOKA_REQUIRE(resumed.skipped_work_items == 1);
+    KADOKA_REQUIRE(resumed.records.size() == 1);
+    KADOKA_REQUIRE(resumed.records.front().engines.size() == 1);
+    KADOKA_REQUIRE(resumed.records.front().exact.completed);
+    KADOKA_REQUIRE(has_provenance_containing(resumed.records.front(), expected_prefix));
+    KADOKA_REQUIRE(has_provenance_containing(resumed.records.front(), expected_node_limit));
+
+    std::filesystem::remove(path);
+    std::filesystem::remove_all(directory);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 3);
     const std::string random_manifest = argv[1];
@@ -1686,6 +1757,7 @@ int main(int argc, char** argv) {
     test_teacher_plan_with_checkpoint_resumes(
         random_manifest,
         obake_manifest);
+    test_exact_provenance_records_solver_config(random_manifest);
     test_exact_matches_reference_on_6x6();
     test_exact_handles_pass_and_terminal_positions();
     test_declined_exact_handoff_is_recorded();

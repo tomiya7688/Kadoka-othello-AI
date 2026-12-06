@@ -151,6 +151,18 @@ struct RelabelEngineResult {
     std::vector<AIDiagnostic> diagnostics;
 };
 
+/*
+{
+  "責務": { "kExactSolverName・kExactSolverVersion": "exact solver の名前と版。provenance と run_id の指紋に入れ、版が違う exact 結果を取り違えないようにする（#207）" },
+  "補足": [
+    "探索は全幅の alpha-beta minimax（置換表なし）。探索の深さの上限は持たず、ノード上限と締切で打ち切る",
+    "版を上げたら kExactSolverVersion を上げる。古い checkpoint の exact 結果は、指紋が変わるため再利用されない"
+  ]
+}
+*/
+inline constexpr const char* kExactSolverName = "kadoka-exact-alphabeta";
+inline constexpr int kExactSolverVersion = 1;
+
 struct RelabelExactResult {
     bool attempted{false};
     bool completed{false};

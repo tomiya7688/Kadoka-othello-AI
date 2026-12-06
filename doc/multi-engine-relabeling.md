@@ -291,6 +291,15 @@ budget途中で切れた場合、完了済みcandidateは残してもderived lab
 - 見送った局面は provenance に `exact_handoff=理由` を残し、`attempted=false` のままにする。checkpoint 有効時は「実行しない結果」として完了させ、再開時に同じ結果を戻す（`exact_handoff=recorded`）。
 - 空き領域の奇数判定は `count_odd_empty_regions()` で行う（`empty_region` の分解は 8x8 専用のため）。置換表は runner が共有しないので、常に温まっていない状態として見積もる。
 
+#### provenance と版（#207）
+
+- exact を試した局面の provenance に、`exact_endgame=completed`（または `incomplete`）の次の行として `exact_solver=<名前>/<版>;board_size=…;empty_threshold=…;node_limit=…` を残す。名前と版は `kExactSolverName`（`kadoka-exact-alphabeta`）・`kExactSolverVersion`（1）。探索は全幅の alpha-beta minimax で、置換表は持たない。
+- `node_limit` は、この run の exact ノード上限（`RelabelBudget::max_exact_nodes`）である。呼び出しごとの残りの量ではない。締切（時間）は実行ごとに変わるため記録しない。
+- checkpoint から復元した exact にも、今回の run の同じ行を付ける。
+- 投入判定の方針の版は `kExactHandoffPolicyVersion`（1）で、run の指紋（`handoff=1`）に入る。
+- 指紋に `exact_solver=` の行を入れたため、この変更より前の checkpoint は run_id が一致せず、別の run の checkpoint として拒否される（上書きしない）。新しい run は新しい checkpoint で始める。
+- 記録の schema（`kadoka.relabel_record.v1`）は変えない。provenance は文字列の並びで、schema は内容を検査しないため、行を足しても v1 のまま読める。
+
 #### pass・終局の局面
 
 - 合法手が無い局面（パス・終局）でも、全候補の完了（空の候補集合）として完全読みを完了させる。石差は持つが、選んだ手は持たない。

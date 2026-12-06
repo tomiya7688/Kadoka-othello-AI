@@ -1195,6 +1195,39 @@ bool exact_candidate_for(
             board_parameters.exact_endgame_empty_threshold;
 }
 
+// exact の版と設定を provenance の1行にする（#207）。記録の schema は変えず、文字列として運ぶ
+/*
+{
+  "責務": {
+    "exact_solver_provenance": "exact solver の名前・版・盤面サイズ・空きマスの閾値・ノード上限を provenance の1行にする（#207）"
+  },
+  "処理": [
+    "solver の名前と版（kExactSolverName・kExactSolverVersion）を書く",
+    "盤面サイズと、exact の対象にする空きマス数の閾値を書く",
+    "この run の exact ノード上限（budget.max_exact_nodes）を書く。呼び出しごとの残りの量ではない",
+    "締切（時間）は書かない。時間は実行ごとに変わり、記録の再現性を壊すため"
+  ],
+  "引数": {
+    "board_size": "盤面の一辺",
+    "empty_threshold": "exact の対象にする空きマス数の上限",
+    "node_limit": "この run の exact ノード上限"
+  },
+  "戻り値": { "string": "exact_solver=<名前>/<版>;board_size=…;empty_threshold=…;node_limit=… の形式の1行" },
+  "副作用": "なし"
+}
+*/
+std::string exact_solver_provenance(
+    std::size_t board_size,
+    std::size_t empty_threshold,
+    std::uint64_t node_limit) {
+    std::ostringstream out;
+    out << "exact_solver=" << kExactSolverName << '/' << kExactSolverVersion
+        << ";board_size=" << board_size
+        << ";empty_threshold=" << empty_threshold
+        << ";node_limit=" << node_limit;
+    return out.str();
+}
+
 // 1局面の計画（teacher_plan）を作る。runner と checkpoint の準備が同じ式を使うため、ここに1つだけ置く（#205）
 /*
 {
@@ -1326,6 +1359,9 @@ std::string relabel_run_fingerprint(
     }
     out << "exact_endgame="
         << (budget.enable_exact_endgame ? 1 : 0) << '\n';
+    // exact の版を入れ、版が違う完了済みの exact 結果を再利用しないようにする（#207）
+    out << "exact_solver=" << kExactSolverName << '/' << kExactSolverVersion
+        << ";handoff=" << kExactHandoffPolicyVersion << '\n';
     for (const auto& parameters : relabel_parameters) {
         out << "board=" << parameters.board_size << ','
             << parameters.exact_endgame_empty_threshold
@@ -3141,6 +3177,11 @@ RelabelBatchResult relabel_selected_positions(
                         record.exact.completed
                             ? "exact_endgame=completed"
                             : "exact_endgame=incomplete");
+                    // 復元した結果にも、今回の run の solver の版と設定を残す（#207）
+                    record.provenance.push_back(exact_solver_provenance(
+                        record.board_size,
+                        board_parameters.exact_endgame_empty_threshold,
+                        budget.max_exact_nodes));
                 } else {
                     // 投入しないと決めた exact を、再開時も実行せず記録する
                     record.provenance.push_back("exact_handoff=recorded");
@@ -3247,6 +3288,10 @@ RelabelBatchResult relabel_selected_positions(
                     record.exact.completed
                         ? "exact_endgame=completed"
                         : "exact_endgame=incomplete");
+                record.provenance.push_back(exact_solver_provenance(
+                    record.board_size,
+                    board_parameters.exact_endgame_empty_threshold,
+                    budget.max_exact_nodes));
             }
             if (checkpoint_enabled) {
                 if (record.exact.budget_exhausted) {

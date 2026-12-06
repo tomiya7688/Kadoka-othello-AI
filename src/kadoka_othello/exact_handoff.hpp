@@ -6,6 +6,9 @@
 
 namespace kadoka::othello {
 
+// 投入判定の方針の版。decide_exact_handoff の固定式を変えたら上げ、provenance に残す（#207）
+inline constexpr int kExactHandoffPolicyVersion = 1;
+
 /*
 {
   "責務": { "ExactHandoffInput": "exact solver へ投入するかの判定に使う局面の特徴と予算を保持する（#207）" },
