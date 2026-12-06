@@ -85,6 +85,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/dan_fixture.cpp
     src/kadoka_othello/dan_strength_gate.cpp
     src/kadoka_othello/slime_experience.cpp
+    src/kadoka_othello/slime_ai.cpp
     src/kadoka_othello/pgn_import.cpp
     src/kadoka_othello/holdout_eval.cpp
     src/kadoka_othello/bitboard_exact.cpp
@@ -152,6 +153,16 @@ add_executable(kadoka_ai_league
 target_link_libraries(kadoka_ai_league
     PRIVATE
         kadoka_othello_league_support
+)
+
+# スライムAI の自己対局で、記憶の経路長と想起時間の分布を集計する（#309）
+add_executable(kadoka_slime_selfplay
+    src/tools/slime_selfplay_main.cpp
+)
+
+target_link_libraries(kadoka_slime_selfplay
+    PRIVATE
+        kadoka_othello_runtime
 )
 
 # AI Creator is optional by design. Runtime/headless must remain buildable when
@@ -719,6 +730,103 @@ if(BUILD_TESTING)
         NAME kadoka_slime_memory_tests
         COMMAND kadoka_slime_memory_tests
     )
+
+    # 自己対局の記憶分布（#309）。同じ入力から同じ集計になることを確かめる（2回の実行を比べる）
+    set(kadoka_slime_selfplay_out "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
+    add_test(
+        NAME kadoka_slime_selfplay_first
+        COMMAND kadoka_slime_selfplay 40 6 9101 256
+            "${kadoka_slime_selfplay_out}/slime_selfplay_first.json"
+    )
+    add_test(
+        NAME kadoka_slime_selfplay_second
+        COMMAND kadoka_slime_selfplay 40 6 9101 256
+            "${kadoka_slime_selfplay_out}/slime_selfplay_second.json"
+    )
+    add_test(
+        NAME kadoka_slime_selfplay_reproducible
+        COMMAND ${CMAKE_COMMAND} -E compare_files
+            "${kadoka_slime_selfplay_out}/slime_selfplay_first.json"
+            "${kadoka_slime_selfplay_out}/slime_selfplay_second.json"
+    )
+    set_tests_properties(kadoka_slime_selfplay_first PROPERTIES FIXTURES_SETUP "kadoka_slime_selfplay_first_fx")
+    set_tests_properties(kadoka_slime_selfplay_second PROPERTIES FIXTURES_SETUP "kadoka_slime_selfplay_second_fx")
+    set_tests_properties(kadoka_slime_selfplay_reproducible PROPERTIES FIXTURES_REQUIRED "kadoka_slime_selfplay_first_fx;kadoka_slime_selfplay_second_fx")
+
+    # League の強さの artifact（#309）。Slime を Random・Obake と round robin で対局させ、集計と強さ帯の判定を fixture と照合する
+    set(kadoka_slime_league_out "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/slime_league")
+    set(kadoka_slime_league_registry "${kadoka_slime_league_out}/registry.jsonl")
+    set(kadoka_slime_league_games "${kadoka_slime_league_out}/games.jsonl")
+    set(kadoka_slime_league_summary "${kadoka_slime_league_out}/summary.json")
+    set(kadoka_slime_band_artifact "${kadoka_slime_league_out}/strength-band-artifact.json")
+    set(kadoka_slime_band_fixture "${CMAKE_CURRENT_SOURCE_DIR}/src/tests/fixtures/slime/strength-band-artifact-001.json")
+    add_test(
+        NAME kadoka_slime_league_reset
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${kadoka_slime_league_out}"
+    )
+    add_test(
+        NAME kadoka_slime_league_make_dir
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${kadoka_slime_league_out}"
+    )
+    add_test(
+        NAME kadoka_slime_league_add_random
+        COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
+            standard 6 9201 - random-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+    )
+    add_test(
+        NAME kadoka_slime_league_add_maru
+        COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
+            standard 6 9202 - maru-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+    )
+    add_test(
+        NAME kadoka_slime_league_add_kadoka
+        COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
+            standard 6 9203 - kadoka-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+    )
+    add_test(
+        NAME kadoka_slime_league_add_slime
+        COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
+            standard 6 9204 - slime-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/slime/manifest.json"
+    )
+    add_test(
+        NAME kadoka_slime_league_run
+        COMMAND kadoka_ai_league registry-run "${kadoka_slime_league_registry}"
+            round_robin 6 100 9900 "${kadoka_slime_league_games}" - -
+    )
+    add_test(
+        NAME kadoka_slime_league_summarize
+        COMMAND kadoka_ai_league summarize "${kadoka_slime_league_games}" "${kadoka_slime_league_summary}"
+    )
+    # 思考時間を含む集計は実行ごとに変わるので、決定的な項目だけを artifact にして fixture と照合する
+    add_test(
+        NAME kadoka_slime_band_artifact
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_slime_band.py
+            "${kadoka_slime_league_summary}" "${kadoka_slime_band_artifact}"
+    )
+    add_test(
+        NAME kadoka_slime_band_matches_fixture
+        COMMAND ${CMAKE_COMMAND} -E compare_files
+            "${kadoka_slime_band_artifact}"
+            "${kadoka_slime_band_fixture}"
+    )
+    set_tests_properties(kadoka_slime_league_make_dir PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_reset_fx")
+    set_tests_properties(kadoka_slime_league_reset PROPERTIES FIXTURES_SETUP "kadoka_slime_league_reset_fx")
+    set_tests_properties(kadoka_slime_league_make_dir PROPERTIES FIXTURES_SETUP "kadoka_slime_league_make_dir_fx")
+    set_tests_properties(kadoka_slime_league_add_random PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_make_dir_fx")
+    set_tests_properties(kadoka_slime_league_add_random PROPERTIES FIXTURES_SETUP "kadoka_slime_league_add_random_fx")
+    set_tests_properties(kadoka_slime_league_add_maru PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_add_random_fx")
+    set_tests_properties(kadoka_slime_league_add_maru PROPERTIES FIXTURES_SETUP "kadoka_slime_league_add_maru_fx")
+    set_tests_properties(kadoka_slime_league_add_kadoka PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_add_maru_fx")
+    set_tests_properties(kadoka_slime_league_add_kadoka PROPERTIES FIXTURES_SETUP "kadoka_slime_league_add_kadoka_fx")
+    set_tests_properties(kadoka_slime_league_add_slime PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_add_kadoka_fx")
+    set_tests_properties(kadoka_slime_league_add_slime PROPERTIES FIXTURES_SETUP "kadoka_slime_league_add_slime_fx")
+    set_tests_properties(kadoka_slime_league_run PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_add_slime_fx")
+    set_tests_properties(kadoka_slime_league_run PROPERTIES FIXTURES_SETUP "kadoka_slime_league_run_fx")
+    set_tests_properties(kadoka_slime_league_summarize PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_run_fx")
+    set_tests_properties(kadoka_slime_league_summarize PROPERTIES FIXTURES_SETUP "kadoka_slime_league_summarize_fx")
+    set_tests_properties(kadoka_slime_band_artifact PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_summarize_fx")
+    set_tests_properties(kadoka_slime_band_artifact PROPERTIES FIXTURES_SETUP "kadoka_slime_band_artifact_fx")
+    set_tests_properties(kadoka_slime_band_matches_fixture PROPERTIES FIXTURES_REQUIRED "kadoka_slime_band_artifact_fx")
 
     add_executable(kadoka_pgn_import_tests
         src/tests/pgn_import_tests.cpp

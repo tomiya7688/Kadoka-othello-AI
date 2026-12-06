@@ -15,6 +15,7 @@
 #include "kadoka_othello/external_ai_session.hpp"
 #include "kadoka_othello/obake_kadoka.hpp"
 #include "kadoka_othello/obake_maru.hpp"
+#include "kadoka_othello/slime_ai.hpp"
 
 namespace kadoka::othello {
 namespace {
@@ -75,6 +76,7 @@ private:
   "処理": [
     "kadoka.random は seed を対局ごとに受け取り、実体を作る",
     "kadoka.obake_kadoka・kadoka.obake_maru は設定を読み、読み取り専用で共有する",
+    "kadoka.slime は対局ごとに記憶表を作り、記憶を対局の間で持ち越さない（#309・#444）",
     "モデル付きの評価 AI は model を一度読み、対局ごとに評価器を作る",
     "未知の組み込み AI は読み込み時に拒否する"
   ],
@@ -98,6 +100,13 @@ std::shared_ptr<const IAIEngineFactory> make_native_factory(const AIPackageManif
         return std::make_shared<ClosureAIEngineFactory>(
             [config](const MatchAIContext& context) -> std::unique_ptr<IAIEngine> {
                 return std::make_unique<ObakeKadokaAI>(context.seed, *config);
+            });
+    }
+    if (manifest.id == "kadoka.slime") {
+        // 記憶表は AI 実体ごとに作る。対局の間で記憶を持ち越さない（#444）
+        return std::make_shared<ClosureAIEngineFactory>(
+            [](const MatchAIContext& context) -> std::unique_ptr<IAIEngine> {
+                return std::make_unique<SlimeAI>(kSlimeAIDefaultNodeCount, context.seed);
             });
     }
     if (manifest.id == "kadoka.obake_maru") {

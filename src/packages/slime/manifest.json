@@ -1,0 +1,10 @@
+{
+  "id": "kadoka.slime",
+  "name": "Slime AI",
+  "version": "0.1.0",
+  "protocol_version": 1,
+  "board_sizes": [6, 8, 10],
+  "interface": "native",
+  "entry": "builtin:kadoka.slime",
+  "capabilities": ["move", "inspection"]
+}

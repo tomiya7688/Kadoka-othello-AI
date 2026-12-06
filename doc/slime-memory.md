@@ -3,8 +3,8 @@
 > この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
 
 - 目的: 局面と指し手の記憶を、有限の魔素（mana）ノードの経路として保持する。記憶の配置・再経験・忘却・想起時間・棋譜の取り込み・保存・検査を、乱数の種で再現できる形で実装する。
-- 状態: Core の実装済み（#300〜#308）。#309 の強さ帯の回帰は保留（実対局の artifact が必要）。
-- 最終確認日: 2026-12-05
+- 状態: Core の実装済み（#300〜#308）。#309 は、自己対局の経路長分布の計測と League の強さ artifact を実装した。強さ帯（Maru < Kadoka < Slime）は未判定（Kadoka と Slime の直接対決が雑音の範囲）。理由は「#309 League の強さ artifact」を参照。
+- 最終確認日: 2026-12-06
 - 関連: 親 Issue #129。局面の同一性は `doc/position-identity.md`、棋譜は `doc/game-record-v1.md`、規則の識別子は `doc/core-api.md`。
 
 ## 要約
@@ -23,8 +23,9 @@
 ### 境界
 
 - 実装は `kadoka_othello_runtime`（Core）に置く。Creator 側からは依存しない（`doc/runtime-creator-boundary.md`）。
-- 対象ファイル: `src/kadoka_othello/slime_memory.{hpp,cpp}`（記憶表・配置・保存・検査・メトリクス）、`slime_recall.{hpp,cpp}`（想起時間・局面の想起・フォールバック）、`slime_experience.{hpp,cpp}`（棋譜の取り込み）。
+- 対象ファイル: `src/kadoka_othello/slime_memory.{hpp,cpp}`（記憶表・配置・保存・検査・メトリクス）、`slime_recall.{hpp,cpp}`（想起時間・局面の想起・フォールバック）、`slime_experience.{hpp,cpp}`（棋譜の取り込み）、`slime_ai.{hpp,cpp}`（スライムAI の実体）。
 - テスト: `src/tests/slime_memory_tests.cpp`（CTest 名 `kadoka_slime_memory_tests`）。
+- 計測: `src/tools/slime_selfplay_main.cpp`（`kadoka_slime_selfplay`）。League の参加者: `src/packages/slime/manifest.json`（id `kadoka.slime`）。強さ帯の判定: `tools/check_slime_band.py`。
 
 ### 用語
 
@@ -97,18 +98,62 @@
 - 検査は状態も乱数も変えない（テストで直列化結果が変わらないことを確かめる）。
 - 保存と読込は往復で経路・件数・累計・乱数の状態が一致する。
 
-### #309 有限記憶の回帰
+### #309 有限記憶の回帰・経路長の計測・強さ帯
 
-- 検査済みの性質（テスト `slime_memory_tests`）:
+#### 検査済みの性質（回帰）
+
+- テスト（`slime_memory_tests`）で確かめる性質:
   - 容量不変条件: 2000回の挿入で使用中 + 空き = 総魔素量、使用中は総魔素量以下。
   - 学習量を増やしても記憶は総魔素量を超えない（5000回の挿入）。
   - 押し出しで既存記憶の経路が伸びる（直接観測）。頻繁な記憶は再経験で短く保たれる。
   - 有限容量の負荷試験で、挿入と保存の往復を繰り返しても不変条件が保たれる。
   - 衝突と忘却の因果: 余裕のある容量では忘却が 0。容量が小さい時だけ忘却が起きる。
-- 保留（実データまたは実対局が必要。Issue の完了条件から外す）:
-  - 「Maru < Kadoka < Slime の強さ帯」と「強いAIが上限未満」: 実対局の結果が要る。
-  - 「League strength artifact」: 実対局の artifact が要る。
-  - 「recall latency fixtures」の実データ版: 仮想時間の固定例は作ったが、実ゲームの経路長分布は未計測。
+
+#### 自己対局の経路長分布（recall latency の実測）
+
+- `kadoka_slime_selfplay <games> <board-size> <seed> <node-count> <summary.json|->` は、1つの記憶表を局をまたいで共有し、自己対局（両者ともスライムAI の方針）で学習量を積もらせる。想起が成功した時の経路長と仮想時間、最終的な記憶の経路長の分布（平均・p50・p90・p99・最大）を JSON で出す。
+- 方針の既定値: 魔素ノード 256、経路上限 8、想起の定数は基礎 2 tick・魔素 1 つあたり 1 tick・思考期限 16 tick。想起時間は `2 + 経路長` tick なので、遅延の分布は経路長の分布と一対一に対応する。
+- ctest（`kadoka_slime_selfplay_reproducible`）は、同じ入力の2回の実行が同じバイト列になることを確かめる。実データと集計の全文はコミットしない。
+- 計測結果（seed 固定。局数・盤面以外の設定は既定値）:
+
+| 盤面 | 局数 | 手数 | 想起の成功 | 想起なし | 経路長 平均 / p50 / p90 / p99 / 最大 | 想起時間 平均 (tick) | 忘却 |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 6x6 | 300 | 9,600 | 8,967 | 633 | 3.03 / 3 / 4 / 6 / 8 | 5.03 | 584 |
+| 8x8 | 300 | 17,995 | 184 | 17,811 | 5.10 / 5 / 8 / 8 / 8 | 7.10 | 17,381 |
+| 10x10 | 100 | 9,599 | 9 | 9,590 | 6.11 / 6 / 8 / 8 / 8 | 8.11 | 9,326 |
+
+- 読み取り: 6x6 では局面の繰り返しが多く、共有した記憶表が想起の大半を当てる。8x8 以上では局面の種類に対して記憶表（256 魔素）が小さすぎ、押し出せずに忘却が多発して想起がほぼ外れる。経路長は上限の 8 に達する記憶があるが、期限切れ（`RememberedNotRecalled`）は 0 件だった（最大でも 10 tick で、期限 16 tick を超えないため）。
+- 対局ごとに記憶表を作る設定（League と同じ。#444）では、1局の中に局面の繰り返しがほぼ無く、40 局（seed 1〜40、6x6）で想起は 0 件（1278 手中、全て想起なし）だった。したがって League の Slime は、想起の経路では乱数方針と同じ動きになる。
+
+#### League の強さ artifact
+
+- 参加者: `kadoka.slime`（`src/packages/slime/manifest.json`）。`SlimeAI` は対局ごとに記憶表（256 魔素）を作る。1手は、想起（当たれば想起時間の最も短い候補）→ 外れなら合法手から乱数で1手（弱いフォールバック）→ 選んだ手を Self の経験として記憶、の順で決める。記憶は対局の間で持ち越さない（#444: ClosureAIEngineFactory は読み取り専用の資源だけを捕捉する）。
+- 実行（板 6x6、同じ seed）: `registry-add`（Random 9201、Obake Maru 9202、Obake Kadoka 9203、Slime 9204）→ `registry-run round_robin 6 100 9900`（1200 局）→ `summarize` → `tools/check_slime_band.py`。ctest（`kadoka_slime_league_*`、`kadoka_slime_band_*`）が同じ手順を行い、artifact を `src/tests/fixtures/slime/strength-band-artifact-001.json` と照合する。
+- 思考時間（`think_us`）を含む集計と、それを含むゲームログの指紋は実行ごとに変わるので、artifact には入れない。artifact は参加者ごとの勝敗・score・石差と、直接対決（pairs）、強さ帯の判定だけを持つ。
+- 結果（各参加者 600 局、直接対決は各 200 局）:
+
+| 参加者 | 勝-敗-分 | score | rating（参考） |
+| --- | --- | ---: | ---: |
+| Kadoka（Obake Kadoka） | 322-250-28 | 0.560 | 1508.26 |
+| Slime | 307-259-34 | 0.540 | 1560.28 |
+| Random | 260-313-27 | 0.456 | 1484.36 |
+| Maru（Obake Maru） | 250-317-33 | 0.444 | 1439.89 |
+
+| 直接対決 | 勝-敗-分 | z（符号検定） | 判定 |
+| --- | --- | ---: | --- |
+| Kadoka vs Maru | 110-81-9 | 2.10 | 下位（Maru） < 上位（Kadoka）: met |
+| Kadoka vs Slime | 95-94-11 | -0.07 | Kadoka < Slime: undetermined |
+| Kadoka vs Random | 117-75-8 | - | 参考 |
+| Slime vs Maru | 114-72-14 | - | 参考 |
+| Slime vs Random | 99-92-9 | - | 参考 |
+| Maru vs Random | 97-93-10 | - | 参考 |
+
+- 判定の規則: 強さ帯の各境界（下位 < 上位）は、直接対決の勝数の差を √（決着局数）で割った z で判定する。z >= 2 なら met、z <= -2 なら not_met、その間は undetermined。帯全体は境界の最も弱い判定にする。閾値は `tools/check_slime_band.py` の `Z_THRESHOLD`。
+- 強さ帯の結果: 「Maru < Kadoka」は met（z 2.10）。「Kadoka < Slime」は undetermined（z -0.07）で、帯全体は undetermined。not_met ではないが、帯は達成していない。
+- 判定が足りない理由:
+  - Kadoka と Slime の直接対決は 95-94 で、差が雑音の範囲。200 局で z >= 2 にするには、決着局 189 のうち Slime が約 108 勝（約 57%）以上が要る。
+  - 対局数で順位が入れ替わる。板 6x6 で 20 局ずつ（240 局）の実行では Slime が最下位（rating 1450）だった。1200 局では rating で首位、score では2位。rating の順位は、この規模の対局数では帯の判定に使えない。
+  - 根本の理由: League の Slime は対局ごとに記憶を作るので、想起が起きず乱数方針と同じになる（上の計測の 0 件）。学習の効果が League に現れない設計のため、Kadoka を上回る根拠が無い。帯を判定するには、学習した記憶を対局の前に読み込む（読み取り専用の記憶として、対局ごとにコピーする）設計が要る。これは #309 の範囲外の設計判断として残す。
 
 ## 保存形式
 
@@ -126,6 +171,10 @@ memory id=.. source=teacher|self|unknown exposure=.. variant=.. rules_version=..
 
 ## 判断記録
 
+- League の Slime は対局ごとに記憶表を作る（#444 の規則に従う）。対局の間で記憶を共有すると、対局の並びで結果が変わり、可変の共有資源になるため。
+- 強さ帯の判定は、比率ではなく符号検定の z（閾値 2）で行う。対局数が少ない時に差を過大に読まないため。
+- artifact には思考時間を含めない。思考時間は実行ごとに変わり、固定の照合ができないため。
+
 - 押し出しは「開始点の魔素を奪う」方式にしなかった。奪うと既存記憶の経路が分断されるため、経路を先頭へ伸ばす方式にした。
 - 忘却は「押し出せない時だけ」とした。時間経過による削除は、有限容量の学習量を制御する仕組みとして入れなかった（Issue の完了条件）。
 - 経路の魔素は、隣接関係を持つ格子ではなく、空きの中から選ぶ抽象的な列にした。空間の意味はまだ決めていない（未解決）。
@@ -134,4 +183,5 @@ memory id=.. source=teacher|self|unknown exposure=.. variant=.. rules_version=..
 ## 未解決
 
 - 魔素の隣接関係（どの魔素同士が直接リンクできるか）は、今回は持たない。
-- 強さ帯の回帰（#309 の保留分）は、実対局の環境で別途行う。
+- 強さ帯（Maru < Kadoka < Slime）は未達。対局ごとの記憶では League の Slime が想起できないため、学習した記憶を読み込む設計（読み取り専用の記憶を対局ごとにコピーする）を決める必要がある。
+- 自己対局で学習する記憶の作り方（勝った側の手だけを入れる等）は未定。

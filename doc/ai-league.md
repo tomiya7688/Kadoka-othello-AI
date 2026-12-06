@@ -603,6 +603,12 @@ kadoka_ai_league registry-regress <registry.jsonl> <board-size> <games-per-color
 kadoka_ai_league summarize <game-log.jsonl> <summary.json|-> [--board <n>] [--time-profile <fingerprint>]
 ```
 
+## スライムAI の参加と強さ artifact（#309）
+
+- `kadoka.slime`（`src/packages/slime/manifest.json`）を通常の参加者として登録し、Random・Obake と round robin で対局させる。手順は `registry-add`・`registry-run round_robin`・`summarize` で、ctest（`kadoka_slime_league_*`）が同じ手順を行う。
+- 強さ帯の判定は `tools/check_slime_band.py` が行う。思考時間を含む集計はそのまま照合できないため、決定的な項目だけを artifact（`src/tests/fixtures/slime/strength-band-artifact-001.json`）にして照合する。
+- 結果と判定の詳細は `doc/slime-memory.md` の「League の強さ artifact」を参照する。
+
 ## 境界
 
 AI LeagueはGame Coreの代わりにrule validationをしない。
