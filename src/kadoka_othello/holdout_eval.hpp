@@ -228,8 +228,30 @@ struct HoldoutSummary {
 
 /*
 {
-  "責務": { "solve_exact_root": "手番側の全合法手について、終局までの厳密な石差を求める" },
+  "責務": { "solve_exact_root_reference": "配列版の完全読み。ビットボード版の一致検査に使う参照実装である（#207）" },
   "処理": [
+    "合法手ごとに、その手を指した後の局面を完全読み（全窓の alpha-beta）する",
+    "両者とも打てない時だけ終局とし、手番側視点の石数差を返す",
+    "ノード数の合計が max_nodes に達したら打ち切り、completed を偽にする"
+  ],
+  "引数": {
+    "state": "根の局面（手番側が指す）",
+    "max_nodes": "全合法手の合計ノード上限。0 なら直ちに打ち切る"
+  },
+  "戻り値": { "ExactRootResult": "厳密値の結果" },
+  "補足": ["盤の大きさに制限は無いが遅い。通常の呼び出しは solve_exact_root を使う"]
+}
+*/
+[[nodiscard]] ExactRootResult solve_exact_root_reference(
+    const CoreState& state,
+    std::uint64_t max_nodes);
+
+/*
+{
+  "責務": { "solve_exact_root": "手番側の全合法手について、終局までの厳密な石差を求める（一辺 8 以下はビットボード版）" },
+  "処理": [
+    "一辺が 8 以下の盤は bitboard_exact の完全読みで求める（6x6 と 8x8）",
+    "それより大きい盤は solve_exact_root_reference で求める",
     "合法手ごとに、その手を指した後の局面を完全読み（全窓の alpha-beta）する",
     "両者とも打てない時だけ終局とし、手番側視点の石数差を返す",
     "ノード数の合計が max_nodes に達したら打ち切り、completed を偽にする"

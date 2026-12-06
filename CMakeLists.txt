@@ -80,6 +80,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/slime_experience.cpp
     src/kadoka_othello/pgn_import.cpp
     src/kadoka_othello/holdout_eval.cpp
+    src/kadoka_othello/bitboard_exact.cpp
     src/kadoka_othello/strong_search.cpp
     src/misere/features.cpp
     src/misere/selfplay.cpp
@@ -226,6 +227,16 @@ target_link_libraries(kadoka_pgn_import_tool
 
 add_executable(kadoka_holdout_extract_tool
     src/tools/holdout_extract_tool.cpp
+)
+
+# 6x6 初期局面などの完全読みを手動で実測するツール（CTest には入れない）
+add_executable(kadoka_bitboard_exact_tool
+    src/tools/bitboard_exact_tool.cpp
+)
+
+target_link_libraries(kadoka_bitboard_exact_tool
+    PRIVATE
+        kadoka_othello_runtime
 )
 
 target_link_libraries(kadoka_holdout_extract_tool
@@ -630,6 +641,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_holdout_eval_tests
         COMMAND kadoka_holdout_eval_tests
+    )
+
+    add_executable(kadoka_bitboard_exact_tests
+        src/tests/bitboard_exact_tests.cpp
+    )
+
+    target_link_libraries(kadoka_bitboard_exact_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_bitboard_exact_tests
+        COMMAND kadoka_bitboard_exact_tests
     )
 
     add_executable(kadoka_random_ai_tests

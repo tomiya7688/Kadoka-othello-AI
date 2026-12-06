@@ -1,0 +1,84 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "kadoka_othello/board.hpp"
+#include "kadoka_othello/types.hpp"
+
+namespace kadoka::othello::bitboard_exact {
+
+/*
+{
+  "責務": { "BitboardExactMove": "合法手1つの完全読みの結果を保持する（ビットボード版）" },
+  "フィールド": {
+    "move": "指した手",
+    "disc_difference": "手を指した後の完全読みの最終石差（手番側視点。手番側の石数マイナス相手の石数）"
+  }
+}
+*/
+struct BitboardExactMove {
+    Position move{};
+    int disc_difference{};
+};
+
+/*
+{
+  "責務": { "BitboardExactResult": "根の完全読みの結果を保持する（ビットボード版）。意味は holdout の ExactRootResult と同じ" },
+  "フィールド": {
+    "completed": "全ての合法手の厳密値が求まったか",
+    "budget_exhausted": "ノード上限に達して打ち切ったか",
+    "nodes": "使ったノード数の合計（全ての合法手の合計）",
+    "moves": "求まった合法手の厳密値。completed が偽の時は空になる"
+  }
+}
+*/
+struct BitboardExactResult {
+    bool completed{false};
+    bool budget_exhausted{false};
+    std::uint64_t nodes{};
+    std::vector<BitboardExactMove> moves;
+};
+
+/*
+{
+  "責務": { "supports_board_size": "ビットボード版が扱える盤面サイズかを返す" },
+  "処理": ["一辺が 8 以下（64 マス以内）の盤面なら扱える。6 と 8 がこれに当たる"],
+  "引数": { "size": "盤の一辺" },
+  "戻り値": { "bool": "扱えれば true" },
+  "副作用": "なし",
+  "補足": ["一辺が 10 以上の盤面は 64 ビットに入らないため、配列版を使う"]
+}
+*/
+[[nodiscard]] bool supports_board_size(std::size_t size) noexcept;
+
+/*
+{
+  "責務": { "solve_root": "手番側の全合法手について、終局までの厳密な石差をビットボードの完全読みで求める" },
+  "処理": [
+    "盤を手番側と相手のビットに直し、8 マス幅の固定のビット配置で扱う",
+    "合法手は、指した後の相手の合法手が少ない順に並べて読む（同数なら盤のマス順）",
+    "置換表（局面の完全な鍵で照合）と PVS（2 手目以降は null window）で読む",
+    "全合法手の合計ノード数が max_nodes に達したら打ち切り、completed を偽にする"
+  ],
+  "引数": {
+    "board": "根の盤面（一辺は 8 以下）",
+    "side": "根の手番（この側が指す）",
+    "max_nodes": "全合法手の合計ノード上限。0 なら直ちに打ち切る"
+  },
+  "戻り値": { "BitboardExactResult": "厳密値の結果。合法手が無い時は completed を真にし moves を空にする" },
+  "エラー": { "std::invalid_argument": "盤の一辺が 8 を超える" },
+  "副作用": "なし（時間は使わず、ノード数だけで打ち切るため同じ入力なら結果は再現する）",
+  "補足": [
+    "値の意味（手番側視点の石数差。空きマスは数えない）と、ノード上限の意味は配列版の solve_exact_root と同じ",
+    "置換表は固定大きさで、max_nodes から決まる。鍵が違えば上書きする（決定的）"
+  ]
+}
+*/
+[[nodiscard]] BitboardExactResult solve_root(
+    const Board& board,
+    Player side,
+    std::uint64_t max_nodes);
+
+}  // namespace kadoka::othello::bitboard_exact
