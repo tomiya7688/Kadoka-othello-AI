@@ -1231,6 +1231,51 @@ void test_reanalysis_rejects_invalid_inputs() {
 
 }  // namespace
 
+// 逐次の計画器は、入力の並びを変えても同じ選択の集合になり、件数上限を守ることを確かめる（#209）
+void test_reanalysis_stream_planner_is_order_independent() {
+    const auto parameters = full_audit_parameters(0.3);
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+    policy.audit_max_budget_share = 0.5;
+    ReanalysisBudget budget;
+    budget.max_samples = 7;
+
+    std::vector<ReanalysisInput> inputs;
+    for (int i = 0; i < 300; ++i) {
+        const ConfidenceSample sample =
+            i % 3 == 0 ? make_low_confidence_sample()
+                       : make_high_confidence_sample();
+        inputs.push_back(make_reanalysis_input(
+            i % 4 == 0 ? "a" : (i % 4 == 1 ? "b" : "c"),
+            "g" + std::to_string(i), 30, sample, 1.0));
+    }
+    std::vector<ReanalysisInput> reversed(inputs.rbegin(), inputs.rend());
+
+    const auto forward = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 11);
+    const auto backward = plan_reanalysis_queue(
+        reversed, calculator, parameters, policy, budget, 11);
+
+    KADOKA_REQUIRE(forward.items.size() == 7);
+    KADOKA_REQUIRE(backward.items.size() == forward.items.size());
+    // 入力の番号は並びで変わるが、選ばれた (game, 段階) の列は同じでなければならない
+    for (std::size_t i = 0; i < forward.items.size(); ++i) {
+        KADOKA_REQUIRE(forward.items[i].game_id == backward.items[i].game_id);
+        KADOKA_REQUIRE(forward.items[i].stage == backward.items[i].stage);
+    }
+
+    // 逐次に add しても、一括の関数と同じ計画になる
+    ReanalysisStreamPlanner planner(
+        calculator, parameters, policy, budget, 11);
+    for (const ReanalysisInput& input : inputs) {
+        planner.add(input);
+    }
+    const auto streamed = planner.finish();
+    KADOKA_REQUIRE(reanalysis_plan_to_json(streamed) ==
+                   reanalysis_plan_to_json(forward));
+}
+
+
 int main() {
     test_factor_round_trip();
     test_raw_signal_schema_across_board_sizes();
@@ -1261,5 +1306,6 @@ int main() {
     test_reanalysis_audit_fixed_seed_replay();
     test_reanalysis_audit_respects_source_quota();
     test_reanalysis_rejects_invalid_inputs();
+    test_reanalysis_stream_planner_is_order_independent();
     return 0;
 }

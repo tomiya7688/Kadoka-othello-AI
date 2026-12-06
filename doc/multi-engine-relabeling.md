@@ -368,8 +368,27 @@ format = kadoka.relabel_record.v1
 - CTest の `kadoka_relabel_checkpoint_smoke_*` は、1回目で checkpoint を作り、2回目は同じ checkpoint で再開する。再開後の出力が最初から実行した出力とバイト単位で一致することを確かめる。
 - CTest の `kadoka_relabel_resume_engine_results`（`tools/relabel_resume_check.py`）は、2 engine の局面を engine 呼び出し上限1で途中で止め、同じ checkpoint で再開する。再開後の出力が、checkpoint なしで一度だけ実行した出力と一致することを確かめる（elapsed_ms の値だけ無視する）。途中で止まった局面の engine 結果が欠けると失敗する。
 
-未達（#209 の残り）:
-- bounded memory は未確認。CLI は入力を全件読み、再評価の選択（`plan_reanalysis_queue`）と記録の蓄積を全件で行うため、局面数に比例する。ストリーミングの選択と書き出しが必要になる。
+### bounded memory（#209）
+
+CLI のメモリは局面数に比例しない。入力は1件ずつ読み、選ばれた局面の数と再評価計画器の保持量で決まる。
+
+- 入力の契約: BoardState と confidence は **同じ順・同じ数** で並ぶこと（1件ずつ対応させる）。同じ位置の `(game_id, ply)` が違えば、行番号つきで失敗する（従来の「対応する行だけ使う」は行わない）。同じ対局の ply は増えること。同じ対局で同じ ply が続いた行は重複として除外し、`suppressed_inputs` に数える。離れた位置に戻る同じ対局は検出できないため、選ばれた局面の中で同じ `(game_id, ply)` が2件あれば失敗する。
+- 読み方（CLI の `main`）: (1) 件数を数え、同時に各行を `check_relabel_input` で検査する。(2) 件数に合わせた上限で `ReanalysisStreamPlanner` へ1件ずつ `add` して `finish` する。(3) GameAux を1回読み、選ばれた局面の元の着手だけを集める。(4) BoardState と confidence をもう一度読み、選ばれた局面を集める。(5) `relabel_selected_positions` へ選ばれた局面だけを渡す。
+- 選択（`ReanalysisStreamPlanner`）: 候補の全件をソートせず、保持するのは次の3つだけ。順位の上位（`2 × max_samples + 監査上限` 件）、高confidenceで監査の抽選に当たった候補の上位（監査上限 件）、source ごとの上位（監査上限+1 件）。`finish` で、この集合を並べ替え、監査→source飢餓防止→priority の順に選ぶ。保持量は `max_samples`・監査上限・source 数で決まる。
+- 監査の抽選: 旧方式は ranking 順に乱数を引いたため、全件をソートしないと決められなかった。新方式は候補の `(source_id, game_id, ply)` と seed から [0,1) の値を決め、その値が盤面parameterの監査率（上下限で挟んだ値）より小さければ当たりとする。入力の並びに依らず、同じ入力と seed なら同じ計画になる。
+- 近似: quota（source・slice の上限）や計算量の上限で飛ばされる候補の代わりに、保持の外にある候補は選ばれない。quota と計算量が無い既定の設定では、全件を持つ計画と同じ選択になる。
+- 既存の checkpoint: run_id の指紋の作り方は従来どおり（選ばれた局面の番号・game_id・ply・family・source）。ただし監査の抽選が変わったため、同じ入力でも選択と run_id は旧方式と異なる。旧方式で作った checkpoint は run_id が一致せず、別の run の checkpoint として中止される（上書きしない）。新しい run は新しい checkpoint で始めること。
+
+計測（合成入力・選択 10 件・engine 1件・`kadoka_relabel_tool` の子プロセスの最大常駐メモリ）:
+
+| 入力の局面数 | 改修前 | 改修後 |
+|---|---|---|
+| 1,000 | 12.8 MB | 12.7 MB |
+| 4,000 | 12.8 MB | 12.7 MB |
+| 16,000 | 38.4 MB | 12.7 MB |
+| 64,000 | 141.6 MB | 12.7 MB |
+
+改修前は約 2.2 KB / 局面で増えていた。CTest の `kadoka_relabel_bounded_memory`（`tools/relabel_bounded_memory_check.py`）は、500 局面と 20,000 局面の最大メモリの差が 8 MB 以下であることを確かめる。
 
 ## Dataset Pool provenance
 

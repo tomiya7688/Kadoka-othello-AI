@@ -1600,6 +1600,16 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
         )
 
+        # bounded memory（#209）: 局面数を増やしても CLI の最大メモリがほぼ増えないことを確かめる
+        add_test(
+            NAME kadoka_relabel_bounded_memory
+            COMMAND ${Python3_EXECUTABLE} -I
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/relabel_bounded_memory_check.py"
+                $<TARGET_FILE:kadoka_relabel_tool>
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+                "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_bounded_memory"
+        )
+
         add_test(
             NAME kadoka_dataset_tool_validate
             COMMAND kadoka_dataset_tool

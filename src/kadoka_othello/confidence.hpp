@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -325,23 +326,24 @@ struct ReanalysisPlan {
   "処理": [
     "各候補をcalculatorで推定し、理由（low-confidence等）を判定する",
     "ranking_score（priority＋理由加点）の降順に並べ、同点は source_id・game_id・ply の順で決める",
-    "high-confidenceのrandom auditを、ranking順にseedで決まる乱数で選ぶ。実効監査率は policy の上下限で挟み、件数は audit_max_budget_share までに抑える",
+    "high-confidenceのrandom auditを、候補の(source・game・ply)とseedから決まる値で選ぶ（入力の並びに依らない）。実効監査率は policy の上下限で挟み、件数は audit_max_budget_share までに抑える",
     "各sourceの最上位候補を1件ずつ選ぶ（飢餓防止）",
     "残りの枠を ranking 順に、件数・計算量・quotaに収まる候補で埋める"
   ],
   "引数": {
-    "inputs": "候補の一覧（順序に依らず同じ結果になる）",
+    "inputs": "候補の一覧（順序に依らず同じ選択の集合になる）",
     "calculator": "推定に使うcalculator",
     "parameters": "盤面size別parameter",
     "policy": "理由の閾値と加点",
     "budget": "件数・計算量・quotaの上限",
-    "seed": "random auditの乱数seed（0は1として扱う）"
+    "seed": "random auditの抽選seed（0は1として扱う）"
   },
   "戻り値": { "plan": "選ばれた候補の順序付き計画" },
   "副作用": { "なし": "入力と設定を読むだけで、外部状態を変えない" },
   "エラー": { "std::invalid_argument": "source_idが空、compute_costが有限かつ正でない、policyの閾値・加点が有限でない場合" },
   "補足": [
     "同じ入力と設定と seed からは同じ計画を返す",
+    "ReanalysisStreamPlanner と同じ計画を返す（この関数は計画器へ全件を渡すラッパ）",
     "source飢餓防止は、sourceごとに最低1件を予算内で保証する方式である"
   ]
 }
@@ -353,6 +355,115 @@ struct ReanalysisPlan {
     const ReanalysisPolicy& policy,
     const ReanalysisBudget& budget,
     std::uint64_t seed);
+
+/*
+{
+  "責務": { "ReanalysisStreamPlanner": "再評価候補を1件ずつ受け取り、保持量を予算と source 数で抑えたまま再評価計画を作る（#209 bounded memory）" },
+  "処理": [
+    "add で候補の推定・理由・並べ替え値を求め、順位の上位・監査の抽選・source ごとの上位だけを上限付きで残す",
+    "finish で残した候補を並べ替え、監査→source飢餓防止→priority の順に予算内で選ぶ"
+  ],
+  "引数": {
+    "calculator": "推定に使う calculator（計画器より長く生きること。計画器は参照を持つ）",
+    "parameters": "盤面size別parameter（計画器がコピーを持つ）",
+    "policy": "理由の閾値と加点",
+    "budget": "件数・計算量・quotaの上限",
+    "seed": "監査の抽選の seed（0は1として扱う）"
+  },
+  "戻り値": { "finish": "選ばれた候補の順序付き計画（plan_reanalysis_queue と同じ形式）" },
+  "副作用": { "なし": "入力と設定を読むだけで、外部状態を変えない" },
+  "エラー": {
+    "std::invalid_argument": "コンストラクタで policy の値・max_compute_cost が不正な時。add で source_id が空、または compute_cost が有限かつ正でない時"
+  },
+  "補足": [
+    "保持量は max_samples・監査上限・source 数で決まり、入力の件数に比例しない",
+    "監査の抽選は候補の (source, game, ply) と seed から決まるため、入力の並び順に依らない",
+    "件数上限だけの時は、順位の上位と source ごとの上位が選択に必要な範囲を覆うため、入力を全件持つ場合と同じ計画になる",
+    "quota や計算量の制限で飛ばされた候補の代わりに、保持の外にある候補は選ばれない（上限付きの近似）"
+  ]
+}
+*/
+class ReanalysisStreamPlanner {
+public:
+    /*
+    {
+      "責務": { "ReanalysisStreamPlanner": "計画器を作る" },
+      "処理": [
+        "policy と budget の値を検査し、監査の上限と保持の上限を決める",
+        "盤面size別parameterをコピーし、calculator の識別子を控える"
+      ],
+      "引数": {
+        "calculator": "推定に使う calculator",
+        "parameters": "盤面size別parameter",
+        "policy": "理由の閾値と加点",
+        "budget": "件数・計算量・quotaの上限",
+        "seed": "監査の抽選の seed"
+      },
+      "副作用": "なし",
+      "エラー": "policy の値・max_compute_cost が不正な時は std::invalid_argument"
+    }
+    */
+    ReanalysisStreamPlanner(
+        const IConfidenceCalculator& calculator,
+        const std::vector<ConfidenceBoardParameters>& parameters,
+        const ReanalysisPolicy& policy,
+        const ReanalysisBudget& budget,
+        std::uint64_t seed);
+
+    /*
+    {
+      "責務": { "add": "再評価候補を1件受け取り、保持の上限の中で残すかを決める" },
+      "処理": [
+        "source_id と compute_cost を検査する",
+        "候補の推定・理由・並べ替え値を求める（入力の番号は受け取った順）",
+        "高confidenceなら監査の抽選を (source, game, ply, seed) から決め、順位の上位・監査・source ごとの上位の heap に入れる"
+      ],
+      "引数": { "input": "再評価候補" },
+      "副作用": "内部の保持集合を更新する",
+      "エラー": "source_id が空、または compute_cost が有限かつ正でない時は std::invalid_argument"
+    }
+    */
+    void add(const ReanalysisInput& input);
+
+    /*
+    {
+      "責務": { "finish": "保持した候補から、予算内の再評価計画を作る" },
+      "処理": [
+        "保持した候補を重複なく集め、並べ替え値の降順（同点は source・game・ply・入力順）に並べる",
+        "監査（抽選された候補のうち上位）→source飢餓防止→priority の順に、件数・計算量・quotaに収まる候補を選ぶ"
+      ],
+      "戻り値": { "ReanalysisPlan": "選ばれた候補の順序付き計画" },
+      "副作用": "なし（何度呼んでも同じ結果）",
+      "補足": ["入力を1件も add していない時、または max_samples が 0 の時は空の計画を返す"]
+    }
+    */
+    [[nodiscard]] ReanalysisPlan finish() const;
+
+private:
+    // 保持する候補。入力の情報と推定・理由・並べ替え値を持つ
+    struct Entry {
+        std::size_t index{};
+        ReanalysisInput input;
+        ConfidenceEstimate estimate;
+        std::vector<ReanalysisReason> reasons;
+        double ranking_score{};
+        std::string slice_id;
+        bool drawn{false};
+    };
+
+    const IConfidenceCalculator& calculator_;
+    std::vector<ConfidenceBoardParameters> parameters_;
+    ReanalysisPolicy policy_;
+    ReanalysisBudget budget_;
+    std::uint64_t seed_;
+    std::string calculator_id_;
+    std::size_t audit_cap_{0};
+    std::size_t top_limit_{0};
+    std::size_t next_index_{0};
+    std::vector<Entry> top_;
+    std::vector<Entry> audit_;
+    std::map<std::string, std::vector<Entry>> per_source_;
+};
 
 /*
 {

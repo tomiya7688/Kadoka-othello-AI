@@ -281,6 +281,16 @@ struct RelabelBatchResult {
     std::string reanalysis_plan_json;
 };
 
+/*
+{
+  "責務": { "check_relabel_input": "1件の relabel 入力が有効かを検査する（CLI が1件ずつ読む時に使う）（#209）" },
+  "引数": { "input": "検査する入力" },
+  "戻り値": "なし",
+  "エラー": "入力が不正な時は std::invalid_argument"
+}
+*/
+void check_relabel_input(const RelabelInput& input);
+
 [[nodiscard]] RelabelPosition make_relabel_position(
     const BoardStateRecord& state,
     RelabelOriginalLabel original_label = {},
@@ -297,6 +307,42 @@ default_relabel_board_parameters();
     const std::vector<RelabelEngineSpec>& engines,
     const IConfidenceCalculator& confidence_calculator,
     const std::vector<ConfidenceBoardParameters>& confidence_parameters,
+    const std::vector<RelabelBoardParameters>& relabel_parameters,
+    const RelabelBudget& budget,
+    std::uint64_t sampler_seed);
+
+/*
+{
+  "責務": { "relabel_selected_positions": "選択済みの局面だけを教師に変換する。入力全体を持たず、選ばれた局面の数に応じたメモリで動く（#209）" },
+  "処理": [
+    "選択の順に、checkpoint の完了済みは保存結果を戻し、残りの engine・exact を実行して記録する",
+    "run_id の指紋には入力全体での番号（input_ordinals）を使い、全入力を渡した時と同じ run_id になる"
+  ],
+  "引数": {
+    "selected_inputs": "選ばれた局面（選択順）",
+    "input_ordinals": "選ばれた局面の入力全体での番号（選択順）",
+    "selections": "選択。sample_index は selected_inputs の位置",
+    "suppressed_inputs": "選択の前に除外した入力",
+    "reanalysis_plan_json": "再評価計画の provenance",
+    "calculator_id": "推定に使った calculator の識別子",
+    "engines": "engine の指定",
+    "relabel_parameters": "盤面size別の閾値",
+    "budget": "上限・候補モード・checkpoint の設定",
+    "sampler_seed": "選択と候補の seed"
+  },
+  "戻り値": { "RelabelBatchResult": "記録・上限の結果と checkpoint の状態" },
+  "エラー": { "std::invalid_argument": "engine の指定・予算が不正な時、または checkpoint が別の run のものな時" },
+  "副作用": "checkpoint が有効な時は checkpoint ファイルを書き換える"
+}
+*/
+[[nodiscard]] RelabelBatchResult relabel_selected_positions(
+    const std::vector<RelabelInput>& selected_inputs,
+    const std::vector<std::size_t>& input_ordinals,
+    const std::vector<ReanalysisSelection>& selections,
+    std::vector<RelabelSuppressedInput> suppressed_inputs,
+    const std::string& reanalysis_plan_json,
+    const std::string& calculator_id,
+    const std::vector<RelabelEngineSpec>& engines,
     const std::vector<RelabelBoardParameters>& relabel_parameters,
     const RelabelBudget& budget,
     std::uint64_t sampler_seed);

@@ -1126,8 +1126,8 @@ bool exact_candidate_for(
     "全体を FNV-1a 64 bit の hex にする"
   ],
   "引数": {
-    "inputs": "入力局面",
-    "selected_indices": "選ばれた入力の番号（選択順）",
+    "inputs": "選ばれた局面（選択順）。run_id の指紋にはこの順で書く",
+    "selected_indices": "選ばれた局面の入力全体での番号（選択順）",
     "plans": "選ばれた局面の計画（family_id を使う）",
     "manifests": "エンジンの manifest",
     "engines": "エンジンの指定",
@@ -1185,7 +1185,7 @@ std::string relabel_run_fingerprint(
     }
     for (std::size_t k = 0; k < selected_indices.size(); ++k) {
         const auto& position =
-            inputs[selected_indices[k]].position;
+            inputs[k].position;
         out << "selected=" << selected_indices[k] << ','
             << position.game_id << ','
             << position.ply << ','
@@ -1815,8 +1815,8 @@ ResolvedCheckpoint resolve_checkpoint(
   ],
   "引数": {
     "budget": "checkpoint の設定を含む budget",
-    "inputs": "入力局面",
-    "selected_indices": "選ばれた入力の番号（選択順）",
+    "inputs": "選ばれた局面（選択順）。run_id の指紋にはこの順で書く",
+    "selected_indices": "選ばれた局面の入力全体での番号（選択順）",
     "manifests": "エンジンの manifest",
     "engines": "エンジンの指定",
     "relabel_parameters": "盤面サイズごとの閾値",
@@ -1853,8 +1853,7 @@ ResumableRun prepare_resumable_run(
     std::vector<WorkItem> planned;
     std::set<std::uint64_t> families;
     for (std::size_t k = 0; k < selected_indices.size(); ++k) {
-        const RelabelInput& input =
-            inputs[selected_indices[k]];
+        const RelabelInput& input = inputs[k];
         const Board board =
             board_from_core_state(input.position.state);
         const Player side =
@@ -2116,6 +2115,20 @@ void validate_relabel_input(
 
 }  // namespace
 
+/*
+{
+  "責務": { "check_relabel_input": "1件の relabel 入力が有効かを検査する（公開。CLI が入力を1件ずつ読む時に使う）（#209）" },
+  "引数": { "input": "検査する入力" },
+  "戻り値": "なし",
+  "副作用": "なし",
+  "エラー": "入力が不正な時は std::invalid_argument（validate_relabel_input と同じ）"
+}
+*/
+void check_relabel_input(const RelabelInput& input) {
+    validate_relabel_input(input);
+}
+
+
 RelabelPosition make_relabel_position(
     const BoardStateRecord& state,
     RelabelOriginalLabel original_label,
@@ -2336,6 +2349,90 @@ RelabelBatchResult relabel_positions(
         selections.push_back(selection);
     }
 
+    // 選ばれた局面だけを取り出す。選択の番号は取り出した後の位置に直し、元の入力の番号は run_id の指紋用に残す
+    std::vector<RelabelInput> selected_inputs;
+    std::vector<std::size_t> input_ordinals;
+    std::vector<ReanalysisSelection> selected_selections;
+    selected_inputs.reserve(selections.size());
+    input_ordinals.reserve(selections.size());
+    selected_selections.reserve(selections.size());
+    for (std::size_t k = 0; k < selections.size(); ++k) {
+        ReanalysisSelection selection = selections[k];
+        input_ordinals.push_back(selection.sample_index);
+        selected_inputs.push_back(inputs[selection.sample_index]);
+        selection.sample_index = k;
+        selected_selections.push_back(selection);
+    }
+    return relabel_selected_positions(
+        selected_inputs,
+        input_ordinals,
+        selected_selections,
+        std::move(suppressed_inputs),
+        reanalysis_plan_json,
+        confidence_calculator.id(),
+        engines,
+        relabel_parameters,
+        budget,
+        sampler_seed);
+}
+
+/*
+{
+  "責務": { "relabel_selected_positions": "選ばれた局面を教師に変換する。選択は済んでいる前提で、checkpoint・engine・exact の実行と記録だけを行う（#209 bounded memory）" },
+  "処理": [
+    "engine の設定・manifest を検査して読み込む",
+    "checkpoint が有効なら、選ばれた局面の計画と再開の状態を準備する",
+    "選択の順に、完了済みの work item は保存済みの結果を戻し、残りを実行して記録する"
+  ],
+  "引数": {
+    "selected_inputs": "選ばれた局面（選択順）。全入力は持たない",
+    "input_ordinals": "選ばれた局面の入力全体での番号（選択順）。checkpoint の run_id の指紋に使う",
+    "selections": "選択。sample_index は selected_inputs の位置",
+    "suppressed_inputs": "選択の前に除外した入力（理由つき）",
+    "reanalysis_plan_json": "再評価計画の provenance（記録の batch に残す）",
+    "calculator_id": "推定に使った calculator の識別子（provenance に残す）",
+    "engines": "engine の指定",
+    "relabel_parameters": "盤面size別の閾値",
+    "budget": "上限・候補モード・checkpoint の設定",
+    "sampler_seed": "選択と候補の seed"
+  },
+  "戻り値": { "RelabelBatchResult": "記録・上限の結果と checkpoint の状態" },
+  "エラー": { "std::invalid_argument": "engine の指定・予算が不正な時、または checkpoint が別の run のものな時" },
+  "副作用": "checkpoint が有効な時は checkpoint ファイルを書き換える",
+  "補足": ["入力全体を持たないため、メモリは選ばれた局面の数で決まる（局面数に比例しない）"]
+}
+*/
+RelabelBatchResult relabel_selected_positions(
+    const std::vector<RelabelInput>& selected_inputs,
+    const std::vector<std::size_t>& input_ordinals,
+    const std::vector<ReanalysisSelection>& selections,
+    std::vector<RelabelSuppressedInput> suppressed_inputs,
+    const std::string& reanalysis_plan_json,
+    const std::string& calculator_id,
+    const std::vector<RelabelEngineSpec>& engines,
+    const std::vector<RelabelBoardParameters>& relabel_parameters,
+    const RelabelBudget& budget,
+    std::uint64_t sampler_seed) {
+    if (engines.empty() &&
+        !budget.enable_exact_endgame) {
+        throw std::invalid_argument(
+            "relabeling requires engines or exact solver");
+    }
+    if (budget.candidate_mode ==
+            RelabelCandidateMode::TopK &&
+        budget.top_k == 0) {
+        throw std::invalid_argument(
+            "TopK relabel mode requires top_k > 0");
+    }
+    if (budget.candidate_mode ==
+            RelabelCandidateMode::Coverage &&
+        budget.coverage_budget.max_candidates == 0) {
+        throw std::invalid_argument(
+            "Coverage relabel mode requires max_candidates > 0");
+    }
+    for (const auto& input : selected_inputs) {
+        validate_relabel_input(input);
+    }
     // engine の metadata を読み込みの前に検査する（#204）
     for (const auto& engine : engines) {
         validate_relabel_engine_spec(engine);
@@ -2385,11 +2482,11 @@ RelabelBatchResult relabel_positions(
         selected_indices.reserve(selections.size());
         for (const auto& selection : selections) {
             selected_indices.push_back(
-                selection.sample_index);
+                input_ordinals[selection.sample_index]);
         }
         resumable = prepare_resumable_run(
             budget,
-            inputs,
+            selected_inputs,
             selected_indices,
             manifests,
             engines,
@@ -2431,7 +2528,7 @@ RelabelBatchResult relabel_positions(
             checkpoint_enabled ? &plans[sel_index] : nullptr;
 
         const RelabelInput& input =
-            inputs[selection.sample_index];
+            selected_inputs[selection.sample_index];
         Board board =
             board_from_core_state(
                 input.position.state);
@@ -2462,7 +2559,7 @@ RelabelBatchResult relabel_positions(
             legal_moves;
         record.provenance.push_back(
             "confidence_calculator=" +
-            confidence_calculator.id());
+            calculator_id);
         if (selection.random_audit) {
             record.provenance.push_back(
                 "selection=random_high_confidence_audit");

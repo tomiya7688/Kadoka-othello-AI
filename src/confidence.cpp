@@ -1381,113 +1381,280 @@ std::string slice_id_for(
         phase_for_ply(sample.ply, parameters);
 }
 
-// 計画中の候補。入力への参照と推定値を持つ
-struct PlanCandidate {
-    std::size_t input_index{};
-    ConfidenceEstimate estimate;
-    std::vector<ReanalysisReason> reasons;
-    double ranking_score{};
-    std::string slice_id;
-    const ConfidenceBoardParameters* parameters{};
-};
+/*
+{
+  "責務": { "plan_ranks_before": "計画の候補の並び順を決める（並べ替え値の降順、同点は source・game・ply・入力順）（#209）" },
+  "引数": {
+    "lhs": "比べる一方の候補",
+    "rhs": "比べるもう一方の候補"
+  },
+  "戻り値": { "bool": "lhs が rhs より先に並ぶ時 true" },
+  "副作用": "なし",
+  "補足": ["全候補で同じ全順序になるため、入力の並びや保持の順に依らず同じ選択になる"]
+}
+*/
+template <typename Entry>
+bool plan_ranks_before(const Entry& lhs, const Entry& rhs) {
+    if (lhs.ranking_score != rhs.ranking_score) {
+        return lhs.ranking_score > rhs.ranking_score;
+    }
+    if (lhs.input.source_id != rhs.input.source_id) {
+        return lhs.input.source_id < rhs.input.source_id;
+    }
+    if (lhs.input.sample.game_id != rhs.input.sample.game_id) {
+        return lhs.input.sample.game_id < rhs.input.sample.game_id;
+    }
+    if (lhs.input.sample.ply != rhs.input.sample.ply) {
+        return lhs.input.sample.ply < rhs.input.sample.ply;
+    }
+    return lhs.index < rhs.index;
+}
+
+/*
+{
+  "責務": { "keep_top_candidates": "上限付きの保持集合へ候補を入れ、上限を超えた時は最も後ろに並ぶ候補を捨てる（#209）" },
+  "処理": [
+    "上限に達していなければ heap へ入れる",
+    "上限に達していて、新しい候補が先頭（最も後ろの候補）より前に並ぶ時だけ、先頭と入れ替える"
+  ],
+  "引数": {
+    "heap": "保持集合（先頭が最も後ろに並ぶ候補の heap）",
+    "entry": "入れる候補（右辺値）",
+    "limit": "保持する上限。0 の時は何も入れない"
+  },
+  "戻り値": "なし",
+  "副作用": "heap を書き換える",
+  "補足": ["保持量は limit で決まり、入力の件数に比例しない"]
+}
+*/
+template <typename Entry>
+void keep_top_candidates(
+    std::vector<Entry>& heap,
+    Entry&& entry,
+    std::size_t limit) {
+    if (limit == 0) return;
+    const auto worst_first = [](const Entry& lhs, const Entry& rhs) {
+        return plan_ranks_before(lhs, rhs);
+    };
+    if (heap.size() < limit) {
+        heap.push_back(std::move(entry));
+        std::push_heap(heap.begin(), heap.end(), worst_first);
+        return;
+    }
+    if (!plan_ranks_before(entry, heap.front())) return;
+    std::pop_heap(heap.begin(), heap.end(), worst_first);
+    heap.back() = std::move(entry);
+    std::push_heap(heap.begin(), heap.end(), worst_first);
+}
+
+/*
+{
+  "責務": { "audit_draw_value": "監査の抽選に使う一様な値（0以上1未満）を、候補の識別子と seed から決める（#209）" },
+  "処理": [
+    "source_id・game_id・ply と seed を FNV-1a で混ぜ、splitmix64 の仕上げで散らす",
+    "上位53bitを 2^53 で割って [0,1) の値にする"
+  ],
+  "引数": {
+    "seed": "監査の抽選の seed（0 は 1 として扱うこと）",
+    "input": "抽選する候補"
+  },
+  "戻り値": { "double": "0以上1未満の値" },
+  "副作用": "なし",
+  "補足": ["入力の並び順に依らず、同じ候補と seed なら同じ値になる"]
+}
+*/
+double audit_draw_value(
+    std::uint64_t seed,
+    const ReanalysisInput& input) {
+    std::uint64_t hash = 1469598103934665603ULL ^ seed;
+    const auto mix_text = [&hash](std::string_view text) {
+        for (const unsigned char c : text) {
+            hash ^= c;
+            hash *= 1099511628211ULL;
+        }
+        // 項目の区切りを入れ、連結で同じ値にならないようにする
+        hash ^= 0xffULL;
+        hash *= 1099511628211ULL;
+    };
+    mix_text(input.source_id);
+    mix_text(input.sample.game_id);
+    mix_text(std::to_string(input.sample.ply));
+    hash += 0x9e3779b97f4a7c15ULL;
+    hash = (hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    hash = (hash ^ (hash >> 27)) * 0x94d049bb133111ebULL;
+    hash ^= hash >> 31;
+    return static_cast<double>(hash >> 11) *
+        (1.0 / 9007199254740992.0);
+}
 
 }  // namespace
 
-ReanalysisPlan plan_reanalysis_queue(
-    const std::vector<ReanalysisInput>& inputs,
+/*
+{
+  "責務": { "ReanalysisStreamPlanner": "計画器を作る" },
+  "処理": [
+    "policy と budget の値を検査し、監査の上限と保持の上限を決める",
+    "盤面size別parameterをコピーし、calculator の識別子を控える"
+  ],
+  "引数": {
+    "calculator": "推定に使う calculator",
+    "parameters": "盤面size別parameter",
+    "policy": "理由の閾値と加点",
+    "budget": "件数・計算量・quotaの上限",
+    "seed": "監査の抽選の seed"
+  },
+  "副作用": "なし",
+  "エラー": "policy の値・max_compute_cost が不正な時は std::invalid_argument"
+}
+*/
+ReanalysisStreamPlanner::ReanalysisStreamPlanner(
     const IConfidenceCalculator& calculator,
     const std::vector<ConfidenceBoardParameters>& parameters,
     const ReanalysisPolicy& policy,
     const ReanalysisBudget& budget,
-    std::uint64_t seed) {
-    validate_reanalysis_policy(policy);
-    if (std::isnan(budget.max_compute_cost) ||
-        budget.max_compute_cost <= 0.0) {
+    std::uint64_t seed)
+    : calculator_(calculator),
+      parameters_(parameters),
+      policy_(policy),
+      budget_(budget),
+      seed_(seed == 0 ? 1 : seed),
+      calculator_id_(calculator.id()) {
+    validate_reanalysis_policy(policy_);
+    if (std::isnan(budget_.max_compute_cost) ||
+        budget_.max_compute_cost <= 0.0) {
         throw std::invalid_argument(
             "max_compute_cost must be positive");
     }
-    for (const ReanalysisInput& input : inputs) {
-        if (input.source_id.empty()) {
-            throw std::invalid_argument(
-                "reanalysis input requires source_id");
-        }
-        require_positive_finite(input.compute_cost, "compute_cost");
+    // 監査件数の上限と、並べ替えの上位を保持する件数（選択に必要な範囲を覆う）
+    audit_cap_ = static_cast<std::size_t>(std::ceil(
+        policy_.audit_max_budget_share *
+        static_cast<double>(budget_.max_samples)));
+    top_limit_ = 2 * budget_.max_samples + audit_cap_;
+}
+
+/*
+{
+  "責務": { "add": "再評価候補を1件受け取り、保持の上限の中で残すかを決める" },
+  "処理": [
+    "source_id と compute_cost を検査する",
+    "候補の推定・理由・並べ替え値を求める（入力の番号は受け取った順）",
+    "高confidenceなら監査の抽選を決め、順位の上位・監査・source ごとの上位の heap に入れる"
+  ],
+  "引数": { "input": "再評価候補" },
+  "副作用": "内部の保持集合を更新する",
+  "エラー": "source_id が空、または compute_cost が有限かつ正でない時は std::invalid_argument"
+}
+*/
+void ReanalysisStreamPlanner::add(const ReanalysisInput& input) {
+    if (input.source_id.empty()) {
+        throw std::invalid_argument(
+            "reanalysis input requires source_id");
+    }
+    require_positive_finite(input.compute_cost, "compute_cost");
+    const std::size_t index = next_index_++;
+    if (budget_.max_samples == 0) return;
+
+    const ConfidenceSample& sample = input.sample;
+    const ConfidenceBoardParameters& board_parameters =
+        find_confidence_board_parameters(
+            parameters_,
+            sample.board_size);
+    Entry entry;
+    entry.index = index;
+    entry.input = input;
+    entry.estimate = calculator_.evaluate(sample, board_parameters);
+    entry.reasons = collect_reanalysis_reasons(
+        sample,
+        entry.estimate,
+        policy_);
+    entry.ranking_score = ranking_score_for(
+        entry.estimate,
+        entry.reasons,
+        policy_);
+    entry.slice_id = slice_id_for(sample, board_parameters);
+    // 監査は高confidenceの候補だけが対象。実効監査率は盤面parameterを上下限で挟んで使う
+    if (entry.estimate.confidence >=
+        board_parameters.high_confidence_threshold) {
+        const double rate = std::clamp(
+            clamp01(board_parameters.high_confidence_audit_rate),
+            policy_.audit_rate_floor,
+            policy_.audit_rate_ceiling);
+        entry.drawn = audit_draw_value(seed_, input) < rate;
     }
 
+    const bool drawn = entry.drawn;
+    const std::string source_id = input.source_id;
+    keep_top_candidates(top_, Entry(entry), top_limit_);
+    if (drawn) {
+        keep_top_candidates(audit_, Entry(entry), audit_cap_);
+    }
+    // source 飢餓防止の候補は、監査で使われても次の1件が残るよう監査上限+1 件持つ
+    keep_top_candidates(
+        per_source_[source_id],
+        std::move(entry),
+        audit_cap_ + 1);
+}
+
+/*
+{
+  "責務": { "finish": "保持した候補から、予算内の再評価計画を作る" },
+  "処理": [
+    "保持した候補を重複なく集め、並べ替え順に並べる",
+    "監査（抽選された候補のうち上位）→source飢餓防止→priority の順に、件数・計算量・quotaに収まる候補を選ぶ"
+  ],
+  "戻り値": { "ReanalysisPlan": "選ばれた候補の順序付き計画" },
+  "副作用": "なし（何度呼んでも同じ結果）",
+  "補足": ["入力を1件も add していない時、または max_samples が 0 の時は空の計画を返す"]
+}
+*/
+ReanalysisPlan ReanalysisStreamPlanner::finish() const {
     ReanalysisPlan plan;
-    if (budget.max_samples == 0 || inputs.empty()) return plan;
+    if (budget_.max_samples == 0 || next_index_ == 0) return plan;
 
-    const std::string calculator_id = calculator.id();
-
-    // 1. 推定・理由判定・並べ替え値を全候補で決定的に作る
-    std::vector<PlanCandidate> candidates;
-    candidates.reserve(inputs.size());
-    for (std::size_t i = 0; i < inputs.size(); ++i) {
-        const ConfidenceSample& sample = inputs[i].sample;
-        const auto& board_parameters =
-            find_confidence_board_parameters(
-                parameters,
-                sample.board_size);
-        PlanCandidate candidate;
-        candidate.input_index = i;
-        candidate.estimate = calculator.evaluate(
-            sample,
-            board_parameters);
-        candidate.reasons = collect_reanalysis_reasons(
-            sample,
-            candidate.estimate,
-            policy);
-        candidate.ranking_score = ranking_score_for(
-            candidate.estimate,
-            candidate.reasons,
-            policy);
-        candidate.slice_id = slice_id_for(sample, board_parameters);
-        candidate.parameters = &board_parameters;
-        candidates.push_back(std::move(candidate));
+    // 保持した候補を入力の番号で重複なく集め、並べ替え順にする
+    std::map<std::size_t, Entry> pool_by_index;
+    for (const Entry& entry : top_) {
+        pool_by_index.emplace(entry.index, entry);
     }
-
-    // 2. 並べ替え。同点は source・game・ply の順で決め、入力順に依存させない
+    for (const Entry& entry : audit_) {
+        pool_by_index.emplace(entry.index, entry);
+    }
+    for (const auto& source : per_source_) {
+        for (const Entry& entry : source.second) {
+            pool_by_index.emplace(entry.index, entry);
+        }
+    }
+    std::vector<Entry> pool;
+    pool.reserve(pool_by_index.size());
+    for (auto& item : pool_by_index) {
+        pool.push_back(std::move(item.second));
+    }
     std::stable_sort(
-        candidates.begin(),
-        candidates.end(),
-        [&inputs](const PlanCandidate& lhs, const PlanCandidate& rhs) {
-            if (lhs.ranking_score != rhs.ranking_score) {
-                return lhs.ranking_score > rhs.ranking_score;
-            }
-            const ReanalysisInput& a = inputs[lhs.input_index];
-            const ReanalysisInput& b = inputs[rhs.input_index];
-            if (a.source_id != b.source_id) {
-                return a.source_id < b.source_id;
-            }
-            if (a.sample.game_id != b.sample.game_id) {
-                return a.sample.game_id < b.sample.game_id;
-            }
-            if (a.sample.ply != b.sample.ply) {
-                return a.sample.ply < b.sample.ply;
-            }
-            return lhs.input_index < rhs.input_index;
+        pool.begin(),
+        pool.end(),
+        [](const Entry& lhs, const Entry& rhs) {
+            return plan_ranks_before(lhs, rhs);
         });
 
-    std::vector<bool> used(candidates.size(), false);
+    std::vector<bool> used(pool.size(), false);
     std::unordered_map<std::string, std::size_t> per_source;
     std::unordered_map<std::string, std::size_t> per_slice;
 
     // 件数・計算量・quotaに収まるか判定する
-    const auto fits = [&](const PlanCandidate& candidate) {
-        if (plan.items.size() >= budget.max_samples) return false;
-        const ReanalysisInput& input = inputs[candidate.input_index];
-        if (plan.used_compute_cost + input.compute_cost >
-            budget.max_compute_cost) {
+    const auto fits = [&](const Entry& entry) {
+        if (plan.items.size() >= budget_.max_samples) return false;
+        if (plan.used_compute_cost + entry.input.compute_cost >
+            budget_.max_compute_cost) {
             return false;
         }
-        if (budget.quota.max_per_source != 0 &&
-            per_source[input.source_id] >=
-                budget.quota.max_per_source) {
+        if (budget_.quota.max_per_source != 0 &&
+            per_source[entry.input.source_id] >=
+                budget_.quota.max_per_source) {
             return false;
         }
-        if (budget.quota.max_per_slice != 0 &&
-            per_slice[candidate.slice_id] >=
-                budget.quota.max_per_slice) {
+        if (budget_.quota.max_per_slice != 0 &&
+            per_slice[entry.slice_id] >=
+                budget_.quota.max_per_slice) {
             return false;
         }
         return true;
@@ -1496,87 +1663,88 @@ ReanalysisPlan plan_reanalysis_queue(
     // 選択結果を計画へ記録し、予算とquotaの使用量を更新する
     const auto take = [&](std::size_t position,
                           ReanalysisStage stage) {
-        const PlanCandidate& candidate = candidates[position];
-        const ReanalysisInput& input = inputs[candidate.input_index];
+        const Entry& entry = pool[position];
         used[position] = true;
-        plan.used_compute_cost += input.compute_cost;
-        ++per_source[input.source_id];
-        ++per_slice[candidate.slice_id];
+        plan.used_compute_cost += entry.input.compute_cost;
+        ++per_source[entry.input.source_id];
+        ++per_slice[entry.slice_id];
 
         ReanalysisPlanItem item;
-        item.input_index = candidate.input_index;
-        item.game_id = input.sample.game_id;
-        item.ply = input.sample.ply;
-        item.source_id = input.source_id;
-        item.slice_id = candidate.slice_id;
+        item.input_index = entry.index;
+        item.game_id = entry.input.sample.game_id;
+        item.ply = entry.input.sample.ply;
+        item.source_id = entry.input.source_id;
+        item.slice_id = entry.slice_id;
         item.stage = stage;
-        item.reasons = candidate.reasons;
-        item.ranking_score = candidate.ranking_score;
-        item.estimate = candidate.estimate;
-        item.compute_cost = input.compute_cost;
-        item.calculator_id = calculator_id;
+        item.reasons = entry.reasons;
+        item.ranking_score = entry.ranking_score;
+        item.estimate = entry.estimate;
+        item.compute_cost = entry.input.compute_cost;
+        item.calculator_id = calculator_id_;
         plan.items.push_back(std::move(item));
     };
 
-    // 3. 高confidenceのrandom audit（ranking順に乱数を引く）。
-    //    監査件数は audit_cap までに抑え、low-confidence 等の枠を食い潰さない
-    const std::size_t audit_cap = static_cast<std::size_t>(std::ceil(
-        policy.audit_max_budget_share *
-        static_cast<double>(budget.max_samples)));
+    // 1. 高confidenceのrandom audit。監査件数は audit_cap_ までに抑え、low-confidence 等の枠を食い潰さない
     std::size_t audit_count = 0;
-    std::mt19937_64 rng(seed == 0 ? 1 : seed);
     for (std::size_t position = 0;
-         position < candidates.size() &&
-             audit_count < audit_cap &&
-             plan.items.size() < budget.max_samples;
+         position < pool.size() &&
+             audit_count < audit_cap_ &&
+             plan.items.size() < budget_.max_samples;
          ++position) {
-        PlanCandidate& candidate = candidates[position];
-        if (candidate.estimate.confidence <
-            candidate.parameters->high_confidence_threshold) {
-            continue;
-        }
-        // 実効監査率は盤面parameterの値を下限・上限の範囲へ収めて使う
-        const double rate = std::clamp(
-            clamp01(candidate.parameters->high_confidence_audit_rate),
-            policy.audit_rate_floor,
-            policy.audit_rate_ceiling);
-        std::bernoulli_distribution audit(rate);
-        if (!audit(rng)) continue;
-        if (!fits(candidate)) continue;
-
-        candidate.reasons.insert(
-            candidate.reasons.begin(),
+        Entry& entry = pool[position];
+        if (!entry.drawn) continue;
+        if (!fits(entry)) continue;
+        entry.reasons.insert(
+            entry.reasons.begin(),
             ReanalysisReason::kRandomAudit);
         take(position, ReanalysisStage::kRandomAudit);
         ++audit_count;
     }
 
-    // 4. source飢餓防止: 予算内で各sourceに最低1件を割り当てる
+    // 2. source飢餓防止: 予算内で各sourceに最低1件を割り当てる
     std::unordered_map<std::string, bool> source_served;
     for (std::size_t position = 0;
-         position < candidates.size() &&
-             plan.items.size() < budget.max_samples;
+         position < pool.size() &&
+             plan.items.size() < budget_.max_samples;
          ++position) {
         if (used[position]) continue;
-        const std::string& source =
-            inputs[candidates[position].input_index].source_id;
+        const std::string source = pool[position].input.source_id;
         if (source_served[source]) continue;
-        if (!fits(candidates[position])) continue;
+        if (!fits(pool[position])) continue;
         take(position, ReanalysisStage::kSourceFloor);
         source_served[source] = true;
     }
 
-    // 5. 残りの枠を ranking 順に、予算に収まる候補で埋める
+    // 3. 残りの枠を ranking 順に、予算に収まる候補で埋める
     for (std::size_t position = 0;
-         position < candidates.size() &&
-             plan.items.size() < budget.max_samples;
+         position < pool.size() &&
+             plan.items.size() < budget_.max_samples;
          ++position) {
         if (used[position]) continue;
-        if (!fits(candidates[position])) continue;
+        if (!fits(pool[position])) continue;
         take(position, ReanalysisStage::kPriority);
     }
 
     return plan;
+}
+
+ReanalysisPlan plan_reanalysis_queue(
+    const std::vector<ReanalysisInput>& inputs,
+    const IConfidenceCalculator& calculator,
+    const std::vector<ConfidenceBoardParameters>& parameters,
+    const ReanalysisPolicy& policy,
+    const ReanalysisBudget& budget,
+    std::uint64_t seed) {
+    ReanalysisStreamPlanner planner(
+        calculator,
+        parameters,
+        policy,
+        budget,
+        seed);
+    for (const ReanalysisInput& input : inputs) {
+        planner.add(input);
+    }
+    return planner.finish();
 }
 
 std::string reanalysis_plan_to_json(const ReanalysisPlan& plan) {
