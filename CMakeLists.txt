@@ -68,6 +68,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/slime_memory.cpp
     src/kadoka_othello/slime_recall.cpp
     src/kadoka_othello/opening_book.cpp
+    src/kadoka_othello/defensive_regression_gate.cpp
     src/kadoka_othello/phase_profile.cpp
     src/kadoka_othello/midgame_evaluator.cpp
     src/kadoka_othello/empty_region.cpp
@@ -599,6 +600,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_dan_strength_gate_tests
         COMMAND kadoka_dan_strength_gate_tests
+    )
+
+    add_executable(kadoka_defensive_regression_gate_tests
+        src/tests/defensive_regression_gate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_defensive_regression_gate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_defensive_regression_gate_tests
+        COMMAND kadoka_defensive_regression_gate_tests
     )
 
     add_executable(kadoka_slime_memory_tests
