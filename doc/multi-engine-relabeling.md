@@ -274,7 +274,30 @@ budget途中で切れた場合、完了済みcandidateは残してもderived lab
 - nodes の見込みは分岐数の（空きマス÷2）乗。置換表が温まっていれば半分、奇数の空き領域があれば2倍とする。v1 の固定式で、実測による校正は残件。
 - exact の結果は heuristic より常に優先される（既存の relabel の規則）。timeout や予算切れは `completed=false` の partial として扱い、exact ではないラベルにする（既存の動作）。
 
-未実施: 投入判定の relabel runner への接続、mismatch の診断、pass・終局局面の専用テスト。
+#### runner への接続
+
+- exact の対象（空きマスが閾値以下で `enable_exact_endgame`）の局面は、`decide_exact_handoff()` で投入を決める。残りの exact nodes が 0 の時は判定せず、従来どおり exact を試み、上限に達したことを記録する（`exact_node_budget_exhausted`）。
+- 見送った局面は provenance に `exact_handoff=理由` を残し、`attempted=false` のままにする。checkpoint 有効時は「実行しない結果」として完了させ、再開時に同じ結果を戻す（`exact_handoff=recorded`）。
+- 空き領域の奇数判定は `count_odd_empty_regions()` で行う（`empty_region` の分解は 8x8 専用のため）。置換表は runner が共有しないので、常に温まっていない状態として見積もる。
+
+#### pass・終局の局面
+
+- 合法手が無い局面（パス・終局）でも、全候補の完了（空の候補集合）として完全読みを完了させる。石差は持つが、選んだ手は持たない。
+- この局面の after は exact の値を使う（`source` は `exact_endgame`、`selected_move` は空）。
+
+#### 最善手の集合と mismatch の診断
+
+- `exact_optimal_moves()` は、完了した exact の候補のうち最善の exact 値を持つ全ての手を返す。`selected_move` はこの集合に入る（合法手の順で最初の手）。
+- `exact_mismatch_reason()` は、engine の手と完全読みを比べ、食い違いの理由を返す。理由は `illegal_move`（合法でない手）・`unknown_move`（候補に無い手）・`not_optimal:exact=値;best=値`（最善でない手）のいずれか。食い違いが無ければ記録しない。
+- runner は完了した exact の時、食い違った engine の診断に `exact_mismatch=理由` を残す。after は exact を優先する。
+
+#### 検証
+
+- 6x6 の乱数の局面を、剪定の無い独立した minimax と照合する（候補ごとの値・最善手の集合・手番の両方の視点）。
+- パス・終局の局面で、石差が参照実装と一致し、手を持たず、schema に適合する。
+- 見送った exact は理由を残し、exact を試みたことにしない。
+
+残件: WDL の出力、6x6 の初期局面の既知の最終石差（16-20）の照合（全幅の探索が重く、CTest の時間に収まらない）、timeout による partial（途中で切れた候補）を決まった入力で再現するテスト。
 
 ## 盤面size別exact threshold
 

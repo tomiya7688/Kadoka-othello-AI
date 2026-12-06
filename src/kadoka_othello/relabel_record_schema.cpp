@@ -72,9 +72,13 @@ std::vector<std::string> validate_relabel_record_schema(const RelabelRecord& rec
     }
 
     // exact と after の整合性
-    if (record.exact.completed &&
-        (!record.exact.selected_move || !record.exact.final_disc_difference)) {
-        problems.push_back("completed exact result must have selected_move and final_disc_difference");
+    // 完了した exact は最終石差を持つ。手が1つでもある局面では選んだ手も持つ（パス・終局は手を持たない）
+    if (record.exact.completed && !record.exact.final_disc_difference) {
+        problems.push_back("completed exact result must have final_disc_difference");
+    }
+    if (record.exact.completed && !record.legal_moves.empty() &&
+        !record.exact.selected_move) {
+        problems.push_back("completed exact result with legal moves must have selected_move");
     }
     if (record.after.exact && !record.exact.completed) {
         problems.push_back("after label marked exact without a completed exact result");

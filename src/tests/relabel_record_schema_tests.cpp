@@ -87,6 +87,15 @@ void test_exact_flags_must_be_consistent() {
     record.exact.selected_move = Position{2, 3};
     record.exact.final_disc_difference = 4;
     KADOKA_REQUIRE(validate_relabel_record_schema(record).empty());
+
+    // 合法手がある局面で完了した exact は、選んだ手を持たなければ矛盾する
+    record.legal_moves = {Position{2, 3}};
+    record.exact.selected_move.reset();
+    KADOKA_REQUIRE(!validate_relabel_record_schema(record).empty());
+
+    // 手が無い局面（パス・終局）では、選んだ手が無くても石差があれば整合する
+    record.legal_moves.clear();
+    KADOKA_REQUIRE(validate_relabel_record_schema(record).empty());
 }
 
 // 相違の手数は engine の数以下でなければならず、盤面は 6・8・10 のみ

@@ -17,7 +17,8 @@ namespace kadoka::othello {
     "engine の診断のキーは重複させない（JSON のオブジェクトとして読み戻せるように）",
     "engine の候補は同じ手を2回持たない。value と q は有限、policy は 0 以上 1 以下",
     "disagreement の値は有限で、distinct_selected_moves は engine の数以下",
-    "exact が完了していれば selected_move と final_disc_difference を持つ。after が exact なら exact が完了していなければならない"
+    "exact が完了していれば final_disc_difference を持つ。合法手が1つでもある局面では selected_move も持つ（パス・終局は手を持たない）",
+    "after が exact なら exact が完了していなければならない"
   ],
   "引数": { "record": "検査する記録" },
   "戻り値": { "vector<string>": "違反の理由の一覧。空なら schema に適合する" },

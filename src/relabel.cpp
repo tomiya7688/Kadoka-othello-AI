@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "kadoka_othello/engine_pool.hpp"
+#include "kadoka_othello/exact_handoff.hpp"
 #include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/hard_negative.hpp"
 #include "kadoka_othello/package_loader.hpp"
@@ -725,6 +726,69 @@ std::optional<int> exact_search(
     return best;
 }
 
+/*
+{
+  "責務": { "count_odd_empty_regions": "空きマスの4近傍の連結領域のうち、マス数が奇数の領域の数を数える（#207）" },
+  "処理": [
+    "盤面のサイズに依らず、空きマスだけを見て4近傍で塊を作る（石の色は見ない）",
+    "塊のマス数が奇数なら数える"
+  ],
+  "引数": { "board": "数える盤面" },
+  "戻り値": { "size_t": "奇数の空き領域の数" },
+  "副作用": "なし",
+  "補足": ["empty_region.hpp の分解は 8x8 専用のため、6x6・10x10 でも使えるようにこの関数で数える"]
+}
+*/
+std::size_t count_odd_empty_regions(const Board& board) {
+    const std::size_t side = board.size();
+    std::vector<bool> visited(side * side, false);
+    std::size_t odd_regions = 0;
+    for (std::size_t row = 0; row < side; ++row) {
+        for (std::size_t col = 0; col < side; ++col) {
+            const std::size_t start = row * side + col;
+            if (visited[start] ||
+                board.at(Position{row, col}) != Cell::Empty) {
+                continue;
+            }
+            // 深さ優先で4近傍の空きマスをたどり、塊のマス数を数える
+            std::size_t size = 0;
+            std::vector<Position> stack{Position{row, col}};
+            visited[start] = true;
+            while (!stack.empty()) {
+                const Position current = stack.back();
+                stack.pop_back();
+                ++size;
+                const std::array<std::pair<int, int>, 4> steps{{
+                    {-1, 0}, {1, 0}, {0, -1}, {0, 1},
+                }};
+                for (const auto& [dr, dc] : steps) {
+                    const long long nr = static_cast<long long>(current.row) + dr;
+                    const long long nc = static_cast<long long>(current.col) + dc;
+                    if (nr < 0 || nc < 0 ||
+                        nr >= static_cast<long long>(side) ||
+                        nc >= static_cast<long long>(side)) {
+                        continue;
+                    }
+                    const Position next{
+                        static_cast<std::size_t>(nr),
+                        static_cast<std::size_t>(nc)};
+                    const std::size_t index = next.row * side + next.col;
+                    if (visited[index] ||
+                        board.at(next) != Cell::Empty) {
+                        continue;
+                    }
+                    visited[index] = true;
+                    stack.push_back(next);
+                }
+            }
+            if (size % 2 == 1) {
+                ++odd_regions;
+            }
+        }
+    }
+    return odd_regions;
+}
+
 RelabelExactResult run_exact_relabel(
     const CoreState& state,
     const std::vector<Position>& legal_moves,
@@ -883,8 +947,8 @@ RelabelDerivedLabel derive_after_label(
     const std::vector<RelabelEngineResult>& engines) {
     RelabelDerivedLabel label;
 
+    // 完全読みが終わっていれば、手が無い局面（パス・終局）でも値は exact を使う（#207）
     if (exact.completed &&
-        exact.selected_move &&
         exact.final_disc_difference) {
         label.selected_move =
             exact.selected_move;
@@ -2256,6 +2320,68 @@ RelabelBoardAnalysis analyze_relabel_position(
   "副作用": "checkpoint が有効な時は checkpoint ファイルを書き換える"
 }
 */
+std::vector<Position> exact_optimal_moves(
+    const RelabelExactResult& exact) {
+    std::vector<Position> moves;
+    if (!exact.completed) {
+        return moves;
+    }
+    std::optional<double> best;
+    for (const RelabelCandidateEvaluation& candidate : exact.candidates) {
+        const std::optional<double> value = score_number(candidate.value);
+        if (value && (!best || *value > *best)) {
+            best = value;
+        }
+    }
+    if (!best) {
+        return moves;
+    }
+    for (const RelabelCandidateEvaluation& candidate : exact.candidates) {
+        const std::optional<double> value = score_number(candidate.value);
+        if (value && *value == *best) {
+            moves.push_back(candidate.move);
+        }
+    }
+    return moves;
+}
+
+std::optional<std::string> exact_mismatch_reason(
+    const RelabelEngineResult& engine,
+    const RelabelExactResult& exact,
+    const std::vector<Position>& legal_moves) {
+    // 完全読みが無い、または手が無い局面では比べる相手が無い
+    if (!exact.completed || legal_moves.empty()) {
+        return std::nullopt;
+    }
+    if (!engine.selected_move_legal) {
+        return std::string("illegal_move");
+    }
+    std::optional<double> best;
+    std::optional<double> chosen;
+    for (const RelabelCandidateEvaluation& candidate : exact.candidates) {
+        const std::optional<double> value = score_number(candidate.value);
+        if (!value) {
+            continue;
+        }
+        if (!best || *value > *best) {
+            best = value;
+        }
+        if (candidate.move == engine.selected_move) {
+            chosen = value;
+        }
+    }
+    if (!chosen || !best) {
+        return std::string("unknown_move");
+    }
+    if (*chosen < *best) {
+        return "not_optimal:exact=" +
+            std::to_string(static_cast<long long>(*chosen)) +
+            ";best=" +
+            std::to_string(static_cast<long long>(*best));
+    }
+    return std::nullopt;
+}
+
 RelabelBatchResult relabel_positions(
     const std::vector<RelabelInput>& inputs,
     const std::vector<RelabelEngineSpec>& engines,
@@ -2924,6 +3050,9 @@ RelabelBatchResult relabel_selected_positions(
                         record.exact.completed
                             ? "exact_endgame=completed"
                             : "exact_endgame=incomplete");
+                } else {
+                    // 投入しないと決めた exact を、再開時も実行せず記録する
+                    record.provenance.push_back("exact_handoff=recorded");
                 }
             }
         }
@@ -2943,6 +3072,50 @@ RelabelBatchResult relabel_selected_positions(
                 if (decision.scope != StopScope::None) {
                     apply_stop(decision);
                     exact_run = false;
+                }
+            }
+        }
+
+        // exact の投入判定（#207）。投入しない時は理由を provenance に残す。
+        // 残りの nodes が 0 の時は従来どおり exact を試み、上限に達したことを記録する
+        const std::uint64_t remaining_for_handoff =
+            batch.exact_nodes >= budget.max_exact_nodes
+                ? 0
+                : budget.max_exact_nodes - batch.exact_nodes;
+        if (exact_run && remaining_for_handoff > 0) {
+            ExactHandoffInput handoff_input;
+            handoff_input.board_size = record.board_size;
+            handoff_input.empties = record.board_analysis.empty_count;
+            handoff_input.legal_branching = legal_moves.size();
+            handoff_input.odd_parity_regions =
+                count_odd_empty_regions(board);
+            handoff_input.remaining_nodes = remaining_for_handoff;
+            // runner は置換表を共有しないため、常に温まっていない状態として見積もる
+            handoff_input.tt_ready = false;
+            handoff_input.empty_threshold =
+                board_parameters.exact_endgame_empty_threshold;
+            const ExactHandoffDecision handoff =
+                decide_exact_handoff(handoff_input);
+            if (!handoff.invest) {
+                exact_run = false;
+                record.provenance.push_back(
+                    "exact_handoff=" + handoff.reason);
+                if (checkpoint_enabled) {
+                    // 投入しない exact は実行しない結果として完了させ、再開時も同じ結果を戻す
+                    RelabelExactResult declined;
+                    declined.attempted = false;
+                    record_completed_work(
+                        resumable,
+                        sel_index,
+                        WorkItem{
+                            plan->family_id,
+                            kExactWorkEngineId,
+                            WorkKind::Exact,
+                        },
+                        WorkItemUsage{0, 0},
+                        exact_result_to_checkpoint_json(declined));
+                    ++batch.completed_work_items;
+                    executed_now = true;
                 }
             }
         }
@@ -3015,6 +3188,21 @@ RelabelBatchResult relabel_selected_positions(
                     const StopDecision decision =
                         decide_stop(resumable, sel_index);
                     apply_stop(decision);
+                }
+            }
+        }
+
+        // exact と engine の食い違いを、engine ごとの診断として残す（#207）
+        if (record.exact.completed) {
+            for (RelabelEngineResult& engine : record.engines) {
+                const std::optional<std::string> reason =
+                    exact_mismatch_reason(
+                        engine,
+                        record.exact,
+                        legal_moves);
+                if (reason) {
+                    engine.diagnostics.push_back(
+                        AIDiagnostic{"exact_mismatch", *reason});
                 }
             }
         }

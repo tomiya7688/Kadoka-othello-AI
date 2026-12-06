@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
+#include <random>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -15,6 +17,8 @@
 #include "kadoka_othello/relabel_checkpoint.hpp"
 #include "kadoka_othello/relabel_checkpoint_file.hpp"
 #include "kadoka_othello/relabel_planner.hpp"
+#include "kadoka_othello/relabel_record_schema.hpp"
+#include "kadoka_othello/rules.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -1219,6 +1223,306 @@ void test_teacher_plan_drives_runner(
     KADOKA_REQUIRE(rejected);
 }
 
+// 独立に書いた全幅の minimax（剪定なし）。exact 解の照合に使う参照実装
+int reference_disc_difference(const Board& board, Player perspective) {
+    return static_cast<int>(board.count(to_cell(perspective))) -
+        static_cast<int>(board.count(to_cell(opponent(perspective))));
+}
+
+int reference_value(
+    const Board& board,
+    Player side,
+    Player perspective,
+    bool previous_pass) {
+    const auto legal = rules::legal_moves(board, side);
+    if (legal.empty()) {
+        if (previous_pass ||
+            !rules::has_legal_move(board, opponent(side))) {
+            return reference_disc_difference(board, perspective);
+        }
+        return reference_value(board, opponent(side), perspective, true);
+    }
+    int best = side == perspective
+        ? std::numeric_limits<int>::min()
+        : std::numeric_limits<int>::max();
+    for (const Position move : legal) {
+        Board child = board;
+        KADOKA_REQUIRE(rules::apply_move(child, move, side));
+        const int value = reference_value(
+            child, opponent(side), perspective, false);
+        best = side == perspective
+            ? std::max(best, value)
+            : std::min(best, value);
+    }
+    return best;
+}
+
+// 対局の途中（局面の候補）の種類
+enum class SampleKind { Endgame, Pass, Terminal };
+
+struct SampledPosition {
+    Board board;
+    Player side{Player::Black};
+    std::size_t ply{};
+    SampleKind kind{SampleKind::Endgame};
+};
+
+// 乱数（seed 固定）で対局を進め、空きが少ない局面・手番がパスの局面・終局の局面を集める
+std::vector<SampledPosition> sample_positions(
+    std::size_t board_size,
+    std::uint32_t seed,
+    std::size_t max_empties) {
+    std::vector<SampledPosition> samples;
+    std::mt19937 rng(seed);
+    Game game(board_size);
+    while (game.status() == GameStatus::Playing) {
+        const std::size_t empty = game.board().count(Cell::Empty);
+        if (game.can_pass()) {
+            if (empty <= max_empties) {
+                samples.push_back(SampledPosition{
+                    game.board(),
+                    game.current_player(),
+                    game.ply(),
+                    SampleKind::Pass,
+                });
+            }
+            KADOKA_REQUIRE(game.pass());
+            continue;
+        }
+        const auto legal = game.legal_moves();
+        if (legal.empty()) break;
+        if (empty <= max_empties) {
+            samples.push_back(SampledPosition{
+                game.board(),
+                game.current_player(),
+                game.ply(),
+                SampleKind::Endgame,
+            });
+        }
+        KADOKA_REQUIRE(game.play(legal[rng() % legal.size()]));
+    }
+    // 終局の局面（両者とも指せない）も集める
+    if (game.board().count(Cell::Empty) <= max_empties) {
+        samples.push_back(SampledPosition{
+            game.board(),
+            game.current_player(),
+            game.ply(),
+            SampleKind::Terminal,
+        });
+    }
+    return samples;
+}
+
+// 盤面と手番から relabel の入力を作る（make_initial_input と同じ作り方）
+RelabelInput input_from_sample(
+    const SampledPosition& sample,
+    const std::string& game_id) {
+    BoardStateRecord board_state;
+    board_state.game_id = game_id;
+    board_state.ply = sample.ply;
+    board_state.state = make_core_state(CoreStateView{
+        &sample.board,
+        sample.side,
+        {},
+    });
+    RelabelOriginalLabel original;
+    original.value = ScoreValue{0.0, ScoreSemantic::Heuristic, ScorePerspective::SideToMove, ScoreCertainty::Estimated, "test.v1"};
+    original.source = "exact_test";
+    RelabelInput input;
+    input.position = make_relabel_position(board_state, original, "exact-dataset");
+    input.confidence.game_id = game_id;
+    input.confidence.ply = sample.ply;
+    input.confidence.board_size = sample.board.size();
+    input.confidence.factors.set(confidence_factor::kExactEndgameAvailable, 1.0);
+    return input;
+}
+
+RelabelBudget exact_only_budget() {
+    RelabelBudget budget;
+    budget.max_positions = 1;
+    budget.max_engine_calls = 0;
+    budget.max_exact_nodes = 5000000;
+    budget.max_elapsed_ms = 60000;
+    budget.enable_exact_endgame = true;
+    return budget;
+}
+
+// 6x6 の局面で、exact の候補ごとの値・最善手の集合・選んだ手を独立した参照実装と照合する（#207）
+void test_exact_matches_reference_on_6x6() {
+    BaselineConfidenceCalculator calculator;
+    const auto confidence_parameters = default_confidence_board_parameters();
+    const auto relabel_parameters = default_relabel_board_parameters();
+    std::size_t compared = 0;
+    bool saw_black = false;
+    bool saw_white = false;
+    for (std::uint32_t seed = 1; seed <= 60 && compared < 12; ++seed) {
+        for (const SampledPosition& sample : sample_positions(6, seed, 10)) {
+            if (sample.kind != SampleKind::Endgame) continue;
+            const RelabelBatchResult result = relabel_positions(
+                {input_from_sample(sample, "01ARZ3NDEKTSV4RRFFQ69G5FC0")},
+                {}, calculator, confidence_parameters, relabel_parameters,
+                exact_only_budget(), 7);
+            if (result.records.empty()) continue;
+            const RelabelRecord& record = result.records.front();
+            // 投入判定で見送られた局面は照合の対象にしない
+            if (!record.exact.attempted) continue;
+            KADOKA_REQUIRE(record.exact.completed);
+            KADOKA_REQUIRE(validate_relabel_record_schema(record).empty());
+            KADOKA_REQUIRE(record.exact.candidates.size() == record.legal_moves.size());
+
+            // 候補ごとの exact 値は、参照実装の値（手番側の視点）と一致する
+            std::optional<int> reference_best;
+            std::vector<Position> reference_optimal;
+            for (const RelabelCandidateEvaluation& candidate : record.exact.candidates) {
+                Board child = sample.board;
+                KADOKA_REQUIRE(rules::apply_move(child, candidate.move, sample.side));
+                const int expected = reference_value(child, opponent(sample.side), sample.side, false);
+                KADOKA_REQUIRE(candidate.value.has_value());
+                KADOKA_REQUIRE(static_cast<int>(candidate.value->value) == expected);
+                if (!reference_best || expected > *reference_best) {
+                    reference_best = expected;
+                    reference_optimal.clear();
+                }
+                if (expected == *reference_best) {
+                    reference_optimal.push_back(candidate.move);
+                }
+            }
+
+            // 最善手の集合は参照実装と同じで、選んだ手はその中に入る
+            const std::vector<Position> optimal = exact_optimal_moves(record.exact);
+            KADOKA_REQUIRE(optimal.size() == reference_optimal.size());
+            for (const Position move : reference_optimal) {
+                KADOKA_REQUIRE(std::find(optimal.begin(), optimal.end(), move) != optimal.end());
+            }
+            KADOKA_REQUIRE(record.exact.selected_move.has_value());
+            KADOKA_REQUIRE(std::find(optimal.begin(), optimal.end(), *record.exact.selected_move) != optimal.end());
+            KADOKA_REQUIRE(record.exact.final_disc_difference == reference_best);
+
+            // exact の結果は after の値に優先して使われる
+            KADOKA_REQUIRE(record.after.exact);
+            KADOKA_REQUIRE(record.after.source == "exact_endgame");
+            KADOKA_REQUIRE(record.after.selected_move == record.exact.selected_move);
+            (sample.side == Player::Black ? saw_black : saw_white) = true;
+            ++compared;
+            if (compared >= 12) break;
+        }
+    }
+    KADOKA_REQUIRE(compared >= 6);
+    // 手番の両方（黒と白）で視点が正しいことを確かめる
+    KADOKA_REQUIRE(saw_black);
+    KADOKA_REQUIRE(saw_white);
+}
+
+// パス（手が無いが対局は続く）と終局の局面は、完全読みの石差を持ち、手は持たない（#207）
+void test_exact_handles_pass_and_terminal_positions() {
+    BaselineConfidenceCalculator calculator;
+    std::size_t passes = 0;
+    std::size_t terminals = 0;
+    for (std::uint32_t seed = 1; seed <= 300 && (passes < 3 || terminals < 1); ++seed) {
+        for (const SampledPosition& sample : sample_positions(6, seed, 12)) {
+            if (sample.kind == SampleKind::Endgame) continue;
+            const RelabelBatchResult result = relabel_positions(
+                {input_from_sample(sample, "01ARZ3NDEKTSV4RRFFQ69G5FC1")},
+                {}, calculator, default_confidence_board_parameters(),
+                default_relabel_board_parameters(), exact_only_budget(), 7);
+            KADOKA_REQUIRE(result.records.size() == 1);
+            const RelabelRecord& record = result.records.front();
+            KADOKA_REQUIRE(record.legal_moves.empty());
+            KADOKA_REQUIRE(record.exact.attempted);
+            KADOKA_REQUIRE(record.exact.completed);
+            KADOKA_REQUIRE(!record.exact.selected_move.has_value());
+            KADOKA_REQUIRE(record.exact.candidates.empty());
+            KADOKA_REQUIRE(record.exact.final_disc_difference ==
+                reference_value(sample.board, sample.side, sample.side, false));
+            KADOKA_REQUIRE(validate_relabel_record_schema(record).empty());
+            // 手が無くても exact の値を after に使い、手は空のままにする
+            KADOKA_REQUIRE(record.after.exact);
+            KADOKA_REQUIRE(record.after.source == "exact_endgame");
+            KADOKA_REQUIRE(!record.after.selected_move.has_value());
+            KADOKA_REQUIRE(exact_optimal_moves(record.exact).empty());
+            if (sample.kind == SampleKind::Pass) ++passes;
+            if (sample.kind == SampleKind::Terminal) ++terminals;
+        }
+    }
+    KADOKA_REQUIRE(passes >= 3);
+    KADOKA_REQUIRE(terminals >= 1);
+}
+
+// 投入判定で見送った exact は、理由を provenance に残し、exact を試みたことにはしない（#207）
+void test_declined_exact_handoff_is_recorded() {
+    BaselineConfidenceCalculator calculator;
+    for (std::uint32_t seed = 1; seed <= 60; ++seed) {
+        for (const SampledPosition& sample : sample_positions(6, seed, 10)) {
+            if (sample.kind != SampleKind::Endgame) continue;
+            if (sample.board.count(Cell::Empty) < 4 ||
+                rules::legal_moves(sample.board, sample.side).size() < 2) {
+                continue;
+            }
+            RelabelBudget budget = exact_only_budget();
+            // 残りの nodes が 1 では、分岐のある局面の見込みに届かない
+            budget.max_exact_nodes = 1;
+            const RelabelBatchResult result = relabel_positions(
+                {input_from_sample(sample, "01ARZ3NDEKTSV4RRFFQ69G5FC2")},
+                {}, calculator, default_confidence_board_parameters(),
+                default_relabel_board_parameters(), budget, 7);
+            KADOKA_REQUIRE(result.records.size() == 1);
+            const RelabelRecord& record = result.records.front();
+            KADOKA_REQUIRE(!record.exact.attempted);
+            KADOKA_REQUIRE(result.exact_nodes == 0);
+            KADOKA_REQUIRE(has_provenance_containing(record, "exact_handoff=budget_too_small"));
+            KADOKA_REQUIRE(!record.after.exact);
+            KADOKA_REQUIRE(validate_relabel_record_schema(record).empty());
+            return;
+        }
+    }
+    KADOKA_REQUIRE(false);
+}
+
+// 最善手の集合と、engine の手と exact の食い違いの理由を、既知の結果で確かめる（#207）
+void test_optimal_set_and_mismatch_reasons() {
+    const auto candidate = [](Position move, double value) {
+        RelabelCandidateEvaluation item;
+        item.move = move;
+        item.value = ScoreValue{value, ScoreSemantic::DiscDifference, ScorePerspective::SideToMove, ScoreCertainty::Exact, "test"};
+        item.exact = true;
+        return item;
+    };
+    RelabelExactResult exact;
+    exact.attempted = true;
+    exact.completed = true;
+    exact.selected_move = Position{0, 1};
+    exact.final_disc_difference = 4;
+    exact.candidates = {candidate(Position{0, 1}, 4), candidate(Position{1, 0}, 2), candidate(Position{2, 3}, 4)};
+
+    // 最善値を持つ手は全て集合に入る（同点の複数の最善手）
+    const std::vector<Position> optimal = exact_optimal_moves(exact);
+    KADOKA_REQUIRE(optimal.size() == 2);
+    KADOKA_REQUIRE(optimal[0] == (Position{0, 1}));
+    KADOKA_REQUIRE(optimal[1] == (Position{2, 3}));
+
+    const std::vector<Position> legal = {Position{0, 1}, Position{1, 0}, Position{2, 3}};
+    RelabelEngineResult engine;
+    engine.selected_move_legal = true;
+    engine.selected_move = Position{2, 3};
+    KADOKA_REQUIRE(!exact_mismatch_reason(engine, exact, legal).has_value());
+
+    engine.selected_move = Position{1, 0};
+    KADOKA_REQUIRE(exact_mismatch_reason(engine, exact, legal).value() == "not_optimal:exact=2;best=4");
+
+    engine.selected_move = Position{5, 5};
+    KADOKA_REQUIRE(exact_mismatch_reason(engine, exact, legal).value() == "unknown_move");
+
+    engine.selected_move_legal = false;
+    KADOKA_REQUIRE(exact_mismatch_reason(engine, exact, legal).value() == "illegal_move");
+
+    // 完全読みが無い、または手が無い局面では比べない
+    RelabelExactResult partial = exact;
+    partial.completed = false;
+    KADOKA_REQUIRE(exact_optimal_moves(partial).empty());
+    KADOKA_REQUIRE(!exact_mismatch_reason(engine, partial, legal).has_value());
+    KADOKA_REQUIRE(!exact_mismatch_reason(engine, exact, {}).has_value());
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 3);
     const std::string random_manifest = argv[1];
@@ -1242,5 +1546,9 @@ int main(int argc, char** argv) {
     test_teacher_plan_drives_runner(
         random_manifest,
         obake_manifest);
+    test_exact_matches_reference_on_6x6();
+    test_exact_handles_pass_and_terminal_positions();
+    test_declined_exact_handoff_is_recorded();
+    test_optimal_set_and_mismatch_reasons();
     return 0;
 }

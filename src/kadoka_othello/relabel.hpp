@@ -337,6 +337,46 @@ default_relabel_board_parameters();
 [[nodiscard]] RelabelBoardAnalysis analyze_relabel_position(
     const CoreState& state);
 
+/*
+{
+  "責務": { "exact_optimal_moves": "完全読みの最善手の集合（最善の exact 値を持つ全ての手）を返す（#207）" },
+  "処理": [
+    "exact が完了していない時は空を返す",
+    "候補の exact 値の最大を求め、その値を持つ全ての手を入力の順に返す"
+  ],
+  "引数": { "exact": "完全読みの結果" },
+  "戻り値": { "vector<Position>": "最善手の集合。複数の最善手があれば全てを含む" },
+  "副作用": "なし",
+  "補足": ["selected_move は、この集合の中で合法手の順に最初の手（既存の規則）"]
+}
+*/
+[[nodiscard]] std::vector<Position> exact_optimal_moves(
+    const RelabelExactResult& exact);
+
+/*
+{
+  "責務": { "exact_mismatch_reason": "engine の結果が完全読みと食い違う理由を返す（#207）" },
+  "処理": [
+    "exact が完了していない、または合法手が無い局面では比べず、空を返す",
+    "engine が合法な手を選んでいなければ illegal_move",
+    "engine の手が候補に無ければ unknown_move",
+    "engine の手の exact 値が最善値より小さければ not_optimal:exact=値;best=値 を返す",
+    "最善なら食い違い無しとして空を返す"
+  ],
+  "引数": {
+    "engine": "比べる engine の結果",
+    "exact": "完全読みの結果",
+    "legal_moves": "局面の合法手"
+  },
+  "戻り値": { "optional<string>": "食い違いの理由コード。食い違いが無ければ空" },
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] std::optional<std::string> exact_mismatch_reason(
+    const RelabelEngineResult& engine,
+    const RelabelExactResult& exact,
+    const std::vector<Position>& legal_moves);
+
 [[nodiscard]] RelabelBatchResult relabel_positions(
     const std::vector<RelabelInput>& inputs,
     const std::vector<RelabelEngineSpec>& engines,
