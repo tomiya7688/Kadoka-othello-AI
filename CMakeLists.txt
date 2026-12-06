@@ -72,6 +72,9 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/custom_opening_book.cpp
     src/kadoka_othello/candidate_score_bundle.cpp
     src/kadoka_othello/book_proposal.cpp
+    src/kadoka_othello/fallback_recipe.cpp
+    src/kadoka_othello/opening_bundle.cpp
+    src/kadoka_othello/opening_generation.cpp
     src/kadoka_othello/phase_profile.cpp
     src/kadoka_othello/midgame_evaluator.cpp
     src/kadoka_othello/empty_region.cpp
@@ -659,6 +662,48 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_book_proposal_tests
         COMMAND kadoka_book_proposal_tests
+    )
+
+    add_executable(kadoka_fallback_recipe_tests
+        src/tests/fallback_recipe_tests.cpp
+    )
+
+    target_link_libraries(kadoka_fallback_recipe_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_fallback_recipe_tests
+        COMMAND kadoka_fallback_recipe_tests
+    )
+
+    add_executable(kadoka_opening_bundle_tests
+        src/tests/opening_bundle_tests.cpp
+    )
+
+    target_link_libraries(kadoka_opening_bundle_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_opening_bundle_tests
+        COMMAND kadoka_opening_bundle_tests
+    )
+
+    add_executable(kadoka_opening_generation_tests
+        src/tests/opening_generation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_opening_generation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_opening_generation_tests
+        COMMAND kadoka_opening_generation_tests
     )
 
     add_executable(kadoka_slime_memory_tests
