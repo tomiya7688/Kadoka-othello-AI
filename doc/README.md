@@ -48,6 +48,7 @@
 | [Obake Kadoka AI](obake-kadoka.md) | （要約なし） |
 | [Obake Maru AI](obake-maru.md) | （要約なし） |
 | [定石 adapter（general opening book）](opening-book-adapter.md) | 8x8 の序盤で定石を引き、候補を選び、外れたら midgame へ渡す adapter の設計を定める（Issue #326）。定石の中身と contract（#440・#391）は未実装で保留。 |
+| [特定定石 book の schema と lookup](custom-opening-book.md) | source/runtime の 2 層、局面キーと checksum、6・8・10 の正準形の lookup と対称変換の戻し（Issue #284・#285）。定石データと対局中の再入場 policy は範囲外。 |
 | [防御型AI の regression gate](defensive-regression-gate.md) | major-blunder・collapse の低減、false-safe、強さの非劣性、過剰防御、latency を profile で判定し、昇格可否と機械可読な理由を返す（Issue #283）。exact/holdout の実測と #5 への書き出しは未実装。 |
 | [Phase Profile（局面 phase と評価 weight の blend）](phase-profile.md) | 有段者型AIの序盤・中盤・偶数理論・終盤の切り替えを、root position から決まる phase と連続 blend として定める（Issue #327）。評価器（#328〜#330）と strategy asset（#439）は未実装で、注入の形に留める。 |
 | [中盤評価器（解放度中心の midgame evaluator）](midgame-evaluator.md) | 有段者型AIの中盤の主評価器を、解放度（unique 数を標準、sum は別名）を中心に定める。候補ごとの raw feature・寄与・診断を純粋関数で出し、深い探索は使わない（Issue #328）。IAIEngine への接続と stable primitive（#394）は未接続。 |
