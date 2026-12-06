@@ -27,6 +27,18 @@ src/packages/obake_kadoka/
 - illegal attemptも新しいattemptとして短期memoryを上書きする。
 - 忘れた場所へ後で再挑戦することはある。
 
+## Behavior fixture（#294）
+
+`src/tests/obake_kadoka_behavior_tests.cpp`（`kadoka_obake_kadoka_behavior_tests`）で、Kadoka の振る舞いを 6・8・10 の盤面ごとに固定する。
+
+| 項目 | 確かめること |
+| --- | --- |
+| fixed-seed replay | 同じ seed（4242）の 12 回の trace は一致し、別 seed の trace とは少なくとも 1 手で異なる |
+| 空マスだけを選ぶ | 試行はすべて空マスで、`legal_moves_used` は `false`（合法性は見ない） |
+| illegal-attempt の意味論 | 初回の推定 reject 数は 0。同じ盤面が続くと、2 回目以降の推定 reject 数は 1 以上になる |
+
+regression artifact は `src/tests/fixtures/obake_kadoka/behavior-artifact-001.json`（スキーマ `obake-kadoka-behavior-artifact-v1`）に置く。盤面ごとの trace（行・列）と推定 reject 数の列を書く。テストは生成結果を fixture と一字一句比べ、差があれば生成結果を標準エラーに出して失敗する。
+
 ## Obake-style evaluator
 
 通常戦略知識を意図的に持たない。
