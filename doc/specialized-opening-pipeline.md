@@ -64,3 +64,32 @@ engine の実行（Edax・内蔵の評価器など）と、局面の抽出は呼
 
 未実装: 学習器の本体（value・policy・ranking の目的関数、checkpoint、GPU 実行）と、off-book 性能の実測。学習は本リポジトリに学習基盤が無く、数時間規模の計算になるため、この作業では実施しない。
 
+## #289: Book と fallback の bundle manifest と atomic 切替
+
+実装は `src/kadoka_othello/opening_bundle.{hpp,cpp}`。テストは `kadoka_opening_bundle_tests`。
+
+- 配布単位は `SpecializedOpeningBundle`（manifest）。Book と fallback model の checksum、`fallback_book_checksum`、seed の checksum、互換性方針（初期は `exact_book_checksum` のみ）を持つ。
+- 公開（`publish_bundle()`）は staging に書き、読み直しの検査（checksum・互換性）に通ったものだけ `bundles/<id>@<version>` へ rename する。同じ `id@version` は再公開できない（不変）。検査に失敗した時は何も残さない（partial update の禁止）。
+- Champion は `champion.json`（pointer）だけで決まる。`promote_champion()` は bundle を検査してから、履歴（`history.json`）と pointer を一時ファイル経由の rename で切り替える。Book と model を個別に上書きしない。
+- `load_champion()` は pointer の bundle を検査し、manifest の fingerprint が pointer と一致することを確かめる。欠落・改ざん・非互換は拒否し、別の model へは fallback しない。
+- `rollback_champion()` は履歴の直前の pointer を検査してから戻す。
+
+完了条件への対応: incompatible pair reject（`fallback_book_checksum` の不一致を公開時に拒否）、atomic bundle（pointer の切替だけで champion が変わる）、rollback（履歴から戻す）、package load（`load_bundle_dir` が manifest・両 asset・checksum を読んで検査する）。
+
+## #290: collect→mine→relabel→propose→train→gate の orchestration
+
+実装は `src/kadoka_othello/opening_generation.{hpp,cpp}`。テストは `kadoka_opening_generation_tests`。
+
+- 段階の順序は collect → aggregate → mine → relabel → worst_reply_audit → propose → train（任意）→ build_bundle → benchmark → gate → promote（任意）。promote は最後でなければ拒否する。
+- 段階の識別子は `stage_id = sha256(段階の種類 | 入力の checksum | 設定の hash | コードの版)`。同じ stage_id の成功済みの出力があれば再実行せず再利用する（二重登録・二重 proposal の防止）。
+- 状態は pending・running・succeeded・failed・blocked・skipped。前段が failed なら以降は blocked（`upstream_failed`）。途中で落ちた世代は、同じ store で再実行すると成功済みの段階を飛ばして続きから進む。
+- promote は直前の gate が promotable の時だけ実行する。gate が無ければ `gate_missing`、不合格なら `gate_rejected`（decision は rejected）。dry-run は promote を skipped にし、最後まで計画を評価する。
+- build_bundle の seed が設定の seed と違えば `seed_route_changed` で失敗し、昇格しない。
+- mine が frontier を 0 件と数えても audit は実行する。その時の coverage は `unverified` とし、「データが無い＝完全」とは判定しない。
+- champion の pointer を変えるのは promote の executor だけ（#289 の `promote_champion`）。どの段階で失敗しても pointer は変わらない。
+- `generation_run_to_json()` は `kadoka.generation_manifest.v1` の JSON を作る（世代 ID・decision・champion_changed・frontier 数・coverage・段階の記録）。
+
+完了条件への対応: one E2E generation（全段階を通すテスト）、interrupted resume（途中失敗後の再実行で成功済みを再利用）、rejected candidate path（gate 不合格で昇格しない）、seed route remains fixed（seed の不一致を失敗にする）。
+
+未実装: 各段階の実処理（collect の対局収集、relabel の engine 実行、学習、benchmark）は呼び出し側が `StagePlan` として渡す。本モジュールは段階の順序・識別子・再開・昇格の条件だけを持つ。generation manifest のファイルへの保存と、#70 の gate との接続は実際の runner で行う。
+
