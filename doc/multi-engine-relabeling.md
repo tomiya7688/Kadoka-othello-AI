@@ -346,7 +346,14 @@ budget途中で切れた場合、完了済みcandidateは残してもderived lab
 - パス・終局の局面で、石差が参照実装と一致し、手を持たず、schema に適合する。
 - 見送った exact は理由を残し、exact を試みたことにしない。
 
-残件: WDL の出力、6x6 の初期局面の既知の最終石差（16-20）の照合（全幅の探索が重く、CTest の時間に収まらない）、timeout による partial（途中で切れた候補）を決まった入力で再現するテスト。
+### WDL・既知結果・partial の検査（#207）
+
+- WDL（出力）: 記録の exact の `wdl`（`win`・`draw`・`loss`、手番側の視点）は、石差 `final_disc_difference` から `exact_wdl_from_difference()` で決まる派生値。書き出しに付け、読み戻し時に石差と照合し、違えば拒否する。石差が無い（未完了）時は `null`。WDL の無い旧い記録は読める。
+- 6x6 の初期局面の既知の最終石差（16〜20、石差 -4）の照合: 未達。理由: 公開の完全読み `solve_exact_root()` で空き 32 の初期局面を 5,000 万ノード（約 50 秒）まで計算しても完了しなかった。runner の投入判定も空き 32 は対象外である。このため CTest には入れていない。代替として、6x6 の終盤局面は独立した参照実装（`reference_value()`）と候補ごとに照合する（`test_exact_matches_reference_on_6x6`）。初期局面の既知値の検査は、完全読みの速度を上げた後の課題である。
+- ノード上限による partial の決定的な再現（timeout の代わり）: 投入判定を通り、途中で切れる上限を、決まった候補（50・200・1000・5000・20000・100000）から最初に該当するもので選ぶ。同じ入力・上限なら、記録は1バイトも違わない。途中で切れた記録は `completed` が偽、`budget_exhausted` が真、石差と after の exact は無し、WDL は `null` になる。時間では打ち切らない。
+- 上限が小さすぎる時は投入判定で見送られ、`attempted` は偽になる。これは partial ではなく見送りである。
+
+検査: `kadoka_relabel_tests`（`test_wdl_is_derived_from_disc_difference`、`test_exact_node_limit_partial_is_deterministic`、6x6 の参照照合の中の WDL の出力）。
 
 ## 盤面size別exact threshold
 

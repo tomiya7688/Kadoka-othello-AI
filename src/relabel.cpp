@@ -3656,6 +3656,13 @@ std::string relabel_record_to_json(
     } else {
         out << "null";
     }
+    // 勝敗（WDL）は石差から決まる。手番側の視点で書く（#207）
+    out << ",\"wdl\":";
+    if (record.exact.final_disc_difference) {
+        out << "\"" << exact_wdl_from_difference(*record.exact.final_disc_difference) << "\"";
+    } else {
+        out << "null";
+    }
     out << ",\"candidates\":[";
     for (std::size_t i = 0;
          i < record.exact.candidates.size();
@@ -3863,6 +3870,12 @@ std::vector<RelabelCandidateEvaluation> record_exact_candidates(const JsonValue&
 
 }  // namespace
 
+std::string exact_wdl_from_difference(int final_disc_difference) {
+    if (final_disc_difference > 0) return "win";
+    if (final_disc_difference < 0) return "loss";
+    return "draw";
+}
+
 RelabelRecord relabel_record_from_json(std::string_view text) {
     const JsonValue root = parse_json_strict(text);
     // 版（format）が v1 でなければ拒否する。未知の版を読み違えないため
@@ -3925,6 +3938,13 @@ RelabelRecord relabel_record_from_json(std::string_view text) {
     record.exact.nodes = record_u64(result_member(exact, "nodes"));
     record.exact.selected_move = result_optional(result_member(exact, "selected_move"), result_position);
     record.exact.final_disc_difference = result_optional(result_member(exact, "final_disc_difference"), result_int);
+    // wdl は石差の派生値。書かれていれば石差と一致することを確かめる（#207）。旧い記録には無いので省略は許す
+    if (const JsonValue* wdl = exact.find("wdl"); wdl != nullptr && wdl->kind != JsonValue::Kind::Null) {
+        if (!record.exact.final_disc_difference ||
+            result_string(*wdl) != exact_wdl_from_difference(*record.exact.final_disc_difference)) {
+            throw std::invalid_argument("relabel 記録の exact の wdl が石差と一致しません");
+        }
+    }
     record.exact.candidates = record_exact_candidates(result_member(exact, "candidates"));
 
     const JsonValue& after = result_member(root, "after");

@@ -182,6 +182,17 @@ struct RelabelExactResult {
     std::vector<RelabelCandidateEvaluation> candidates;
 };
 
+/*
+{
+  "責務": { "exact_wdl_from_difference": "終局の石差（手番側の視点）から勝敗の名前を求める（#207）" },
+  "引数": { "final_disc_difference": "手番側の石差（正は勝ち、0 は引き分け、負は負け）" },
+  "戻り値": { "string": "win・draw・loss のいずれか" },
+  "副作用": "なし",
+  "補足": ["記録の exact の wdl は石差から決まる派生値。読み戻し時に石差と照合し、違えば拒否する"]
+}
+*/
+[[nodiscard]] std::string exact_wdl_from_difference(int final_disc_difference);
+
 struct RelabelBoardAnalysis {
     std::size_t legal_move_count{};
     std::size_t opponent_legal_move_count{};

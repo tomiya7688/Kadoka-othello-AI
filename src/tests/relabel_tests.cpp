@@ -13,6 +13,7 @@
 #include "kadoka_othello/confidence.hpp"
 #include "kadoka_othello/game.hpp"
 #include "kadoka_othello/game_record.hpp"
+#include "kadoka_othello/holdout_eval.hpp"
 #include "kadoka_othello/relabel.hpp"
 #include "kadoka_othello/relabel_checkpoint.hpp"
 #include "kadoka_othello/relabel_checkpoint_file.hpp"
@@ -1433,6 +1434,69 @@ RelabelBudget exact_only_budget() {
     return budget;
 }
 
+// 勝敗（WDL）は終局石差（手番側の視点）から決まる。正は win・0 は draw・負は loss（#207）
+void test_wdl_is_derived_from_disc_difference() {
+    KADOKA_REQUIRE(exact_wdl_from_difference(-4) == "loss");
+    KADOKA_REQUIRE(exact_wdl_from_difference(0) == "draw");
+    KADOKA_REQUIRE(exact_wdl_from_difference(2) == "win");
+}
+
+// ノード上限で途中で切れた完全読みは、同じ入力なら同じ partial になる（時間ではなくノードで打ち切る）（#207）
+void test_exact_node_limit_partial_is_deterministic() {
+    BaselineConfidenceCalculator calculator;
+    const auto confidence_parameters = default_confidence_board_parameters();
+    const auto relabel_parameters = default_relabel_board_parameters();
+    // runner が完全読みを試す終盤の局面を探す（同じ seed の標本は毎回同じ）
+    std::optional<RelabelInput> probe;
+    for (std::uint32_t seed = 1; seed <= 60 && !probe; ++seed) {
+        for (const SampledPosition& sample : sample_positions(6, seed, 10)) {
+            if (sample.kind != SampleKind::Endgame) continue;
+            const RelabelInput candidate = input_from_sample(sample, "01ARZ3NDEKTSV4RRFFQ69G5FD1");
+            const RelabelBatchResult full = relabel_positions(
+                {candidate}, {}, calculator, confidence_parameters, relabel_parameters, exact_only_budget(), 7);
+            if (!full.records.empty() && full.records.front().exact.attempted) {
+                probe = candidate;
+                break;
+            }
+        }
+    }
+    KADOKA_REQUIRE(probe.has_value());
+
+    RelabelBudget budget = exact_only_budget();
+    // 投入判定を通り、途中で切れる上限を、決まった候補の中から選ぶ（同じ入力なら同じ上限になる）
+    std::optional<std::uint64_t> limit;
+    for (const std::uint64_t candidate_limit : {50ULL, 200ULL, 1000ULL, 5000ULL, 20000ULL, 100000ULL}) {
+        budget.max_exact_nodes = candidate_limit;
+        const RelabelBatchResult trial = relabel_positions(
+            {*probe}, {}, calculator, confidence_parameters, relabel_parameters, budget, 7);
+        if (!trial.records.empty() && trial.records.front().exact.attempted &&
+            !trial.records.front().exact.completed) {
+            limit = candidate_limit;
+            break;
+        }
+    }
+    KADOKA_REQUIRE(limit.has_value());
+    budget.max_exact_nodes = *limit;
+    const auto run_once = [&]() {
+        return relabel_positions({*probe}, {}, calculator, confidence_parameters, relabel_parameters, budget, 7);
+    };
+    const RelabelBatchResult first = run_once();
+    const RelabelBatchResult second = run_once();
+    KADOKA_REQUIRE(first.records.size() == 1);
+    const RelabelRecord& record = first.records.front();
+    // 途中で切れたので exact は完了しない。石差・WDL は無く、完全ラベルとして扱わない
+    KADOKA_REQUIRE(record.exact.attempted);
+    KADOKA_REQUIRE(!record.exact.completed);
+    KADOKA_REQUIRE(record.exact.budget_exhausted);
+    KADOKA_REQUIRE(!record.exact.final_disc_difference.has_value());
+    KADOKA_REQUIRE(!record.after.exact);
+    KADOKA_REQUIRE(relabel_record_to_json(record).find("\"wdl\":null") != std::string::npos);
+    KADOKA_REQUIRE(validate_relabel_record_schema(record).empty());
+    // 同じ入力・同じノード上限なら、記録は1バイトも違わない
+    KADOKA_REQUIRE(relabel_record_to_json(first.records.front()) == relabel_record_to_json(second.records.front()));
+    KADOKA_REQUIRE(first.records.front().exact.nodes == second.records.front().exact.nodes);
+}
+
 // 6x6 の局面で、exact の候補ごとの値・最善手の集合・選んだ手を独立した参照実装と照合する（#207）
 void test_exact_matches_reference_on_6x6() {
     BaselineConfidenceCalculator calculator;
@@ -1455,6 +1519,11 @@ void test_exact_matches_reference_on_6x6() {
             KADOKA_REQUIRE(record.exact.completed);
             KADOKA_REQUIRE(validate_relabel_record_schema(record).empty());
             KADOKA_REQUIRE(record.exact.candidates.size() == record.legal_moves.size());
+            // 勝敗（WDL）は石差から決まり、記録の JSON に手番側の視点で出る（#207）
+            KADOKA_REQUIRE(record.exact.final_disc_difference.has_value());
+            KADOKA_REQUIRE(relabel_record_to_json(record).find(
+                "\"wdl\":\"" + exact_wdl_from_difference(*record.exact.final_disc_difference) + "\"") !=
+                std::string::npos);
 
             // 候補ごとの exact 値は、参照実装の値（手番側の視点）と一致する
             std::optional<int> reference_best;
@@ -1860,6 +1929,8 @@ int main(int argc, char** argv) {
         obake_manifest);
     test_exact_provenance_records_solver_config(random_manifest);
     test_exact_matches_reference_on_6x6();
+    test_wdl_is_derived_from_disc_difference();
+    test_exact_node_limit_partial_is_deterministic();
     test_exact_handles_pass_and_terminal_positions();
     test_declined_exact_handoff_is_recorded();
     test_optimal_set_and_mismatch_reasons();
