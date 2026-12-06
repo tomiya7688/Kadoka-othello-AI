@@ -82,11 +82,21 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 - 候補モード: 合法手の数が `full_legal_cap` 以下なら `full_legal`。超えて負例の枠があれば `top_k_plus_random_negatives`、無ければ `top_k`。`played_plus_top_k`・`hard_negative_probe` は呼び出し側が指定する。
 - 達成できる教師レベル: exact の対象で exact が有効なら T0、engine が2つ以上なら T2、1つなら T3。
 - 状態: 達成レベルが要求レベル以上なら `complete`。足りなければ `partial` とし、`usable_level` に達成レベルを入れる。partial は完全ラベルと混同しない。
-- 予算の検査: engine 数・nodes・exact ノードの上限を超えたら `over_budget` と超過した上限名（`max_engines`・`max_nodes`・`exact_nodes`）を返す。`over_budget` の計画は実行しない。
+- 予算の検査: engine 数・nodes・経過時間・exact ノードの上限を超えたら `over_budget` と超過した上限名（`max_engines`・`max_nodes`・`max_elapsed_ms`・`exact_nodes`）を返す。`over_budget` の計画は実行しない。
+- 経過時間の見込み（`estimated_elapsed_ms`）は engine 1 回の呼び出しの見込み時間に engine 数を掛けたもの。exact の時間は見込まない（nodes で測る）。
 - 中断再開の識別子 `work_id` は `局面|モード|要求レベル|seed` から決まる。
-- 見込みと実績は `compare_plan_to_actual()` で比べる（nodes の比を返す）。
+- 見込みと実績は `compare_plan_to_actual()` で比べる（nodes と経過時間の比を返す）。局面ごとの比較は `add_cost_telemetry()` で run 全体の合計へ足す。
 
-未実施: 経過時間（`max_elapsed_ms`）の見込み（実行時に上限を強制する）、`relabel_positions()` への計画の接続（現状は runner が従来の budget で動く）。
+### runner への接続
+
+`RelabelBudget::teacher_plan`（`RelabelTeacherPlanPolicy`）を設定すると、`relabel_selected_positions()` は局面ごとに計画を作り、runner が次を使う。
+
+- 候補モード: 計画の `full_legal` は全合法手、`top_k` は top-k、負例を含むモードは coverage（候補数は計画の見込みに合わせる。内訳は coverage の比率に従う）。`RelabelBudget::candidate_mode` は使わない。
+- 予算: `over_budget` の局面は実行せず、`RelabelBatchResult::suppressed_inputs` に `over_budget:上限名` の理由で残す。
+- 教師レベル: 計画の JSON（`status`・`target_level`・`achievable_level`・`usable_level`・`work_id` など）を記録の provenance に `teacher_plan=` で残す。`partial` は完全ラベルと区別できる。
+- 見込みと実績: 局面ごとに `compare_plan_to_actual()` で比べ、合計を `RelabelBatchResult::plan_telemetry` に残す。
+
+制約: `teacher_plan` は checkpoint と併用できない（run の指紋に局面ごとの候補モードが入らず、再開の正しさを保てないため）。engine を1つ以上指定する必要がある。CLI（`kadoka_relabel_tool`）からはまだ指定できない。
 
 ## Active selection
 

@@ -24,6 +24,7 @@
 #include "kadoka_othello/hard_negative.hpp"
 #include "kadoka_othello/package_loader.hpp"
 #include "kadoka_othello/relabel_checkpoint_file.hpp"
+#include "kadoka_othello/relabel_planner.hpp"
 #include "kadoka_othello/relabel_record_schema.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/teacher_label.hpp"
@@ -2442,6 +2443,17 @@ RelabelBatchResult relabel_selected_positions(
         throw std::invalid_argument(
             "Coverage relabel mode requires max_candidates > 0");
     }
+    // 計画を使う時は、checkpoint（run の指紋に候補モードが入らない）と engine の無い実行を許さない（#205）
+    if (budget.teacher_plan) {
+        if (!budget.checkpoint.checkpoint_path.empty()) {
+            throw std::invalid_argument(
+                "teacher_plan cannot be combined with checkpoint");
+        }
+        if (engines.empty()) {
+            throw std::invalid_argument(
+                "teacher_plan requires at least one engine");
+        }
+    }
     for (const auto& input : selected_inputs) {
         validate_relabel_input(input);
     }
@@ -2578,6 +2590,74 @@ RelabelBatchResult relabel_selected_positions(
         } else {
             record.provenance.push_back(
                 "selection=priority");
+        }
+
+        // 計画が有効な時は、局面ごとの候補モードと予算の判定を計画で決める（#205）
+        const auto position_started =
+            std::chrono::steady_clock::now();
+        const std::uint64_t engine_calls_before =
+            batch.engine_calls;
+        RelabelCandidateMode position_mode =
+            budget.candidate_mode;
+        std::size_t position_top_k = budget.top_k;
+        CandidateCoverageBudget position_coverage =
+            budget.coverage_budget;
+        std::optional<RelabelPlan> position_plan;
+        if (budget.teacher_plan) {
+            const RelabelTeacherPlanPolicy& policy =
+                *budget.teacher_plan;
+            RelabelPlanRequest request;
+            request.position_id =
+                record.game_id + "@" +
+                std::to_string(record.ply);
+            request.board_size = record.board_size;
+            request.legal_move_count = legal_moves.size();
+            request.exact_candidate =
+                exact_candidate_for(
+                    budget,
+                    relabel_parameters,
+                    record.board_size,
+                    record.board_analysis.empty_count);
+            request.enable_exact = budget.enable_exact_endgame;
+            request.engine_count = engines.size();
+            request.top_k = budget.top_k;
+            request.negative_count = policy.negative_count;
+            request.requested_level = policy.requested_level;
+            request.seed = sampler_seed;
+            request.limits = policy.limits;
+            request.nodes_per_engine_call = policy.nodes_per_engine_call;
+            request.elapsed_ms_per_engine_call = policy.elapsed_ms_per_engine_call;
+            request.exact_nodes_estimate = policy.exact_nodes_estimate;
+            const RelabelPlan plan =
+                plan_relabel_position(request);
+            if (plan.status == RelabelPlanStatus::OverBudget) {
+                // 上限を超える局面は実行しない。抑止の理由は入力の番号つきで残す
+                batch.suppressed_inputs.push_back(
+                    RelabelSuppressedInput{
+                        input_ordinals[sel_index],
+                        record.game_id,
+                        record.ply,
+                        "over_budget:" + plan.overrun,
+                    });
+                continue;
+            }
+            // 計画の候補モードを、既存の候補選択の設定へ写す
+            switch (plan.mode) {
+                case RelabelPlanMode::FullLegal:
+                    position_mode = RelabelCandidateMode::AllLegal;
+                    break;
+                case RelabelPlanMode::TopK:
+                    position_mode = RelabelCandidateMode::TopK;
+                    break;
+                default:
+                    // 負例を含む候補は coverage の選択に任せ、候補数は計画の見込みに合わせる
+                    position_mode = RelabelCandidateMode::Coverage;
+                    position_coverage.max_candidates = plan.candidate_count;
+                    break;
+            }
+            record.provenance.push_back(
+                "teacher_plan=" + relabel_plan_to_json(plan));
+            position_plan = plan;
         }
 
         bool stop_run = false;
@@ -2755,7 +2835,7 @@ RelabelBatchResult relabel_selected_positions(
                     static_cast<std::uint64_t>(
                         input.position.ply),
                     sampler_seed,
-                    budget.coverage_budget,
+                    position_coverage,
                 };
             std::optional<std::string>
                 coverage_json;
@@ -2763,8 +2843,8 @@ RelabelBatchResult relabel_selected_positions(
                 filter_engine_candidates(
                     inspection,
                     legal_moves,
-                    budget.candidate_mode,
-                    budget.top_k,
+                    position_mode,
+                    position_top_k,
                     coverage_context,
                     coverage_json);
             engine_result.diagnostics =
@@ -2955,6 +3035,26 @@ RelabelBatchResult relabel_selected_positions(
             (plan->has_skipped || plan->has_pending);
         const bool skip_record =
             has_planned_work && !executed_now;
+        if (position_plan) {
+            // 見込みと実績を比べ、run 全体の合計へ足す（#205）
+            std::uint64_t position_nodes = 0;
+            for (const auto& engine : record.engines) {
+                position_nodes += engine.metrics.nodes.value_or(0);
+            }
+            const auto position_ended =
+                std::chrono::steady_clock::now();
+            batch.plan_telemetry = add_cost_telemetry(
+                batch.plan_telemetry,
+                compare_plan_to_actual(
+                    *position_plan,
+                    batch.engine_calls - engine_calls_before,
+                    position_nodes,
+                    to_whole_ms(
+                        std::chrono::duration<double, std::milli>(
+                            position_ended - position_started)
+                            .count()),
+                    record.exact.nodes));
+        }
         if (!skip_record) {
             batch.records.push_back(
                 std::move(record));

@@ -14,6 +14,7 @@
 #include "kadoka_othello/relabel.hpp"
 #include "kadoka_othello/relabel_checkpoint.hpp"
 #include "kadoka_othello/relabel_checkpoint_file.hpp"
+#include "kadoka_othello/relabel_planner.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -1087,6 +1088,137 @@ void test_engine_packages_are_loaded_once_per_run(
     KADOKA_REQUIRE(result.engine_calls == 2 * inputs.size());
 }
 
+// 記録の provenance に指定の文字列を含む項目があるか
+bool has_provenance_containing(
+    const RelabelRecord& record,
+    const std::string& needle) {
+    return std::any_of(
+        record.provenance.begin(),
+        record.provenance.end(),
+        [&needle](const std::string& item) {
+            return item.find(needle) != std::string::npos;
+        });
+}
+
+// 計画（teacher_plan）が教師レベル・予算・候補モードを決め、実行と記録に反映する（#205）
+void test_teacher_plan_drives_runner(
+    const std::string& random_manifest,
+    const std::string& obake_manifest) {
+    BaselineConfidenceCalculator calculator;
+    const auto confidence_parameters =
+        default_confidence_board_parameters();
+    const auto relabel_parameters =
+        default_relabel_board_parameters();
+    const RelabelInput input = make_initial_input(
+        8,
+        "01ARZ3NDEKTSV4RRFFQ69G5FB3",
+        "plan-dataset");
+    const std::vector<RelabelEngineSpec> two_engines = {
+        make_engine(random_manifest, 1001, 1800.0, 60.0, "mode=random-control"),
+        make_engine(obake_manifest, 1002, 1200.0, 180.0, "mode=character-reference"),
+    };
+
+    RelabelBudget budget;
+    budget.max_positions = 1;
+    budget.max_engine_calls = 4;
+    budget.max_elapsed_ms = 60000;
+    budget.enable_exact_endgame = false;
+    RelabelTeacherPlanPolicy policy;
+    policy.requested_level = TeacherQuality::T2StrongEnsemble;
+    policy.nodes_per_engine_call = 1000;
+    policy.elapsed_ms_per_engine_call = 1000;
+    budget.teacher_plan = policy;
+
+    // 上限内なら計画は complete で、2 engine とも実行し、計画を provenance と合計に残す
+    const RelabelBatchResult complete = relabel_positions(
+        {input}, two_engines, calculator, confidence_parameters,
+        relabel_parameters, budget, 777);
+    KADOKA_REQUIRE(complete.records.size() == 1);
+    KADOKA_REQUIRE(complete.records.front().engines.size() == 2);
+    KADOKA_REQUIRE(has_provenance_containing(
+        complete.records.front(), "teacher_plan="));
+    KADOKA_REQUIRE(has_provenance_containing(
+        complete.records.front(), "\"status\":\"complete\""));
+    KADOKA_REQUIRE(complete.plan_telemetry.estimated_engine_calls == 2);
+    KADOKA_REQUIRE(complete.plan_telemetry.actual_engine_calls == 2);
+    KADOKA_REQUIRE(complete.plan_telemetry.estimated_elapsed_ms == 2000);
+
+    // 経過時間の見込み（2 engine × 40 秒）が上限を超えれば実行せず、理由を残す
+    budget.teacher_plan->elapsed_ms_per_engine_call = 40000;
+    const RelabelBatchResult over = relabel_positions(
+        {input}, two_engines, calculator, confidence_parameters,
+        relabel_parameters, budget, 777);
+    KADOKA_REQUIRE(over.records.empty());
+    KADOKA_REQUIRE(over.engine_calls == 0);
+    KADOKA_REQUIRE(over.suppressed_inputs.size() == 1);
+    KADOKA_REQUIRE(over.suppressed_inputs.front().reason ==
+                   "over_budget:max_elapsed_ms");
+
+    // engine が1つで T2 を達成できない時は partial とし、使えるレベルは T3 と残す
+    budget.teacher_plan->elapsed_ms_per_engine_call = 1000;
+    const RelabelBatchResult partial = relabel_positions(
+        {input},
+        {two_engines.front()},
+        calculator, confidence_parameters, relabel_parameters, budget, 777);
+    KADOKA_REQUIRE(partial.records.size() == 1);
+    KADOKA_REQUIRE(has_provenance_containing(
+        partial.records.front(), "\"status\":\"partial\""));
+    KADOKA_REQUIRE(has_provenance_containing(
+        partial.records.front(), "\"usable_level\":\"T3\""));
+
+    // 合法手が full_legal_cap を超えると、計画が負例つきの候補モードを選び、候補数は見込みに合わせる
+    budget.teacher_plan->limits.full_legal_cap = 2;
+    budget.top_k = 2;
+    budget.teacher_plan->negative_count = 1;
+    const RelabelBatchResult sampled = relabel_positions(
+        {input}, two_engines, calculator, confidence_parameters,
+        relabel_parameters, budget, 777);
+    KADOKA_REQUIRE(sampled.records.size() == 1);
+    KADOKA_REQUIRE(has_provenance_containing(
+        sampled.records.front(), "\"mode\":\"top_k_plus_random_negatives\""));
+    for (const auto& engine : sampled.records.front().engines) {
+        KADOKA_REQUIRE(!engine.candidates.empty());
+        KADOKA_REQUIRE(engine.candidates.size() <= 3);
+    }
+
+    // 6・8・10 の盤面で同じ計画が動く
+    budget.teacher_plan->limits.full_legal_cap = 32;
+    budget.teacher_plan->negative_count = 0;
+    for (const std::size_t size : {std::size_t{6}, std::size_t{10}}) {
+        const RelabelInput sized = make_initial_input(
+            size,
+            "01ARZ3NDEKTSV4RRFFQ69G5FB4",
+            "plan-size");
+        const RelabelBatchResult result = relabel_positions(
+            {sized}, two_engines, calculator, confidence_parameters,
+            relabel_parameters, budget, 777);
+        KADOKA_REQUIRE(result.records.size() == 1);
+        KADOKA_REQUIRE(result.records.front().board_size == size);
+    }
+
+    // checkpoint と併用する設定、engine の無い計画は拒否する
+    budget.teacher_plan->limits.full_legal_cap = 32;
+    RelabelBudget with_checkpoint = budget;
+    with_checkpoint.checkpoint.checkpoint_path = "teacher_plan_rejected_checkpoint.json";
+    bool rejected = false;
+    try {
+        (void)relabel_positions({input}, two_engines, calculator,
+            confidence_parameters, relabel_parameters, with_checkpoint, 777);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+
+    rejected = false;
+    try {
+        (void)relabel_positions({input}, {}, calculator,
+            confidence_parameters, relabel_parameters, budget, 777);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 3);
     const std::string random_manifest = argv[1];
@@ -1107,5 +1239,8 @@ int main(int argc, char** argv) {
     test_6_8_10_common_interface(
         random_manifest);
     test_checkpoint_resume_suite();
+    test_teacher_plan_drives_runner(
+        random_manifest,
+        obake_manifest);
     return 0;
 }

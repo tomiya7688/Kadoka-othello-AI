@@ -64,6 +64,23 @@ TeacherQuality achievable_level_for(const RelabelPlanRequest& request) {
                                      : TeacherQuality::T3SingleEngine;
 }
 
+/*
+{
+  "責務": { "ratio_or_zero": "実績と見込みの比を求める。見込みが 0 の時は 0 にする（#205）" },
+  "引数": {
+    "actual": "実績",
+    "estimated": "見込み"
+  },
+  "戻り値": { "double": "実績 ÷ 見込み。見込みが 0 なら 0" },
+  "副作用": "なし"
+}
+*/
+double ratio_or_zero(std::uint64_t actual, std::uint64_t estimated) {
+    return estimated == 0
+        ? 0.0
+        : static_cast<double>(actual) / static_cast<double>(estimated);
+}
+
 // JSON の文字列用に、引用符と円記号を逃がす
 std::string json_escape(const std::string& text) {
     std::string out;
@@ -137,6 +154,9 @@ RelabelPlan plan_relabel_position(const RelabelPlanRequest& request) {
     plan.estimated_engine_calls = request.engine_count;
     plan.estimated_nodes =
         static_cast<std::uint64_t>(request.engine_count) * request.nodes_per_engine_call;
+    // 経過時間も engine 1 回ごとの見込みを足す。exact の時間は見込まない（nodes で測る）
+    plan.estimated_elapsed_ms =
+        static_cast<std::uint64_t>(request.engine_count) * request.elapsed_ms_per_engine_call;
     plan.estimated_exact_nodes =
         (request.exact_candidate && request.enable_exact) ? request.exact_nodes_estimate : 0;
 
@@ -151,6 +171,8 @@ RelabelPlan plan_relabel_position(const RelabelPlanRequest& request) {
         plan.overrun = "max_engines";
     } else if (plan.estimated_nodes > request.limits.max_nodes) {
         plan.overrun = "max_nodes";
+    } else if (plan.estimated_elapsed_ms > request.limits.max_elapsed_ms) {
+        plan.overrun = "max_elapsed_ms";
     } else if (plan.estimated_exact_nodes > request.limits.exact_nodes) {
         plan.overrun = "exact_nodes";
     }
@@ -177,6 +199,7 @@ std::string relabel_plan_to_json(const RelabelPlan& plan) {
         << ",\"candidate_count\":" << plan.candidate_count
         << ",\"estimated_engine_calls\":" << plan.estimated_engine_calls
         << ",\"estimated_nodes\":" << plan.estimated_nodes
+        << ",\"estimated_elapsed_ms\":" << plan.estimated_elapsed_ms
         << ",\"estimated_exact_nodes\":" << plan.estimated_exact_nodes
         << ",\"overrun\":\"" << json_escape(plan.overrun) << "\"}";
     return out.str();
@@ -185,19 +208,36 @@ std::string relabel_plan_to_json(const RelabelPlan& plan) {
 RelabelCostTelemetry compare_plan_to_actual(const RelabelPlan& plan,
                                             std::uint64_t actual_engine_calls,
                                             std::uint64_t actual_nodes,
+                                            std::uint64_t actual_elapsed_ms,
                                             std::uint64_t actual_exact_nodes) {
     RelabelCostTelemetry telemetry;
     telemetry.estimated_engine_calls = plan.estimated_engine_calls;
     telemetry.actual_engine_calls = actual_engine_calls;
     telemetry.estimated_nodes = plan.estimated_nodes;
     telemetry.actual_nodes = actual_nodes;
+    telemetry.estimated_elapsed_ms = plan.estimated_elapsed_ms;
+    telemetry.actual_elapsed_ms = actual_elapsed_ms;
     telemetry.estimated_exact_nodes = plan.estimated_exact_nodes;
     telemetry.actual_exact_nodes = actual_exact_nodes;
-    telemetry.nodes_ratio =
-        plan.estimated_nodes == 0
-            ? 0.0
-            : static_cast<double>(actual_nodes) / static_cast<double>(plan.estimated_nodes);
+    telemetry.nodes_ratio = ratio_or_zero(actual_nodes, plan.estimated_nodes);
+    telemetry.elapsed_ratio = ratio_or_zero(actual_elapsed_ms, plan.estimated_elapsed_ms);
     return telemetry;
+}
+
+RelabelCostTelemetry add_cost_telemetry(const RelabelCostTelemetry& total,
+                                        const RelabelCostTelemetry& part) {
+    RelabelCostTelemetry sum;
+    sum.estimated_engine_calls = total.estimated_engine_calls + part.estimated_engine_calls;
+    sum.actual_engine_calls = total.actual_engine_calls + part.actual_engine_calls;
+    sum.estimated_nodes = total.estimated_nodes + part.estimated_nodes;
+    sum.actual_nodes = total.actual_nodes + part.actual_nodes;
+    sum.estimated_elapsed_ms = total.estimated_elapsed_ms + part.estimated_elapsed_ms;
+    sum.actual_elapsed_ms = total.actual_elapsed_ms + part.actual_elapsed_ms;
+    sum.estimated_exact_nodes = total.estimated_exact_nodes + part.estimated_exact_nodes;
+    sum.actual_exact_nodes = total.actual_exact_nodes + part.actual_exact_nodes;
+    sum.nodes_ratio = ratio_or_zero(sum.actual_nodes, sum.estimated_nodes);
+    sum.elapsed_ratio = ratio_or_zero(sum.actual_elapsed_ms, sum.estimated_elapsed_ms);
+    return sum;
 }
 
 }  // namespace kadoka::othello

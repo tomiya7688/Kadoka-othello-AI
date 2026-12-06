@@ -16,6 +16,8 @@
 #include "kadoka_othello/dataset_pool.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/relabel_checkpoint.hpp"
+#include "kadoka_othello/relabel_planner.hpp"
+#include "kadoka_othello/teacher_quality.hpp"
 
 namespace kadoka::othello {
 
@@ -57,6 +59,33 @@ struct RelabelCheckpointOptions {
     };
 };
 
+/*
+{
+  "責務": { "RelabelTeacherPlanPolicy": "relabel の実行を計画（plan_relabel_position）で決めるための設定（#205）" },
+  "フィールド": {
+    "requested_level": "要求する教師レベル。達成できなければ partial として記録する",
+    "limits": "1局面の上限（nodes・経過時間・engine 数・full-legal の合法手数・exact ノード）",
+    "negative_count": "負例の枠の数（TopKPlusRandomNegatives の見込みに使う）",
+    "nodes_per_engine_call": "engine 1 回の呼び出しで見込む nodes",
+    "elapsed_ms_per_engine_call": "engine 1 回の呼び出しで見込む経過時間（ミリ秒）",
+    "exact_nodes_estimate": "exact 1 局面で見込む nodes"
+  },
+  "補足": [
+    "有効な時は RelabelBudget::candidate_mode を使わず、計画が局面ごとに候補モードを選ぶ",
+    "OverBudget の局面は実行せず、抑止した理由（over_budget:上限名）を suppressed_inputs に残す",
+    "checkpoint と併用できない（run の指紋に局面ごとの候補モードが入らないため）。engine を1つ以上指定する必要がある"
+  ]
+}
+*/
+struct RelabelTeacherPlanPolicy {
+    TeacherQuality requested_level{TeacherQuality::T2StrongEnsemble};
+    WorkBudgetLimits limits{};
+    std::size_t negative_count{0};
+    std::uint64_t nodes_per_engine_call{1000};
+    std::uint64_t elapsed_ms_per_engine_call{1000};
+    std::uint64_t exact_nodes_estimate{0};
+};
+
 struct RelabelBudget {
     std::size_t max_positions{100};
     std::size_t max_engine_calls{1000};
@@ -73,6 +102,8 @@ struct RelabelBudget {
     ReanalysisPolicy reanalysis_policy{};
     // source単位・slice単位の件数上限（#208）。既定は無制限
     ReanalysisQuota reanalysis_quota{};
+    // 計画（plan_relabel_position）で候補モード・教師レベル・予算を決める設定（#205）。無効（空）なら従来どおり candidate_mode を使う
+    std::optional<RelabelTeacherPlanPolicy> teacher_plan{};
 };
 
 struct RelabelEngineSpec {
@@ -242,7 +273,8 @@ struct RelabelEngineFailure {
     "engine_package_loads": "engine の package を読み込んだ回数（run 中に engine ごとに1回）",
     "engine_package_reuses": "読み込み済みの package を再利用した回数",
     "suppressed_inputs": "重複などで再評価から外した入力の一覧（#208）",
-    "reanalysis_plan_json": "再評価計画の provenance 付き JSON（理由・推定値・枠の段階）（#208）"
+    "reanalysis_plan_json": "再評価計画の provenance 付き JSON（理由・推定値・枠の段階）（#208）",
+    "plan_telemetry": "teacher_plan 有効時の、見込みと実績の合計（無効時は空の値）（#205）"
   },
   "補足": [
     "checkpoint が無効な時、checkpoint_status は disabled で、他の checkpoint 関連の欄は空または 0"
@@ -280,6 +312,8 @@ struct RelabelBatchResult {
     std::vector<RelabelSuppressedInput> suppressed_inputs;
     // 再評価計画の provenance 付き JSON（plan_reanalysis_queue の結果）。計画が空の時は空文字（#208）
     std::string reanalysis_plan_json;
+    // teacher_plan を有効にした時の、局面ごとの見込みと実績の合計（#205）
+    RelabelCostTelemetry plan_telemetry;
 };
 
 /*

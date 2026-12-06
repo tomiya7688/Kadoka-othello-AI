@@ -5,7 +5,7 @@
 #include <string>
 
 #include "kadoka_othello/relabel_checkpoint.hpp"
-#include "kadoka_othello/teacher_label.hpp"
+#include "kadoka_othello/teacher_quality.hpp"
 
 namespace kadoka::othello {
 
@@ -62,6 +62,7 @@ enum class RelabelPlanStatus : std::uint8_t {
     "seed": "負例の乱数 seed。同じ入力・seed からは同じ計画を作る",
     "limits": "1局面の上限（nodes・時間・engine 数・full-legal の合法手数・exact ノード）",
     "nodes_per_engine_call": "engine 1 回の呼び出しで見込む nodes の推定値",
+    "elapsed_ms_per_engine_call": "engine 1 回の呼び出しで見込む経過時間（ミリ秒）の推定値",
     "exact_nodes_estimate": "exact 1 局面で見込む nodes の推定値"
   }
 }
@@ -79,6 +80,7 @@ struct RelabelPlanRequest {
     std::uint64_t seed{1};
     WorkBudgetLimits limits{};
     std::uint64_t nodes_per_engine_call{1000};
+    std::uint64_t elapsed_ms_per_engine_call{1000};
     std::uint64_t exact_nodes_estimate{0};
 };
 
@@ -95,6 +97,7 @@ struct RelabelPlanRequest {
     "candidate_count": "評価する手の数の見込み",
     "estimated_engine_calls": "engine の呼び出し回数の見込み",
     "estimated_nodes": "engine の nodes の見込み",
+    "estimated_elapsed_ms": "engine の経過時間（ミリ秒）の見込み。上限 max_elapsed_ms と比べる",
     "estimated_exact_nodes": "exact の nodes の見込み（exact の対象でない時は 0）",
     "overrun": "予算を超えた上限の名前（空なら超過なし）"
   }
@@ -110,6 +113,7 @@ struct RelabelPlan {
     std::size_t candidate_count{};
     std::uint64_t estimated_engine_calls{};
     std::uint64_t estimated_nodes{};
+    std::uint64_t estimated_elapsed_ms{};
     std::uint64_t estimated_exact_nodes{};
     std::string overrun;
 };
@@ -120,7 +124,8 @@ struct RelabelPlan {
   "フィールド": {
     "estimated_*": "計画の見込み",
     "actual_*": "実行後に測った消費量",
-    "nodes_ratio": "実際の nodes ÷ 見込みの nodes。見込みが 0 の時は 0"
+    "nodes_ratio": "実際の nodes ÷ 見込みの nodes。見込みが 0 の時は 0",
+    "elapsed_ratio": "実際の経過時間 ÷ 見込みの経過時間。見込みが 0 の時は 0"
   }
 }
 */
@@ -129,9 +134,12 @@ struct RelabelCostTelemetry {
     std::uint64_t actual_engine_calls{};
     std::uint64_t estimated_nodes{};
     std::uint64_t actual_nodes{};
+    std::uint64_t estimated_elapsed_ms{};
+    std::uint64_t actual_elapsed_ms{};
     std::uint64_t estimated_exact_nodes{};
     std::uint64_t actual_exact_nodes{};
     double nodes_ratio{0.0};
+    double elapsed_ratio{0.0};
 };
 
 /*
@@ -213,6 +221,7 @@ struct RelabelCostTelemetry {
     "plan": "実行した計画",
     "actual_engine_calls": "実際に呼んだ engine の回数",
     "actual_nodes": "実際に使った nodes",
+    "actual_elapsed_ms": "実際に使った経過時間（ミリ秒）",
     "actual_exact_nodes": "実際に使った exact の nodes"
   },
   "戻り値": { "RelabelCostTelemetry": "見込みと実績の比較" },
@@ -223,6 +232,26 @@ struct RelabelCostTelemetry {
     const RelabelPlan& plan,
     std::uint64_t actual_engine_calls,
     std::uint64_t actual_nodes,
+    std::uint64_t actual_elapsed_ms,
     std::uint64_t actual_exact_nodes);
+
+/*
+{
+  "責務": { "add_cost_telemetry": "局面ごとの比較を run 全体の合計へ足す（#205）" },
+  "処理": [
+    "見込みと実績の各項目を足し、nodes_ratio と elapsed_ratio を合計から計算し直す",
+    "見込みの合計が 0 の時の比率は 0"
+  ],
+  "引数": {
+    "total": "足し込み先の合計",
+    "part": "足す1局面ぶんの比較"
+  },
+  "戻り値": { "RelabelCostTelemetry": "足した後の合計" },
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] RelabelCostTelemetry add_cost_telemetry(
+    const RelabelCostTelemetry& total,
+    const RelabelCostTelemetry& part);
 
 }  // namespace kadoka::othello

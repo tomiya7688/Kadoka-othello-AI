@@ -148,15 +148,58 @@ void test_plan_json_contains_status_and_mode() {
 // 見込みと実績の差を比で表す。見込みが 0 なら比は 0
 void test_telemetry_compares_estimate_and_actual() {
     const RelabelPlan plan = plan_relabel_position(base_request(8, 5));
-    const RelabelCostTelemetry telemetry = compare_plan_to_actual(plan, 2, 1000, 0);
+    const RelabelCostTelemetry telemetry = compare_plan_to_actual(plan, 2, 1000, 500, 0);
     KADOKA_REQUIRE(telemetry.estimated_engine_calls == 2);
     KADOKA_REQUIRE(telemetry.actual_engine_calls == 2);
     KADOKA_REQUIRE(telemetry.estimated_nodes == 2000);
     KADOKA_REQUIRE(telemetry.nodes_ratio == 0.5);
+    // 経過時間は見込み（engine 数 × 1 回の時間）と実績を比べる
+    KADOKA_REQUIRE(telemetry.estimated_elapsed_ms == 2000);
+    KADOKA_REQUIRE(telemetry.actual_elapsed_ms == 500);
+    KADOKA_REQUIRE(telemetry.elapsed_ratio == 0.25);
 
     RelabelPlan empty = plan;
     empty.estimated_nodes = 0;
-    KADOKA_REQUIRE(compare_plan_to_actual(empty, 0, 5, 0).nodes_ratio == 0.0);
+    empty.estimated_elapsed_ms = 0;
+    const RelabelCostTelemetry zero = compare_plan_to_actual(empty, 0, 5, 7, 0);
+    KADOKA_REQUIRE(zero.nodes_ratio == 0.0);
+    KADOKA_REQUIRE(zero.elapsed_ratio == 0.0);
+}
+
+// 経過時間の見込みが max_elapsed_ms を超える計画は OverBudget にする
+void test_elapsed_overrun_is_reported() {
+    RelabelPlanRequest request = base_request(8, 5);
+    request.elapsed_ms_per_engine_call = 200;
+    request.limits.max_elapsed_ms = 500;
+    RelabelPlan plan = plan_relabel_position(request);
+    KADOKA_REQUIRE(plan.estimated_elapsed_ms == 400);
+    KADOKA_REQUIRE(plan.status != RelabelPlanStatus::OverBudget);
+
+    request.elapsed_ms_per_engine_call = 300;
+    request.engine_count = 2;
+    plan = plan_relabel_position(request);
+    KADOKA_REQUIRE(plan.estimated_elapsed_ms == 600);
+    KADOKA_REQUIRE(plan.status == RelabelPlanStatus::OverBudget);
+    KADOKA_REQUIRE(plan.overrun == "max_elapsed_ms");
+    KADOKA_REQUIRE(relabel_plan_to_json(plan).find("\"estimated_elapsed_ms\":600") !=
+                   std::string::npos);
+}
+
+// 局面ごとの比較を合計へ足すと、比は合計の見込みと実績から計算し直される
+void test_cost_telemetry_adds_up() {
+    const RelabelPlan plan = plan_relabel_position(base_request(8, 5));
+    const RelabelCostTelemetry first = compare_plan_to_actual(plan, 2, 1000, 500, 0);
+    const RelabelCostTelemetry second = compare_plan_to_actual(plan, 2, 3000, 1500, 0);
+    RelabelCostTelemetry total;
+    total = add_cost_telemetry(total, first);
+    total = add_cost_telemetry(total, second);
+    KADOKA_REQUIRE(total.estimated_nodes == 4000);
+    KADOKA_REQUIRE(total.actual_nodes == 4000);
+    KADOKA_REQUIRE(total.nodes_ratio == 1.0);
+    KADOKA_REQUIRE(total.estimated_elapsed_ms == 4000);
+    KADOKA_REQUIRE(total.actual_elapsed_ms == 2000);
+    KADOKA_REQUIRE(total.elapsed_ratio == 0.5);
+    KADOKA_REQUIRE(add_cost_telemetry(RelabelCostTelemetry{}, RelabelCostTelemetry{}).nodes_ratio == 0.0);
 }
 
 // 合法手の数が盤面の升目を超える入力は拒否する
@@ -188,6 +231,8 @@ int main() {
     test_exact_candidate_meets_t0();
     test_missing_exact_gives_partial_with_usable_level();
     test_budget_overrun_is_reported();
+    test_elapsed_overrun_is_reported();
+    test_cost_telemetry_adds_up();
     test_candidate_counts_per_mode();
     test_plan_is_deterministic();
     test_plan_json_contains_status_and_mode();
