@@ -1,6 +1,8 @@
 """relabel の中断再開の回帰検査（クラウド用。標準ライブラリのみ・外部通信なし）。
 
-使い方: python3 -I tools/relabel_resume_check.py <relabel_tool> <board> <aux> <confidence> <workdir> <manifest_a> <manifest_b>
+使い方: python3 -I tools/relabel_resume_check.py <relabel_tool> <board> <aux> <confidence> <workdir> <manifest_a> <manifest_b> [--teacher-plan=<level>]
+
+省略可能な --teacher-plan= を付けると、計画（teacher_plan）つきで同じ検査を行う（#205）。
 
 検査の流れ（#209）:
   1. checkpoint なしで2 engine を1回で実行し、基準の出力を作る
@@ -38,7 +40,7 @@ def normalize(text):
     return re.sub(r'"elapsed_ms":[^,}]*', '"elapsed_ms":0', text)
 
 
-def common_args(board, aux, confidence, output, manifests, checkpoint, engine_calls):
+def common_args(board, aux, confidence, output, manifests, checkpoint, engine_calls, teacher_plan):
     """両方の run で同じにする引数を組み立てる。engine 呼び出し上限だけを変える。"""
     args = [
         board, aux, confidence, output,
@@ -46,14 +48,20 @@ def common_args(board, aux, confidence, output, manifests, checkpoint, engine_ca
     ] + manifests
     if checkpoint is not None:
         args.append("--checkpoint=" + checkpoint)
+    if teacher_plan is not None:
+        args.append(teacher_plan)
     return args
 
 
 def main(argv):
-    if len(argv) != 8:
+    if len(argv) not in (8, 9):
         print(__doc__)
         return 2
-    tool, board, aux, confidence, workdir, manifest_a, manifest_b = argv[1:]
+    tool, board, aux, confidence, workdir, manifest_a, manifest_b = argv[1:8]
+    teacher_plan = argv[8] if len(argv) == 9 else None
+    if teacher_plan is not None and not teacher_plan.startswith("--teacher-plan="):
+        print("省略可能な引数は --teacher-plan= で始まること: " + teacher_plan)
+        return 2
     manifests = [
         manifest_a + ",1700,60,777,smoke",
         manifest_b,
@@ -63,7 +71,7 @@ def main(argv):
     os.makedirs(workdir)
 
     fresh_out = os.path.join(workdir, "fresh.jsonl")
-    run_tool(tool, common_args(board, aux, confidence, fresh_out, manifests, None, 2))
+    run_tool(tool, common_args(board, aux, confidence, fresh_out, manifests, None, 2, teacher_plan))
     with open(fresh_out, encoding="utf-8") as handle:
         fresh = normalize(handle.read())
     engine_count = fresh.count('"model_id":')
@@ -73,10 +81,10 @@ def main(argv):
 
     checkpoint = os.path.join(workdir, "checkpoint.json")
     partial_out = os.path.join(workdir, "partial.jsonl")
-    run_tool(tool, common_args(board, aux, confidence, partial_out, manifests, checkpoint, 1))
+    run_tool(tool, common_args(board, aux, confidence, partial_out, manifests, checkpoint, 1, teacher_plan))
 
     resumed_out = os.path.join(workdir, "resumed.jsonl")
-    resumed_log = run_tool(tool, common_args(board, aux, confidence, resumed_out, manifests, checkpoint, 1))
+    resumed_log = run_tool(tool, common_args(board, aux, confidence, resumed_out, manifests, checkpoint, 1, teacher_plan))
     if "checkpoint_status=resumed" not in resumed_log:
         print("再開の run が checkpoint を使っていません:\n" + resumed_log)
         return 1

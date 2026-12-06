@@ -1022,14 +1022,16 @@ constexpr const char* kExactWorkEngineId = "exact-endgame";
     "engine_keys": "エンジンの番号順の work item key",
     "exact_key": "exact の work item key（exact_candidate の時だけ空でない）",
     "has_pending": "未完了の work item を含むか",
-    "has_skipped": "完了済みの work item を含むか"
+    "has_skipped": "完了済みの work item を含むか",
+    "teacher_plan_json": "teacher_plan 有効時の計画の JSON（指紋に入れる）。無効時は空",
+    "suppressed": "teacher_plan の計画が予算超過で、この局面を実行しないか（work item を作らない）"
   }
 }
 */
 struct SelectionPlan {
     std::uint64_t family_id{};
     std::size_t legal_count{};
-    // 全合法手を使う局面か（AllLegal、または Coverage で合法手が上限以下）
+    // 全合法手を使う局面か（AllLegal、または Coverage で合法手が上限以下。計画有効時は計画の FullLegal）
     bool full_mode{false};
     bool exact_candidate{false};
     // エンジンの番号順の key
@@ -1038,6 +1040,10 @@ struct SelectionPlan {
     std::string exact_key;
     bool has_pending{false};
     bool has_skipped{false};
+    // teacher_plan 有効時の計画の JSON。run_id の指紋に入れ、候補モードの違いで再開を誤らないようにする（#205）
+    std::string teacher_plan_json;
+    // teacher_plan の計画が予算超過なら真。この局面は実行せず、work item も作らない（#205）
+    bool suppressed{false};
 };
 
 // checkpoint 付きの run の実行状態。上限の消費量と未完了の key を持つ
@@ -1189,6 +1195,65 @@ bool exact_candidate_for(
             board_parameters.exact_endgame_empty_threshold;
 }
 
+// 1局面の計画（teacher_plan）を作る。runner と checkpoint の準備が同じ式を使うため、ここに1つだけ置く（#205）
+/*
+{
+  "責務": {
+    "plan_for_position": "1局面ぶんの計画の入力を組み、plan_relabel_position で計画を作る（#205）"
+  },
+  "処理": [
+    "局面の盤面解析から空きマス数を求め、exact の対象かを既存の判定（exact_candidate_for）で決める",
+    "計画の入力（盤面サイズ・合法手数・engine 数・負例の枠・要求レベル・seed・上限）を組む",
+    "plan_relabel_position で計画を作る。予算超過の時も計画を返す（呼び出し側が status で判別する）"
+  ],
+  "引数": {
+    "budget": "exact の有効設定を含む budget",
+    "policy": "計画の設定（teacher_plan）",
+    "input": "計画する局面",
+    "legal_move_count": "その局面の合法手数",
+    "engine_count": "評価に使う engine の数",
+    "relabel_parameters": "盤面サイズごとの閾値",
+    "sampler_seed": "選択の seed。計画の work id と負例の決定に使う"
+  },
+  "戻り値": { "RelabelPlan": "計画" },
+  "エラー": { "std::invalid_argument": "plan_relabel_position が拒否する時（盤面サイズ・engine 数など）" },
+  "副作用": "なし"
+}
+*/
+RelabelPlan plan_for_position(
+    const RelabelBudget& budget,
+    const RelabelTeacherPlanPolicy& policy,
+    const RelabelInput& input,
+    std::size_t legal_move_count,
+    std::size_t engine_count,
+    const std::vector<RelabelBoardParameters>& relabel_parameters,
+    std::uint64_t sampler_seed) {
+    const CoreState& state = input.position.state;
+    const auto analysis = analyze_relabel_position(state);
+    RelabelPlanRequest request;
+    request.position_id =
+        input.position.game_id + "@" +
+        std::to_string(input.position.ply);
+    request.board_size = state.board_size;
+    request.legal_move_count = legal_move_count;
+    request.exact_candidate = exact_candidate_for(
+        budget,
+        relabel_parameters,
+        state.board_size,
+        analysis.empty_count);
+    request.enable_exact = budget.enable_exact_endgame;
+    request.engine_count = engine_count;
+    request.top_k = budget.top_k;
+    request.negative_count = policy.negative_count;
+    request.requested_level = policy.requested_level;
+    request.seed = sampler_seed;
+    request.limits = policy.limits;
+    request.nodes_per_engine_call = policy.nodes_per_engine_call;
+    request.elapsed_ms_per_engine_call = policy.elapsed_ms_per_engine_call;
+    request.exact_nodes_estimate = policy.exact_nodes_estimate;
+    return plan_relabel_position(request);
+}
+
 // run_id の元になる入力の指紋を作る。上限値（max_* や checkpoint の上限）は含めない。
 // 含めると、上限を上げて再開できなくなるため
 /*
@@ -1198,8 +1263,9 @@ bool exact_candidate_for(
   },
   "処理": [
     "sampler_seed・候補モード・top_k・coverage・exact の有効設定を書く",
+    "teacher_plan が有効な時は、候補モードの代わりに計画の設定（要求レベル・負例・見込み）を書き、coverage は書かない（#205）",
     "盤面サイズごとの閾値とエンジンの識別・設定を書く",
-    "選ばれた局面の入力番号・game_id・ply・family_id・source を書く",
+    "選ばれた局面の入力番号・game_id・ply・family_id・source を書く。teacher_plan 有効時は局面ごとの計画の JSON も書く（#205）",
     "全体を FNV-1a 64 bit の hex にする"
   ],
   "引数": {
@@ -1234,16 +1300,30 @@ std::string relabel_run_fingerprint(
     std::ostringstream out;
     out << "kadoka.relabel_run.v1\n";
     out << "sampler_seed=" << sampler_seed << '\n';
-    out << "candidate_mode="
-        << static_cast<int>(budget.candidate_mode) << '\n';
+    if (budget.teacher_plan) {
+        // 計画が有効な時は候補モードを計画が局面ごとに決めるため、候補モードと coverage の設定は入れない（#205）
+        const RelabelTeacherPlanPolicy& policy = *budget.teacher_plan;
+        out << "candidate_mode=teacher_plan\n";
+        out << "teacher_plan="
+            << static_cast<int>(policy.requested_level) << ','
+            << policy.negative_count << ','
+            << policy.nodes_per_engine_call << ','
+            << policy.elapsed_ms_per_engine_call << ','
+            << policy.exact_nodes_estimate << '\n';
+    } else {
+        out << "candidate_mode="
+            << static_cast<int>(budget.candidate_mode) << '\n';
+    }
     out << "top_k=" << budget.top_k << '\n';
-    const auto& coverage = budget.coverage_budget;
-    out << "coverage="
-        << coverage.max_candidates << ','
-        << coverage.top_k << ','
-        << coverage.policy_top_k << ','
-        << coverage.negative_ratio_percent << ','
-        << coverage.hard_negative_ratio_percent << '\n';
+    if (!budget.teacher_plan) {
+        const auto& coverage = budget.coverage_budget;
+        out << "coverage="
+            << coverage.max_candidates << ','
+            << coverage.top_k << ','
+            << coverage.policy_top_k << ','
+            << coverage.negative_ratio_percent << ','
+            << coverage.hard_negative_ratio_percent << '\n';
+    }
     out << "exact_endgame="
         << (budget.enable_exact_endgame ? 1 : 0) << '\n';
     for (const auto& parameters : relabel_parameters) {
@@ -1268,6 +1348,10 @@ std::string relabel_run_fingerprint(
             << position.ply << ','
             << plans[k].family_id << ','
             << position.source_dataset_id << '\n';
+        if (budget.teacher_plan) {
+            // 局面ごとの計画（候補モード・教師レベル・見込み・超過の理由）を入れる（#205）
+            out << "plan=" << plans[k].teacher_plan_json << '\n';
+        }
     }
     return fnv1a64_hex(out.str());
 }
@@ -1946,10 +2030,28 @@ ResumableRun prepare_resumable_run(
             throw std::invalid_argument(
                 "checkpoint を使う run では、同じ family の局面を入力に含められません");
         }
-        plan.legal_count =
-            rules::legal_moves(board, side).size();
-        plan.full_mode =
-            uses_full_candidates(budget, plan.legal_count);
+        const std::vector<Position> legal_moves =
+            rules::legal_moves(board, side);
+        plan.legal_count = legal_moves.size();
+        if (budget.teacher_plan) {
+            // 計画が有効な時は、候補モードと予算の判定を計画で決める（runner と同じ式）（#205）
+            const RelabelPlan teacher = plan_for_position(
+                budget,
+                *budget.teacher_plan,
+                input,
+                legal_moves.size(),
+                engines.size(),
+                relabel_parameters,
+                sampler_seed);
+            plan.teacher_plan_json = relabel_plan_to_json(teacher);
+            plan.suppressed =
+                teacher.status == RelabelPlanStatus::OverBudget;
+            plan.full_mode =
+                teacher.mode == RelabelPlanMode::FullLegal;
+        } else {
+            plan.full_mode =
+                uses_full_candidates(budget, plan.legal_count);
+        }
         const auto analysis =
             analyze_relabel_position(input.position.state);
         plan.exact_candidate = exact_candidate_for(
@@ -1957,6 +2059,12 @@ ResumableRun prepare_resumable_run(
             relabel_parameters,
             input.position.state.board_size,
             analysis.empty_count);
+        if (plan.suppressed) {
+            // 予算超過の局面は実行しないため、work item を作らない（runner が理由を残して飛ばす）
+            plan.full_mode = false;
+            plan.exact_candidate = false;
+            continue;
+        }
 
         for (const auto& manifest : manifests) {
             WorkItem item{
@@ -2569,12 +2677,8 @@ RelabelBatchResult relabel_selected_positions(
         throw std::invalid_argument(
             "Coverage relabel mode requires max_candidates > 0");
     }
-    // 計画を使う時は、checkpoint（run の指紋に候補モードが入らない）と engine の無い実行を許さない（#205）
+    // 計画を使う時は engine が必要である。checkpoint とは併用できる（指紋に計画の内容を入れる・#205）
     if (budget.teacher_plan) {
-        if (!budget.checkpoint.checkpoint_path.empty()) {
-            throw std::invalid_argument(
-                "teacher_plan cannot be combined with checkpoint");
-        }
         if (engines.empty()) {
             throw std::invalid_argument(
                 "teacher_plan requires at least one engine");
@@ -2723,6 +2827,9 @@ RelabelBatchResult relabel_selected_positions(
             std::chrono::steady_clock::now();
         const std::uint64_t engine_calls_before =
             batch.engine_calls;
+        // 今回実行した分の nodes（完了済みの復元分は含めない。二重計上を防ぐため）（#205）
+        std::uint64_t position_executed_nodes = 0;
+        std::uint64_t position_executed_exact_nodes = 0;
         RelabelCandidateMode position_mode =
             budget.candidate_mode;
         std::size_t position_top_k = budget.top_k;
@@ -2730,32 +2837,15 @@ RelabelBatchResult relabel_selected_positions(
             budget.coverage_budget;
         std::optional<RelabelPlan> position_plan;
         if (budget.teacher_plan) {
-            const RelabelTeacherPlanPolicy& policy =
-                *budget.teacher_plan;
-            RelabelPlanRequest request;
-            request.position_id =
-                record.game_id + "@" +
-                std::to_string(record.ply);
-            request.board_size = record.board_size;
-            request.legal_move_count = legal_moves.size();
-            request.exact_candidate =
-                exact_candidate_for(
-                    budget,
-                    relabel_parameters,
-                    record.board_size,
-                    record.board_analysis.empty_count);
-            request.enable_exact = budget.enable_exact_endgame;
-            request.engine_count = engines.size();
-            request.top_k = budget.top_k;
-            request.negative_count = policy.negative_count;
-            request.requested_level = policy.requested_level;
-            request.seed = sampler_seed;
-            request.limits = policy.limits;
-            request.nodes_per_engine_call = policy.nodes_per_engine_call;
-            request.elapsed_ms_per_engine_call = policy.elapsed_ms_per_engine_call;
-            request.exact_nodes_estimate = policy.exact_nodes_estimate;
-            const RelabelPlan plan =
-                plan_relabel_position(request);
+            // 計画は checkpoint の準備と同じ式で作る（指紋と実行の計画を一致させるため）（#205）
+            const RelabelPlan plan = plan_for_position(
+                budget,
+                *budget.teacher_plan,
+                input,
+                legal_moves.size(),
+                engines.size(),
+                relabel_parameters,
+                sampler_seed);
             if (plan.status == RelabelPlanStatus::OverBudget) {
                 // 上限を超える局面は実行しない。抑止の理由は入力の番号つきで残す
                 batch.suppressed_inputs.push_back(
@@ -2946,6 +3036,7 @@ RelabelBatchResult relabel_selected_positions(
                     engine_end -
                     engine_start).count();
             // 消費量は nodes（AI が報告した場合のみ）と Runtime が測った経過時間
+            position_executed_nodes += engine_result.metrics.nodes.value_or(0);
             const WorkItemUsage engine_usage{
                 engine_result.metrics.nodes.value_or(0),
                 to_whole_ms(
@@ -3140,6 +3231,7 @@ RelabelBatchResult relabel_selected_positions(
                 std::chrono::steady_clock::now();
             batch.exact_nodes +=
                 record.exact.nodes;
+            position_executed_exact_nodes += record.exact.nodes;
             if (record.exact.budget_exhausted) {
                 batch.exact_node_budget_exhausted =
                     batch.exact_nodes >=
@@ -3223,12 +3315,9 @@ RelabelBatchResult relabel_selected_positions(
             (plan->has_skipped || plan->has_pending);
         const bool skip_record =
             has_planned_work && !executed_now;
-        if (position_plan) {
-            // 見込みと実績を比べ、run 全体の合計へ足す（#205）
-            std::uint64_t position_nodes = 0;
-            for (const auto& engine : record.engines) {
-                position_nodes += engine.metrics.nodes.value_or(0);
-            }
+        // 今回1件も実行しなかった局面は、見込みも実績も合計へ足さない（再開時の二重計上を防ぐ）（#205）
+        if (position_plan && !skip_record) {
+            // 見込みと実績を比べ、run 全体の合計へ足す（再開時は今回実行した分の実績と、その局面の見込み）（#205）
             const auto position_ended =
                 std::chrono::steady_clock::now();
             batch.plan_telemetry = add_cost_telemetry(
@@ -3236,12 +3325,12 @@ RelabelBatchResult relabel_selected_positions(
                 compare_plan_to_actual(
                     *position_plan,
                     batch.engine_calls - engine_calls_before,
-                    position_nodes,
+                    position_executed_nodes,
                     to_whole_ms(
                         std::chrono::duration<double, std::milli>(
                             position_ended - position_started)
                             .count()),
-                    record.exact.nodes));
+                    position_executed_exact_nodes));
         }
         if (!skip_record) {
             batch.records.push_back(

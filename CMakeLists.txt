@@ -1600,6 +1600,22 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
         )
 
+        # 計画（teacher_plan）つきの中断再開（#205）: 計画つきの run を途中で止め、同じ checkpoint で再開した記録が
+        # 最初から一度だけ実行した記録と一致することを確かめる（engine 結果を欠かさず、重複させない）
+        add_test(
+            NAME kadoka_relabel_teacher_plan_resume
+            COMMAND ${Python3_EXECUTABLE} -I
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/relabel_resume_check.py"
+                $<TARGET_FILE:kadoka_relabel_tool>
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/board_state.jsonl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/game_aux.jsonl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/confidence.jsonl"
+                "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_teacher_plan_resume"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+                "--teacher-plan=T2"
+        )
+
         # bounded memory（#209）: 局面数を増やしても CLI の最大メモリがほぼ増えないことを確かめる
         add_test(
             NAME kadoka_relabel_bounded_memory

@@ -101,7 +101,13 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 - 教師レベル: 計画の JSON（`status`・`target_level`・`achievable_level`・`usable_level`・`work_id` など）を記録の provenance に `teacher_plan=` で残す。`partial` は完全ラベルと区別できる。
 - 見込みと実績: 局面ごとに `compare_plan_to_actual()` で比べ、合計を `RelabelBatchResult::plan_telemetry` に残す。
 
-制約: `teacher_plan` は checkpoint と併用できない（run の指紋に局面ごとの候補モードが入らず、再開の正しさを保てないため）。engine を1つ以上指定する必要がある。CLI（`kadoka_relabel_tool`）からはまだ指定できない。
+- checkpoint との併用: 計画が有効な時は、run の指紋に計画の設定（要求レベル・負例の数・1回あたりの見込み）と局面ごとの計画の JSON（候補モード・教師レベル・見込み・超過の理由）を入れる。計画が変わると run_id が変わり、別の run の checkpoint として拒否される（上書きしない）。局面の計画は checkpoint の準備と runner が同じ `plan_for_position()` で作る。
+- 予算超過の局面は work item を作らない。再開時も同じ理由で飛ばされる。
+- 再開時の `plan_telemetry`: 今回1件以上実行した局面だけを数える。見込みはその局面の計画全体、実績は今回実行した分（完了済みの nodes は含めない）。今回1件も実行しなかった局面は数えない。
+
+制約: engine を1つ以上指定する必要がある。CLI（`kadoka_relabel_tool`）からは `--teacher-plan=<T0〜T4>[,negatives=N][,nodes-per-call=N][,elapsed-ms-per-call=N][,exact-nodes=N]` で指定する。1局面の上限は既定値（`kDefaultPosition*`）で、engine の数だけを指定された engine の数に合わせる。指定時は `<all|top-k|coverage>` と `<top-k>` を使わない（計画が決める）。
+
+残件（#205）: 負例の数の厳密な固定。候補の数が要求より少ない時の扱い、coverage の比率との関係など設計判断が要るため、今回は対象外とした。
 
 ## Active selection
 

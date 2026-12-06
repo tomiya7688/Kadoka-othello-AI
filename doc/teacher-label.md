@@ -354,6 +354,7 @@ position 単位（1局面）と run 単位（relabel の1回の実行）で、�
 
 - 既定は決定的な採番とする。乱数は使わない。同じ入力と同じ設定から、同じ run_id が得られる。
 - 指紋は次の内容を1行ずつ並べた文字列の FNV-1a 64 bit（16桁の小文字 hex）とする。`sampler_seed`、候補モード・`top_k`・coverage 予算・exact の有効設定、盤面サイズごとの閾値、各 engine の manifest の id と version・seed・rating・rating deviation・search_config、選ばれた局面の入力番号・game_id・ply・family_id・source。
+- 計画（teacher_plan）が有効な時は、候補モードと coverage の代わりに `candidate_mode=teacher_plan` と計画の設定（`teacher_plan=要求レベル,負例,nodes,elapsed,exact`）を入れ、選ばれた局面ごとに `plan=<計画の JSON>` を続ける（#205）。計画が無効な時は従来の行だけで、既存の run_id は変わらない。
 - 上限値（`max_*`、checkpoint の上限）は指紋に含めない。含めると、上限を上げてから再開できなくなるため。
 - 再開時は、checkpoint の run_id が指紋で始まり、その後ろが空か「-」で続くことを確かめる。
 

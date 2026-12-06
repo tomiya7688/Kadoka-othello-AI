@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -259,6 +260,76 @@ RelabelEngineSpec parse_engine_spec(
     return spec;
 }
 
+// --teacher-plan= の値（教師レベルと任意の見込み）を計画の設定へ読む（#205）
+/*
+{
+  "責務": { "parse_teacher_plan_option": "--teacher-plan= の値を計画の設定（RelabelTeacherPlanPolicy）へ読む" },
+  "処理": [
+    "先頭の要素を要求する教師レベル（T0〜T4）として読む",
+    "残りの要素を key=value として読む。negatives（負例の数）、nodes-per-call、elapsed-ms-per-call、exact-nodes の4つを受け付ける",
+    "1局面の上限は既定値（kDefaultPosition*）にし、engine の数だけを上限にする。run 全体の上限は別の引数で既に与えられている",
+    "未知の key・不正な数値・未知の教師レベルは拒否する"
+  ],
+  "引数": {
+    "value": "--teacher-plan= の後ろの文字列（例: T2,negatives=2）",
+    "engine_count": "評価に使う engine の数（1局面の engine 数の上限に使う）"
+  },
+  "戻り値": { "RelabelTeacherPlanPolicy": "計画の設定" },
+  "エラー": { "std::invalid_argument": "教師レベルが T0〜T4 以外、key が未知、数値が不正、または値が空の時" },
+  "副作用": "なし"
+}
+*/
+RelabelTeacherPlanPolicy parse_teacher_plan_option(
+    const std::string& value,
+    std::size_t engine_count) {
+    const auto parts = split(value, ',');
+    if (parts.empty() || parts[0].empty()) {
+        throw std::invalid_argument("--teacher-plan= requires a teacher level (T0-T4)");
+    }
+    RelabelTeacherPlanPolicy policy;
+    const std::string& level = parts[0];
+    if (level == "T0") {
+        policy.requested_level = TeacherQuality::T0Exact;
+    } else if (level == "T1") {
+        policy.requested_level = TeacherQuality::T1StrongDeterministic;
+    } else if (level == "T2") {
+        policy.requested_level = TeacherQuality::T2StrongEnsemble;
+    } else if (level == "T3") {
+        policy.requested_level = TeacherQuality::T3SingleEngine;
+    } else if (level == "T4") {
+        policy.requested_level = TeacherQuality::T4OutcomeOnly;
+    } else {
+        throw std::invalid_argument("teacher level must be T0, T1, T2, T3 or T4");
+    }
+    // 1局面の上限は既定値。engine の数だけは、指定された engine の数に合わせる
+    policy.limits.max_engines = std::max<std::size_t>(1, engine_count);
+
+    for (std::size_t i = 1; i < parts.size(); ++i) {
+        const std::size_t equal = parts[i].find('=');
+        if (equal == std::string::npos || equal == 0 || equal + 1 == parts[i].size()) {
+            throw std::invalid_argument("--teacher-plan= options must be key=value: " + parts[i]);
+        }
+        const std::string key = parts[i].substr(0, equal);
+        const std::string number = parts[i].substr(equal + 1);
+        if (number.find_first_not_of("0123456789") != std::string::npos) {
+            throw std::invalid_argument("--teacher-plan= value must be a non-negative integer: " + parts[i]);
+        }
+        const std::uint64_t parsed = std::strtoull(number.c_str(), nullptr, 10);
+        if (key == "negatives") {
+            policy.negative_count = static_cast<std::size_t>(parsed);
+        } else if (key == "nodes-per-call") {
+            policy.nodes_per_engine_call = parsed;
+        } else if (key == "elapsed-ms-per-call") {
+            policy.elapsed_ms_per_engine_call = parsed;
+        } else if (key == "exact-nodes") {
+            policy.exact_nodes_estimate = parsed;
+        } else {
+            throw std::invalid_argument("unknown --teacher-plan= option: " + key);
+        }
+    }
+    return policy;
+}
+
 void print_usage() {
     std::cout
         << "Kadoka Multi-engine Relabel Tool\n"
@@ -270,9 +341,13 @@ void print_usage() {
         << "<max-exact-nodes> <max-elapsed-ms> "
         << "<all|top-k|coverage> <top-k> <sampler-seed> "
         << "[--checkpoint=<path>] "
+        << "[--teacher-plan=<T0|T1|T2|T3|T4>[,negatives=N][,nodes-per-call=N][,elapsed-ms-per-call=N][,exact-nodes=N]] "
         << "[manifest[,rating,rd,seed,search-config] ...]\n"
         << "  --checkpoint=<path> は中断再開を有効にする（既定は無効）。"
         << "既存の checkpoint は再開に使い、完了済みの work item は再実行しない\n"
+        << "  --teacher-plan=<level> は計画（教師レベル・候補モード・予算）を局面ごとに決める。"
+        << "指定時は <all|top-k|coverage> と <top-k> の候補指定を使わず、engine を1つ以上指定すること。"
+        << "checkpoint と併用できる\n"
         << "  BoardState と confidence は同じ順・同じ数で並んでいること（1件ずつ対応させて読む）\n";
 }
 
@@ -550,10 +625,24 @@ int main(int argc, char** argv) {
 
         std::vector<RelabelEngineSpec> engines;
         std::string checkpoint_path;
+        std::optional<std::string> teacher_plan_value;
         constexpr std::string_view kCheckpointOption =
             "--checkpoint=";
+        constexpr std::string_view kTeacherPlanOption =
+            "--teacher-plan=";
         for (int i = 13; i < argc; ++i) {
             const std::string_view arg = argv[i];
+            // --teacher-plan= も引数の一覧の中で受け付ける。エンジン指定ではない（#205）
+            if (arg.substr(0, kTeacherPlanOption.size()) ==
+                kTeacherPlanOption) {
+                teacher_plan_value = std::string(
+                    arg.substr(kTeacherPlanOption.size()));
+                if (teacher_plan_value->empty()) {
+                    throw std::invalid_argument(
+                        "--teacher-plan= の後に教師レベルが必要です");
+                }
+                continue;
+            }
             // --checkpoint= は引数の一覧の中でも受け付ける。エンジン指定ではない
             if (arg.substr(0, kCheckpointOption.size()) ==
                 kCheckpointOption) {
@@ -567,6 +656,11 @@ int main(int argc, char** argv) {
             }
             engines.push_back(
                 parse_engine_spec(argv[i]));
+        }
+        if (teacher_plan_value) {
+            budget.teacher_plan = parse_teacher_plan_option(
+                *teacher_plan_value,
+                engines.size());
         }
         if (!checkpoint_path.empty()) {
             budget.checkpoint.checkpoint_path =

@@ -1200,20 +1200,9 @@ void test_teacher_plan_drives_runner(
         KADOKA_REQUIRE(result.records.front().board_size == size);
     }
 
-    // checkpoint と併用する設定、engine の無い計画は拒否する
+    // engine の無い計画は拒否する（checkpoint との併用は test_teacher_plan_with_checkpoint_resumes で確かめる）
     budget.teacher_plan->limits.full_legal_cap = 32;
-    RelabelBudget with_checkpoint = budget;
-    with_checkpoint.checkpoint.checkpoint_path = "teacher_plan_rejected_checkpoint.json";
     bool rejected = false;
-    try {
-        (void)relabel_positions({input}, two_engines, calculator,
-            confidence_parameters, relabel_parameters, with_checkpoint, 777);
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    KADOKA_REQUIRE(rejected);
-
-    rejected = false;
     try {
         (void)relabel_positions({input}, {}, calculator,
             confidence_parameters, relabel_parameters, budget, 777);
@@ -1523,6 +1512,154 @@ void test_optimal_set_and_mismatch_reasons() {
     KADOKA_REQUIRE(!exact_mismatch_reason(engine, exact, {}).has_value());
 }
 
+// 計画（teacher_plan）を checkpoint と併用し、途中で止めた run を再開できることを確かめる（#205）
+/*
+{
+  "責務": {
+    "test_teacher_plan_with_checkpoint_resumes": "計画つきの run を checkpoint で途中で止め、再開すると完了済みの engine を再実行せず二重計上もしないことを検査する"
+  },
+  "処理": [
+    "計画つき・checkpoint なしの基準の結果を作る",
+    "engine 呼び出し上限1で止め、1 engine だけ完了した checkpoint を作る",
+    "同じ checkpoint で再開し、残りの engine だけを実行し、engine の識別子・seed・選んだ手が基準と一致することを確かめる",
+    "全件完了後の再実行では何も実行せず、消費量と計画の実績が変わらないことを確かめる",
+    "計画の候補モードや見込みが変わると run_id が変わり、別の run の checkpoint として拒否されることを確かめる",
+    "予算超過の計画は実行せず、checkpoint の不整合を起こさないことを確かめる"
+  ],
+  "引数": {
+    "random_manifest": "random engine の manifest",
+    "obake_manifest": "obake engine の manifest"
+  },
+  "副作用": "作業ディレクトリに checkpoint ファイルを作って消す"
+}
+*/
+void test_teacher_plan_with_checkpoint_resumes(
+    const std::string& random_manifest,
+    const std::string& obake_manifest) {
+    const std::filesystem::path directory = "relabel_teacher_plan_checkpoint_work";
+    std::filesystem::create_directories(directory);
+    BaselineConfidenceCalculator calculator;
+    const auto confidence_parameters = default_confidence_board_parameters();
+    const auto relabel_parameters = default_relabel_board_parameters();
+    const RelabelInput input = make_initial_input(
+        8,
+        "01ARZ3NDEKTSV4RRFFQ69G5FC1",
+        "plan-checkpoint");
+    const std::vector<RelabelEngineSpec> engines = {
+        make_engine(random_manifest, 2001, 1800.0, 60.0, "mode=random-control"),
+        make_engine(obake_manifest, 2002, 1200.0, 180.0, "mode=character-reference"),
+    };
+    const std::uint64_t sampler_seed = 99;
+    const std::string path = (directory / "teacher_plan_resume.json").string();
+    std::filesystem::remove(path);
+
+    // 計画つきの予算。checkpoint のパスと engine 呼び出し上限だけを変える
+    const auto make_budget = [](std::size_t max_engine_calls, const std::string& checkpoint_path) {
+        RelabelBudget budget;
+        budget.max_positions = 1;
+        budget.max_engine_calls = max_engine_calls;
+        budget.max_elapsed_ms = 60000;
+        budget.enable_exact_endgame = false;
+        RelabelTeacherPlanPolicy policy;
+        policy.requested_level = TeacherQuality::T2StrongEnsemble;
+        policy.nodes_per_engine_call = 1000;
+        policy.elapsed_ms_per_engine_call = 1000;
+        budget.teacher_plan = policy;
+        budget.checkpoint.checkpoint_path = checkpoint_path;
+        return budget;
+    };
+
+    // 基準: checkpoint なしで一度に実行した結果
+    const RelabelBatchResult baseline = relabel_positions(
+        {input}, engines, calculator, confidence_parameters,
+        relabel_parameters, make_budget(4, ""), sampler_seed);
+    KADOKA_REQUIRE(baseline.records.size() == 1);
+    KADOKA_REQUIRE(baseline.records.front().engines.size() == 2);
+
+    // 1回目: engine 呼び出し上限1で止める。1 engine だけ完了し、記録は出す
+    const RelabelBatchResult first = relabel_positions(
+        {input}, engines, calculator, confidence_parameters,
+        relabel_parameters, make_budget(1, path), sampler_seed);
+    KADOKA_REQUIRE(first.checkpoint_status == "fresh");
+    KADOKA_REQUIRE(first.engine_calls == 1);
+    KADOKA_REQUIRE(first.completed_work_items == 1);
+    KADOKA_REQUIRE(first.records.size() == 1);
+    KADOKA_REQUIRE(has_provenance_containing(first.records.front(), "teacher_plan="));
+    KADOKA_REQUIRE(std::filesystem::exists(path));
+
+    // 2回目: 完了済みの1 engine は再実行せず、残りの1 engine だけを実行する
+    const RelabelBatchResult resumed = relabel_positions(
+        {input}, engines, calculator, confidence_parameters,
+        relabel_parameters, make_budget(4, path), sampler_seed);
+    KADOKA_REQUIRE(resumed.checkpoint_status == "resumed");
+    KADOKA_REQUIRE(resumed.checkpoint_run_id == first.checkpoint_run_id);
+    KADOKA_REQUIRE(resumed.skipped_work_items == 1);
+    KADOKA_REQUIRE(resumed.engine_calls == 1);
+    KADOKA_REQUIRE(resumed.completed_work_items == 1);
+    KADOKA_REQUIRE(resumed.records.size() == 1);
+    const RelabelRecord& resumed_record = resumed.records.front();
+    KADOKA_REQUIRE(resumed_record.engines.size() == 2);
+    // 記録の engine の並びと識別子は、基準（一度に実行した結果）と一致する。実行時間は毎回違うため比べない
+    for (std::size_t i = 0; i < 2; ++i) {
+        KADOKA_REQUIRE(resumed_record.engines[i].model_id ==
+                       baseline.records.front().engines[i].model_id);
+        KADOKA_REQUIRE(resumed_record.engines[i].seed ==
+                       baseline.records.front().engines[i].seed);
+        KADOKA_REQUIRE(resumed_record.engines[i].selected_move.row ==
+                       baseline.records.front().engines[i].selected_move.row);
+        KADOKA_REQUIRE(resumed_record.engines[i].selected_move.col ==
+                       baseline.records.front().engines[i].selected_move.col);
+    }
+    // 今回実行した分だけが計画の実績に入る（完了済みの nodes を二重に数えない）
+    KADOKA_REQUIRE(resumed.plan_telemetry.actual_engine_calls == 1);
+
+    // 3回目: 全件が完了済み。何も実行せず、記録も実績も増えず、消費量は変わらない
+    const RelabelBatchResult again = relabel_positions(
+        {input}, engines, calculator, confidence_parameters,
+        relabel_parameters, make_budget(4, path), sampler_seed);
+    KADOKA_REQUIRE(again.records.empty());
+    KADOKA_REQUIRE(again.engine_calls == 0);
+    KADOKA_REQUIRE(again.skipped_work_items == 2);
+    KADOKA_REQUIRE(again.plan_telemetry.actual_engine_calls == 0);
+    KADOKA_REQUIRE(again.work_usage.nodes == resumed.work_usage.nodes);
+    KADOKA_REQUIRE(again.work_usage.elapsed_ms == resumed.work_usage.elapsed_ms);
+
+    // 計画の内容が変わると run_id が変わり、別の run の checkpoint として拒否される
+    // （見込みの経過時間の変更と、候補モードの変更）
+    RelabelBudget changed_estimate = make_budget(4, path);
+    changed_estimate.teacher_plan->elapsed_ms_per_engine_call = 1500;
+    RelabelBudget changed_mode = make_budget(4, path);
+    changed_mode.teacher_plan->limits.full_legal_cap = 2;
+    for (const RelabelBudget* changed : {&changed_estimate, &changed_mode}) {
+        bool rejected = false;
+        try {
+            (void)relabel_positions({input}, engines, calculator, confidence_parameters,
+                relabel_parameters, *changed, sampler_seed);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        KADOKA_REQUIRE(rejected);
+    }
+
+    // 予算超過の計画は実行せず、理由を残す。work item を作らないので checkpoint は壊れない
+    const std::string over_path = (directory / "teacher_plan_over.json").string();
+    std::filesystem::remove(over_path);
+    RelabelBudget over = make_budget(4, over_path);
+    over.teacher_plan->elapsed_ms_per_engine_call = 40000;
+    const RelabelBatchResult suppressed = relabel_positions(
+        {input}, engines, calculator, confidence_parameters,
+        relabel_parameters, over, sampler_seed);
+    KADOKA_REQUIRE(suppressed.records.empty());
+    KADOKA_REQUIRE(suppressed.engine_calls == 0);
+    KADOKA_REQUIRE(suppressed.suppressed_inputs.size() == 1);
+    KADOKA_REQUIRE(suppressed.suppressed_inputs.front().reason ==
+                   "over_budget:max_elapsed_ms");
+
+    std::filesystem::remove(path);
+    std::filesystem::remove(over_path);
+    std::filesystem::remove_all(directory);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 3);
     const std::string random_manifest = argv[1];
@@ -1544,6 +1681,9 @@ int main(int argc, char** argv) {
         random_manifest);
     test_checkpoint_resume_suite();
     test_teacher_plan_drives_runner(
+        random_manifest,
+        obake_manifest);
+    test_teacher_plan_with_checkpoint_resumes(
         random_manifest,
         obake_manifest);
     test_exact_matches_reference_on_6x6();

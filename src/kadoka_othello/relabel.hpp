@@ -73,7 +73,8 @@ struct RelabelCheckpointOptions {
   "補足": [
     "有効な時は RelabelBudget::candidate_mode を使わず、計画が局面ごとに候補モードを選ぶ",
     "OverBudget の局面は実行せず、抑止した理由（over_budget:上限名）を suppressed_inputs に残す",
-    "checkpoint と併用できない（run の指紋に局面ごとの候補モードが入らないため）。engine を1つ以上指定する必要がある"
+    "checkpoint と併用できる。run の指紋に計画の設定と局面ごとの計画（候補モード・教師レベル・見込み）を入れるため、計画が変わった checkpoint は別の run として拒否される（#205）",
+    "engine を1つ以上指定する必要がある"
   ]
 }
 */
