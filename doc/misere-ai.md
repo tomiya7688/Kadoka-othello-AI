@@ -5,12 +5,12 @@
 ## 要約
 
 - 目的: 負けオセロ（石が少ない側が勝ち）専用の評価関数・自己対戦・学習・浅い探索 AI を作る（Parent #158、子 #318〜#325）。標準オセロの評価を符号反転して使わない。
-- 状態: #318〜#325 を `src/misere/` に実装し、`kadoka_misere_variant_tests` と `kadoka_misere_ai_tests` を ctest に登録した。強さの判定のうち、実対局・人間との対局は保留（後述）。
+- 状態: #318〜#325 を `src/misere/` に実装し、`kadoka_misere_variant_tests` と `kadoka_misere_ai_tests` を ctest に登録した。#312 で 10x10 の軽量な学習サンプルと Dataset Recipe を `src/misere/dataset_recipe.*` に追加し、`kadoka_misere_dataset_recipe_tests` を登録した。強さの判定のうち、実対局・人間との対局は保留（後述）。
 - 最終確認日: 2026-12-05
 
 ## 目的と範囲
 
-- 対象は 8x8（v1 の release 対象）。6x6 は規則と自己対戦のテストで確認する。10x10 は範囲外。
+- 対象は 8x8（v1 の release 対象）。6x6 は規則と自己対戦のテストで確認する。10x10 は強さの評価の範囲外だが、学習サンプルと Dataset Recipe は 10x10 だけを対象に作る（#312）。
 - 含む: 規則の識別、特徴量と基準評価、自己対戦、学習（リッジ回帰）、checkpoint、Runtime、浅い Negamax（alpha-beta）、回帰テスト、強さゲート。
 - 含まない: MCTS、ニューラルネット、定石、大規模学習、Creator 側の package 登録。AI Runtime は学習しない。学習結果はモデル JSON として受け取るだけにする。
 
@@ -58,6 +58,18 @@ Game(Misere) ── 自己対戦（#320） ── 学習サンプル ── 統�
 - 行動直前の局面を記録する。合法手が無い手番は強制パスとして `pass_forced` を付け、行動を持たない。
 - `build_training_samples` が目的値を作る。WDL は手番側視点（勝ち +1、引き分け 0、負け −1）、石数目的は `（相手の石数 − 自分の石数）/ 総マス数` で、高いほど有利に揃える。
 - 出所（provenance）として seed・方策・盤面サイズ・規則の版・局番号を残す。
+
+## 10x10 の軽量な学習サンプルと Dataset Recipe（#312）
+
+- 対象: 盤面 10x10 だけ。`src/misere/dataset_recipe.hpp` に置き、Recipe の書式は `kadoka.misere.dataset_recipe.v1`（JSON の key 順は固定）。6x6・8x8 の Recipe と盤面は `validate_recipe` と `validate_samples_against_recipe` が拒否する（混在させない）。
+- 入力の由来（`LightweightSource`）: `self_play` は `generate_misere_games` の自己対戦、`game_record` は既存の Game Record（`kadoka.board_state`・`kadoka.game_aux`）の指し手を負けオセロの規則で再生する。`game_record` の再生は、受理されなかった事象（結果が `accepted` 以外）を読み飛ばし、違法手・手番の不一致・未終局を拒否する。
+- サンプル（`LightweightSample`）は局面の特徴量（手番側視点の `extract_features`）、段階（`phase_index`）、目的値（`wdl`・`disc_diff_target`、`build_training_samples` と同じ規則）、出所（`game_key`・`game_index`・`ply`・強制パス）を持つ。盤面全体は持たない。
+- 分割は局単位。`split_for_game_index` が `is_holdout_game` と同じ規則（`game_index % 5 == 4` は保留）で決める。同じ局の局面は必ず同じ分割に入る。
+- Recipe の hash は JSON の sha256（`recipe_hash`）。`verify_recipe_hash` で保存された hash と照合する。Recipe の内容（盤面・特徴量の版・分割の規則・seed・局数・方策・由来）は全部 hash に入る。
+- 再現性: 同じ Recipe（と棋譜）からは `dataset_fingerprint` が一致する。自己対戦は `DeterministicRng` の seed に依るので、同じ seed・同じ局数で同じ dataset になる。
+- 検査: `validate_samples_against_recipe` は盤面サイズ・`sample_id` の重複・`game_key` の空・段階・`wdl`・`disc_diff_target`・特徴量の有限性・分割の一致・対局数（Recipe の `games`）を確かめる。
+- 未対応（本 Issue の範囲外）: 対局の由来として self-play と Game Record だけを扱う。league・relabel の由来は未実装。`LightweightSource` は self_play と game_record の 2 値だけで、それ以外は Recipe で宣言できない。
+- テスト: `kadoka_misere_dataset_recipe_tests` で、JSON と hash、10x10 以外の拒否、自己対戦の決定性（同じ seed は同じ fingerprint、違う seed は違う）、分割、宣言と実際の不一致、合成の局面の目的値、Game Record の再生と自己対戦の dataset の一致、棋譜の拒否を確認する。実データは使わない。
 
 ## 学習（#321）
 

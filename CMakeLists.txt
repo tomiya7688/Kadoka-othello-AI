@@ -96,6 +96,7 @@ add_library(kadoka_othello_runtime
     src/misere/search.cpp
     src/misere/runtime.cpp
     src/misere/strength.cpp
+    src/misere/dataset_recipe.cpp
 )
 
 add_dependencies(kadoka_othello_runtime kadoka_rule_check)
@@ -1103,6 +1104,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_misere_ai_tests
         COMMAND kadoka_misere_ai_tests
+    )
+
+    add_executable(kadoka_misere_dataset_recipe_tests
+        src/tests/misere_dataset_recipe_tests.cpp
+    )
+
+    target_link_libraries(kadoka_misere_dataset_recipe_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_misere_dataset_recipe_tests
+        COMMAND kadoka_misere_dataset_recipe_tests
     )
 
     add_executable(kadoka_core_state_v2_tests
