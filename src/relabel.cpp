@@ -2723,6 +2723,10 @@ RelabelBatchResult relabel_selected_positions(
     for (const auto& input : selected_inputs) {
         validate_relabel_input(input);
     }
+    // 計測の繰り返し回数は 1 以上が必要である（#204）
+    if (budget.benchmark_engines && budget.benchmark_repetitions == 0) {
+        throw std::invalid_argument("benchmark_repetitions must be at least 1");
+    }
     // engine の metadata を読み込みの前に検査する（#204）
     for (const auto& engine : engines) {
         validate_relabel_engine_spec(engine);
@@ -2761,6 +2765,32 @@ RelabelBatchResult relabel_selected_positions(
         reanalysis_plan_json;
     batch.records.reserve(
         selections.size());
+
+    // 計測（#204）。有効な時は、最初の入力の局面を probe として engine ごとに読み込みと評価の時間を測る。
+    // 計測の評価は記録に使わず、結果（record）には入らない
+    if (budget.benchmark_engines && !selected_inputs.empty()) {
+        const RelabelInput& probe_input = selected_inputs.front();
+        Board probe_board = board_from_core_state(probe_input.position.state);
+        const AIInput probe_ai_input{
+            &probe_board,
+            probe_input.position.state.side_to_move,
+            probe_input.position.state.time,
+            probe_input.position.state.rules,
+        };
+        for (std::size_t engine_index = 0; engine_index < engine_keys.size(); ++engine_index) {
+            const std::string engine_id = manifests[engine_index].id;
+            const EngineBenchmarkReport one = benchmark_engine_pool<LoadedAIPackage>(
+                engine_pool,
+                {engine_keys[engine_index]},
+                budget.benchmark_repetitions,
+                [&](LoadedAIPackage& package) {
+                    const auto engine = package.create_match_instance(MatchAIContext{"", engine_id, 1});
+                    (void)inspect_ai(AIPackage{engine.get()}, probe_ai_input);
+                });
+            batch.engine_benchmark.samples.insert(
+                batch.engine_benchmark.samples.end(), one.samples.begin(), one.samples.end());
+        }
+    }
 
     // checkpoint が無効（既定）の時は従来どおり動く。有効な時だけ計画と上限確認を行う
     const bool checkpoint_enabled =
@@ -3006,23 +3036,8 @@ RelabelBatchResult relabel_selected_positions(
                     engine_index);
 
             // package は run 中に1回だけ読み、以後は pool から再利用する（#204）。
+            // 評価は batch_evaluate の hook を通す。この局面は1件だけを渡し、結果は同じ順で1件返る。
             // 読み込みに失敗した engine はこの局面では使わず、他の engine を続ける
-            std::string pool_error;
-            LoadedAIPackage* package =
-                engine_pool.try_acquire(
-                    engine_keys[engine_index],
-                    pool_error);
-            if (package == nullptr) {
-                if (reported_engine_failures.insert(engine_keys[engine_index]).second) {
-                    batch.engine_failures.push_back(
-                        RelabelEngineFailure{manifest.id, manifest.version, pool_error});
-                }
-                continue;
-            }
-            // 1 局面 1 推論の単位で実体を作る。前の局面の状態を持ち越さない（#444）
-            const auto engine =
-                package->create_match_instance(
-                    MatchAIContext{"", manifest.id, seed});
             // 元の局面が持つ規則の識別子をそのまま AI 入力へ渡す
             const AIInput ai_input{
                 &board,
@@ -3030,14 +3045,40 @@ RelabelBatchResult relabel_selected_positions(
                 input.position.state.time,
                 input.position.state.rules,
             };
+            std::string pool_error;
             const auto engine_start =
                 std::chrono::steady_clock::now();
-            AIInspection inspection =
-                inspect_ai(
-                    AIPackage{engine.get()},
-                    ai_input);
+            const std::vector<AIInspection> inspections =
+                batch_evaluate<AIInspection, LoadedAIPackage, AIInput>(
+                    engine_pool,
+                    engine_keys[engine_index],
+                    std::vector<AIInput>{ai_input},
+                    [&manifest, seed](LoadedAIPackage& package, const std::vector<AIInput>& inputs) {
+                        std::vector<AIInspection> results;
+                        results.reserve(inputs.size());
+                        for (const AIInput& one : inputs) {
+                            // 1 局面 1 推論の単位で実体を作る。前の局面の状態を持ち越さない（#444）
+                            const auto engine =
+                                package.create_match_instance(
+                                    MatchAIContext{"", manifest.id, seed});
+                            results.push_back(
+                                inspect_ai(
+                                    AIPackage{engine.get()},
+                                    one));
+                        }
+                        return results;
+                    },
+                    pool_error);
+            if (inspections.empty()) {
+                if (reported_engine_failures.insert(engine_keys[engine_index]).second) {
+                    batch.engine_failures.push_back(
+                        RelabelEngineFailure{manifest.id, manifest.version, pool_error});
+                }
+                continue;
+            }
             const auto engine_end =
                 std::chrono::steady_clock::now();
+            const AIInspection& inspection = inspections.front();
             ++batch.engine_calls;
 
             RelabelEngineResult engine_result;

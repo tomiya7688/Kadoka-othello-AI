@@ -14,6 +14,7 @@
 #include "kadoka_othello/confidence.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/dataset_pool.hpp"
+#include "kadoka_othello/engine_benchmark.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/relabel_checkpoint.hpp"
 #include "kadoka_othello/relabel_planner.hpp"
@@ -105,6 +106,10 @@ struct RelabelBudget {
     ReanalysisQuota reanalysis_quota{};
     // 計画（plan_relabel_position）で候補モード・教師レベル・予算を決める設定（#205）。無効（空）なら従来どおり candidate_mode を使う
     std::optional<RelabelTeacherPlanPolicy> teacher_plan{};
+    // engine の読み込みと評価の計測（#204）。既定では無効。有効な時は run の前に最初の局面で測る
+    bool benchmark_engines{false};
+    // 計測で1 engine あたり評価を行う回数（1 以上）
+    std::size_t benchmark_repetitions{1};
 };
 
 struct RelabelEngineSpec {
@@ -287,7 +292,8 @@ struct RelabelEngineFailure {
     "engine_package_reuses": "読み込み済みの package を再利用した回数",
     "suppressed_inputs": "重複などで再評価から外した入力の一覧（#208）",
     "reanalysis_plan_json": "再評価計画の provenance 付き JSON（理由・推定値・枠の段階）（#208）",
-    "plan_telemetry": "teacher_plan 有効時の、見込みと実績の合計（無効時は空の値）（#205）"
+    "plan_telemetry": "teacher_plan 有効時の、見込みと実績の合計（無効時は空の値）（#205）",
+    "engine_benchmark": "benchmark_engines 有効時の engine ごとの読み込みと評価の計測（無効時は空）（#204）"
   },
   "補足": [
     "checkpoint が無効な時、checkpoint_status は disabled で、他の checkpoint 関連の欄は空または 0"
@@ -327,6 +333,8 @@ struct RelabelBatchResult {
     std::string reanalysis_plan_json;
     // teacher_plan を有効にした時の、局面ごとの見込みと実績の合計（#205）
     RelabelCostTelemetry plan_telemetry;
+    // benchmark_engines を有効にした時の engine ごとの読み込みと評価の計測（#204）。無効なら空
+    EngineBenchmarkReport engine_benchmark;
 };
 
 /*

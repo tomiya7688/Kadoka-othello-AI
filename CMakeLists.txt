@@ -169,6 +169,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/kadoka_othello/relabel_checkpoint_file.cpp
         src/kadoka_othello/position_source.cpp
         src/kadoka_othello/engine_pool.cpp
+        src/kadoka_othello/external_engine_adapter.cpp
         src/kadoka_othello/relabel_planner.cpp
         src/kadoka_othello/exact_handoff.cpp
         src/kadoka_othello/relabel_record_schema.cpp
@@ -1424,6 +1425,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_engine_pool_tests
             COMMAND kadoka_engine_pool_tests
+        )
+
+        add_executable(kadoka_external_engine_adapter_tests
+            src/tests/external_engine_adapter_tests.cpp
+        )
+
+        target_link_libraries(kadoka_external_engine_adapter_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_external_engine_adapter_tests
+            COMMAND kadoka_external_engine_adapter_tests
         )
 
         add_executable(kadoka_relabel_planner_tests

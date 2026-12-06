@@ -1104,6 +1104,62 @@ bool has_provenance_containing(
         });
 }
 
+// 計測（benchmark_engines）は記録を変えず、engine ごとに計測を1件ずつ残し、読み込みは1回だけ行う（#204）
+void test_engine_benchmark_connects_to_runner(
+    const std::string& random_manifest,
+    const std::string& obake_manifest) {
+    BaselineConfidenceCalculator calculator;
+    const auto confidence_parameters = default_confidence_board_parameters();
+    const auto relabel_parameters = default_relabel_board_parameters();
+    const RelabelInput input = make_initial_input(8, "01ARZ3NDEKTSV4RRFFQ69G5FB4", "benchmark-dataset");
+    const std::vector<RelabelEngineSpec> engines = {
+        make_engine(random_manifest, 2001, 1800.0, 60.0, "mode=random-control"),
+        make_engine(obake_manifest, 2002, 1200.0, 180.0, "mode=character-reference"),
+    };
+
+    RelabelBudget budget;
+    budget.max_positions = 1;
+    budget.max_engine_calls = 4;
+    budget.enable_exact_endgame = false;
+
+    // 計測なし（既定）の基準
+    const RelabelBatchResult plain = relabel_positions(
+        {input}, engines, calculator, confidence_parameters, relabel_parameters, budget, 888);
+    KADOKA_REQUIRE(plain.engine_benchmark.samples.empty());
+
+    // 計測ありの run。記録と engine 呼び出し数は計測なしと同じで、計測は engine ごとに1件
+    budget.benchmark_engines = true;
+    budget.benchmark_repetitions = 2;
+    const RelabelBatchResult measured = relabel_positions(
+        {input}, engines, calculator, confidence_parameters, relabel_parameters, budget, 888);
+    KADOKA_REQUIRE(measured.records.size() == plain.records.size());
+    KADOKA_REQUIRE(measured.engine_calls == plain.engine_calls);
+    KADOKA_REQUIRE(measured.records.front().engines.size() == plain.records.front().engines.size());
+    for (std::size_t i = 0; i < plain.records.front().engines.size(); ++i) {
+        KADOKA_REQUIRE(measured.records.front().engines[i].selected_move ==
+                       plain.records.front().engines[i].selected_move);
+    }
+    KADOKA_REQUIRE(measured.engine_benchmark.samples.size() == 2);
+    for (const EngineBenchmarkSample& sample : measured.engine_benchmark.samples) {
+        KADOKA_REQUIRE(!sample.failed);
+        KADOKA_REQUIRE(sample.evaluations == 2);
+        KADOKA_REQUIRE(sample.engine_key.find('@') != std::string::npos);
+    }
+    // 読み込みは計測の時に1回ずつ。本番の run は pool から再利用する
+    KADOKA_REQUIRE(measured.engine_package_loads == 2);
+    KADOKA_REQUIRE(measured.engine_package_reuses >= 2);
+
+    // 計測の繰り返し回数 0 は拒否する
+    budget.benchmark_repetitions = 0;
+    bool rejected = false;
+    try {
+        (void)relabel_positions({input}, engines, calculator, confidence_parameters, relabel_parameters, budget, 888);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
 // 計画（teacher_plan）が教師レベル・予算・候補モードを決め、実行と記録に反映する（#205）
 void test_teacher_plan_drives_runner(
     const std::string& random_manifest,
@@ -1751,6 +1807,9 @@ int main(int argc, char** argv) {
     test_6_8_10_common_interface(
         random_manifest);
     test_checkpoint_resume_suite();
+    test_engine_benchmark_connects_to_runner(
+        random_manifest,
+        obake_manifest);
     test_teacher_plan_drives_runner(
         random_manifest,
         obake_manifest);

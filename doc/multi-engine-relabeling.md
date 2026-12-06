@@ -78,7 +78,21 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 - `benchmark_engine_pool()` は、key ごとに読み込みの時間（読み込み済みなら再利用の時間）と、評価 1 回ごとの時間を測る。読み込みに失敗した key は評価せず、失敗として残す。結果は `EngineBenchmarkReport`（key の順）。時間は steady_clock で測り、合否の閾値には使わない。
 - `batch_evaluate<Result>()` は、1 つの engine に局面の列を一度に渡す差し込み口（hook）を呼ぶ。結果は局面と同じ順で、数が違えば拒否する。読み込みに失敗した engine は hook を呼ばず、理由を `error` に残す。
 
-外部 engine（Edax 等）は、この hook（局面の列 → 評価の列）の実装として後から差し込む。ライセンスの確認が済むまで実装は入れない。今回は枠（差し込み口）だけを作り、relabel の runner は従来どおり局面ごとに評価する。
+- runner への接続（#204）: `RelabelBudget::benchmark_engines`（既定は無効）を有効にすると、run の前に最初の入力の局面を probe として `benchmark_engine_pool()` で engine ごとに読み込みと評価を測り、`RelabelBatchResult::engine_benchmark` に残す。計測の評価は記録に入らず、計測の有無で記録・engine 呼び出し数は変わらない（テスト `test_engine_benchmark_connects_to_runner`）。`benchmark_repetitions` は 1 以上（0 は拒否）。
+- 評価の経路（#204）: runner は engine の評価を `batch_evaluate()` の hook 経由で行う。ただし局面の順序と checkpoint の制御を保つため、hook には毎回 1 局面だけを渡す。複数局面をまとめて渡す利点は、外部 engine の枠（下記）で使う。
+- 計測は時間を測るだけで、合否の閾値に使わない（CI の揺れのため）。
+
+### 外部 engine の枠（#204）
+
+- 実装: `src/kadoka_othello/external_engine_adapter.*`。`run_external_engine_batch(spec, requests)` は、局面を1行ずつ作業用フォルダの入力ファイルへ書き、`command` に入力ファイルを渡して実行し、標準出力を読む。出力は局面と同じ行数で、`row col score`（手）または `pass score`（パス）の形式とする。合法でない手・行数の違い・形式の誤りは拒否する。
+- 安全側の既定: `ExternalEngineSpec::license_confirmed` が偽なら、枠があっても実行せず拒否する。入出力ファイルは `work_dir` に置き、リポジトリの中には置かない。
+- ライセンス確認（2026-12-06、上流リポジトリ `abulmo/edax-reversi` の master の LICENSE を直接読んだ）: GNU GPL version 3。SPDX は `GPL-3.0-only` と書かれていないため、利用時は `GPL-3.0-or-later` か `GPL-3.0-only` かを上流の表記で確かめる。本リポジトリはバイナリ・評価データを含めず、Edax を再配布しない。
+- 検証手順（Edax を実際に動かす時の手順。今回は実行していない）:
+  1. Edax のソースを作業用フォルダ（リポジトリの外）へ取得し、その LICENSE の版を確かめる。
+  2. Edax を作業用フォルダでビルドし、評価データも作業用フォルダにだけ置く。
+  3. 入力の行（`盤面 手番`）を Edax の入出力に変換する薄いラッパーを作業用フォルダに置き、`command` にそのラッパーを指定する。
+  4. `license_confirmed = true` とし、初期局面の合法手だけを使う小さい入力で `run_external_engine_batch()` を呼び、結果の形式と手の合法性を確かめる。
+- 今回の状態: 枠と fake engine による検査（`kadoka_external_engine_adapter_tests`）までを作った。Edax の実行は行っていない（ビルドとデータの準備が作業用フォルダに要るため）。
 
 ## Relabel planner（#205）
 
