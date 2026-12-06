@@ -86,13 +86,14 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 
 - 実装: `src/kadoka_othello/external_engine_adapter.*`。`run_external_engine_batch(spec, requests)` は、局面を1行ずつ作業用フォルダの入力ファイルへ書き、`command` に入力ファイルを渡して実行し、標準出力を読む。出力は局面と同じ行数で、`row col score`（手）または `pass score`（パス）の形式とする。合法でない手・行数の違い・形式の誤りは拒否する。
 - 安全側の既定: `ExternalEngineSpec::license_confirmed` が偽なら、枠があっても実行せず拒否する。入出力ファイルは `work_dir` に置き、リポジトリの中には置かない。
-- ライセンス確認（2026-12-06、上流リポジトリ `abulmo/edax-reversi` の master の LICENSE を直接読んだ）: GNU GPL version 3。SPDX は `GPL-3.0-only` と書かれていないため、利用時は `GPL-3.0-or-later` か `GPL-3.0-only` かを上流の表記で確かめる。本リポジトリはバイナリ・評価データを含めず、Edax を再配布しない。
-- 検証手順（Edax を実際に動かす時の手順。今回は実行していない）:
-  1. Edax のソースを作業用フォルダ（リポジトリの外）へ取得し、その LICENSE の版を確かめる。
-  2. Edax を作業用フォルダでビルドし、評価データも作業用フォルダにだけ置く。
-  3. 入力の行（`盤面 手番`）を Edax の入出力に変換する薄いラッパーを作業用フォルダに置き、`command` にそのラッパーを指定する。
-  4. `license_confirmed = true` とし、初期局面の合法手だけを使う小さい入力で `run_external_engine_batch()` を呼び、結果の形式と手の合法性を確かめる。
-- 今回の状態: 枠と fake engine による検査（`kadoka_external_engine_adapter_tests`）までを作った。Edax の実行は行っていない（ビルドとデータの準備が作業用フォルダに要るため）。
+- ライセンス確認（2026-12-06、上流リポジトリ `abulmo/edax-reversi`）: 同梱の LICENSE は GNU GPL version 3 の本文。一方でソースの冒頭（`src/intro.h`）は「GNU General Public License の version 2、または（任意で）それ以降の版」と書いている。SPDX の表記は断定できないため、利用者が上流の表記を確かめて `license_spdx` を決める。本リポジトリはバイナリ・評価データを含めず、Edax を再配布しない。
+- 検証手順（2026-12-06 に実行済み。作業用フォルダは `scratchpad/edax` の下だけ）:
+  1. 上流を作業用フォルダへ取得する（`git clone --depth 1`、取得元の commit は `786421f`）。
+  2. `src/` で `make build ARCH=native COMP=gcc OS=linux` を実行し、`bin/lEdax-native` を作る（clang が使われた）。評価データは上流の `bin/data/eval.dat` を作業用フォルダにだけ置く。
+  3. 入力の行（`盤面 手番`）を Edax の `setboard` と `hint 1` に変換する薄いラッパーを `tools/edax_wrapper.py` に置く。Edax の表記は盤の絶対色（X が黒、O が白）で、手番を後ろに書けば白番でも盤を反転させずに読める（確かめ済み）。
+  4. `license_confirmed = true` の `ExternalEngineSpec` で `run_external_engine_batch()` を呼ぶ。
+- 実行結果: 8x8 の3局面（初期局面・黒番、白番の中盤、黒番の中盤）を Edax が読み、`row col score` の形式で返した（`(2,3) -4`、`(1,3) 12`、`(2,3) 35`）。アダプタが合法性と行数を検査して通した。6x6 の局面は Edax の対象外で、ラッパーが拒否し、アダプタが「外部 engine の実行に失敗」として報告した（盤を 8x8 として読ませると盤の外の手を返すため、拒否が必要）。
+- 残る制限: Edax は 8x8 専用。6x6・10x10 の局面は外部 engine では評価できない（別の engine が要る）。Edax の探索は深さ固定（`EDAX_LEVEL`、既定 4）で、計測時間は局面ごとに変わる。
 
 ## Relabel planner（#205）
 
