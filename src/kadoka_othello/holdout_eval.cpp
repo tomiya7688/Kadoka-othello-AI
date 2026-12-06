@@ -2,9 +2,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
 
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/strong_search.hpp"
@@ -60,13 +65,201 @@ int terminal_disc_difference(const Board& board, Player perspective) {
         static_cast<int>(board.count(to_cell(opponent(perspective))));
 }
 
+// 置換表の大きさの上限。超えたら全て消す（ノード数で決まるため決定的）（#207）
+constexpr std::size_t kExactTableLimit = std::size_t{1} << 22;
+
 /*
 {
-  "責務": { "ExactContext": "厳密読みの探索中のノード数とノード上限を保持する" },
+  "責務": { "ExactKey": "置換表の鍵。盤面を D4 対称の代表形にそろえ、手番と直前パスの有無を含める（#207）" },
+  "フィールド": {
+    "black": "黒石のビット。マスの index（row * size + col）を 64 ビット 2 語で表す",
+    "white": "白石のビット（black と同じ表し方）",
+    "side": "手番（黒なら 1、白なら 2）",
+    "previous_pass": "直前の手がパスだったか"
+  },
+  "補足": ["盤の一辺が 11 まで（121 マス）の盤面に対応する。対称変換の代表形は、対称な局面を同じ鍵にする"]
+}
+*/
+struct ExactKey {
+    std::array<std::uint64_t, 2> black{};
+    std::array<std::uint64_t, 2> white{};
+    std::uint8_t side{};
+    bool previous_pass{};
+
+    bool operator==(const ExactKey& other) const noexcept {
+        return black == other.black && white == other.white && side == other.side &&
+            previous_pass == other.previous_pass;
+    }
+};
+
+/*
+{
+  "責務": { "ExactKeyHash": "ExactKey を置換表の添字に使うハッシュ値にする（#207）" },
+  "処理": ["各ビット語を splitmix64 で順に混ぜ、手番と直前パスを最後に混ぜる"],
+  "引数": { "key": "ハッシュする鍵" },
+  "戻り値": { "size_t": "ハッシュ値（同じ鍵なら同じ値）" }
+}
+*/
+struct ExactKeyHash {
+    std::size_t operator()(const ExactKey& key) const noexcept {
+        std::uint64_t hash = splitmix64(key.black[0]);
+        hash = splitmix64(hash ^ key.black[1]);
+        hash = splitmix64(hash ^ key.white[0]);
+        hash = splitmix64(hash ^ key.white[1]);
+        const std::uint64_t flags = (static_cast<std::uint64_t>(key.side) << 1U) |
+            (key.previous_pass ? 1U : 0U);
+        return static_cast<std::size_t>(splitmix64(hash ^ flags));
+    }
+};
+
+/*
+{
+  "責務": { "ExactBounds": "置換表に保存する局面の値の範囲（下限と上限）と最善手を保持する（#207）" },
+  "フィールド": {
+    "lower": "真の値の下限",
+    "upper": "真の値の上限（下限と等しければ厳密値）",
+    "best_index": "下限を作った最善手の、代表形の盤での index（row * size + col）。無ければ -1。並べ替えの先頭に使う"
+  }
+}
+*/
+struct ExactBounds {
+    int lower{std::numeric_limits<int>::min() / 2};
+    int upper{std::numeric_limits<int>::max() / 2};
+    int best_index{-1};
+};
+
+/*
+{
+  "責務": { "ExactChild": "根以外の探索で、指した後の局面と並べ替えの情報を保持する（#207）" },
+  "フィールド": {
+    "move": "指した手",
+    "board": "指した後の盤面",
+    "opponent_mobility": "指した後の相手の合法手の数（並べ替えの基準）",
+    "canonical_index": "その手を代表形の盤へ写した時の index（置換表の最善手と比べる）"
+  }
+}
+*/
+struct ExactChild {
+    Position move;
+    Board board;
+    std::size_t opponent_mobility{};
+    int canonical_index{-1};
+};
+
+/*
+{
+  "責務": { "ExactKeyed": "置換表の鍵と、その鍵を作った対称変換の番号を組にして保持する（#207）" },
+  "フィールド": {
+    "key": "代表形の鍵",
+    "transform": "代表形を作った D4 対称変換の番号（0 から 7）"
+  }
+}
+*/
+struct ExactKeyed {
+    ExactKey key;
+    int transform{0};
+};
+
+/*
+{
+  "責務": { "transform_position": "盤の D4 対称変換（8 通り）の1つで、マスの位置を写す（#207）" },
+  "処理": [
+    "bit 0 が立っていれば行を反転し、bit 1 が立っていれば列を反転する",
+    "bit 2 が立っていれば、先に行と列を入れ替える"
+  ],
+  "引数": {
+    "position": "写す前のマス",
+    "size": "盤の一辺",
+    "transform": "変換の番号（0 から 7）"
+  },
+  "戻り値": { "Position": "写した後のマス" }
+}
+*/
+Position transform_position(Position position, std::size_t size, int transform) {
+    std::size_t row = position.row;
+    std::size_t col = position.col;
+    if ((transform & 4) != 0) {
+        std::swap(row, col);
+    }
+    if ((transform & 1) != 0) {
+        row = size - 1 - row;
+    }
+    if ((transform & 2) != 0) {
+        col = size - 1 - col;
+    }
+    return Position{row, col};
+}
+
+/*
+{
+  "責務": { "make_exact_key": "局面の置換表の鍵を、D4 対称の 8 通りのうち最小の代表形で作る（#207）" },
+  "処理": [
+    "盤の石を黒と白のビットに直す",
+    "8 通りの対称変換で写した鍵を作り、黒・白のビットの辞書順で最小のものを採る",
+    "手番と直前パスの有無は変換しないので、そのまま鍵に入れる"
+  ],
+  "引数": {
+    "board": "盤面",
+    "side": "手番",
+    "previous_pass": "直前の手がパスだったか"
+  },
+  "戻り値": { "ExactKeyed": "代表形の鍵と、それを作った対称変換の番号" },
+  "エラー": { "std::logic_error": "盤が 121 マスを超える（鍵のビットに入らない）" },
+  "補足": ["値（手番側から見た石数差）は盤の対称変換で変わらないので、対称な局面は同じ置換表の値を共有できる"]
+}
+*/
+ExactKeyed make_exact_key(const Board& board, Player side, bool previous_pass) {
+    const std::size_t size = board.size();
+    if (size * size > 2 * 64) {
+        throw std::logic_error("exact key received a board larger than 121 cells");
+    }
+    struct Stone {
+        Position position;
+        bool black;
+    };
+    std::vector<Stone> stones;
+    for (std::size_t row = 0; row < size; ++row) {
+        for (std::size_t col = 0; col < size; ++col) {
+            const Cell cell = board.at(Position{row, col});
+            if (cell == Cell::Black) {
+                stones.push_back(Stone{Position{row, col}, true});
+            } else if (cell == Cell::White) {
+                stones.push_back(Stone{Position{row, col}, false});
+            }
+        }
+    }
+
+    ExactKeyed best;
+    bool has_best = false;
+    for (int transform = 0; transform < 8; ++transform) {
+        ExactKey candidate;
+        candidate.side = static_cast<std::uint8_t>(side == Player::Black ? 1 : 2);
+        candidate.previous_pass = previous_pass;
+        for (const Stone& stone : stones) {
+            const Position moved = transform_position(stone.position, size, transform);
+            const std::size_t index = moved.row * size + moved.col;
+            auto& words = stone.black ? candidate.black : candidate.white;
+            words[index / 64] |= std::uint64_t{1} << (index % 64);
+        }
+        const auto order_key = [](const ExactKey& key) {
+            return std::make_tuple(key.black[0], key.black[1], key.white[0], key.white[1]);
+        };
+        if (!has_best || order_key(candidate) < order_key(best.key)) {
+            best = ExactKeyed{candidate, transform};
+            has_best = true;
+        }
+    }
+    return best;
+}
+
+/*
+{
+  "責務": { "ExactContext": "厳密読みの探索中のノード数・ノード上限・置換表を保持する（#207）" },
   "フィールド": {
     "max_nodes": "ノード上限",
     "nodes": "これまでに使ったノード数",
-    "exhausted": "上限に達して打ち切ったか"
+    "exhausted": "上限に達して打ち切ったか",
+    "table": "置換表。局面の鍵から、その局面の値の下限と上限を引く"
   }
 }
 */
@@ -74,6 +267,7 @@ struct ExactContext {
     std::uint64_t max_nodes{};
     std::uint64_t nodes{};
     bool exhausted{false};
+    std::unordered_map<ExactKey, ExactBounds, ExactKeyHash> table;
 };
 
 /*
@@ -94,29 +288,34 @@ bool exact_budget_available(ExactContext& context) {
 
 /*
 {
-  "責務": { "exact_search": "手番側の視点で、終局までの石数差を全窓の alpha-beta で求める" },
+  "責務": { "exact_negamax": "手番側の視点で、終局までの石数差を置換表付きの negamax（alpha-beta）で求める（#207）" },
   "処理": [
     "手番側に合法手が無い時は、相手も打てない（または直前がパス）なら終局とし、石数差を返す。そうでなければパスして相手番にする",
-    "合法手を順に指し、最大（手番側）か最小（相手側）を取る",
-    "上限に達したら空を返して全体を打ち切る"
+    "置換表に窓の外で決まる値があれば、探索せずにその値を返す",
+    "合法手を、指した後に相手の合法手が少ない順に並べる（同数なら盤のマス順で安定）",
+    "並べた順に指し、最大を取る。窓が閉じたら打ち切る",
+    "求めた値が窓のどちら側かで、下限・上限・厳密値のいずれかを置換表に書く"
   ],
   "引数": {
     "board": "現在の盤面",
-    "side_to_move": "現在の手番",
-    "perspective": "値を見る側（根の手番側）",
+    "side": "現在の手番（値の視点）",
     "previous_pass": "直前の手がパスだったか",
     "alpha": "下限の窓",
     "beta": "上限の窓",
-    "context": "ノード数と上限"
+    "context": "ノード数・上限・置換表"
   },
-  "戻り値": { "optional<int>": "石数差。打ち切りの時は空" },
-  "エラー": { "std::logic_error": "生成した合法手が適用できない（実装の不整合）" }
+  "戻り値": { "optional<int>": "手番側から見た石数差。打ち切りの時は空" },
+  "副作用": { "context": "ノード数を増やし、置換表に値の範囲を書き込む" },
+  "エラー": { "std::logic_error": "生成した合法手が適用できない（実装の不整合）" },
+  "補足": [
+    "置換表の値は窓の外では範囲にすぎない（fail-soft）。範囲の意味を崩さないよう、窓の元の値で判定して書く",
+    "置換表が上限に達したら全て消す（ノード数で決まるので決定的）"
+  ]
 }
 */
-std::optional<int> exact_search(
+std::optional<int> exact_negamax(
     const Board& board,
-    Player side_to_move,
-    Player perspective,
+    Player side,
     bool previous_pass,
     int alpha,
     int beta,
@@ -126,55 +325,124 @@ std::optional<int> exact_search(
     }
     ++context.nodes;
 
-    const auto legal = rules::legal_moves(board, side_to_move);
+    const Player opp = opponent(side);
+    const auto legal = rules::legal_moves(board, side);
     if (legal.empty()) {
-        if (previous_pass || !rules::has_legal_move(board, opponent(side_to_move))) {
-            return terminal_disc_difference(board, perspective);
+        if (previous_pass || !rules::has_legal_move(board, opp)) {
+            return terminal_disc_difference(board, side);
         }
-        return exact_search(
-            board,
-            opponent(side_to_move),
-            perspective,
-            true,
-            alpha,
-            beta,
-            context);
-    }
-
-    const bool maximizing = side_to_move == perspective;
-    int best = maximizing ? std::numeric_limits<int>::min()
-                          : std::numeric_limits<int>::max();
-
-    for (const Position move : legal) {
-        Board child = board;
-        if (!rules::apply_move(child, move, side_to_move)) {
-            throw std::logic_error("exact search received an illegal generated move");
-        }
-        const auto child_value = exact_search(
-            child,
-            opponent(side_to_move),
-            perspective,
-            false,
-            alpha,
-            beta,
-            context);
-        if (!child_value) {
+        const auto passed = exact_negamax(board, opp, true, -beta, -alpha, context);
+        if (!passed) {
             return std::nullopt;
         }
-        if (maximizing) {
-            best = std::max(best, *child_value);
-            alpha = std::max(alpha, best);
-        } else {
-            best = std::min(best, *child_value);
-            beta = std::min(beta, best);
+        return -*passed;
+    }
+
+    const ExactKeyed keyed = make_exact_key(board, side, previous_pass);
+    const ExactKey& key = keyed.key;
+    int hint_index = -1;
+    const auto found = context.table.find(key);
+    if (found != context.table.end()) {
+        const ExactBounds& known = found->second;
+        if (known.lower >= beta) {
+            return known.lower;
         }
+        if (known.upper <= alpha) {
+            return known.upper;
+        }
+        if (known.lower == known.upper) {
+            return known.lower;
+        }
+        hint_index = known.best_index;
+    }
+
+    // 指した後の相手の合法手が少ない順に並べる（相手を早く詰ませる手を先に読む）
+    std::vector<ExactChild> children;
+    children.reserve(legal.size());
+    for (const Position move : legal) {
+        Board child = board;
+        if (!rules::apply_move(child, move, side)) {
+            throw std::logic_error("exact search received an illegal generated move");
+        }
+        const std::size_t mobility = rules::legal_moves(child, opp).size();
+        const Position canonical = transform_position(move, board.size(), keyed.transform);
+        children.push_back(ExactChild{move, std::move(child), mobility,
+            static_cast<int>(canonical.row * board.size() + canonical.col)});
+    }
+    // 置換表の最善手を先頭にし、残りは相手の合法手が少ない順に並べる（同数なら盤のマス順で安定）
+    std::stable_sort(children.begin(), children.end(), [hint_index](const ExactChild& lhs, const ExactChild& rhs) {
+        const bool lhs_hint = lhs.canonical_index == hint_index;
+        const bool rhs_hint = rhs.canonical_index == hint_index;
+        if (lhs_hint != rhs_hint) {
+            return lhs_hint;
+        }
+        return lhs.opponent_mobility < rhs.opponent_mobility;
+    });
+
+    const int alpha_original = alpha;
+    const int beta_original = beta;
+    int best = std::numeric_limits<int>::min() / 2;
+    int best_canonical = -1;
+    bool first = true;
+    for (const ExactChild& child : children) {
+        int value = 0;
+        if (first) {
+            // 最善と見込む最初の手は全窓で読む
+            const auto child_value = exact_negamax(child.board, opp, false, -beta, -alpha, context);
+            if (!child_value) {
+                return std::nullopt;
+            }
+            value = -*child_value;
+            first = false;
+        } else {
+            // 2 手目以降は、alpha を上回るかだけを狭い窓で確かめる（PVS）
+            const auto probe = exact_negamax(child.board, opp, false, -alpha - 1, -alpha, context);
+            if (!probe) {
+                return std::nullopt;
+            }
+            value = -*probe;
+            // 狭い窓で alpha を上回り、かつ窓の中なら、その手だけ全窓で読み直して正確な値を取る
+            if (value > alpha && value < beta) {
+                const auto exact_child = exact_negamax(child.board, opp, false, -beta, -alpha, context);
+                if (!exact_child) {
+                    return std::nullopt;
+                }
+                value = -*exact_child;
+            }
+        }
+        if (value > best) {
+            best = value;
+            best_canonical = child.canonical_index;
+        }
+        alpha = std::max(alpha, best);
         if (beta <= alpha) {
             break;
         }
     }
+
+    // 窓に対する結果で、下限・上限・厳密値のどれを書くかを決める（元の窓で判定する）
+    ExactBounds bounds{std::numeric_limits<int>::min() / 2, std::numeric_limits<int>::max() / 2};
+    if (best <= alpha_original) {
+        bounds.upper = best;
+    } else if (best >= beta_original) {
+        bounds.lower = best;
+        bounds.best_index = best_canonical;
+    } else {
+        bounds.lower = best;
+        bounds.upper = best;
+        bounds.best_index = best_canonical;
+    }
+    if (context.table.size() >= kExactTableLimit) {
+        context.table.clear();
+    }
+    ExactBounds& slot = context.table[key];
+    slot.lower = std::max(slot.lower, bounds.lower);
+    slot.upper = std::min(slot.upper, bounds.upper);
+    if (bounds.best_index >= 0) {
+        slot.best_index = bounds.best_index;
+    }
     return best;
 }
-
 }  // namespace
 
 /*
@@ -347,7 +615,7 @@ ExactRootResult solve_exact_root(const CoreState& state, std::uint64_t max_nodes
         return result;
     }
 
-    ExactContext context{max_nodes, 0, false};
+    ExactContext context{max_nodes, 0, false, {}};
     constexpr int kFullLow = std::numeric_limits<int>::min() / 2;
     constexpr int kFullHigh = std::numeric_limits<int>::max() / 2;
     bool complete = true;
@@ -356,10 +624,10 @@ ExactRootResult solve_exact_root(const CoreState& state, std::uint64_t max_nodes
         if (!rules::apply_move(child, move, state.side_to_move)) {
             throw std::logic_error("exact root received an illegal candidate");
         }
-        const auto value = exact_search(
+        // 子局面は相手番。返る値は相手の視点なので、根の手番側の視点に直す
+        const auto value = exact_negamax(
             child,
             opponent(state.side_to_move),
-            state.side_to_move,
             false,
             kFullLow,
             kFullHigh,
@@ -368,7 +636,7 @@ ExactRootResult solve_exact_root(const CoreState& state, std::uint64_t max_nodes
             complete = false;
             break;
         }
-        result.moves.push_back(ExactMoveValue{move, *value});
+        result.moves.push_back(ExactMoveValue{move, -*value});
     }
 
     result.nodes = context.nodes;

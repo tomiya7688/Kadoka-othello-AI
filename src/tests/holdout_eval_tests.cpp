@@ -482,6 +482,43 @@ void test_reference_teacher_is_legal_and_deterministic() {
     KADOKA_REQUIRE(!holdout::reference_teacher_move(make_state(full, Player::Black), 2).has_value());
 }
 
+/*
+{
+  "責務": { "test_exact_6x6_matches_naive_search": "6x6 の中盤の局面で、置換表と並べ替えを使った厳密読みが素朴な全探索と一致することを確かめる（#207）" },
+  "処理": ["固定 seed の合法手列で残り10マス以下にした局面で、全合法手の値を素朴な全探索と比べる"]
+}
+*/
+void test_exact_6x6_matches_naive_search() {
+    std::mt19937 rng(20260607U);
+    std::size_t checked = 0;
+    for (int game = 0; game < 40; ++game) {
+        Board board(6);
+        board.reset();
+        Player side = Player::Black;
+        while (holdout::count_empties(make_state(board, side)) > 10) {
+            const auto legal = rules::legal_moves(board, side);
+            if (legal.empty()) {
+                if (!rules::has_legal_move(board, opponent(side))) break;
+                side = opponent(side);
+                continue;
+            }
+            rules::apply_move(board, legal[rng() % legal.size()], side);
+            side = opponent(side);
+        }
+        if (rules::legal_moves(board, side).empty()) continue;
+        const holdout::ExactRootResult result =
+            holdout::solve_exact_root(make_state(board, side), 10000000);
+        KADOKA_REQUIRE(result.completed);
+        for (const holdout::ExactMoveValue& value : result.moves) {
+            Board child = board;
+            rules::apply_move(child, value.move, side);
+            KADOKA_REQUIRE(value.disc_difference == naive_value(child, opponent(side), false, side));
+        }
+        ++checked;
+    }
+    KADOKA_REQUIRE(checked >= 10);
+}
+
 }  // namespace
 
 int main() {
@@ -495,6 +532,7 @@ int main() {
     test_exact_single_move_value();
     test_exact_matches_naive_search();
     test_exact_budget_is_reported();
+    test_exact_6x6_matches_naive_search();
     test_exact_root_without_moves_is_complete_and_empty();
     test_score_teacher_move_cases();
     test_summary_counts_and_rates();
