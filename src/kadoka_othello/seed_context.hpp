@@ -21,6 +21,10 @@ inline constexpr std::string_view kSeedPurposeRandomAI = "random_ai";
 inline constexpr std::string_view kSeedPurposeOpeningChoice = "opening_choice";
 // 有段者型 AI の候補手の weighted 選択（#331）。対局・手ごとに 1 つの stream を使う
 inline constexpr std::string_view kSeedPurposeCandidateChoice = "candidate_choice";
+// simple learning の学習 run の用途（#314）。同じ root seed でも stream を共有しない
+inline constexpr std::string_view kSeedPurposeParameterInit = "parameter_init";
+inline constexpr std::string_view kSeedPurposeDatasetShuffle = "dataset_shuffle";
+inline constexpr std::string_view kSeedPurposeMinibatchSampling = "minibatch_sampling";
 
 // 現在の導出規則の版。v1 の値を変えたら版を上げる
 inline constexpr std::uint32_t kSeedDerivationVersion = 1;

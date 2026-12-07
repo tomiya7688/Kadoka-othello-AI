@@ -290,11 +290,32 @@ TrainReport train(
     return report;
 }
 
-std::vector<TrainingExample> make_synthetic_examples(std::uint64_t seed, std::size_t games) {
+void validate_training_example(const TrainingExample& example) {
+    validate_example(example);
+}
+
+double train_one_example(
+    Network& network,
+    const TrainingExample& example,
+    float learning_rate,
+    float value_loss_weight) {
+    if (!std::isfinite(learning_rate) || learning_rate <= 0.0f) {
+        throw std::invalid_argument("学習率は 0 より大きく有限でなければならない");
+    }
+    if (!std::isfinite(value_loss_weight) || value_loss_weight < 0.0f) {
+        throw std::invalid_argument("value 損失の重みは 0 以上の有限値でなければならない");
+    }
+    validate_example(example);
+    return sgd_step(network, example, learning_rate, value_loss_weight);
+}
+
+std::vector<std::vector<TrainingExample>> make_synthetic_games(std::uint64_t seed, std::size_t games) {
     SplitMix64 rng{seed};
-    std::vector<TrainingExample> examples;
+    std::vector<std::vector<TrainingExample>> all_games;
+    all_games.reserve(games);
 
     for (std::size_t game = 0; game < games; ++game) {
+        std::vector<TrainingExample> examples;
         Board board(kBoardSize10);
         board.reset();
         Player side = Player::Black;
@@ -331,6 +352,16 @@ std::vector<TrainingExample> make_synthetic_examples(std::uint64_t seed, std::si
             examples.push_back(make_training_example(
                 position.board, position.side, position.best, static_cast<double>(wdl)));
         }
+        all_games.push_back(std::move(examples));
+    }
+    return all_games;
+}
+
+std::vector<TrainingExample> make_synthetic_examples(std::uint64_t seed, std::size_t games) {
+    // 局ごとの例を連結する（乱数の進み方は make_synthetic_games と同じ）
+    std::vector<TrainingExample> examples;
+    for (std::vector<TrainingExample>& game : make_synthetic_games(seed, games)) {
+        examples.insert(examples.end(), game.begin(), game.end());
     }
     return examples;
 }

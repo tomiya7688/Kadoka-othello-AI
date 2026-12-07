@@ -22,14 +22,18 @@ inline constexpr std::size_t kArtifactSizeLimitBytes = 1024 * 1024;
 
 /*
 {
-  "責務": { "ArtifactMetadata": "モデルの識別名と学習の記録（seed・件数・更新数）を保持する（#313）" },
+  "責務": { "ArtifactMetadata": "モデルの識別名と学習の記録（seed・件数・更新数・学習 run の識別子）を保持する（#313・#314）" },
   "フィールド": {
     "model_id": "モデルの識別名（空は不可）",
     "init_seed": "重みの初期化に使った seed",
     "training_seed": "学習の shuffle に使った seed（学習していなければ 0）",
     "training_examples": "学習に使った例の数",
-    "training_updates": "重みを更新した回数"
-  }
+    "training_updates": "重みを更新した回数",
+    "trainer_version": "学習 run を作った trainer の版（空なら学習 run から作っていない・#313 の artifact）",
+    "run_id": "学習 run の短い識別子（run fingerprint の先頭 16 桁）。空なら未設定",
+    "run_fingerprint": "学習 run の fingerprint（sha256:<64桁>）。空なら未設定"
+  },
+  "補足": "trainer_version・run_id・run_fingerprint は 3 つとも設定するか、3 つとも空にする。空の時は metadata.json に書かない（#313 の形式と同じ）"
 }
 */
 struct ArtifactMetadata {
@@ -38,6 +42,9 @@ struct ArtifactMetadata {
     std::uint64_t training_seed{0};
     std::size_t training_examples{0};
     std::size_t training_updates{0};
+    std::string trainer_version;
+    std::string run_id;
+    std::string run_fingerprint;
 };
 
 /*

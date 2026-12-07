@@ -112,6 +112,59 @@ struct TrainReport {
 
 /*
 {
+  "責務": { "validate_training_example": "学習の 1 例が前提（値の範囲・目標の合計・合法性・有限性）を満たすかを検査する（#314）" },
+  "引数": { "example": "検査する例" },
+  "エラー": { "invalid_argument": "いずれかを満たさない時" }
+}
+*/
+void validate_training_example(const TrainingExample& example);
+
+/*
+{
+  "責務": { "train_one_example": "1 例で SGD の 1 回の更新を行い、その例の損失を返す（#314）" },
+  "処理": [
+    "例の前提を validate_training_example で検査する",
+    "sgd_step で 1 回の逆伝播と更新を行う"
+  ],
+  "引数": {
+    "network": "更新する重み",
+    "example": "学習の 1 例",
+    "learning_rate": "学習率（0 より大きく有限）",
+    "value_loss_weight": "value 損失の重み（0 以上で有限）"
+  },
+  "戻り値": { "double": "policy 交差エントロピーと重み付き value 二乗誤差の和" },
+  "副作用": "network の重みを更新する",
+  "エラー": { "invalid_argument": "例・学習率・重みが不正な時" },
+  "補足": "学習 run（trainer）が 1 例ずつの更新に使う。順番の決定は呼び出し側が行う"
+}
+*/
+[[nodiscard]] double train_one_example(
+    Network& network,
+    const TrainingExample& example,
+    float learning_rate,
+    float value_loss_weight);
+
+/*
+{
+  "責務": { "make_synthetic_games": "ランダムな自己対局を局ごとに分けて、小さい合成の学習例を作る（#314）" },
+  "処理": [
+    "make_synthetic_examples と同じ乱数の進み方で対局する（同じ seed・局数なら局ごとの例も同じ）",
+    "局ごとの例を順に並べる"
+  ],
+  "引数": {
+    "seed": "対局の乱数の seed",
+    "games": "対局数"
+  },
+  "戻り値": { "vector<vector<TrainingExample>>": "局ごとの例（局の順）" },
+  "補足": "局単位の holdout 分離（trainer）に使う。大規模な学習には使わない"
+}
+*/
+[[nodiscard]] std::vector<std::vector<TrainingExample>> make_synthetic_games(
+    std::uint64_t seed,
+    std::size_t games);
+
+/*
+{
   "責務": { "make_synthetic_examples": "ランダムな自己対局から、小さい合成の学習例を作る（#313）" },
   "処理": [
     "初期局面から、合法手をランダムに選ぶ自己対局を games 局行う（手が無い側は pass）",

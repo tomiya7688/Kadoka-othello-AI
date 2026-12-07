@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -246,15 +247,15 @@ std::string string_field(const JsonValue& object, std::string_view key, const ch
 /*
 {
   "責務": {
-    "digits_to_uint": "数字だけの字句を非負整数として読む（#313）"
+    "digits_to_uint": "数字だけの字句を非負整数（u64）として読む。u64 の範囲を超える値は拒否する（#313・#314）"
   },
   "エラー": {
-    "runtime_error": "数字以外・空・19 桁を超える時"
+    "runtime_error": "数字以外・空・u64 を超える時"
   }
 }
 */
 std::uint64_t digits_to_uint(const std::string& token, const char* where) {
-    if (token.empty() || token.size() > 19) {
+    if (token.empty()) {
         throw std::runtime_error(std::string(where) + " は非負整数の字句でなければならない");
     }
     std::uint64_t value = 0;
@@ -262,7 +263,12 @@ std::uint64_t digits_to_uint(const std::string& token, const char* where) {
         if (c < '0' || c > '9') {
             throw std::runtime_error(std::string(where) + " は非負整数の字句でなければならない");
         }
-        value = value * 10 + static_cast<std::uint64_t>(c - '0');
+        const auto digit = static_cast<std::uint64_t>(c - '0');
+        // 64bit の seed は 20 桁になりうるため、桁数ではなく溢れで判定する
+        if (value > (std::numeric_limits<std::uint64_t>::max() - digit) / 10) {
+            throw std::runtime_error(std::string(where) + " が u64 の範囲を超える");
+        }
+        value = value * 10 + digit;
     }
     return value;
 }
@@ -367,6 +373,14 @@ void save_artifact(
     if (metadata.model_id.empty()) {
         throw std::invalid_argument("model_id は空にできない");
     }
+    // 学習 run の情報は 3 つとも設定するか、3 つとも空にする（#314）
+    const bool has_run_info = !metadata.trainer_version.empty() || !metadata.run_id.empty() ||
+                              !metadata.run_fingerprint.empty();
+    const bool has_all_run_info = !metadata.trainer_version.empty() && !metadata.run_id.empty() &&
+                                  !metadata.run_fingerprint.empty();
+    if (has_run_info && !has_all_run_info) {
+        throw std::invalid_argument("学習 run の情報は trainer_version・run_id・run_fingerprint をそろえて設定する");
+    }
 
     const std::filesystem::path root(directory);
     if (std::filesystem::exists(root / kManifestFileName)) {
@@ -442,6 +456,13 @@ void save_artifact(
         "}\n";
 
     // metadata.json: seed は JSON の数値の精度を避けるため文字列で書く
+    // 学習 run の情報は設定されている時だけ書く（#313 の artifact と同じ形を保つ）
+    std::string run_info;
+    if (has_run_info) {
+        run_info = ",\n  \"trainer_version\": " + json_quote(metadata.trainer_version) +
+                   ",\n  \"run_id\": " + json_quote(metadata.run_id) +
+                   ",\n  \"run_fingerprint\": " + json_quote(metadata.run_fingerprint);
+    }
     const std::string metadata_json =
         "{\n"
         "  \"format\": \"" + std::string(kMetadataFormatV1) + "\",\n"
@@ -449,7 +470,7 @@ void save_artifact(
         "  \"init_seed\": \"" + std::to_string(metadata.init_seed) + "\",\n"
         "  \"training_seed\": \"" + std::to_string(metadata.training_seed) + "\",\n"
         "  \"training_examples\": " + std::to_string(metadata.training_examples) + ",\n"
-        "  \"training_updates\": " + std::to_string(metadata.training_updates) + "\n"
+        "  \"training_updates\": " + std::to_string(metadata.training_updates) + run_info + "\n"
         "}\n";
 
     // 各ファイルを書いてから、最後に sha256 を持つ manifest を書く
@@ -604,6 +625,20 @@ LoadedArtifact load_artifact(const std::string& directory) {
     loaded.metadata.training_seed = string_uint_field(metadata_doc, "training_seed", "metadata");
     loaded.metadata.training_examples = static_cast<std::size_t>(uint_field(metadata_doc, "training_examples", "metadata"));
     loaded.metadata.training_updates = static_cast<std::size_t>(uint_field(metadata_doc, "training_updates", "metadata"));
+    // 学習 run の情報は任意（#313 の artifact には無い）。あるなら 3 つとも揃い、fingerprint の書式が正しいこと
+    if (metadata_doc.find("run_fingerprint") != nullptr || metadata_doc.find("trainer_version") != nullptr ||
+        metadata_doc.find("run_id") != nullptr) {
+        loaded.metadata.trainer_version = string_field(metadata_doc, "trainer_version", "metadata");
+        loaded.metadata.run_id = string_field(metadata_doc, "run_id", "metadata");
+        loaded.metadata.run_fingerprint = string_field(metadata_doc, "run_fingerprint", "metadata");
+        const std::string& fingerprint = loaded.metadata.run_fingerprint;
+        const bool well_formed = fingerprint.size() == 7 + 64 && fingerprint.compare(0, 7, "sha256:") == 0 &&
+                                 fingerprint.find_first_not_of("0123456789abcdef", 7) == std::string::npos;
+        if (!well_formed || loaded.metadata.run_id.size() != 16 ||
+            fingerprint.compare(7, 16, loaded.metadata.run_id) != 0) {
+            throw std::runtime_error("metadata の run_fingerprint・run_id の書式が不正、または一致しない");
+        }
+    }
     loaded.weights_sha256 = weights_sha;
     return loaded;
 }
