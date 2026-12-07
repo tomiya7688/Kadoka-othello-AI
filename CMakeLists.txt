@@ -97,6 +97,9 @@ add_library(kadoka_othello_runtime
     src/misere/runtime.cpp
     src/misere/strength.cpp
     src/misere/dataset_recipe.cpp
+    src/simple_learning/mlp10.cpp
+    src/simple_learning/artifact.cpp
+    src/simple_learning/training.cpp
 )
 
 add_dependencies(kadoka_othello_runtime kadoka_rule_check)
@@ -1118,6 +1121,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_misere_dataset_recipe_tests
         COMMAND kadoka_misere_dataset_recipe_tests
+    )
+
+    add_executable(kadoka_simple_learning_mlp10_tests
+        src/tests/simple_learning_mlp10_tests.cpp
+    )
+
+    target_link_libraries(kadoka_simple_learning_mlp10_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_simple_learning_mlp10_tests
+        COMMAND kadoka_simple_learning_mlp10_tests
     )
 
     add_executable(kadoka_core_state_v2_tests

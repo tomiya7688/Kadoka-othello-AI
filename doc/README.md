@@ -42,6 +42,7 @@
 | [Kadoka AI Family Model Metadata](family-model-metadata.md) | （要約なし） |
 | [Game Record v1](game-record-v1.md) | （要約なし） |
 | [負けオセロ AI（Misère Othello）](misere-ai.md) | 負けオセロ（石が少ない側が勝ち）専用の評価関数・自己対戦・学習・浅い探索 AI を作る（Parent #158、子 #318〜#325）。標準オセロの評価を符号反転して使わない。 |
+| [Simple Learning 10x10 軽量モデル（mlp10）](simple-learning.md) | 10x10 向けの固定 architecture（301→128→64、policy 101、value 1）の推論・CPU 学習・artifact の save/load と互換性検査（Parent #155、Issue #313）。 |
 | [Kadoka Model Record v2](model-data.md) | （要約なし） |
 | [Kadoka Model Format](model-format.md) | （要約なし） |
 | [Multi-engine Relabeling / Active Re-evaluation](multi-engine-relabeling.md) | （要約なし） |
