@@ -449,6 +449,12 @@ schema_version = 2
 
 time profile・opening set・実行環境は、中身を解釈せず文字列として fingerprint にします。領域名つきの fingerprint なので、同じ値でも領域が違えば別の値になります。
 
+対局記録の同一性は `league_game_fingerprint` で決めます（#447）。
+
+- 含むもの: 対局の識別・再現キー・盤面の大きさ・seed・結果（勝敗・石数・失敗理由）・RatingPool・両参加者の fingerprint・時間・定石・実行環境の fingerprint・metrics_ref の種類と fingerprint。
+- 含まないもの: Rating の前後の値・経過時間・AI 集計（再計算や実行の揺れで変わる派生値・測定値のため）・metrics_ref の場所（locator）。
+- `make_league_game_envelope` は、対局記録を `league_evaluation` の envelope にします。親は両参加者（種類 `ai_package`）と metrics_ref。両側が同じ参加者なら親は1つにまとめます。v1 の記録は拒否します。
+
 `parse_league_game_record` は v1 と v2 の両方を読みます。
 
 ## 再試行上限の扱い（#443）

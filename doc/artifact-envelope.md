@@ -62,6 +62,7 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 | ModelRecord（記録の1行） | 完了 | `make_model_record_envelope`。内容の fingerprint を config_fingerprint に入れ、先頭の親にモデルの参照を置く（`doc/model-data.md`）。種類は Dataset |
 | Dataset | 完了 | `make_dataset_envelope`。`DatasetProvenance` は親の fingerprint を持たないため、親は呼び出し側が ArtifactRef で渡す。意味のある来歴を `dataset_provenance_fingerprint` で config_fingerprint にまとめ、created_at と license は対象外（`src/kadoka_othello/artifact_adapters.hpp`） |
 | Decision（昇格判定） | 完了 | `make_promotion_decision_envelope`。対象は `PromotionDecision`。判定の根拠（結果・理由の順・盤面ごとの指標）を `promotion_decision_fingerprint` に含め、親は評価したモデル（種類 Model）だけ。`AIDecision`（手の判断）は対象外 |
+| League 対局記録 | 完了 | `make_league_game_envelope`。内容の fingerprint（`league_game_fingerprint`）を config_fingerprint に入れ、親は両参加者と metrics_ref。種類は league_evaluation（`doc/ai-league.md`） |
 | League 指標 | 完了 | `LeagueGameRecord::metrics_ref` は共有の `ArtifactRef` を使う。種類は `artifact_type_name` の名前で書き、読み込みで種類と fingerprint の形式を検査する（`LeagueMetricsRef` は削除）（#447・#457） |
 
 ## 完了の範囲（#457）

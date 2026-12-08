@@ -365,6 +365,43 @@ pool.v1:b8:standard:benchmark:r1:time-5sec）" }, "エラー": { "invalid_argume
 
 /*
 {
+  "責務": { "league_game_fingerprint": "対局記録の意味のある内容から fingerprint を作る（#447）" },
+  "処理": [
+    "対局の識別（game_id・再現キー）・盤面の大きさ・seed・結果（勝敗・石数・失敗理由）を含める",
+    "RatingPool・両参加者の fingerprint・時間・定石・実行環境の fingerprint を含める",
+    "metrics_ref は種類と fingerprint を含め、場所（locator）は含めない",
+    "Rating の前後の値と経過時間・AI 集計は含めない（リーグ全体の再計算や実行の揺れで変わる派生値・測定値のため）"
+  ],
+  "引数": { "record": "fingerprint を計算する v2 の対局記録" },
+  "戻り値": { "string": "fnv1a64:<16桁>" },
+  "エラー": { "invalid_argument": "v2 でない記録、または形式の正しくない fingerprint を持つ時" }
+}
+*/
+[[nodiscard]] std::string league_game_fingerprint(const LeagueGameRecord& record);
+
+/*
+{
+  "責務": { "make_league_game_envelope": "対局記録から LeagueEvaluation の ArtifactEnvelope を作る（#447・#457）" },
+  "処理": [
+    "親は両参加者の参照（種類は AIPackage・fingerprint が空なら作らない）と、metrics_ref があればその参照",
+    "両参加者が同じ fingerprint なら親は1つにまとめる（同じ親の重複を作らないため）",
+    "config_fingerprint は league_game_fingerprint の結果。rules_identity は RatingPool の規則、board_size は盤面の一辺",
+    "compute_envelope_fingerprint で fingerprint を計算する"
+  ],
+  "引数": {
+    "record": "envelope を作る v2 の対局記録",
+    "code_fingerprint": "対局を実行したコードの fingerprint（空は不可）"
+  },
+  "戻り値": { "ArtifactEnvelope": "対局記録の envelope" },
+  "エラー": { "invalid_argument": "記録が v2 でない、または code_fingerprint・参照の形式が正しくない時" }
+}
+*/
+[[nodiscard]] ArtifactEnvelope make_league_game_envelope(
+    const LeagueGameRecord& record,
+    const std::string& code_fingerprint);
+
+/*
+{
   "責務": { "parse_league_game_record": "対局の記録を1行の JSON から読む。v1 と v2 の両方を受け付ける（#447）" },
   "処理": [
     "format が kadoka.league_game.v2 なら全項目を読む",

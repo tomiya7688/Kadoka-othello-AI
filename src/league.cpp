@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "kadoka_othello/artifact_adapters.hpp"
 #include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/capability.hpp"
 #include "kadoka_othello/glicko2.hpp"
@@ -1295,6 +1296,100 @@ std::map<std::string, LeagueRating> replay_league_ratings(
         ratings[white_key] = white;
     }
     return ratings;
+}
+
+
+namespace {
+
+// キーと値を長さ付きで書く。区切りの位置によって曖昧にならない（#447）
+std::string league_field(std::string_view key, const std::string& value) {
+    return std::to_string(key.size()) + ":" + std::string(key) + "=" +
+           std::to_string(value.size()) + ":" + value + "\n";
+}
+
+// 空の fingerprint は未知を表す。既知なら形式を検査する
+void require_optional_fingerprint(const std::string& value, const char* what) {
+    if (!value.empty() && !is_valid_fingerprint(value)) {
+        throw std::invalid_argument(std::string(what) + " has an invalid form");
+    }
+}
+
+}  // namespace
+
+std::string league_game_fingerprint(const LeagueGameRecord& record) {
+    if (record.schema_version != 2) {
+        throw std::invalid_argument("league game fingerprint requires the v2 record");
+    }
+    require_optional_fingerprint(record.black_participant_fingerprint, "black_participant_fingerprint");
+    require_optional_fingerprint(record.white_participant_fingerprint, "white_participant_fingerprint");
+    require_optional_fingerprint(record.time_profile_fingerprint, "time_profile_fingerprint");
+    require_optional_fingerprint(record.opening_set_fingerprint, "opening_set_fingerprint");
+    require_optional_fingerprint(record.execution_environment_fingerprint, "execution_environment_fingerprint");
+
+    std::string text;
+    text += league_field("game_id", record.game_id);
+    text += league_field("reproducibility_key", record.reproducibility_key);
+    text += league_field("board_size", std::to_string(record.board_size));
+    text += league_field("black_seed", std::to_string(record.black_seed));
+    text += league_field("white_seed", std::to_string(record.white_seed));
+    text += league_field("outcome", league_outcome_name(record.outcome));
+    text += league_field("black_discs", std::to_string(record.black_discs));
+    text += league_field("white_discs", std::to_string(record.white_discs));
+    text += league_field("rating_pool", rating_pool_key_text(record.rating_pool));
+    text += league_field("black_participant", record.black_participant_fingerprint);
+    text += league_field("white_participant", record.white_participant_fingerprint);
+    text += league_field("time_profile", record.time_profile_fingerprint);
+    text += league_field("opening_set", record.opening_set_fingerprint);
+    text += league_field("execution_environment", record.execution_environment_fingerprint);
+    text += league_field("failure_reason", std::string(league_failure_reason_name(record.failure_reason)));
+    // metrics_ref は種類と fingerprint だけを含める。場所（locator）は含めない
+    if (record.metrics_ref) {
+        require_optional_fingerprint(record.metrics_ref->fingerprint, "metrics_ref fingerprint");
+        text += league_field("metrics_ref", std::string(artifact_type_name(record.metrics_ref->type)) + "|" +
+                                                record.metrics_ref->fingerprint);
+    } else {
+        text += league_field("metrics_ref", "none");
+    }
+    return fingerprint_bytes("kadoka.league_game.content.v1\n" + text);
+}
+
+ArtifactEnvelope make_league_game_envelope(
+    const LeagueGameRecord& record,
+    const std::string& code_fingerprint) {
+    // 内容の検査を兼ねて、記録の fingerprint を先に計算する
+    const std::string content = league_game_fingerprint(record);
+    if (!is_valid_fingerprint(code_fingerprint)) {
+        throw std::invalid_argument("code_fingerprint has an invalid form");
+    }
+
+    // 参加者の参照を親にする。同じ参加者が両側なら1つにまとめる
+    std::vector<ArtifactRef> parents;
+    const auto add_parent = [&parents](ArtifactType type, const std::string& fingerprint,
+                                       std::optional<std::string> locator) {
+        if (fingerprint.empty()) return;  // 未知の参照は作らない
+        for (const ArtifactRef& existing : parents) {
+            if (existing.fingerprint == fingerprint) return;
+        }
+        parents.push_back(ArtifactRef{type, fingerprint, std::move(locator)});
+    };
+    add_parent(ArtifactType::AIPackage, record.black_participant_fingerprint, std::nullopt);
+    add_parent(ArtifactType::AIPackage, record.white_participant_fingerprint, std::nullopt);
+    if (record.metrics_ref) {
+        add_parent(record.metrics_ref->type, record.metrics_ref->fingerprint, record.metrics_ref->locator);
+    }
+
+    ArtifactEnvelope envelope;
+    envelope.schema_id = "kadoka.league_game";
+    envelope.schema_version = 2;
+    envelope.type = ArtifactType::LeagueEvaluation;
+    envelope.parents = std::move(parents);
+    envelope.code_fingerprint = code_fingerprint;
+    envelope.config_fingerprint = content;
+    envelope.rules_identity = ruleset_identity_text(
+        RulesetIdentity{record.rating_pool.variant, record.rating_pool.rules_version});
+    envelope.board_size = record.board_size;
+    envelope.fingerprint = compute_envelope_fingerprint(envelope);
+    return envelope;
 }
 
 }  // namespace kadoka::othello

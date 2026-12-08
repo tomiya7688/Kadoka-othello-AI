@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "kadoka_othello/artifact_envelope.hpp"
 #include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/glicko2.hpp"
 #include "kadoka_othello/league.hpp"
@@ -503,6 +504,44 @@ void test_game_record_v2_and_legacy(
     broken_fingerprint.replace(broken_fingerprint.find(fingerprint_prefix), fingerprint_prefix.size(),
                                "\"fingerprint\":\"md5:");
     expect_invalid_argument([&] { static_cast<void>(parse_league_game_record(broken_fingerprint)); });
+
+    // 対局記録の fingerprint は、結果と参加者で変わり、Rating・経過時間・場所では変わらない（#447）
+    const std::string game_fp = league_game_fingerprint(metrics_back);
+    KADOKA_REQUIRE(game_fp.rfind("fnv1a64:", 0) == 0);
+    LeagueGameRecord rated = metrics_back;
+    rated.black_rating_after += 10.0;
+    rated.elapsed_us += 123.0;
+    KADOKA_REQUIRE(league_game_fingerprint(rated) == game_fp);
+    LeagueGameRecord moved_locator = metrics_back;
+    moved_locator.metrics_ref->locator = std::string("elsewhere/metrics.jsonl");
+    KADOKA_REQUIRE(league_game_fingerprint(moved_locator) == game_fp);
+    LeagueGameRecord timed_out_result = metrics_back;
+    timed_out_result.failure_reason = LeagueFailureReason::Timeout;
+    KADOKA_REQUIRE(league_game_fingerprint(timed_out_result) != game_fp);
+    LeagueGameRecord swapped_participant = metrics_back;
+    swapped_participant.white_participant_fingerprint = metrics_back.black_participant_fingerprint;
+    KADOKA_REQUIRE(league_game_fingerprint(swapped_participant) != game_fp);
+
+    // envelope は両参加者と metrics を親にし、同じ fingerprint の親は1つにまとめる
+    const std::string code_fp = fingerprint_bytes("league-code");
+    const ArtifactEnvelope envelope = make_league_game_envelope(metrics_back, code_fp);
+    validate_envelope(envelope);
+    KADOKA_REQUIRE(envelope.type == ArtifactType::LeagueEvaluation);
+    KADOKA_REQUIRE(envelope.config_fingerprint == game_fp);
+    KADOKA_REQUIRE(envelope.rules_identity == "standard.v1");
+    KADOKA_REQUIRE(envelope.parents.size() == 3);
+    KADOKA_REQUIRE(envelope.parents[0].fingerprint == metrics_back.black_participant_fingerprint);
+    KADOKA_REQUIRE(envelope.parents[2].type == ArtifactType::LeagueEvaluation);
+    LeagueGameRecord same_side = metrics_back;
+    same_side.white_participant_fingerprint = same_side.black_participant_fingerprint;
+    same_side.metrics_ref.reset();
+    const ArtifactEnvelope merged = make_league_game_envelope(same_side, code_fp);
+    validate_envelope(merged);
+    KADOKA_REQUIRE(merged.parents.size() == 1);
+
+    // 不正な code_fingerprint と v1 の記録は拒否する
+    expect_invalid_argument([&] { static_cast<void>(make_league_game_envelope(metrics_back, "sha256:x")); });
+    expect_invalid_argument([&] { static_cast<void>(league_game_fingerprint(legacy)); });
 }
 
 /*
