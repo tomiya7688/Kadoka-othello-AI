@@ -444,7 +444,7 @@ schema_version = 2
 - opening set fingerprint（既定は `none`）
 - execution environment fingerprint（既定は `unspecified`。実行する側が `LeagueRunConfig::execution_environment` で指定する）
 - failure reason（`none`・`retry_limit_forfeit`・`timeout`・`ai_error`・`ai_cancelled`・`unknown`）
-- metrics_ref（Runtime metrics の保存先は未実装のため、現在は `null`）
+- metrics_ref（Runtime metrics の成果物への参照。共有の `ArtifactRef` で、`type` は `artifact_type_name` の名前（例: `league_evaluation`）、`fingerprint` は `fnv1a64:<16桁>`、`locator` は省略できる。保存先が無い対局では `null`。#447・#457）
 - black_ai・white_ai（手番側ごとの AI 集計。記録に無い時は `null`。#196）。その中の `samples`（呼び出しごとの `us`・`discs`）と `invalid`（不正な提案ごとの石数）は、#197 で追加した項目です。標本が無い旧形式は、これらの項目を持ちません。
 
 time profile・opening set・実行環境は、中身を解釈せず文字列として fingerprint にします。領域名つきの fingerprint なので、同じ値でも領域が違えば別の値になります。

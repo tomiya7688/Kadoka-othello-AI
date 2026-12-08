@@ -6,6 +6,7 @@
 #include "kadoka_othello/artifact_envelope.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/dataset_pool.hpp"
+#include "kadoka_othello/model_data.hpp"
 #include "kadoka_othello/promotion.hpp"
 
 namespace kadoka::othello {
@@ -97,6 +98,46 @@ namespace kadoka::othello {
     const PromotionDecision& decision,
     const std::string& code_fingerprint,
     const RulesetIdentity& rules,
+    const std::vector<ArtifactRef>& parents);
+
+/*
+{
+  "責務": { "model_record_fingerprint": "ModelRecord の意味のある内容から fingerprint を作る（#446）" },
+  "処理": [
+    "盤面・手番・規則・合法手・判断結果（種類と手）・候補（手・型付きの value と Q・方策）を含める",
+    "候補は手の位置で並べ替えてから含める（候補の書き出し順に依らないため）",
+    "モデル・特徴量・入力契約・手の表現の fingerprint と識別名を含める",
+    "診断（diagnostics）と format_version は含めない。診断は表示用で、判断の意味を変えないため",
+    "game_id と ply は含める。同じ盤面でも局面の位置が違えば別の記録として扱うため"
+  ],
+  "引数": { "record": "fingerprint を計算する ModelRecord" },
+  "戻り値": { "string": "fnv1a64:<16桁>" },
+  "エラー": { "invalid_argument": "判断結果・候補・fingerprint が契約を満たさない時（書き出しと同じ検査）" }
+}
+*/
+[[nodiscard]] std::string model_record_fingerprint(const ModelRecord& record);
+
+/*
+{
+  "責務": { "make_model_record_envelope": "ModelRecord から ArtifactEnvelope を作る。記録は Dataset の1行として扱う（#446）" },
+  "処理": [
+    "モデルの参照（identity の model_fingerprint が既知の時だけ、種類 Model）を先頭の親にする",
+    "呼び出し側の親（記録を含む Dataset など）を続けて親に加える。重複した fingerprint は親の検査で拒否される",
+    "code_fingerprint は identity の値、rules_identity は ruleset_identity_text の値を使う",
+    "config_fingerprint は model_record_fingerprint の結果を使い、特徴量・入力契約・手の表現は model_record_fingerprint に含める",
+    "board_size は記録の盤面の一辺を入れ、compute_envelope_fingerprint で fingerprint を計算する"
+  ],
+  "引数": {
+    "record": "envelope を作る ModelRecord",
+    "parents": "記録を含む成果物などの参照（モデル以外の親）"
+  },
+  "戻り値": { "ArtifactEnvelope": "ModelRecord の envelope" },
+  "エラー": { "invalid_argument": "記録の検査・親の形式が不正な時" },
+  "補足": ["モデルが未知（identity が空）の記録は、モデルの親を持たない envelope になる。参照を作らないことで、未知を既知として扱わない"]
+}
+*/
+[[nodiscard]] ArtifactEnvelope make_model_record_envelope(
+    const ModelRecord& record,
     const std::vector<ArtifactRef>& parents);
 
 }  // namespace kadoka::othello

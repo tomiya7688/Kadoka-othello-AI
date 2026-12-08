@@ -1,9 +1,13 @@
+#include <algorithm>
+#include <cmath>
 #include <exception>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 #include "kadoka_othello/artifact_adapters.hpp"
 #include "kadoka_othello/artifact_fingerprint.hpp"
+#include "kadoka_othello/model_data.hpp"
 
 #include "test_support.hpp"
 
@@ -158,6 +162,169 @@ void test_decision_envelope_requires_model_parents() {
     KADOKA_REQUIRE(rejected);
 }
 
+// 関数が invalid_argument で拒否することを確かめる
+template <typename Callable>
+void expect_invalid_argument(Callable&& callable) {
+    bool rejected = false;
+    try {
+        callable();
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
+// 4x4 の盤面と、2 つの候補を持つ v2 の ModelRecord を作る（#446）
+ModelRecord sample_model_record() {
+    ModelRecord record;
+    record.model_id = "kadoka-test-model";
+    record.game_id = "game-1";
+    record.ply = 12;
+    record.board_size = 4;
+    record.player = Player::Black;
+    record.board.assign(16, Cell::Empty);
+    record.board[0] = Cell::Black;
+    record.board[5] = Cell::White;
+    record.ruleset = RulesetIdentity{GameVariant::Standard, 1};
+    record.legal_moves = {Position{0, 1}, Position{1, 0}};
+    record.decision = decision_from_move(Position{0, 1});
+
+    CandidateEvaluation first;
+    first.move = Position{0, 1};
+    first.value = ScoreValue{0.25, ScoreSemantic::Value, ScorePerspective::SideToMove,
+                             ScoreCertainty::Estimated, "normalized[-1,1]"};
+    first.policy = 0.6;
+    first.q = ScoreValue{3.0, ScoreSemantic::DiscDifference, ScorePerspective::Black,
+                         ScoreCertainty::Exact, "disc_difference.v1"};
+
+    CandidateEvaluation second;
+    second.move = Position{1, 0};
+    second.value = ScoreValue{-0.1, ScoreSemantic::Value, ScorePerspective::SideToMove,
+                              ScoreCertainty::Estimated, "normalized[-1,1]"};
+    second.policy = 0.4;
+
+    record.candidates = {first, second};
+    record.identity.model_fingerprint = fingerprint_bytes("model");
+    record.identity.code_fingerprint = fingerprint_bytes("code");
+    record.identity.feature_fingerprint = fingerprint_bytes("feature");
+    return record;
+}
+
+void test_model_record_fingerprint_ignores_candidate_order_and_diagnostics() {
+    const ModelRecord base = sample_model_record();
+    const std::string expected = model_record_fingerprint(base);
+
+    ModelRecord reordered = base;
+    std::reverse(reordered.candidates.begin(), reordered.candidates.end());
+    KADOKA_REQUIRE(model_record_fingerprint(reordered) == expected);
+
+    // 診断は表示用なので、同一性に影響しない
+    ModelRecord with_diagnostics = base;
+    with_diagnostics.diagnostics_schema_version = kAIInspectionSchemaVersion + 1;
+    KADOKA_REQUIRE(model_record_fingerprint(with_diagnostics) == expected);
+
+    // 同じ盤面・手でも、対局 ID が違えば別の記録
+    ModelRecord other_game = base;
+    other_game.game_id = "game-2";
+    KADOKA_REQUIRE(model_record_fingerprint(other_game) != expected);
+}
+
+void test_model_record_fingerprint_follows_decision_and_score_semantics() {
+    const ModelRecord base = sample_model_record();
+    const std::string expected = model_record_fingerprint(base);
+
+    // Pass は手を持たない。Move と取り違えたら別の記録になる
+    ModelRecord pass = base;
+    pass.decision = decision_pass();
+    KADOKA_REQUIRE(!pass.decision.move.has_value());
+    KADOKA_REQUIRE(model_record_fingerprint(pass) != expected);
+
+    // スコアの尺度が違えば、同じ数値でも別の意味として扱う
+    ModelRecord other_scale = base;
+    other_scale.candidates[0].value.scale_id = "eval.manual.v1";
+    KADOKA_REQUIRE(model_record_fingerprint(other_scale) != expected);
+
+    // 視点（符号の基準）が違えば別の記録
+    ModelRecord other_perspective = base;
+    other_perspective.candidates[1].value.perspective = ScorePerspective::White;
+    KADOKA_REQUIRE(model_record_fingerprint(other_perspective) != expected);
+
+    // Q が無い候補と、Q がある候補は別の記録
+    ModelRecord without_q = base;
+    without_q.candidates[0].q.reset();
+    KADOKA_REQUIRE(model_record_fingerprint(without_q) != expected);
+}
+
+void test_model_record_rejects_contract_violations() {
+    expect_invalid_argument([] {
+        ModelRecord record = sample_model_record();
+        record.format_version = std::string(kModelRecordV1);
+        static_cast<void>(model_record_fingerprint(record));
+    });
+    expect_invalid_argument([] {
+        ModelRecord record = sample_model_record();
+        record.board.pop_back();
+        static_cast<void>(model_record_fingerprint(record));
+    });
+    expect_invalid_argument([] {
+        ModelRecord record = sample_model_record();
+        record.candidates[0].value.scale_id.clear();
+        static_cast<void>(model_record_fingerprint(record));
+    });
+    expect_invalid_argument([] {
+        ModelRecord record = sample_model_record();
+        record.candidates[0].value.value = std::nan("");
+        static_cast<void>(model_record_fingerprint(record));
+    });
+    expect_invalid_argument([] {
+        ModelRecord record = sample_model_record();
+        record.identity.model_fingerprint = "sha256:abc";
+        static_cast<void>(model_record_fingerprint(record));
+    });
+}
+
+void test_model_record_envelope_puts_model_parent_first() {
+    const ModelRecord record = sample_model_record();
+    ArtifactRef dataset_parent;
+    dataset_parent.type = ArtifactType::Dataset;
+    dataset_parent.fingerprint = fingerprint_bytes("dataset");
+
+    const ArtifactEnvelope envelope = make_model_record_envelope(record, {dataset_parent});
+    validate_envelope(envelope);
+    KADOKA_REQUIRE(envelope.type == ArtifactType::Dataset);
+    KADOKA_REQUIRE(envelope.rules_identity == "standard.v1");
+    KADOKA_REQUIRE(envelope.board_size.value_or(0) == 4);
+    KADOKA_REQUIRE(envelope.config_fingerprint == model_record_fingerprint(record));
+    KADOKA_REQUIRE(envelope.parents.size() == 2);
+    KADOKA_REQUIRE(envelope.parents[0].type == ArtifactType::Model);
+    KADOKA_REQUIRE(envelope.parents[0].fingerprint == record.identity.model_fingerprint);
+    KADOKA_REQUIRE(envelope.parents[1].type == ArtifactType::Dataset);
+
+    // 内容が変われば envelope の fingerprint も変わる
+    ModelRecord changed = record;
+    changed.decision = decision_pass();
+    KADOKA_REQUIRE(make_model_record_envelope(changed, {dataset_parent}).fingerprint != envelope.fingerprint);
+}
+
+void test_model_record_envelope_does_not_invent_unknown_model() {
+    ModelRecord record = sample_model_record();
+    record.identity.model_fingerprint.clear();
+    const ArtifactEnvelope envelope = make_model_record_envelope(record, {});
+    validate_envelope(envelope);
+    // 未知のモデルは親の参照にしない
+    KADOKA_REQUIRE(envelope.parents.empty());
+}
+
+void test_model_record_envelope_rejects_duplicate_model_parent() {
+    const ModelRecord record = sample_model_record();
+    ArtifactRef same_model;
+    same_model.type = ArtifactType::Model;
+    same_model.fingerprint = record.identity.model_fingerprint;
+    // 呼び出し側が同じモデルを重ねて渡すと、作った envelope は検査で拒否される
+    const ArtifactEnvelope envelope = make_model_record_envelope(record, {same_model});
+    expect_invalid_argument([&] { validate_envelope(envelope); });
+}
+
 }  // namespace
 
 int main() {
@@ -170,6 +337,12 @@ int main() {
         test_decision_fingerprint_follows_evidence();
         test_decision_game_order_does_not_matter();
         test_decision_envelope_requires_model_parents();
+        test_model_record_fingerprint_ignores_candidate_order_and_diagnostics();
+        test_model_record_fingerprint_follows_decision_and_score_semantics();
+        test_model_record_rejects_contract_violations();
+        test_model_record_envelope_puts_model_parent_first();
+        test_model_record_envelope_does_not_invent_unknown_model();
+        test_model_record_envelope_rejects_duplicate_model_parent();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

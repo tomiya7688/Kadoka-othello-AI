@@ -1,6 +1,7 @@
 #include "kadoka_othello/artifact_adapters.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 #include <string_view>
@@ -159,6 +160,197 @@ ArtifactEnvelope make_promotion_decision_envelope(
     envelope.board_size = std::nullopt;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;
+}
+
+namespace {
+
+/*
+{
+  "責務": { "position_text": "手を行と列の組の文字列にする（#446）" },
+  "引数": { "position": "書く手" },
+  "戻り値": { "string": "例: 0,1" }
+}
+*/
+std::string position_text(Position position) {
+    return std::to_string(position.row) + "," + std::to_string(position.col);
+}
+
+/*
+{
+  "責務": { "score_text": "スコアの値・意味・視点・確からしさ・尺度を1つの文字列にする（#446）" },
+  "処理": [
+    "尺度（scale_id）が空なら拒否する。意味の無い数値を黙って比べないため",
+    "値が有限でなければ拒否する"
+  ],
+  "引数": { "score": "書く型付きのスコア" },
+  "戻り値": { "string": "値|意味|視点|確からしさ|尺度" },
+  "エラー": { "invalid_argument": "尺度が空、または値が有限でない時" }
+}
+*/
+std::string score_text(const ScoreValue& score) {
+    if (score.scale_id.empty()) {
+        throw std::invalid_argument("score scale_id must not be empty");
+    }
+    if (!std::isfinite(score.value)) {
+        throw std::invalid_argument("score value must be finite");
+    }
+    return number_text(score.value) + "|" + std::string(to_string(score.semantic)) + "|" +
+           std::string(to_string(score.perspective)) + "|" +
+           std::string(to_string(score.certainty)) + "|" + score.scale_id;
+}
+
+/*
+{
+  "責務": { "board_text": "盤面をセルごとに1文字（0 空・1 黒・2 白）で書く（#446）" },
+  "引数": { "board": "盤面のセル（行優先）" },
+  "戻り値": { "string": "盤面と同じ長さの数字の列" }
+}
+*/
+std::string board_text(const std::vector<Cell>& board) {
+    std::string text;
+    text.reserve(board.size());
+    for (const Cell cell : board) {
+        text.push_back(static_cast<char>('0' + static_cast<int>(cell)));
+    }
+    return text;
+}
+
+/*
+{
+  "責務": { "candidate_text": "候補1件の意味のある内容を1つの文字列にする（#446）" },
+  "処理": ["手・型付きの value・方策・Q を書く", "Q が無ければ none と書く"],
+  "引数": { "candidate": "書く候補" },
+  "戻り値": { "string": "候補1件の canonical な文字列" }
+}
+*/
+std::string candidate_text(const CandidateEvaluation& candidate) {
+    std::string text = position_text(candidate.move) + "|" + score_text(candidate.value) + "|" +
+                       number_text(candidate.policy) + "|";
+    text += candidate.q ? score_text(*candidate.q) : std::string("none");
+    return text;
+}
+
+/*
+{
+  "責務": { "decision_text": "判断結果の種類と、Move なら手（Pass・Error は手を捏造しない）を書く（#446）" },
+  "処理": [
+    "Move の時は手が必須。手が無ければ拒否する",
+    "Move 以外は手を書かず、エラーの種類（無ければ none）だけを書く"
+  ],
+  "引数": { "decision": "書く判断結果" },
+  "戻り値": { "string": "種類|手またはエラーの種類" },
+  "エラー": { "invalid_argument": "Move なのに手が無い時" }
+}
+*/
+std::string decision_text(const AIDecision& decision) {
+    std::string text(to_string(decision.kind));
+    text += "|";
+    if (decision.kind == AIDecisionKind::Move) {
+        if (!decision.move) {
+            throw std::invalid_argument("move decision requires a move");
+        }
+        text += position_text(*decision.move);
+    } else {
+        // Pass などは手を持たない。エラーの種類は同一性に含め、表示用の文言は含めない
+        text += decision.error ? decision.error->code : std::string("none");
+    }
+    return text;
+}
+
+}  // namespace
+
+std::string model_record_fingerprint(const ModelRecord& record) {
+    if (record.format_version != kModelRecordV2) {
+        throw std::invalid_argument("model record fingerprint requires the v2 format");
+    }
+    if (!validate_ai_decision(record.decision)) {
+        throw std::invalid_argument("model record decision violates its contract");
+    }
+    if (record.board.size() != record.board_size * record.board_size) {
+        throw std::invalid_argument("model record board size does not match the board");
+    }
+    const ModelRecordIdentity& identity = record.identity;
+    if (!identity.model_fingerprint.empty()) {
+        require_fingerprint(identity.model_fingerprint, "model_fingerprint");
+    }
+    if (!identity.feature_fingerprint.empty()) {
+        require_fingerprint(identity.feature_fingerprint, "feature_fingerprint");
+    }
+
+    std::string text;
+    text += field("model_id", record.model_id);
+    text += field("game_id", record.game_id);
+    text += field("ply", std::to_string(record.ply));
+    text += field("board_size", std::to_string(record.board_size));
+    text += field("player", std::to_string(static_cast<int>(record.player)));
+    text += field("board", board_text(record.board));
+    text += field("ruleset", ruleset_identity_text(record.ruleset));
+    // 合法手は盤面から決まる派生情報だが、並びに依らないように並べ替えて書く
+    std::vector<std::string> legal;
+    for (const Position& move : record.legal_moves) legal.push_back(position_text(move));
+    text += list_fields("legal_moves", sorted_copy(std::move(legal)));
+    text += field("decision", decision_text(record.decision));
+    // 候補は手の位置とスコアの組として、並べ替えてから書く（書き出し順に依らないため）
+    std::vector<std::string> candidates;
+    for (const CandidateEvaluation& candidate : record.candidates) {
+        candidates.push_back(candidate_text(candidate));
+    }
+    text += list_fields("candidates", sorted_copy(std::move(candidates)));
+    text += field("identity.model_fingerprint", identity.model_fingerprint);
+    text += field("identity.feature_fingerprint", identity.feature_fingerprint);
+    text += field("identity.input_contract", identity.input_contract);
+    text += field("identity.move_encoding", identity.move_encoding);
+    return fingerprint_bytes("kadoka.model_record.content.v1\n" + text);
+}
+
+ArtifactEnvelope make_model_record_envelope(
+    const ModelRecord& record,
+    const std::vector<ArtifactRef>& parents) {
+    // 内容の検査を兼ねて、記録の fingerprint を先に計算する
+    const std::string content = model_record_fingerprint(record);
+    if (!record.identity.code_fingerprint.empty()) {
+        require_fingerprint(record.identity.code_fingerprint, "code_fingerprint");
+    }
+
+    // モデルが既知の時だけ、モデルの参照を先頭の親にする。未知のモデルを既知として扱わない
+    std::vector<ArtifactRef> all_parents;
+    if (const std::optional<ArtifactRef> model = model_artifact_ref(record.identity)) {
+        all_parents.push_back(*model);
+    }
+    all_parents.insert(all_parents.end(), parents.begin(), parents.end());
+
+    ArtifactEnvelope envelope;
+    envelope.schema_id = "kadoka.model_record";
+    envelope.schema_version = 1;
+    envelope.type = ArtifactType::Dataset;
+    envelope.parents = std::move(all_parents);
+    envelope.code_fingerprint = record.identity.code_fingerprint;
+    envelope.config_fingerprint = content;
+    envelope.rules_identity = ruleset_identity_text(record.ruleset);
+    envelope.board_size = record.board_size;
+    envelope.fingerprint = compute_envelope_fingerprint(envelope);
+    return envelope;
+}
+
+/*
+{
+  "責務": { "model_artifact_ref": "ModelRecordIdentity のモデル fingerprint を、共有の ArtifactRef（種類は Model）へ変換する（#457）" },
+  "処理": [
+    "model_fingerprint が空（未知）なら参照を作らない",
+    "値があれば fingerprint の形式を確かめ、Model の参照にする（locator は空）"
+  ],
+  "引数": { "identity": "モデル記録の同一性" },
+  "戻り値": { "optional<ArtifactRef>": "未知なら空、既知なら Model の参照" },
+  "エラー": { "invalid_argument": "model_fingerprint の形式が正しくない時" }
+}
+*/
+std::optional<ArtifactRef> model_artifact_ref(const ModelRecordIdentity& identity) {
+    // 未知のモデルは参照にしない（空の fingerprint を黙って渡さない）
+    if (identity.model_fingerprint.empty()) return std::nullopt;
+    if (!is_valid_fingerprint(identity.model_fingerprint)) {
+        throw std::invalid_argument("model fingerprint has an invalid form");
+    }
+    return ArtifactRef{ArtifactType::Model, identity.model_fingerprint, std::nullopt};
 }
 
 }  // namespace kadoka::othello

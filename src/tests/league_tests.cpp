@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/glicko2.hpp"
 #include "kadoka_othello/league.hpp"
 #include "kadoka_othello/league_metrics.hpp"
@@ -357,6 +358,18 @@ void test_failure_reasons_are_independent_results() {
     KADOKA_REQUIRE(league_failure_reason_name(LeagueFailureReason::AiCancelled) == "ai_cancelled");
 }
 
+// 関数が invalid_argument で拒否することを確かめる（#447）
+template <typename Callable>
+void expect_invalid_argument(Callable&& callable) {
+    bool rejected = false;
+    try {
+        callable();
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
 void test_game_record_v2_and_legacy(
     const std::string& manifest_path) {
     LeagueParticipantConfig config;
@@ -453,6 +466,43 @@ void test_game_record_v2_and_legacy(
         rejected = true;
     }
     KADOKA_REQUIRE(rejected);
+
+    // metrics_ref は共有の ArtifactRef として読み直す（#447・#457）。書き出しの null を参照に置き換えて確かめる
+    const std::string fingerprint = fingerprint_bytes("metrics");
+    const std::string null_ref = "\"metrics_ref\":null";
+    KADOKA_REQUIRE(line.find(null_ref) != std::string::npos);
+    std::string metrics_line = line;
+    metrics_line.replace(
+        metrics_line.find(null_ref),
+        null_ref.size(),
+        "\"metrics_ref\":{\"type\":\"league_evaluation\",\"fingerprint\":\"" + fingerprint +
+            "\",\"locator\":\"runs/metrics.jsonl\"}");
+    const LeagueGameRecord metrics_back = parse_league_game_record(metrics_line);
+    KADOKA_REQUIRE(metrics_back.metrics_ref.has_value());
+    KADOKA_REQUIRE(metrics_back.metrics_ref->type == ArtifactType::LeagueEvaluation);
+    KADOKA_REQUIRE(metrics_back.metrics_ref->fingerprint == fingerprint);
+    KADOKA_REQUIRE(metrics_back.metrics_ref->locator == std::optional<std::string>("runs/metrics.jsonl"));
+
+    // 場所を省いた参照は、locator を持たないまま読む
+    std::string bare_line = line;
+    bare_line.replace(
+        bare_line.find(null_ref),
+        null_ref.size(),
+        "\"metrics_ref\":{\"type\":\"league_evaluation\",\"fingerprint\":\"" + fingerprint + "\"}");
+    const LeagueGameRecord bare_back = parse_league_game_record(bare_line);
+    KADOKA_REQUIRE(bare_back.metrics_ref.has_value());
+    KADOKA_REQUIRE(!bare_back.metrics_ref->locator.has_value());
+
+    // 知らない種類の名前と、形の正しくない fingerprint は拒否する
+    std::string unknown_type = metrics_line;
+    const std::string league_type = "\"league_evaluation\"";
+    unknown_type.replace(unknown_type.find(league_type), league_type.size(), "\"unknown_kind\"");
+    expect_invalid_argument([&] { static_cast<void>(parse_league_game_record(unknown_type)); });
+    std::string broken_fingerprint = metrics_line;
+    const std::string fingerprint_prefix = "\"fingerprint\":\"fnv1a64:";
+    broken_fingerprint.replace(broken_fingerprint.find(fingerprint_prefix), fingerprint_prefix.size(),
+                               "\"fingerprint\":\"md5:");
+    expect_invalid_argument([&] { static_cast<void>(parse_league_game_record(broken_fingerprint)); });
 }
 
 /*

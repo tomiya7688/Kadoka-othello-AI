@@ -421,8 +421,8 @@ void write_game_log(std::ostream& output, const LeagueGameRecord& record) {
            << ",\"execution_environment_fingerprint\":\"" << escape_json(record.execution_environment_fingerprint)
            << "\"" << ",\"failure_reason\":\"" << league_failure_reason_name(record.failure_reason) << "\"";
     if (record.metrics_ref.has_value()) {
-        const LeagueMetricsRef& ref = *record.metrics_ref;
-        output << ",\"metrics_ref\":{\"type\":\"" << escape_json(ref.type)
+        const ArtifactRef& ref = *record.metrics_ref;
+        output << ",\"metrics_ref\":{\"type\":\"" << artifact_type_name(ref.type)
                << "\",\"fingerprint\":\"" << escape_json(ref.fingerprint) << "\"";
         if (ref.locator.has_value()) {
             output << ",\"locator\":\"" << escape_json(*ref.locator) << "\"";
@@ -1228,9 +1228,18 @@ LeagueGameRecord parse_league_game_record(std::string_view line) {
 
     const JsonValue& ref_json = require_member(json, "metrics_ref");
     if (ref_json.kind == JsonValue::Kind::Object) {
-        LeagueMetricsRef ref;
-        ref.type = read_text(ref_json, "type");
+        // 種類は成果物の名前（artifact_type_name の形）で読む。知らない名前と不正な fingerprint は拒否する（#457）
+        ArtifactRef ref;
+        const std::string type_name = read_text(ref_json, "type");
+        const std::optional<ArtifactType> type = artifact_type_from_name(type_name);
+        if (!type) {
+            throw std::invalid_argument("league game record metrics_ref has an unknown type: " + type_name);
+        }
+        ref.type = *type;
         ref.fingerprint = read_text(ref_json, "fingerprint");
+        if (!is_valid_fingerprint(ref.fingerprint)) {
+            throw std::invalid_argument("league game record metrics_ref fingerprint has an invalid form");
+        }
         if (ref_json.find("locator") != nullptr) {
             ref.locator = read_text(ref_json, "locator");
         }

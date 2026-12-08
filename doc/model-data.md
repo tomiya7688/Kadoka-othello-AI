@@ -94,6 +94,25 @@ internal representation を JSON に固定しません。
 - `move_encoding` は手の表現の版です。現在は行と列の組（row/col）です。
 - `input_contract` は盤面を読む契約です。現在は `kadoka.core_state.v1` です。
 
+## 内容の fingerprint と envelope（#446・#457）
+
+記録の同一性は、2 段で決めます。
+
+1. `model_record_fingerprint` が、記録の意味のある内容から fingerprint を作ります。
+   - 含むもの: `model_id`・`game_id`・`ply`・盤面の大きさと手番・盤面・規則（`ruleset`）・合法手・判断結果（種類と手、Pass・Error は種類だけ）・候補（手・型付きの value と Q・方策）・モデル／特徴量の fingerprint と入力契約・手の表現。
+   - 候補と合法手は並べ替えてから書きます。書き出し順に依りません。
+   - 含まないもの: `format_version`（v2 の検査だけに使う）・診断（`diagnostics`）・`code_fingerprint`（envelope の欄に置く）。
+2. `make_model_record_envelope` が、その fingerprint を `config_fingerprint` に入れた ArtifactEnvelope を作ります。
+   - 種類は `dataset`（記録は Dataset の1行として扱う）。`rules_identity` は `standard.v1` の形。`board_size` は記録の盤面の一辺。
+   - 親は先頭にモデルの参照（種類 `model`）を置きます。モデルが未知（`model_fingerprint` が空）の時は置きません。
+   - 呼び出し側の親（記録を含む Dataset など）を後ろに続けます。同じモデルを重ねて渡すと、`validate_envelope` が拒否します。
+
+判断を決める理由は次のとおりです。
+
+- 診断は表示用で、判断の意味を変えないため、同一性に含めません。
+- 候補の並びは、評価の順ではなく内容で比べるため、並べ替えてから含めます。
+- 未知のモデルを既知として扱わないため、親の参照は作りません。
+
 ## Pass の扱い
 
 `ply` は pass を含みます。判断が Pass のとき、記録は `decision` の `kind` だけで Pass を表します。`selected_move` は v2 にありません。読み直しても手は生成されません。

@@ -619,13 +619,4 @@ ModelRecord parse_model_record(std::string_view line) {
     throw std::invalid_argument("unsupported model record format: " + format.string);
 }
 
-std::optional<ArtifactRef> model_artifact_ref(const ModelRecordIdentity& identity) {
-    // 未知のモデルは参照にしない（空の fingerprint を黙って渡さない）
-    if (identity.model_fingerprint.empty()) return std::nullopt;
-    if (!is_valid_fingerprint(identity.model_fingerprint)) {
-        throw std::invalid_argument("model fingerprint has an invalid form");
-    }
-    return ArtifactRef{ArtifactType::Model, identity.model_fingerprint, std::nullopt};
-}
-
 }  // namespace kadoka::othello

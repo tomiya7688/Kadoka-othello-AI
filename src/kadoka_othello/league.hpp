@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "kadoka_othello/artifact_envelope.hpp"
 #include "kadoka_othello/capability.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/headless.hpp"
@@ -172,23 +173,6 @@ enum class LeagueFailureReason {
 
 /*
 {
-  "責務": { "LeagueMetricsRef": "Runtime metrics の成果物への参照。ArtifactRef と同じ形を、名前の衝突を避けて文字列で持つ（#447）" },
-  "フィールド": {
-    "type": "成果物の種類の名前（artifact_envelope の ArtifactType の名前）",
-    "fingerprint": "成果物の fingerprint（fnv1a64:<16桁>）",
-    "locator": "省略可能な場所。fingerprint の計算には含めない"
-  },
-  "補足": ["共有の ArtifactRef（artifact_envelope.hpp）へ統合する作業は後続とする。現時点では文字列の形のまま残す（doc/artifact-envelope.md の adapter 表を参照）"]
-}
-*/
-struct LeagueMetricsRef {
-    std::string type;
-    std::string fingerprint;
-    std::optional<std::string> locator;
-};
-
-/*
-{
   "責務": { "LeagueGameRecord": "1 対局の記録。v2 で RatingPool・variant・各 fingerprint・失敗理由を加えた（#447）" },
   "処理": [
     "v1 の記録は parse_league_game_record で読み、v2 の項目を既定値（Unknown など）で埋める",
@@ -202,7 +186,7 @@ struct LeagueMetricsRef {
     "opening_set_fingerprint": "定石・開始局面の集合の fingerprint",
     "execution_environment_fingerprint": "実行環境の fingerprint",
     "failure_reason": "通常の終局か、投了扱いか",
-    "metrics_ref": "Runtime metrics の成果物への参照。現在は保存先が無く常に省略する（後続）",
+    "metrics_ref": "Runtime metrics の成果物への参照（共有の ArtifactRef。種類は LeagueEvaluation）。保存先が無い対局では省略する（#447・#457）",
     "black_ai_metrics・white_ai_metrics": "手番側ごとの AI 呼び出しの集計（#196）。旧形式や metrics 無効の対局では未設定"
   },
   "補足": ["v1 から移行した記録は、v2 の fingerprint が空のまま。参加者の同一性の照合には使わない"]
@@ -244,7 +228,8 @@ struct LeagueGameRecord {
     std::string opening_set_fingerprint;
     std::string execution_environment_fingerprint;
     LeagueFailureReason failure_reason{LeagueFailureReason::None};
-    std::optional<LeagueMetricsRef> metrics_ref;
+    // Runtime metrics の成果物への参照（#447・#457）。共有の ArtifactRef を使い、種類と fingerprint で同一性を決める
+    std::optional<ArtifactRef> metrics_ref;
     // 手番側ごとの AI 呼び出しの集計（#196）。記録に無い（旧形式・metrics 無効）時は未設定
     std::optional<HeadlessAIMetrics> black_ai_metrics;
     std::optional<HeadlessAIMetrics> white_ai_metrics;
