@@ -67,6 +67,22 @@ inline constexpr const char* kAuxReasonPassNotAllowed = "pass_not_allowed";
 */
 [[nodiscard]] bool is_known_game_aux_reason(std::string_view reason) noexcept;
 
+/*
+{
+  "責務": { "is_move_event_type": "GameAux の event_type が指し手の事象かを判定する" },
+  "処理": [
+    "Recorder が書く accepted_move（v1 仕様の正本の名前）と、外部取り込みが書く move を指し手とみなす",
+    "読む側はこの判定だけを使い、名前の直接比較を各所に散らさない"
+  ],
+  "引数": { "event_type": "判定する GameAux の event_type" },
+  "戻り値": { "bool": "指し手の事象なら true" },
+  "補足": [
+    "Recorder は accepted_move を書き続ける。v1 仕様と既存の JSONL を壊さないため、名前の統一は読む側で吸収する"
+  ]
+}
+*/
+[[nodiscard]] bool is_move_event_type(std::string_view event_type) noexcept;
+
 struct GameAuxRecord {
     std::string game_id;
     std::size_t ply{};

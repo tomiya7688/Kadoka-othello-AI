@@ -27,7 +27,7 @@ converterへformat固有AI logicを埋め込まない。
 - `csv.v1`
 - `tsv.v1`
 - `json.v1`
-- `jsonl.v1`
+- `jsonl.v2`（`ModelRecord` v2 を1行1記録で書く。v1 の読み取りは `parse_model_record` が移行する）
 - `numpy.npz.v1`
 - `pytorch.tensor.v1`
 - `othello.kifu.text.v1`

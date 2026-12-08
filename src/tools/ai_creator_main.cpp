@@ -32,9 +32,12 @@ CreatorPosition make_initial_position(std::size_t board_size) {
     return position;
 }
 
-LoadedAIPackage load_manifest_package(const std::string& manifest_path, std::uint64_t seed) {
-    return load_ai_package(load_ai_manifest(manifest_path), seed);
+LoadedAIPackage load_manifest_package(const std::string& manifest_path) {
+    return load_ai_package(load_ai_manifest(manifest_path));
 }
+
+// CLI の既定の seed。compare では package ごとに 1 ずつ足す
+constexpr std::uint64_t kDefaultCreatorSeed = 12345;
 
 void print_inspection(const AICreatorRunResult& result) {
     std::cout << "model: " << result.model_id << '\n';
@@ -58,16 +61,16 @@ void print_inspection(const AICreatorRunResult& result) {
 int command_analyze(int argc, char** argv) {
     if (argc < 3) { print_usage(); return 2; }
     CreatorPosition position = argc > 3 ? load_creator_position(argv[3]) : make_initial_position(8);
-    LoadedAIPackage package = load_manifest_package(argv[2], 12345);
-    print_inspection(run_creator_inference(package, position));
+    LoadedAIPackage package = load_manifest_package(argv[2]);
+    print_inspection(run_creator_inference(package, position, kDefaultCreatorSeed));
     return 0;
 }
 
 int command_batch(int argc, char** argv) {
     if (argc < 4) { print_usage(); return 2; }
-    LoadedAIPackage package = load_manifest_package(argv[2], 12345);
+    LoadedAIPackage package = load_manifest_package(argv[2]);
     const auto paths = load_position_list(argv[3]);
-    const auto items = run_batch_analysis(package, paths);
+    const auto items = run_batch_analysis(package, paths, kDefaultCreatorSeed);
     for (const auto& item : items) {
         std::cout << "position: " << item.position_path << '\n';
         print_inspection(item.result);
@@ -80,9 +83,9 @@ int command_compare(int argc, char** argv) {
     CreatorPosition position = load_creator_position(argv[2]);
     std::vector<LoadedAIPackage> packages;
     for (int i = 3; i < argc; ++i) {
-        packages.push_back(load_manifest_package(argv[i], static_cast<std::uint64_t>(12345 + i)));
+        packages.push_back(load_manifest_package(argv[i]));
     }
-    const auto results = compare_creator_ais(packages, position);
+    const auto results = compare_creator_ais(packages, position, kDefaultCreatorSeed);
     for (const auto& result : results) print_inspection(result);
     return 0;
 }
@@ -91,8 +94,8 @@ int command_benchmark(int argc, char** argv) {
     if (argc < 4) { print_usage(); return 2; }
     const std::size_t iterations = static_cast<std::size_t>(std::strtoull(argv[3], nullptr, 10));
     CreatorPosition position = argc > 4 ? load_creator_position(argv[4]) : make_initial_position(8);
-    LoadedAIPackage package = load_manifest_package(argv[2], 12345);
-    const auto result = benchmark_creator_ai(package, position, iterations);
+    LoadedAIPackage package = load_manifest_package(argv[2]);
+    const auto result = benchmark_creator_ai(package, position, iterations, kDefaultCreatorSeed);
     std::cout << "model: " << result.model_id << '\n'
               << "iterations: " << result.iterations << '\n'
               << "total_us: " << result.total_us << '\n'

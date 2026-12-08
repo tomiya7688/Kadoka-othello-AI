@@ -30,5 +30,11 @@
     "technical": "MIT",
     "character": "Obake Character License v1.1"
   },
+  "character": {
+    "role": "weak_character",
+    "band_gate": "random_neighborhood_below_kadoka",
+    "reference_ais": ["kadoka.random", "kadoka.obake_kadoka"],
+    "legal_moves_used": false
+  },
   "created_at": "2026-09-16"
 }

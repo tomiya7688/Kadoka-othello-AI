@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/json_reader.hpp"
 
 namespace kadoka::othello {
@@ -21,7 +22,10 @@ const std::set<std::string> kV2TopLevelKeys{
     "schema_version", "id", "name", "version", "protocol_version",
     "interface", "entry", "model", "metadata", "capability",
     "capabilities", "transport", "executable", "timeout_ms", "extensions",
+    "artifacts",
 };
+
+const std::set<std::string> kArtifactKeys{"type", "path", "fingerprint"};
 
 const std::set<std::string> kV2CapabilityKeys{
     "capability_version", "supported_board_sizes",
@@ -110,11 +114,7 @@ void reject_unknown_keys(const JsonValue& object, const std::set<std::string>& a
 }
 
 AIRole parse_role(const std::string& value) {
-    if (value == "player") return AIRole::Player;
-    if (value == "benchmark") return AIRole::Benchmark;
-    if (value == "teacher") return AIRole::Teacher;
-    if (value == "relabeler") return AIRole::Relabeler;
-    if (value == "trainer_support") return AIRole::TrainerSupport;
+    if (const auto role = parse_ai_role_name(value)) return *role;
     throw std::invalid_argument("unknown AI role: " + value);
 }
 
@@ -181,30 +181,28 @@ void validate_capability(const CapabilityDescriptor& capability) {
 
 /*
 {
-  "責務": { "migrate_v1_capability": "v1 の board_sizes から v2 の宣言を作る（#445 の移行規則）" },
+  "責務": { "validate_player_allowlist": "10x10 をプレイヤーの選択可能盤面に宣言できるのは許可一覧の AI だけであることを確かめる（#153）" },
   "処理": [
-    "対応盤面と選択可能盤面は board_sizes と同じにする",
-    "対応規則は標準規則だけにする",
-    "役割は全役割を許可する（v1 には役割の宣言が無いため）"
+    "選択可能盤面に 10x10 が無ければ何もしない",
+    "10x10 があれば、AI の id が許可一覧（is_ten_by_ten_player_allowed）に入っていることを確かめる"
   ],
-  "引数": { "board_sizes": "v1 の盤面一覧" },
-  "戻り値": { "CapabilityDescriptor": "移行後の宣言" }
+  "引数": {
+    "ai_id": "AI package の id",
+    "capability": "確かめる宣言"
+  },
+  "エラー": { "invalid_argument": "許可一覧に無い AI が 10x10 を選択可能にした時" },
+  "補足": ["対応盤面（Benchmark などの内部用途）に 10x10 を入れることは、この検査の対象外"]
 }
 */
-CapabilityDescriptor migrate_v1_capability(const std::vector<std::size_t>& board_sizes) {
-    CapabilityDescriptor capability;
-    capability.supported_board_sizes = board_sizes;
-    capability.player_selectable_board_sizes = board_sizes;
-    capability.supported_variants = {GameVariant::Standard};
-    capability.roles = {
-        AIRole::Player,
-        AIRole::Benchmark,
-        AIRole::Teacher,
-        AIRole::Relabeler,
-        AIRole::TrainerSupport,
-    };
-    capability.capability_version = 1;
-    return capability;
+void validate_player_allowlist(std::string_view ai_id, const CapabilityDescriptor& capability) {
+    const auto& selectable = capability.player_selectable_board_sizes;
+    if (std::find(selectable.begin(), selectable.end(), kTenByTenBoardSize) == selectable.end()) {
+        return;
+    }
+    if (!is_ten_by_ten_player_allowed(ai_id)) {
+        throw std::invalid_argument(
+            "10x10 player selection is not allowed for AI: " + std::string(ai_id));
+    }
 }
 
 void parse_common(const JsonValue& root, AIPackageManifest& manifest) {
@@ -255,8 +253,76 @@ void parse_v1(const JsonValue& root, AIPackageManifest& manifest) {
     if (const JsonValue* value = root.find("board_sizes")) {
         manifest.board_sizes = read_size_array(*value, "board_sizes");
     }
-    manifest.capability = migrate_v1_capability(manifest.board_sizes);
+    manifest.capability = migrate_v1_capability(manifest.id, manifest.board_sizes);
     validate_capability(manifest.capability);
+    validate_player_allowlist(manifest.id, manifest.capability);
+}
+
+/*
+{
+  "責務": { "validate_artifact_path": "成果物の相対パスが manifest の外へ出ないことを確かめる（#445）" },
+  "処理": [
+    "空・絶対パス・ドライブ名・.. を含むパスを拒否する"
+  ],
+  "引数": { "path": "確かめるパス" },
+  "エラー": { "invalid_argument": "パスが相対でない、または外へ出る時" }
+}
+*/
+void validate_artifact_path(const std::string& path) {
+    const std::filesystem::path relative(path);
+    if (path.empty() || relative.is_absolute() || relative.has_root_name()) {
+        throw std::invalid_argument("artifact path must be relative: " + path);
+    }
+    for (const auto& part : relative) {
+        if (part == "..") {
+            throw std::invalid_argument("artifact path must not leave the manifest directory: " + path);
+        }
+    }
+}
+
+/*
+{
+  "責務": { "parse_artifacts": "v2 の artifacts を読み、型・パス・fingerprint の形式を検証する。共有の ArtifactRef に移す（#445・#457）" },
+  "処理": [
+    "各要素は type・path・fingerprint だけを持つ宣言として読む（未知の項目は拒否）",
+    "type は model・book・tree のいずれかで、ArtifactType の Model・Book・Tree に変換する",
+    "path は locator に入れる（場所の情報であり、fingerprint の対象ではない）",
+    "同じパスの重複は拒否する"
+  ],
+  "引数": { "value": "artifacts の JSON 値" },
+  "戻り値": { "vector<ArtifactRef>": "検証済みの参照" },
+  "エラー": { "invalid_argument": "形式・型・パス・fingerprint のどれかが不正な時" }
+}
+*/
+std::vector<ArtifactRef> parse_artifacts(const JsonValue& value) {
+    if (value.kind != JsonValue::Kind::Array) {
+        throw std::invalid_argument("artifacts must be an array");
+    }
+    std::vector<ArtifactRef> out;
+    for (const JsonValue& item : value.array) {
+        const JsonValue& object = require_object(item, "artifact");
+        reject_unknown_keys(object, kArtifactKeys, "artifact");
+
+        // 旧形式の type 名（model・book・tree）を共有の種類へ移す
+        const std::string type_name = read_string(require_member(object, "type"), "type");
+        const std::optional<ArtifactType> type = artifact_type_from_name(type_name);
+        if (!type || (*type != ArtifactType::Model && *type != ArtifactType::Book && *type != ArtifactType::Tree)) {
+            throw std::invalid_argument("unknown artifact type: " + type_name);
+        }
+        const std::string path = read_string(require_member(object, "path"), "path");
+        validate_artifact_path(path);
+        ArtifactRef ref{*type, read_string(require_member(object, "fingerprint"), "fingerprint"), path};
+        if (!is_valid_fingerprint(ref.fingerprint)) {
+            throw std::invalid_argument("artifact fingerprint has an invalid form: " + path);
+        }
+        for (const ArtifactRef& existing : out) {
+            if (existing.locator == ref.locator) {
+                throw std::invalid_argument("artifact path is duplicated: " + path);
+            }
+        }
+        out.push_back(std::move(ref));
+    }
+    return out;
 }
 
 void parse_v2(const JsonValue& root, AIPackageManifest& manifest) {
@@ -281,12 +347,45 @@ void parse_v2(const JsonValue& root, AIPackageManifest& manifest) {
         capability.roles.push_back(parse_role(role));
     }
     validate_capability(capability);
+    validate_player_allowlist(manifest.id, capability);
 
     manifest.capability = capability;
     manifest.board_sizes = capability.supported_board_sizes;
     if (const JsonValue* value = root.find("extensions")) {
         // extensions は読むが意味を持たない。未知の拡張を無視できるように型だけ確かめる
         require_object(*value, "extensions");
+    }
+    if (const JsonValue* value = root.find("artifacts")) {
+        manifest.artifacts = parse_artifacts(*value);
+    }
+}
+
+/*
+{
+  "責務": { "verify_artifacts": "成果物の内容が宣言の fingerprint と一致することを、読み込みの時に確かめる（#445）" },
+  "処理": [
+    "manifest の置かれたフォルダから相対パスで成果物を開き、内容の fingerprint を計算する",
+    "一致しない時、または読めない時は宣言全体を拒否する（fail closed）"
+  ],
+  "引数": { "manifest": "成果物の参照を持つ宣言" },
+  "エラー": { "invalid_argument": "成果物が無い、読めない、または一致しない時" }
+}
+*/
+void verify_artifacts(const AIPackageManifest& manifest) {
+    for (const ArtifactRef& ref : manifest.artifacts) {
+        // locator は parse_artifacts が必ず入れる manifest からの相対パス
+        const std::string& relative = ref.locator.value_or(std::string());
+        const std::string path =
+            (std::filesystem::path(manifest.source_directory) / relative).string();
+        std::string actual;
+        try {
+            actual = fingerprint_file(path);
+        } catch (const std::runtime_error&) {
+            throw std::invalid_argument("artifact is missing or unreadable: " + relative);
+        }
+        if (actual != ref.fingerprint) {
+            throw std::invalid_argument("artifact fingerprint mismatch: " + relative);
+        }
     }
 }
 
@@ -344,6 +443,90 @@ std::string render_manifest_v2(const AIPackageManifest& manifest) {
 
 }  // namespace
 
+/*
+{
+  "責務": { "migrate_v1_capability": "v1 の board_sizes から v2 の宣言を作る（#445 の移行規則・#153 の許可一覧）" },
+  "処理": [
+    "対応盤面は board_sizes と同じにする",
+    "選択可能盤面は board_sizes と同じにし、ただし許可一覧に無い AI からは 10x10 を外す",
+    "対応規則は標準規則だけにする",
+    "役割は全役割を許可する（v1 には役割の宣言が無いため）"
+  ],
+  "引数": {
+    "ai_id": "AI package の id（許可一覧の判定に使う）",
+    "board_sizes": "v1 の盤面一覧"
+  },
+  "戻り値": { "CapabilityDescriptor": "移行後の宣言" }
+}
+*/
+CapabilityDescriptor migrate_v1_capability(
+    std::string_view ai_id,
+    const std::vector<std::size_t>& board_sizes) {
+    CapabilityDescriptor capability;
+    capability.supported_board_sizes = board_sizes;
+    capability.player_selectable_board_sizes = board_sizes;
+    // 許可一覧に無い AI は 10x10 をプレイヤーに選ばせない（安全側の既定値）
+    if (!is_ten_by_ten_player_allowed(ai_id)) {
+        auto& selectable = capability.player_selectable_board_sizes;
+        selectable.erase(std::remove(selectable.begin(), selectable.end(), kTenByTenBoardSize),
+                         selectable.end());
+    }
+    capability.supported_variants = {GameVariant::Standard};
+    capability.roles = {
+        AIRole::Player,
+        AIRole::Benchmark,
+        AIRole::Teacher,
+        AIRole::Relabeler,
+        AIRole::TrainerSupport,
+    };
+    capability.capability_version = 1;
+    return capability;
+}
+
+/*
+{
+  "責務": { "check_ai_admission": "manifest の AI が対局の要求で使えるかを、製品上の許可一覧も含めて確かめる（#311）" },
+  "処理": [
+    "manifest の id と宣言を check_mode_selection に渡す",
+    "読み込みの前に呼ぶ。AI の実体・モデル・外部プロセスは作らない"
+  ],
+  "引数": {
+    "manifest": "検証済みの宣言",
+    "request": "対局の要求（盤面の一辺・規則・役割）"
+  },
+  "戻り値": { "CapabilityCheck": "判定結果と理由" }
+}
+*/
+CapabilityCheck check_ai_admission(const AIPackageManifest& manifest, const MatchRequest& request) {
+    return check_mode_selection(manifest.id, manifest.capability, request);
+}
+
+/*
+{
+  "責務": { "require_ai_admission": "対局の要求で AI が使えなければ、機械可読な理由を含めて拒否する（#311）" },
+  "処理": [
+    "check_ai_admission で判定する",
+    "拒否なら、理由の名前・AI の id・盤面の一辺・役割を含む invalid_argument を投げる",
+    "拒否の時は、AI の読み込みや対局の開始へ進ませない"
+  ],
+  "引数": {
+    "manifest": "検証済みの宣言",
+    "request": "対局の要求"
+  },
+  "副作用": "なし",
+  "エラー": { "invalid_argument": "判定で拒否された時。メッセージは reject=<理由> の形で固定する" }
+}
+*/
+void require_ai_admission(const AIPackageManifest& manifest, const MatchRequest& request) {
+    const CapabilityCheck check = check_ai_admission(manifest, request);
+    if (check.ok) return;
+    throw std::invalid_argument(
+        "reject=" + std::string(capability_error_name(check.error)) +
+        " ai=" + manifest.id +
+        " board_size=" + std::to_string(request.board_size) +
+        " role=" + std::string(role_name(request.role)));
+}
+
 AIPackageManifest parse_ai_manifest(std::string_view json, const std::string& source_directory) {
     const JsonValue root = parse_json_strict(json);
     require_object(root, "AI manifest");
@@ -360,10 +543,71 @@ AIPackageManifest parse_ai_manifest(std::string_view json, const std::string& so
         parse_v1(root, manifest);
     } else if (schema_version == 2) {
         parse_v2(root, manifest);
+        verify_artifacts(manifest);
     } else {
         throw std::invalid_argument("unsupported AI manifest schema_version");
     }
     return manifest;
+}
+
+std::string effective_manifest_identity(const AIPackageManifest& manifest) {
+    // 並べ替えても同じ宣言になるように、順序のない項目は並べ替えてから書く
+    auto sorted_sizes = [](std::vector<std::size_t> values) {
+        std::sort(values.begin(), values.end());
+        return render_size_array(values);
+    };
+    std::vector<std::string> variants;
+    for (const GameVariant variant : manifest.capability.supported_variants) {
+        variants.emplace_back(game_variant_name(variant));
+    }
+    std::sort(variants.begin(), variants.end());
+    std::vector<std::string> roles;
+    for (const AIRole role : manifest.capability.roles) {
+        roles.emplace_back(role_name(role));
+    }
+    std::sort(roles.begin(), roles.end());
+    std::vector<std::string> artifacts;
+    for (const ArtifactRef& ref : manifest.artifacts) {
+        artifacts.push_back(std::string(artifact_type_name(ref.type)) + "|" +
+                            ref.locator.value_or(std::string()) + "|" + ref.fingerprint);
+    }
+    std::sort(artifacts.begin(), artifacts.end());
+
+    // 値は長さを付けて書き、区切り文字を含む値でも別の宣言と混ざらないようにする
+    std::string text;
+    auto line = [&text](std::string_view key, const std::string& value) {
+        text += key;
+        text += '=';
+        text += std::to_string(value.size());
+        text += ':';
+        text += value;
+        text += '\n';
+    };
+    auto join = [](const std::vector<std::string>& values) {
+        std::string out;
+        for (const std::string& value : values) {
+            if (!out.empty()) out += ';';
+            out += value;
+        }
+        return out;
+    };
+    line("identity", "v1");
+    line("id", manifest.id);
+    line("version", manifest.version);
+    line("protocol_version", std::to_string(manifest.protocol_version));
+    line("interface", std::string(package_interface_name(manifest.interface_type)));
+    line("entry", manifest.entry);
+    line("model", manifest.model);
+    line("transport", manifest.transport);
+    line("executable", manifest.executable);
+    line("timeout_ms", std::to_string(manifest.timeout_ms));
+    line("capability_version", std::to_string(manifest.capability.capability_version));
+    line("supported_board_sizes", sorted_sizes(manifest.capability.supported_board_sizes));
+    line("player_selectable_board_sizes", sorted_sizes(manifest.capability.player_selectable_board_sizes));
+    line("supported_variants", join(variants));
+    line("roles", join(roles));
+    line("artifacts", join(artifacts));
+    return fingerprint_bytes(text);
 }
 
 AIPackageManifest load_ai_manifest(const std::string& path) {

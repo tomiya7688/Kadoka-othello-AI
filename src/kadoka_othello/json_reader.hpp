@@ -15,6 +15,7 @@ namespace kadoka::othello {
     "kind": "値の種類",
     "boolean": "真偽値",
     "number": "数値",
+    "number_token": "数値の元の字句（整数を精度を失わず読むために使う。数値でない値は空）",
     "string": "文字列",
     "array": "配列の要素",
     "object": "オブジェクトの (キー, 値) の並び。キーは重複しない"
@@ -27,6 +28,8 @@ struct JsonValue {
     Kind kind{Kind::Null};
     bool boolean{false};
     double number{0.0};
+    // 数値の元の字句。64bit 整数を double を経由せずに読むために保持する
+    std::string number_token;
     std::string string;
     std::vector<JsonValue> array;
     std::vector<std::pair<std::string, JsonValue>> object;

@@ -20,13 +20,39 @@ AIPackage package_for_player(
     return player == Player::Black ? black : white;
 }
 
+/*
+{
+  "責務": { "count_discs": "盤面にある石の数（黒と白の合計）を数える（#197）" },
+  "引数": { "board": "数える盤面" },
+  "戻り値": { "size_t": "黒と白の石の合計" }
+}
+*/
+std::size_t count_discs(const Board& board) {
+    return board.count(Cell::Black) + board.count(Cell::White);
+}
 
-AIOutput invoke_with_optional_timing(
-    const HeadlessConfig& config,
-    HeadlessSummary& summary,
-    Player player,
-    AIPackage package,
-    const AIInput& input) {
+/*
+{
+  "責務": { "invoke_with_optional_timing": "AI を1回呼び、集計が有効な時は思考時間と標本・集計を残す（#196, #197）" },
+  "処理": [
+    "集計が無効なら AI を呼ぶだけで返す",
+    "集計が有効なら前後の時刻から思考時間を測り、全体と手番側の集計へ足す",
+    "手番側の集計に、呼び出し時点の石数を持つ標本を追加する",
+    "報告された nodes・simulations・depth・search_effort を手番側と全体へ足す"
+  ],
+  "引数": {
+    "config": "対局の設定（集計の有効・無効を見る）",
+    "summary": "集計の先",
+    "player": "呼び出す手番",
+    "package": "呼び出す AI",
+    "input": "AI へ渡す局面",
+    "discs": "呼び出し時点の石数"
+  },
+  "戻り値": { "AIOutput": "AI の出力。集計の有無によらず同じ" }
+}
+*/
+AIOutput invoke_with_optional_timing(const HeadlessConfig& config, HeadlessSummary& summary, Player player,
+                                     AIPackage package, const AIInput& input, std::size_t discs) {
     if (!config.collect_metrics) {
         return invoke_ai(package, input);
     }
@@ -50,6 +76,8 @@ AIOutput invoke_with_optional_timing(
     player_metrics.total_think_us += elapsed_us;
     player_metrics.max_think_us =
         std::max(player_metrics.max_think_us, elapsed_us);
+    // 呼び出しごとの標本を残す。p50・p95 と slice 集計の元になる（#197）
+    player_metrics.call_samples.push_back(HeadlessAICallSample{elapsed_us, discs});
 
     if (output.metrics.nodes) {
         summary.total_nodes += *output.metrics.nodes;
@@ -132,6 +160,39 @@ bool try_apply_decision(Game& game, const AIDecision& decision) {
     return false;
 }
 
+/*
+{
+  "責務": { "is_terminal_ai_failure": "判断種別が AI の失敗（時間切れ・異常終了・中断）かを調べる。失敗は再試行せず、その手番の側の投了にする（#194）" },
+  "引数": { "kind": "AI の判断種別" },
+  "戻り値": { "bool": "Timeout・Error・Cancelled の時は true。Move・Pass は false" }
+}
+*/
+bool is_terminal_ai_failure(AIDecisionKind kind) noexcept {
+    return kind == AIDecisionKind::Error ||
+           kind == AIDecisionKind::Timeout ||
+           kind == AIDecisionKind::Cancelled;
+}
+
+/*
+{
+  "責務": { "aux_reason_for_ai_failure": "AI の失敗の種別を、Game Record の投了理由の名前へ変換する（#194）" },
+  "引数": { "kind": "AI の失敗の判断種別（is_terminal_ai_failure が true のもの）" },
+  "戻り値": { "const char*": "ai_timeout・ai_error・ai_cancelled のいずれか" },
+  "エラー": { "invalid_argument": "AI の失敗でない種別の時" }
+}
+*/
+const char* aux_reason_for_ai_failure(AIDecisionKind kind) {
+    switch (kind) {
+        case AIDecisionKind::Timeout: return kAuxReasonAiTimeout;
+        case AIDecisionKind::Error: return kAuxReasonAiError;
+        case AIDecisionKind::Cancelled: return kAuxReasonAiCancelled;
+        case AIDecisionKind::Move:
+        case AIDecisionKind::Pass:
+            break;
+    }
+    throw std::invalid_argument("decision kind is not an AI failure");
+}
+
 HeadlessSummary run_games(
     const HeadlessConfig& config,
     AIPackage black,
@@ -164,11 +225,22 @@ HeadlessSummary run_games(
 
     for (std::size_t game_index = 0; game_index < config.games; ++game_index) {
         Game game(config.board_size);
-        static_cast<void>(game.add_event_listener([&summary](const GameEvent& event) {
+        static_cast<void>(game.add_event_listener([&summary, &game, &config](const GameEvent& event) {
             if (event.type == GameEventType::InvalidMove) {
                 ++summary.invalid_move_attempts;
+                // 不正な提案は、提案した手番の側へ帰属させる（#197）。石数は呼び出し時の局面と同じ
+                if (config.collect_metrics) {
+                    HeadlessAIMetrics& side =
+                        game.current_player() == Player::Black ? summary.black_ai_metrics : summary.white_ai_metrics;
+                    side.invalid_discs.push_back(count_discs(game.board()));
+                }
             }
         }));
+        // 集計を取る時は、両方の側が標本と帰属の記録を持つ（#197）
+        if (config.collect_metrics) {
+            summary.black_ai_metrics.detail_recorded = true;
+            summary.white_ai_metrics.detail_recorded = true;
+        }
 
         std::unique_ptr<GameRecordRecorder> recorder;
         if (board_state_output != nullptr) {
@@ -179,6 +251,10 @@ HeadlessSummary run_games(
 
         // 投了扱いになった手番の側。空なら通常どおり終局している
         std::optional<Player> forfeit_by;
+        // 投了の理由の名前（Game Record の投了理由）。再試行の上限なら invalid_attempt_limit
+        const char* forfeit_reason = kAuxReasonInvalidAttemptLimit;
+        // AI の失敗で終えた時に、その種別を集計へ数えるための判断種別
+        std::optional<AIDecisionKind> ai_failure;
         while (game.status() == GameStatus::Playing) {
             if (game.can_pass()) {
                 if (!game.pass()) {
@@ -198,12 +274,8 @@ HeadlessSummary run_games(
             for (std::size_t attempt = 0;
                  attempt < config.max_invalid_attempts_per_turn;
                  ++attempt) {
-                const AIOutput output = invoke_with_optional_timing(
-                    config,
-                    summary,
-                    game.current_player(),
-                    current,
-                    input);
+                const AIOutput output = invoke_with_optional_timing(config, summary, game.current_player(), current,
+                                                                    input, count_discs(game.board()));
                 // 判断結果で適用する（Move は手、Pass は合法手が無い時のみ）
                 if (try_apply_decision(game, output.decision)) {
                     played = true;
@@ -213,7 +285,18 @@ HeadlessSummary run_games(
                 if (recorder) {
                     recorder->record_ai_decision(game.ply(), game.current_player(), output.decision);
                 }
+                // 時間切れ・異常終了・中断は再試行しない。その手番の側の失敗として対局を終える（#194）
+                if (is_terminal_ai_failure(output.decision.kind)) {
+                    ai_failure = output.decision.kind;
+                    break;
+                }
                 ++invalid_attempts_this_turn;
+            }
+
+            if (ai_failure) {
+                forfeit_by = game.current_player();
+                forfeit_reason = aux_reason_for_ai_failure(*ai_failure);
+                break;
             }
 
             if (!played) {
@@ -233,7 +316,7 @@ HeadlessSummary run_games(
 
         // 投了は GameAux に forfeit と終局として残す。記録を書き終えてから集計する
         if (forfeit_by && recorder) {
-            recorder->record_forfeit(game.ply(), *forfeit_by, kAuxReasonInvalidAttemptLimit);
+            recorder->record_forfeit(game.ply(), *forfeit_by, forfeit_reason);
         }
         if (recorder) {
             write_game_record_jsonl(
@@ -256,6 +339,16 @@ HeadlessSummary run_games(
                 ++summary.black_wins;
             }
             ++summary.forfeits;
+            if (ai_failure) {
+                switch (*ai_failure) {
+                    case AIDecisionKind::Timeout: ++summary.timeouts; break;
+                    case AIDecisionKind::Error: ++summary.ai_errors; break;
+                    case AIDecisionKind::Cancelled: ++summary.ai_cancellations; break;
+                    case AIDecisionKind::Move:
+                    case AIDecisionKind::Pass:
+                        break;
+                }
+            }
             continue;
         }
 

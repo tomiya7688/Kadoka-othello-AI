@@ -1,8 +1,12 @@
 # AI League
 
-AI LeagueはAI Runtime / Headlessの上にあるorchestration層。
+## 要約
 
-rating、scheduler、世代管理、League logを `kadoka_othello_runtime` へ混ぜず、`kadoka_othello_league_support` として分離する。
+AI LeagueはAI Runtime / Headlessの上にあるorchestration層です。リーグの役割は評価（Benchmark）、規則は Standard で対局します。
+
+v2（#447）では、参加者の同一性を manifest の場所ではなく内容の fingerprint から作り、Rating を比べてよい単位を `RatingPoolKey` で表します。対局記録は `kadoka.league_game.v2` で書き、v1 の記録も読めます。参加者 ID の計算を変えたため、既存の registry は再登録が必要です（[v2 への移行](#v2-への移行447) を参照）。
+
+AI Leagueは `kadoka_othello_league_support` として分離し、rating、scheduler、世代管理、League logを `kadoka_othello_runtime` へ混ぜません。
 
 ## Core API境界
 
@@ -25,25 +29,28 @@ illegal proposalではboard / side / ply不変 + `InvalidMove` event。
 
 ## Participant identity
 
-League participantはAI表示名だけでは識別しない。
+League participantはAI表示名だけでは識別しません。v2（#447）では、manifest の場所ではなく内容の fingerprint から同一性を作ります。
 
 `LeagueParticipantConfig`:
 
-- package manifest path
+- package manifest path（場所を示すだけで、同一性には使わない）
 - board size
 - deterministic participant seed
-- package assetでまだ表現していない設定用 `config_hash`
+- caller-owned `config_hash`。v2 では fingerprint に含めるが、中身は解釈しない
+- `time_profile`（任意）。時間制御プロファイル（例: `5sec`・`1min`）。空は未指定。空でない時だけ `league_config` の fingerprint に入るため、未指定の既存参加者の ID は変わらない（#193）
 
-participant IDは次をfingerprintする。
+`LeagueParticipantFingerprints`（同一性の内訳）:
 
-- package ID / version
-- package interface / entry
-- manifest内容
-- model descriptor内容
-- model asset内容
-- board size
-- seed
-- config hash
+- `package`: package ID / version / interface / entry / model、manifest と model asset の内容。配置場所には依らない
+- `effective_config`: 既定値を適用した後の宣言（`effective_manifest_identity`。[ai-package.md](ai-package.md) 参照）
+- `league_config`: board size・seed・`config_hash`・RatingPoolKey
+- `participant`: 上の3つと package ID / version から作る。participant ID の末尾に使う
+
+participant IDは次の形です。末尾の16桁は `participant` の fingerprint です。
+
+```text
+<id>@<version>:b<board size>:s<seed>:h<participant fingerprint 16桁>
+```
 
 例:
 
@@ -51,7 +58,25 @@ participant IDは次をfingerprintする。
 kadoka.obake_kadoka@0.1.0:b8:s12345:h0123456789abcdef
 ```
 
-同じAI名でもcheckpoint/configが異なれば別競技個体。
+同じAI名でもcheckpoint/configが異なれば別競技個体です。fingerprint は FNV-1a 64 bit で、取り違えと変更の検出だけが目的です。改ざんに対する暗号学的な保証はありません（[artifact-envelope.md](artifact-envelope.md) の fingerprint と同じ算法）。
+
+## RatingPool
+
+Rating を比べてよい単位を `RatingPoolKey` で表します。
+
+- board size
+- variant（勝敗規則。現在は `standard` のみ）
+- role（リーグは評価の役割 `benchmark`）
+- rules_version（既定は 1）
+- time_profile（任意。#195）。時間制御（例: `5sec`・`1min`）。空は未指定
+
+canonical text は `pool.v1:b8:standard:benchmark:r1` です。時間制御がある参加者の pool は、末尾に `:time-<profile>` を付けた `pool.v1:b8:standard:benchmark:r1:time-5sec` になります。time_profile に使えるのは英数字と `.`・`_`・`-` だけで、それ以外（空白・`:`・`|`・引用符）は pool の文字列を作らずに拒否します。pool が違う対局の結果は、同じ Rating に混ぜません。
+
+- 未指定（空）の pool の文字列は従来と同じです。既存の Rating の key と対局記録の `rating_pool` は変わりません。
+- 対局記録は、時間制御がある時だけ任意項目 `rating_time_profile` を書きます。読み直すと、同じ pool に戻ります（v1 の記録は未指定）。
+- 対局の pool は黒の参加者の時間制御から作ります。黒と白の時間制御が違う対局は、対局の前に `invalid_argument` で拒否します。
+
+現在のリーグは board size ごとに1つの pool を使い、時間制御の pool は参加者の時間制御で分けます。
 
 ## Persistent League Registry
 
@@ -72,12 +97,30 @@ Registryはparticipant設定とratingをJSONLで永続化する。
 - config hash
 - role
 - checkpoint ID
-- rating / RD
+- rating / RD / volatility
 - games / wins / losses / draws
+- rating_algorithm（`glicko2.v1`。#195）
 
 Registry load時に現在のpackage/configからparticipant fingerprintを再計算し、保存済みparticipant_idと一致しなければrejectする。
 
 これにより同じpathのmodel内容だけ差し替えて過去ratingを誤継承することを防ぐ。
+
+#195 以前の行には `volatility` と `rating_algorithm` が無い。読み込み時は volatility を 0.06 とし、`rating_algorithm` が無ければ旧形式として受け入れる。`rating_algorithm` があって `glicko2.v1` 以外の行は拒否する。
+
+登録時（`register_entry`）は次を拒否し、登録しない:
+
+- participant_id が空、または manifest の場所が空
+- 盤面の一辺が 6・8・10 以外
+- rating deviation / volatility が正の有限値でない
+- wins + losses + draws が games と一致しない
+- 同じ participant_id の登録が既にある（duplicate）
+
+同一性の確認（`src/tests/league_tests.cpp` の `test_identity_registry_validation_and_round_trip`、#192）:
+
+- 同じ入力を二回読み込むと、participant_id と participant fingerprint が一致する
+- 同じファイルを `./` を挟んだ別の表記で指しても、participant_id は変わらない（fingerprint は場所の文字列を使わない）
+- 1件を JSON にして読み戻すと、ID・役割・checkpoint・rating が一致する（round-trip）
+- 保存された ID を書き換えた行と、未知の format（`kadoka.league_registry.v0` など）の行は読み込みで拒否する
 
 ### Role
 
@@ -120,6 +163,28 @@ CandidateとHall of Fameを組み合わせる。
 
 新modelが現Championだけに過適応していないか、旧世代に対する回帰を確認できる。
 
+### champion_hof（#197）
+
+現在のチャンピオン（`champion`）と固定の履歴参加者（`hall_of_fame`）の組を作る。回帰の自動実行に使う。詳しくは [Regression / Hall of Fame](#regression--hall-of-fame197) を参照。
+
+### 盤面サイズの分離・検査（#193）
+
+- 各schedulerは指定盤面（6 / 8 / 10）の参加者だけを選ぶ。他盤面の参加者は含めない。
+- round_robinは同じpairを二度出さない。参加者ごとのpair数は全員同じになる。
+- randomは全pairを一周として使い、周ごとに全pairをちょうど一度ずつ含む。途中で止めた場合もpairの回数差は1以内になる。
+- rating_bandは `max_rating_gap` 以内のpairだけを使う。
+
+検査は `src/tests/league_tests.cpp` の `test_schedule_board_sizes_duplicates_and_balance` で行う。
+
+### 時間制御プロファイルの分離（#193 で pairing まで実装）
+
+- 各schedulerは盤面サイズと `time_profile` が両方一致する参加者だけを選ぶ。`time_profile` の引数は省略可能で、省略時は未指定（空）の参加者を選ぶ。
+- 1回の registry schedule（`run_registry_schedule`）で、時間制御が違う参加者の pairing が混ざったら、対局の前に `invalid_argument` で拒否する。
+- `time_profile` は Registry の行に任意項目として保存する。未指定の行には項目を書かず、読み込み時は空として扱う。
+- 対局の `time_profile_fingerprint` は呼び出し側の `LeagueRunConfig.time_profile` から作るため、pairing の時間制御と実行時の設定が一致するかは呼び出し側の責任である。
+
+Rating の単位（#195 で実装）: `RatingPoolKey` に任意項目 `time_profile` を加えました。時間制御が違う参加者の Rating は、別の pool（key）に入ります。pool の決め方と文字列は [RatingPool](#ratingpool) を参照してください。参加者 ID は変えていないため、registry の既存の行と ID はそのまま使えます。CLI から `time_profile` を指定する口は未追加です。
+
 ## 色交換
 
 1 scheduled pairは `games_per_color=1` の場合、
@@ -132,6 +197,8 @@ B black vs A white
 を必ず実行する。
 
 色交換後は両AI packageをreloadし、character memory等のmatch-local stateを次gameへ漏らさない。
+
+色交換の検査は `test_paired_color_swap_and_fixed_seed_replay` で行い、総当たりの各組が両色で一度ずつ対局することを確かめる。
 
 ## Seed / reproducibility
 
@@ -156,17 +223,37 @@ participant/config/League seed/game indexから決定的に作る `run-...` key�
 
 game_idはprovenance join用、reproducibility_keyは同条件再実行・duplicate run分析用。
 
+固定seedの再現検査では、game_id（ULIDで毎回変わる）を比べず、reproducibility_key・対局seed・勝敗・石数・rating後の値が一致することを確かめる（#193）。league seedが変われば、reproducibility_keyと対局seedも変わる。
+
 ## Rating
 
-online Glicko-1 style。
+Glicko-2（#195）。公式の手順（glicko.net）で、rating・RD（deviation）・volatility（σ）を更新する。実装は `src/glicko2.cpp`（`glicko2_update`）にあり、league の更新と Registry の再計算は同じ関数を使う。
 
 - initial rating: 1500
 - initial RD: 350
-- RDをrating uncertaintyとして保持
-- win/loss/drawを保持
+- initial volatility: 0.06
+- 系の定数 τ: 0.5（公式の reference 例と同じ）
+- rating period: league は1対局を1 period として更新する。複数対局を1 period にする手順も `glicko2_update` で扱えるが、league の schedule はまだ使わない
+- 対局の無い期間は rating を変えず、RD を `sqrt(φ² + σ²)` で広げる
+- draw は得点 0.5 として扱う
+- RDは不確かさとして保持し、対局数（games）と一緒に読む。rating だけで採用判定しない
 - Registryへ保存して次runから継続
 
+検証（`src/tests/league_tests.cpp`）:
+
+- 公式 worked example（1500/200/0.06 と3対局）で 1464.06 / 151.52 / 0.05999 に一致する
+- draw・対局の無い期間・1局だけの疎な参加者（RDが大きいまま残る）・200局でのRD減少
+- NaN・Inf・RD/σの非正値・得点の範囲外・τの非正値は例外で拒否する
+- `replay_league_ratings` が対局記録だけから、実行結果の rating・RD・σ・対局数を再計算する
+- 盤面（pool）が違う対局は別の Rating の key に入り、混ざらない
+- 時間制御が違う対局は別の Rating の key に入り、混ざらない（`rating_pool_key_text` の `:time-<profile>`、#195）
+- 時間制御が違う二人の対局は、対局の前に拒否する（#195）
+
+表示（#195）: `league_rating_views` は Registry の参加者を盤面と時間制御ごとの表（`LeagueRatingView`）に分けます。各表は pool の文字列と、rating の高い順の行（rating・RD・σ・対局数・勝ち・負け・引き分け）を持ちます。`write_league_rating_view_text` はタブ区切りで書きます。表は読み取りだけで Registry を変えません。CLI からの表示の入口は未追加です。
+
 board sizeはparticipant identityに含まれ、schedulerもboard sizeを明示するため6x6 / 8x8 / 10x10 ratingが混在しない。
+
+参加AIは、読み込みと対局の開始の両方で `CapabilityDescriptor` と照らされ（#456）、対応しない盤面・規則・役割は一手も打たずに拒否される。判定の詳細は [capability.md](capability.md) を参照。
 
 ## Runtime metrics
 
@@ -204,10 +291,140 @@ diag search_effort=...
 
 を返すとstandard Runtime metricsへ変換される。
 
+## 集計と成果物（#196）
+
+対局の記録から、参加者ごとの勝敗・石差・失敗率・AI の集計と、組ごとの直接対決を作ります。実装は `src/kadoka_othello/league_metrics.hpp` と `src/league_metrics.cpp` です。
+
+### 入力と絞り込み
+
+- 入力は `kadoka.league_game.v1` と `v2` の対局記録です。
+- 絞り込みは盤面（`board_size`）と時間設定の fingerprint（`time_profile_fingerprint`）で行います。未指定の条件は絞りません。
+- 結果は、記録の順に依りません。参加者と組は ID の順に並べます。
+
+### 勝敗と失敗の帰属
+
+- 勝敗は参加者の側から数えます。投了扱いの対局も勝敗に含めます（[失敗の扱い（#194）](#失敗の扱い194)）。
+- 失敗（`timeout`・`ai_error`・`ai_cancelled`・`retry_limit_forfeit`）は、失敗で負けた側に数えます。引き分けの失敗は負けた側が決まらないため、両者の `unattributed` に数えます。
+- v1 の記録は失敗の理由が `unknown` です。pool の `unknown_reason` に数えます。
+- 不正な提案（illegal）は、対局全体（pool）の `invalid_attempts_per_ai_call`（不正な提案数÷AI 呼び出し数）に加えて、提案した側の参加者ごとに `invalid_attempts` と `invalid_attempts_per_ai_call` を出します（#197）。帰属は手番側の記録（`invalid`）から作るため、記録のある対局（`detail_games`）だけを数えます。
+
+### AI の集計（手番側）
+
+- v2 の記録は、手番側ごとの AI 集計を `black_ai`・`white_ai` に持ちます（#196）。旧形式や metrics 無効の対局では `null` で、集計では未報告として扱います。
+- 呼び出し数・思考時間（合計・最大・平均）と、nodes・simulations・search_effort は、報告の件数（`reports`）と合計を持ちます。報告が無い時の合計は `null` です。
+- 0 の合計（報告あり）と未報告を区別するため、件数を必ず出します。
+- latency の p50・p95 は、1 呼び出しごとの思考時間の標本（[標本と局面の段階（#197）](#標本と局面の段階197)）から、最近傍順位で求めます。標本が無い参加者は `null` です。
+- モデルサイズと最大メモリは記録に無いため、`LeagueMetricsOptions::resources` で外から渡します。渡さない時は `null` です。
+
+### 標本と局面の段階（#197）
+
+- 手番側の記録（`black_ai`・`white_ai`）は、呼び出しごとの標本 `samples`（思考時間 `us` と、呼び出し時点の石数 `discs`）と、不正な提案ごとの石数 `invalid` を持ちます。標本は不正な提案の呼び出しも含みます。
+- p50・p95 は、参加者の全標本を昇順に並べ、順位 `ceil(百分率 × n ÷ 100)` の値を使います（補間しません）。同じ標本からは同じ値になります。
+- 局面の段階（slice）は、石数がマス数に占める割合で決めます。盤面の大きさに依らず比べられるようにするためです。
+  - `opening`: 石数 × 3 がマス数未満（8 の盤面なら 21 石まで）
+  - `middle`: 石数 × 3 がマス数の 2 倍未満（8 の盤面なら 42 石まで）
+  - `ending`: それ以外
+- 段階ごとに、呼び出し数（`calls`）・不正な提案の数（`invalid_attempts`）・思考時間の合計と平均を出します。
+- 標本と帰属の記録（`detail_recorded`）が無い旧形式の手番側は、p50・p95・段階・帰属に数えません。参加者の `detail_games` で、その対局数を示します。`detail_games` が 0 の時は `slices` を `null` にします。
+
+### 組の直接対決（paired）
+
+色を入れ替えた2局を同じ組として合算します。勝敗と石差は、ID の小さい方（`first`）の側から数えます。
+
+### 成果物（`kadoka.league_summary.v1`）
+
+```text
+kadoka_ai_league summarize <game-log.jsonl> <summary.json|-> [--board <n>] [--time-profile <fingerprint>]
+```
+
+- `input`: 絞り込み前後の対局数と、入力の game log 全体の fingerprint（`fnv1a64:`。取り違えの検出が目的で、改ざんへの保証はありません）。
+- `filter`・`pool`・`participants`（ID の順）・`pairs`（ID の順）を持ちます。
+- 同じ game log と条件からは同じバイト列になります。数値は小数 6 桁、未設定は `null` です。
+- 検査は次で行います。
+  - `src/tests/league_tests.cpp` の `test_league_metrics_aggregation`: 手で計算した期待値と、絞り込み・未報告の扱い・記録の順に依らないことを確かめます。
+  - `test_league_metrics_detail`: 最近傍順位、段階の境界、手番側への不正な提案の帰属、旧形式の未設定を手計算と比べます（#197）。
+  - `test_league_metrics_end_to_end`: 実際の対局の game log から集計し、同じ入力で同じ成果物になることを確かめます。標本の数が呼び出し数と一致し、段階の合計も一致することを確かめます（#197）。
+  - CTest の `kadoka_league_summary_reproducible`: CLI の出力が同じ入力から同じバイト列になることを確かめます。
+
+### 残件（#196 の後続）
+
+- opening・mid・end の slice 集計、latency の p50・p95、手番ごとの不正な提案の参加者別の帰属は、#197 で記録を拡張して実装しました（[標本と局面の段階（#197）](#標本と局面の段階197)）。
+- 旧形式の記録（標本が無い対局）は、これらを数えません。古い game log を再集計しても増えません。
+- blunder rate: 基準となる評価（oracle）との比較が必要で、別の作業とします。
+
+## Regression / Hall of Fame（#197）
+
+現在のチャンピオンを、固定の履歴参加者（Hall of Fame）と定期的に対局させ、新しい改良が古い強さや特定の世代への適応を損なっていないかを自動で確かめます。
+
+### 固定参加者（roster）
+
+Registry の役割で固定参加者を表します。
+
+| 役割 | 意味 | 例（`checkpoint_id`） |
+| --- | --- | --- |
+| `champion` | 現在のチャンピオン | `current-champion` |
+| `hall_of_fame` | 固定の履歴参加者 | `previous-champion`、`classical-baseline`、`random`、`exact-near-endgame` |
+
+`checkpoint_id` は人が読むための名前です。同一性は package と config の fingerprint で決まります（[Participant identity](#participant-identity)）。履歴参加者は `registry-add` で `hall_of_fame` として登録します。登録と読み込み時の検査は #192 で実装済みです。
+
+### 回帰スケジュール
+
+`schedule_champion_hall_of_fame()` は、同じ盤面の `champion` と `hall_of_fame` の全組を作ります。組は `{champion, hall_of_fame}` の順です。
+
+- `champion` が無い、または `hall_of_fame` が無い時は、空の回帰を通さないため例外にします。
+- `standard` などの他の役割は組に入りません。
+- 候補モデルと履歴の比較には、既存の `candidate_hof` を使います。
+
+### 欠落した成果物の扱い（fail closed）
+
+manifest の削除・差し替えで fingerprint が合わない参加者は、読めない行として残します。
+
+1. `read_league_registry_jsonl_checked()` は、読めた行を Registry に入れ、読めない行を `unavailable`（行番号・参加者 ID・役割・理由）に残す。例外で全体を止めない。
+2. `registry-regress` は、読めない行が一つでもあれば、対局・成果物の書き出し・Registry の保存をせずに失敗する。
+3. 読めない行を黙って捨てない。Registry の保存は、全行が読めた時だけ行う。これにより、欠けた参加者の過去の Rating を失わない。
+
+`registry-check` は、読めない行を一覧にします。読めない行があれば終了コード 1 を返します。
+
+### 回帰レポート
+
+`kadoka.league_regression.v1` は、組ごとに次を持ちます。
+
+| フィールド | 意味 |
+| --- | --- |
+| `champion_participant_id`・`opponent_participant_id` | 組の参加者 ID |
+| `opponent_checkpoint_id` | 履歴参加者の世代名 |
+| `games`・`wins`・`losses`・`draws` | チャンピオンの側から数えた対局数と勝敗 |
+| `score` | 勝ち 1・引き分け 0.5 の平均 |
+| `champion_failures`・`opponent_failures` | 負けた側に帰属させた失敗（時間切れ・異常終了・中断・再試行上限）の数 |
+
+行は `champion_participant_id`、`opponent_participant_id` の順に並べます。同じ対局記録からは同じバイト列を出します。Rating は報告に含めません。Rating は Registry に保存します。
+
+### 結果の保持
+
+- 対局記録（失敗理由と手番側の AI 集計を含む）は game log に書きます。報告は同じ対局記録から作るため、再計算できます。
+- 更新した Rating は、全行が読めた Registry だけに保存します。
+- 古い game log や報告を自動で削除する保持期限は、まだ設けていません（残件）。
+
+### 検査
+
+- `src/tests/league_tests.cpp` の `test_champion_hall_of_fame_regression`: 組の選び方、チャンピオンか HOF が無い時の拒否、報告のバイト列の再現性、manifest 欠落時の拒否を確かめます。
+- `CMakeLists.txt` の `kadoka_league_regression_*`: CLI で登録 → 検査 → 二回の回帰（同じ入力から同じ報告）を実行します。manifest を消した後の `registry-check` と `registry-regress` は失敗が期待値です（`WILL_FAIL`）。
+- 先行テストへの依存は `DEPENDS` ではなく `FIXTURES_SETUP` / `FIXTURES_REQUIRED` で明示します。`DEPENDS` は `ctest -R` で絞ると先行テストが実行されず、`kadoka_league_registry_add_candidate` などが単独で失敗するためです。fixture なら `-R` で後続だけを選んでも先行テストが補われます。
+- 同じ方式を Dataset の検査にも使います。`kadoka_dataset_tool_metadata_validation` は `kadoka_dataset_tool_attach_recipe` が作る生成物を読むため、`kadoka_dataset_recipe_metadata_fx` で要求します（以前は `DEPENDS` を使い、`ctest -R` で単独に実行すると失敗しました）。CMakeLists.txt に `DEPENDS` は残していません。
+
+### CLI
+
+```text
+kadoka_ai_league registry-check <registry.jsonl>
+kadoka_ai_league registry-regress <registry.jsonl> <board-size> <games-per-color> <seed> \
+  <game-log.jsonl|-> <regression-report.json|->
+```
+
 ## Game log
 
 ```text
-format = kadoka.league_game.v1
+format = kadoka.league_game.v2
+schema_version = 2
 ```
 
 保存:
@@ -221,6 +438,18 @@ format = kadoka.league_game.v1
 - elapsed game time
 - Runtime metrics
 - rating/RD before/after
+- RatingPool（`rating_pool` 文字列と `variant`・`role`・`rules_version`）
+- black/white participant fingerprint（`participant`）
+- time profile fingerprint（既定は `unlimited`）
+- opening set fingerprint（既定は `none`）
+- execution environment fingerprint（既定は `unspecified`。実行する側が `LeagueRunConfig::execution_environment` で指定する）
+- failure reason（`none`・`retry_limit_forfeit`・`timeout`・`ai_error`・`ai_cancelled`・`unknown`）
+- metrics_ref（Runtime metrics の保存先は未実装のため、現在は `null`）
+- black_ai・white_ai（手番側ごとの AI 集計。記録に無い時は `null`。#196）。その中の `samples`（呼び出しごとの `us`・`discs`）と `invalid`（不正な提案ごとの石数）は、#197 で追加した項目です。標本が無い旧形式は、これらの項目を持ちません。
+
+time profile・opening set・実行環境は、中身を解釈せず文字列として fingerprint にします。領域名つきの fingerprint なので、同じ値でも領域が違えば別の値になります。
+
+`parse_league_game_record` は v1 と v2 の両方を読みます。
 
 ## 再試行上限の扱い（#443）
 
@@ -229,7 +458,36 @@ AIが再試行の上限（`max_invalid_attempts_per_turn`）まで有効な判�
 - Headless の `forfeit_on_retry_limit` を true にして実行する。単独の Headless 実行は、従来どおり例外で止める（既定値は false）。
 - 投了扱いの対局は、勝敗と石数（投了時点の盤面）に含め、`HeadlessSummary::forfeits` で数える。
 - 投了扱いの対局は、GameAux の `forfeit` と `terminal` として Game Record に残る（#448）。勝敗はリーグのゲームログにも残る。
+- リーグのゲームログ（v2）では、`failure_reason` が `retry_limit_forfeit` になる（#447）。どちらの手番が投了したかは、現在の集計では区別していない。
 - 投了になった手番の試行回数は、再試行の集計（invalid attempt histogram）に含めない。
+
+## 失敗の扱い（#194）
+
+リーグは、AI の失敗を勝敗へ隠さず、理由つきの独立した結果として保存します。再試行の可否は失敗の種類で分けます。
+
+| 事象 | 再試行 | 対局の扱い | failure reason | GameAux の理由 |
+| --- | --- | --- | --- | --- |
+| 不正な手（Core が受理しない Move） | 許可（1手番で `max_invalid_attempts_per_turn` まで） | 上限を超えたら、その手番の側の投了 | `retry_limit_forfeit` | `invalid_attempt_limit` |
+| 時間切れ（Timeout） | 禁止 | その手番の側の投了 | `timeout` | `ai_timeout` |
+| 異常終了（Error。子プロセスの終了・不正な応答など） | 禁止 | その手番の側の投了 | `ai_error` | `ai_error` |
+| 中断（Cancelled） | 禁止 | その手番の側の投了 | `ai_cancelled` | `ai_cancelled` |
+| パス・終局 | - | 通常の終局。パスは Core で行い、terminal で終える | `none` | `terminal` |
+
+決めた内容:
+
+- 時間切れ・異常終了・中断は再試行しない。再試行すると、制限時間の失敗が上限の回数分だけ繰り返されるためである。
+- 投了扱いの対局も勝敗に含める。失敗を勝敗から除くと rating が歪むため。理由は `failure_reason` と GameAux の理由で区別し、勝敗へ隠さない。
+- 失敗で終えた手番の試行回数は、不正な提案の histogram に含めない（#443 の方針と同じ）。
+- 単独の Headless 実行にも同じ規則を適用する。以前は時間切れも再試行の上限まで繰り返していた。
+
+集計は `HeadlessSummary` で行う。`timeouts`・`ai_errors`・`ai_cancellations` が AI の失敗の数で、`forfeits` はそれらと再試行の上限による投了の合計である。リーグは `league_failure_reason_from_summary` で失敗理由を決める。
+
+検査は次で行う。
+
+- `src/tests/core_tests.cpp` の `test_headless_ai_failures_are_not_retried`: 時間切れ・異常終了・中断が再試行されず、理由が Game Record に残る。不正な手が1回だけなら投了にならず、試行回数に残る。
+- `src/tests/league_tests.cpp` の `test_failure_reasons_are_independent_results`: 集計から失敗理由への対応、名前、ゲームログの読み直し。
+
+未対応（後続）: プロセス内 AI の未捕捉の例外（`std::bad_alloc` を含む）は捕まえず、リーグの実行を止める。外部プロセスの AI は、異常終了として扱われる範囲で保存する。
 
 ## 学習データ
 
@@ -264,6 +522,18 @@ League provenance
 
 新しいDataset pipelineはGame Record v1 + Dataset Poolを優先する。
 
+## v2 への移行（#447）
+
+v2 は記録の版と参加者 ID の計算を変えます。移行の扱いは次のとおりです。
+
+- 記録の版: v1 は `kadoka.league_game.v1`、v2 は `kadoka.league_game.v2`。書き出しは v2 だけ。読み込みは両方を受け付ける。
+- v1 から読んだ記録は `schema_version = 1`、`failure_reason = unknown`（投了を v1 では記録していない）とし、RatingPool は盤面から作る（Standard・Benchmark・r1）。
+- v1 の記録は参加者 fingerprint・時間・定石・実行環境の fingerprint を持たない。空のまま読み、同一性の照合には使わない。
+- v2 の読み込みは、`rating_pool` 文字列と盤面・規則の項目が食い違う記録を拒否する。
+- 参加者 ID は fingerprint の内容が変わったため、既存の参加者の ID と一致しなくなる。registry は読み込み時に保存された ID と再計算した ID を比べるので、旧 ID の registry は読み込みで拒否される。自動では書き換えない（決定）。同じ manifest・seed・config_hash で参加者を登録し直せば、新しい ID が得られる。
+- 数値は JSON の double として読むため、2^53 を超える seed は v2 の reader でも正確に戻らない。
+- 既存の v1 ログを一括で変換する CLI は未実装。
+
 ## API
 
 - `run_round_robin_league()`: 旧互換wrapper
@@ -274,7 +544,13 @@ League provenance
 - `schedule_rating_band()`
 - `schedule_candidate_champion()`
 - `schedule_candidate_hall_of_fame()`
+- `schedule_champion_hall_of_fame()`: 現在のチャンピオンと Hall of Fame の回帰の組（#197）
+- `read_league_registry_jsonl_checked()`: 読めない行を捨てずに一覧にする（#197）
+- `build_league_regression_report()` / `write_league_regression_json()`: 回帰の報告（#197）
+- `require_league_registry_complete()`: 読めない行があれば回帰を始めさせない（#197）
 - `run_registry_schedule()`
+- `summarize_league_games()`: 対局記録から集計を作る（#196）
+- `write_league_summary_json()`: 集計の成果物を書く（#196）
 
 ## CLI
 
@@ -312,6 +588,26 @@ kadoka_ai_league registry-run <registry.jsonl> \
 ```
 
 run完了後、更新rating/RDをRegistryへ保存する。
+
+### 回帰（#197）
+
+```text
+kadoka_ai_league registry-check <registry.jsonl>
+kadoka_ai_league registry-regress <registry.jsonl> <board-size> <games-per-color> <seed> \
+  <game-log.jsonl|-> <regression-report.json|->
+```
+
+### 集計の成果物（#196）
+
+```text
+kadoka_ai_league summarize <game-log.jsonl> <summary.json|-> [--board <n>] [--time-profile <fingerprint>]
+```
+
+## スライムAI の参加と強さ artifact（#309）
+
+- `kadoka.slime`（`src/packages/slime/manifest.json`）を通常の参加者として登録し、Random・Obake と round robin で対局させる。手順は `registry-add`・`registry-run round_robin`・`summarize` で、ctest（`kadoka_slime_league_*`）が同じ手順を行う。
+- 強さ帯の判定は `tools/check_slime_band.py` が行う。思考時間を含む集計はそのまま照合できないため、決定的な項目だけを artifact（`src/tests/fixtures/slime/strength-band-artifact-001.json`）にして照合する。
+- 結果と判定の詳細は `doc/slime-memory.md` の「League の強さ artifact」を参照する。
 
 ## 境界
 

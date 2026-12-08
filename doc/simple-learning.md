@@ -1,0 +1,215 @@
+# Simple Learning 10x10 軽量モデル（mlp10）
+
+> この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
+
+## 要約
+
+- 目的: 10x10 向けの軽量な値・方策モデル（固定 architecture `kadoka.simple_learning.mlp10.v1`）の推論・学習・artifact の保存と読み込みを、外部ライブラリ無しの C++ で作る（Parent #155、Root #153、Issue #313・#314）。
+- 状態: 推論・CPU 学習・artifact の save/load・互換性検査・対称性検査（#313）に加え、学習 run の再現情報・checkpoint と再開・局単位の holdout 評価・artifact への run の version と fingerprint（#314）を `src/simple_learning/` に実装した。テストは `kadoka_simple_learning_mlp10_tests` と `kadoka_simple_learning_trainer_tests` を ctest に登録した。大規模学習、exact 最善手の教師、AdamW、package への登録は未対応（後述）。
+- 最終確認日: 2026-12-07
+
+## 目的と範囲
+
+- 含む: 入力の符号化、固定 architecture（301 → 128 → 64、policy 101 logits、value 1 tanh）の推論、CPU の SGD 学習の骨格、artifact（ディレクトリ形式）の保存と読み込み、盤面サイズ・MoveEncoding・入力契約の互換性検査、テスト。
+- 含まない: BatchNorm と Dropout（v1 では禁止）、探索木、定石、Python・PyTorch・ONNX の依存、package への登録（`doc/capability.md` の許可一覧への追加は package 化の後続）、大規模学習、exact 最善手の教師データ、AdamW・ミニバッチの抽出・best checkpoint の選択（後述の「学習 run」の節を参照）。
+- 対象は 10x10 だけ。盤面の一辺が 10 でなければ、符号化・学習・読み込みのすべてで拒否する。
+
+## 入力と符号化
+
+常に手番側の視点で符号化する。入力は 301 次元の float32 で、並びは次のとおり。
+
+| 区間 | オフセット | 長さ | 内容 |
+| --- | --- | --- | --- |
+| own | 0 | 100 | 手番側の石（row-major: 位置 = 行 × 10 + 列） |
+| opponent | 100 | 100 | 相手側の石 |
+| legal | 200 | 100 | 手番側の合法手（マスク） |
+| phase | 300 | 1 | 空きマス数 ÷ 100 |
+
+- 手番側専用の plane は持たない。色反転と手番反転をした同じ局面は、同じ入力と同じ合法性マスクになる（`encode_position` の対称性テストで固定）。
+- 手の表現は既存の `kadoka.move.row_col.v1`（#407）を使う。policy の添字は 0〜99 が row-major の位置、100 が pass。
+- 合法手が無い時だけ pass（添字 100）が選べる。それ以外では pass は選べない。
+- 入力契約は既存の `kadoka.core_state.v1` の意味で読む。
+
+## 固定 architecture
+
+| 層 | 形（出力 × 入力） | 活性化 | 要素数 |
+| --- | --- | --- | --- |
+| dense1 | 128 × 301 | ReLU | 38,656 |
+| dense2 | 64 × 128 | ReLU | 8,256 |
+| policy | 101 × 64 | なし（raw logits） | 6,565 |
+| value | 1 × 64 | tanh | 65 |
+
+合計は 53,542 要素（重みと偏りの合計）。
+
+- policy は raw logits を保存する。runtime は softmax を使わず、合法性マスクを掛けた後の argmax で手を選ぶ（同点は小さい添字）。softmax は学習の交差エントロピーだけで使う。
+- value は手番側視点の期待 WDL で、範囲は [-1, 1]（勝ち +1・引き分け 0・負け -1）。石数の差をそのまま入れない。
+- 重みの初期化は Xavier/Glorot uniform。乱数は自前の SplitMix64 を使い、処理系の分布実装に依らず同じ seed で同じ重みになる。偏りは 0。
+
+## artifact の形式
+
+`save_artifact` が書き出し、`load_artifact` が読む。ディレクトリ構成は次のとおり。
+
+```text
+simple_learning_10x10/
+  manifest.json        各ファイルのサイズと sha256（最後に書く）
+  model.json           engine・architecture id・参照先・model_id
+  metadata.json        model_id・seed・学習の件数と更新数（seed は文字列）
+  input_contract.json  入力契約・盤面の一辺（10）・入力の並び・MoveEncoding
+  network.json         形式・dtype・層・活性化・tensor order・MoveEncoding・重みの参照と sha256
+  weights.f32          canonical tensor order の little-endian IEEE float32
+```
+
+tensor order は次の順で固定する（row-major、[出力, 入力] の形）。
+
+1. dense1.weight [128, 301]
+2. dense1.bias [128]
+3. dense2.weight [64, 128]
+4. dense2.bias [64]
+5. policy.weight [101, 64]
+6. policy.bias [101]
+7. value.weight [1, 64]
+8. value.bias [1]
+
+読み込み（`load_artifact`）は次の順に検査し、一つでも違えば例外（`runtime_error`）で拒否する。
+
+1. manifest に載るファイル名は既知のものだけで、必須の 5 ファイルが揃う。各ファイルのサイズと sha256 が一致する。
+2. input_contract: 形式・入力契約の名前・盤面の一辺（10）・入力の長さ・MoveEncoding の版・視点が一致する。
+3. model.json: engine・architecture id・参照先・model_id が一致する。metadata.json の model_id も一致する。
+4. network.json: 形式・版・architecture id・dtype（f32）・endianness（little）・入力の長さ・MoveEncoding・tensor order（名前と形）・重みの要素数・バイト数・sha256 が一致する。
+5. weights.f32: バイト数が要素数 × 4 と一致する（切り詰めと余分なバイトを拒否）。NaN と Inf を拒否する。
+
+保存（`save_artifact`）は、形・有限性・model_id を検査してから書く。既存の manifest.json があれば上書きせず拒否する。
+
+## 学習
+
+- CPU のみ。1 例ごとに SGD で全重みを更新する（逆伝播を自前で実装）。
+- policy の損失は合法な添字だけの softmax の交差エントロピー。目標は同値の最善手へ一様に質量を配る（exact の最善手が複数ある時の規則）。
+- value の損失は tanh 出力と WDL 目標の二乗誤差。
+- 例の順番は SplitMix64 の seed で Fisher-Yates により決める（同じ seed なら同じ結果）。
+- 学習は入力と目標を検査する（目標の合計は 1、合法でない添字に質量を置かない、value は [-1, 1]）。
+- 現状の合成データ（`make_synthetic_examples`）は、ランダムな自己対局の局面に、policy は合法手への一様分布、value は終局の石数から求めた WDL を付ける。配線と決定性を確かめるためだけに使い、大規模な学習には使わない。exact 最善手の教師は未導入。
+
+## 学習 run（trainer）
+
+学習の実行は `run_training` が受け持ちます（`src/simple_learning/trainer.hpp`、Issue #314）。1 回の学習を run とし、再現に必要な情報を `run.json` に残し、epoch ごとに checkpoint を書きます。
+
+### run の識別情報
+
+run の fingerprint（`sha256:<64桁>`）は、次の材料を固定の順の `key=value` の行にして sha256 を取ったものです。
+
+| 項目 | 内容 |
+| --- | --- |
+| trainer | 版（`kadoka.simple_learning.trainer.v1`）と seed 導出規則の版 |
+| code | trainer の記述の版。git の commit ではなく、版の文字列から作ります |
+| contract | 入力契約・MoveEncoding・architecture（`compute_contract_fingerprint`） |
+| recipe | 学習データの Recipe（`dataset_recipe`の文字列）の fingerprint |
+| dataset | train と holdout の例の内容（入力・合法性・目標）の fingerprint |
+| 盤面 | `othello.board_size=10` |
+| モデル・seed | model_id、root seed と用途ごとに導出した seed |
+| 最適化・損失 | optimizer（`sgd`）、学習率・value 損失の重み・L2 係数（f32 のビット）、損失の記述 |
+| 決定性 | `cpu_sequential_bitwise` |
+
+epoch 数は fingerprint に入れません。目標を延ばして、途中の checkpoint から続けられるようにするためです。run の fingerprint の先頭 16 桁が `run_id` です。`run.json` には、これらに加えて状態（running・completed）、学習と holdout の件数、完了時の holdout の評価を書きます。
+
+### RNG の stream
+
+乱数は root seed から、Issue #455 の `derive_seed`（SeedContext の用途）で用途ごとに導出します。
+
+| 用途 | 使い方 |
+| --- | --- |
+| parameter_init | 重みの初期化（`initialize_network`）。学習の開始時に 1 回だけ使います |
+| dataset_shuffle | epoch ごとの例の並べ替え（Fisher-Yates）。状態を checkpoint に残します |
+| minibatch_sampling | 予約です。v1 の逐次 SGD では消費しません。状態は checkpoint に残します |
+
+同じ root seed でも用途が違えば stream を共有しません。augmentation の用途は定数だけ用意し、v1 では使いません。
+
+### 損失と更新
+
+- policy の損失: 合法手だけの softmax に対する交差エントロピーです。目標は同値の最善手へ一様に質量を配ります。
+- value の損失: tanh 出力と目標の二乗誤差に `value_loss_weight` を掛けたものです。
+- 更新: 例を 1 つずつ SGD で更新します。L2 係数が 0 より大きい時は、更新のたびに重みの行列（偏りは除く）へ `1 − 学習率 × L2` を掛けます（decoupled な減衰）。
+- 最適化: v1 は SGD だけです。AdamW は未対応です。最適化の名前と設定は run の fingerprint に入るため、後で追加すると別の run になります。
+- 損失の記録: epoch ごとの、例の平均のデータ損失です（policy 交差エントロピーと重み付き value 二乗誤差の平均。L2 の項は含みません）。
+
+### データの分け方（holdout）
+
+学習データは局ごとに渡します。局の番号 g について、`g mod holdout_period` が `holdout_period − 1` の局を holdout にし、残りの局を train にします。同じ局の例が両方に入ることはありません。holdout は学習には使わず、評価だけに使います。
+
+### checkpoint と再開
+
+- 1 epoch が終わるたびに、新しい generation（`checkpoints/gen-NNNNNN`）を書きます。generation は immutable で、同じ番号を上書きしません。
+- generation は、一時 directory（`.tmp-gen-NNNNNN`）に `weights.f32` と `checkpoint.json` を全部書いてから、rename で正式な名前にします。途中で止まった一時 directory は読みません。
+- checkpoint.json には、run と contract の fingerprint、epoch 数、重みの sha256、損失の履歴（f64 のビット）、stream の状態を書きます。重みは f32 のビットのまま保存するので、読み直しても値は変わりません。
+- 再開には、run.json と最新の generation が今の run の fingerprint と contract に一致しなければなりません。次の場合は拒否し、黙って別の generation を使うことはしません。
+  - fingerprint・contract が一致しない（別の設定・別の学習データ）
+  - 重みのサイズや sha256 が一致しない（切り詰め・改ざんの疑い）
+  - epoch 数が目標を超える（目標を下げて再開することはできない）
+  - run.json が無いのに checkpoint がある
+- 目標の epoch 数に達したら holdout を評価し、run.json を completed にします。途中の重みを artifact にすることはできません（`make_artifact_metadata` が拒否します）。
+- 決定性: 一括で学習した結果と、途中で止めて再開した結果は、重み・損失・holdout の評価がビット一致します（テストは 1 epoch ずつ 3 回に分けて再開して確かめます）。
+- 耐久性: 書き込みは rename で読む側の一貫性を保ちますが、fsync は呼びません。電源断に対する耐久性は保証しません。
+
+### holdout の評価
+
+`evaluate_holdout` は holdout の例に対して次を集計します。
+
+| 指標 | 内容 |
+| --- | --- |
+| policy_top1_agreement | 合法手の argmax が、目標で質量を持つ手（最善手）である割合（0 以上 1 以下） |
+| policy_cross_entropy | 合法手だけの softmax に対する目標分布の交差エントロピーの平均 |
+| value_huber | value の Huber 損失（delta = 1）の平均 |
+| value_mae | value の絶対誤差の平均 |
+| count | 評価した例の数 |
+
+v1 は best checkpoint の選択を行いません。holdout は選択にも使いません。exact 最善手との照合や phase 別の集計は未対応です。
+
+### artifact の version
+
+`ArtifactMetadata` は `trainer_version`・`run_id`・`run_fingerprint` を持ちます。3 つは揃えて設定するか、3 つとも空にします。空の時は metadata.json に書かないので、#313 の artifact と形は同じです。読み込み時、これらは任意です。あれば fingerprint の書式と、run_id が先頭 16 桁であることを検査します。
+
+`init_seed`・`training_seed` は 64bit の値で、10 進数で 20 桁になりえます。読み込みは桁数ではなく u64 の範囲で検査します。
+
+## 測定（この環境の実測）
+
+計測環境: 本リポジトリのビルド（Release、`-O3`）、CPU のみ。`scratchpad` の計測プログラムで測った（リポジトリには含めない）。
+
+| 項目 | 値 |
+| --- | --- |
+| パラメータ数 | 53,542 |
+| weights.f32 のバイト数 | 214,168（約 209 KiB） |
+| artifact 全体（6 ファイル）のバイト数 | 216,814（約 212 KiB） |
+| 推論 1 回（forward のみ） | 27.5 µs |
+| 符号化 + 推論 + 合法手の選択（1 手分） | 30.6 µs |
+| save（書き出し） | 2.4 ms |
+| load（読み込みと全検査） | 1.7 ms |
+
+artifact のサイズは 1 MiB 未満（テストで検査）。推論は決定的で、同じ入力と重みなら同じビットの結果になる。
+
+## 検証（テスト）
+
+`src/tests/simple_learning_mlp10_tests.cpp`（`kadoka_simple_learning_mlp10_tests`）で次を確かめる。
+
+- 固定 architecture の要素数と static_assert の一致。runtime 側に写した MoveEncoding・入力契約の識別名が Creator 側の定義と一致する。
+- 固定 seed の初期化が再現する（同じ seed はビット一致、違う seed は不一致）。Xavier の範囲に入る。
+- 符号化: 初期局面の石数・合法手・段階（96 ÷ 100）。全マスが埋まった局面では pass だけが選べる。盤面の一辺が 8 なら拒否する。
+- 対称性: 色反転と手番反転をした局面は、入力と合法性マスクが一致する（20 局面）。
+- 推論の決定性と有界性。選択は合法な添字の中の最大 logit で、同点は小さい添字。
+- save/load の往復はビット一致。推論結果も保存の前後で一致する。既存の artifact は上書きしない。
+- 互換性: 盤面の一辺 8・MoveEncoding の版違い・入力契約の名前違い・tensor の形違い・model_id 不一致を拒否する。
+- 破損: 切り詰め・余分なバイト・欠落・NaN（sha256 を作り直して NaN の検査そのものを通す）を拒否する。
+- 学習 run（#314）: 派生 seed の独立性、局単位の分離（同じ局が混ざらないこと）、run の fingerprint が同一性の項目で変わり epoch 数では変わらないこと、holdout の集計が直接の計算と一致すること、一括の学習と 3 回に分けた再開がビット一致すること、別の run・改ざんされた重みや checkpoint・欠けた run.json・途中の run からの artifact を拒否すること、artifact が version と fingerprint を持って読み直せること（`src/tests/simple_learning_trainer_tests.cpp`）。
+- 学習: 逆伝播の解析的勾配を有限差分と比べる（活性な ReLU を選んだ 8 つの重みと偏り）。同じ seed の学習はビット一致する。小さい合成データでは最後の epoch の損失が初回より小さい。不正な設定と例を拒否する。
+- 目標の検査: 合法でない添字・重複・空・範囲外の value を拒否する。同値の最善手は一様に配る。
+
+## 未対応と残り
+
+- package（`src/package*.cpp`）と manifest への登録、`src/capability.cpp` の許可一覧への追加は未対応。artifact は独立したディレクトリとして読み書きできる状態まで。
+- exact 最善手の教師データ（bitboard exact の結果から同値最善手を求める接続）と、大規模な学習は未対応。
+- Creator 側の学習 UI・データ変換への接続は未対応。
+- 強さの評価（対局・League 登録）は未対応。
+- 最適化は SGD だけで、AdamW とミニバッチの抽出（minibatch_sampling の stream の消費）は未対応です。
+- value の目標が無い例（policy だけで学習する例）と、sample confidence の重みは未対応です。
+- best checkpoint の選択と、その選択に使う validation（holdout とは分ける）は未対応です。
+- code fingerprint は trainer の版の文字列から作ります。git の commit は埋め込みません。
+- 学習データは合成の自己対局だけです。#312 の Recipe（misere の DatasetRecipe）からの読み込みは、教師データの接続とともに後続で行います。
+- 親 #155 の残りの作業（教師データと学習の実行、package 化）は後続の Issue で行う。

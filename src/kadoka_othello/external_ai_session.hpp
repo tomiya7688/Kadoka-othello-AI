@@ -1,14 +1,70 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "kadoka_othello/ai.hpp"
 
 namespace kadoka::othello {
+
+/*
+{
+  "責務": { "ExternalAIProcessExitError": "外部AIの子プロセスが応答の完了前に終了したことを、他の失敗と区別して伝える" },
+  "補足": [
+    "Runtime は process_exit の Error の判断結果に変換する",
+    "std::runtime_error を継承するので、従来の捕捉はそのまま動く"
+  ]
+}
+*/
+class ExternalAIProcessExitError final : public std::runtime_error {
+public:
+    explicit ExternalAIProcessExitError(const std::string& message) : std::runtime_error(message) {}
+};
+
+/*
+{
+  "責務": { "ExternalAIProtocolVersion": "外部AIとの通信に使う framing の版を表す" },
+  "補足": [
+    "V1: 従来の request/result。move だけの AI も使える。lifecycle は無い",
+    "V2: start_game・think・inspect・end_game の lifecycle と、DecisionResult v2 の応答"
+  ]
+}
+*/
+enum class ExternalAIProtocolVersion : std::uint8_t {
+    V1 = 1,
+    V2 = 2,
+};
+
+/*
+{
+  "責務": { "ExternalAISessionMode": "子プロセスの寿命を表す。1対局ごとに作り直すか、リセットして再利用するか" },
+  "補足": [
+    "ProcessPerMatch: 1対局1プロセス。end_game の後は使えず、プロセスは終了する",
+    "ReusableWithReset: end_game の後もプロセスを残し、次の start_game の ACK でリセットを確かめる。V2 だけで使える"
+  ]
+}
+*/
+enum class ExternalAISessionMode : std::uint8_t {
+    ProcessPerMatch,
+    ReusableWithReset,
+};
+
+/*
+{
+  "責務": { "ExternalAIGameState": "V2 の対局の状態（開始前・進行中・終了）を表す" },
+  "補足": ["start_game の ACK を受けたら Active になり、end_game の後は ReusableWithReset なら NotStarted、ProcessPerMatch なら Finished になる"]
+}
+*/
+enum class ExternalAIGameState : std::uint8_t {
+    NotStarted,
+    Active,
+    Finished,
+};
 
 /*
 {
@@ -35,16 +91,53 @@ public:
     explicit ExternalAIProtocolError(const std::string& message) : std::runtime_error(message) {}
 };
 
+/*
+{
+  "責務": { "ExternalAISessionConfig": "外部AIの子プロセスと通信の設定を保持する" },
+  "フィールド": {
+    "executable": "起動する実行ファイル（空は不可）",
+    "arguments": "実行ファイルへ渡す引数",
+    "response_timeout": "1回の応答の制限時間。V2 では deadline_ms としても AI へ伝える",
+    "protocol": "通信の版。既定は V1（従来の AI と互換）",
+    "session_mode": "子プロセスの寿命。既定は ProcessPerMatch"
+  },
+  "補足": ["ReusableWithReset は V2 でなければ使えない（ACK によるリセットの確認が必要なため）"]
+}
+*/
 struct ExternalAISessionConfig {
     std::string executable;
     std::vector<std::string> arguments;
     std::chrono::milliseconds response_timeout{5000};
+    ExternalAIProtocolVersion protocol{ExternalAIProtocolVersion::V1};
+    ExternalAISessionMode session_mode{ExternalAISessionMode::ProcessPerMatch};
 };
 
-// Long-lived external AI transport. One instance owns one child process and
-// exchanges framed requests/responses through stdin/stdout.
+/*
+{
+  "責務": { "ExternalAISession": "外部AIの子プロセスを1つ所有し、stdin/stdout の框付き要求と応答を行う長寿命の通信口" },
+  "処理": [
+    "V1 は request/result で盤面を送り、判断と候補を受け取る（従来どおり）",
+    "V2 は start_game の ACK を待ってから think・inspect を行い、end_game で対局を閉じる",
+    "think は判断（DecisionResult）と標準の計測値だけを返す。inspect は候補と診断も返す"
+  ],
+  "補足": [
+    "1つのインスタンスは1つの子プロセスに対応する",
+    "応答の時間切れは ExternalAITimeoutError、子プロセスの終了は ExternalAIProcessExitError、不正な応答は ExternalAIProtocolError で伝える",
+    "手の検証は行わない。提案された手は呼び出し側が Game に渡し、Core が InvalidMove として扱う"
+  ]
+}
+*/
 class ExternalAISession {
 public:
+    /*
+    {
+      "責務": { "ExternalAISession": "設定に従って子プロセスを起動し、通信の状態を初期化する" },
+      "引数": { "config": "子プロセスと通信の設定" },
+      "例外": {
+        "std::invalid_argument": "実行ファイルが空、または ReusableWithReset を V1 で指定した場合"
+      }
+    }
+    */
     explicit ExternalAISession(ExternalAISessionConfig config);
     ~ExternalAISession();
 
@@ -54,12 +147,90 @@ public:
     ExternalAISession(const ExternalAISession&) = delete;
     ExternalAISession& operator=(const ExternalAISession&) = delete;
 
+    /*
+    {
+      "責務": { "start_game": "対局の開始を子プロセスに伝え、ACK を受けてから Active にする（V2 のみ。V1 では何もしない）" },
+      "引数": { "game_id": "対局（match instance）の識別子。空白と制御文字を含まない空でない文字列" },
+      "副作用": "start_game の frame を送り、ACK を読む。ACK が無ければ時間切れや不正な応答の例外になる",
+      "例外": {
+        "std::logic_error": "対局が既に進行中、または ProcessPerMatch で終了済みの場合",
+        "std::invalid_argument": "game_id が空、または空白や制御文字を含む場合"
+      },
+      "補足": ["reusable_with_reset の再開始でも ACK を必須にし、リセットの完了を確かめる"]
+    }
+    */
+    void start_game(std::string_view game_id);
+
+    /*
+    {
+      "責務": { "end_game": "対局の終了を伝える（V2 のみ。V1 では何もしない）" },
+      "副作用": [
+        "ProcessPerMatch: end_game の frame を送らず、子プロセスの stdin を閉じて終了させる。以後は使えない",
+        "ReusableWithReset: end_game の frame を送り、ACK を読んでからプロセスを残す"
+      ],
+      "例外": { "ExternalAITimeoutError": "ReusableWithReset で ACK が時間内に来なかった場合" },
+      "補足": ["対局中でなければ何もしない（冪等）"]
+    }
+    */
+    void end_game();
+
+    /*
+    {
+      "責務": { "think": "判断（DecisionResult）と標準の計測値を求める。候補と診断は返さない（V2）。V1 では inspect と同じ" },
+      "引数": { "input": "CoreState v2 に相当する盤面・手番・時間・規則" },
+      "戻り値": { "AIOutput": "判断結果と標準の計測値" },
+      "副作用": "think（V2）または request（V1）の frame を送り、応答を読む",
+      "例外": {
+        "std::logic_error": "V2 で start_game の前に呼んだ場合",
+        "ExternalAITimeoutError": "応答が制限時間内に来なかった場合",
+        "ExternalAIProcessExitError": "応答の完了前に子プロセスが終了した場合",
+        "ExternalAIProtocolError": "応答の内容が規約に合わない場合"
+      }
+    }
+    */
+    [[nodiscard]] AIOutput think(const AIInput& input);
+
+    /*
+    {
+      "責務": { "inspect": "判断・候補・診断をすべて求める（V1 は従来の request、V2 は inspect の frame）" },
+      "引数": { "input": "CoreState v2 に相当する盤面・手番・時間・規則" },
+      "戻り値": { "AIInspection": "判断結果、候補、診断" },
+      "副作用": "request または inspect の frame を送り、応答を読む",
+      "例外": "think と同じ"
+    }
+    */
     [[nodiscard]] AIInspection inspect(const AIInput& input);
 
 private:
     class Impl;
+    ExternalAIProtocolVersion protocol_;
+    ExternalAISessionMode session_mode_;
     std::unique_ptr<Impl> impl_;
+    ExternalAIGameState game_state_{ExternalAIGameState::NotStarted};
+    std::string game_id_;
     std::size_t next_request_id_{1};
+
+    /*
+    {
+      "責務": { "exchange_v1": "V1 の request frame を送り、判断と候補と診断を受け取る" },
+      "引数": { "input": "送る盤面の状態" },
+      "戻り値": { "AIInspection": "応答の内容" }
+    }
+    */
+    AIInspection exchange_v1(const AIInput& input);
+
+    /*
+    {
+      "責務": { "exchange_v2": "V2 の think または inspect の frame を送り、応答を受け取る" },
+      "処理": ["対局中でなければ logic_error にする", "request ID を発番し、deadline_ms と CoreState v2 を送る"],
+      "引数": {
+        "command": "think または inspect",
+        "input": "送る盤面の状態"
+      },
+      "戻り値": { "AIInspection": "応答の内容" }
+    }
+    */
+    AIInspection exchange_v2(std::string_view command, const AIInput& input);
 };
 
 }  // namespace kadoka::othello

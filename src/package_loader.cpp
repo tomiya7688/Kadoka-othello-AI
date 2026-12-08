@@ -1,9 +1,13 @@
 #include "kadoka_othello/package_loader.hpp"
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 
@@ -11,6 +15,7 @@
 #include "kadoka_othello/external_ai_session.hpp"
 #include "kadoka_othello/obake_kadoka.hpp"
 #include "kadoka_othello/obake_maru.hpp"
+#include "kadoka_othello/slime_ai.hpp"
 
 namespace kadoka::othello {
 namespace {
@@ -30,26 +35,99 @@ std::filesystem::path resolve_entry_path(const AIPackageManifest& manifest) {
     return entry;
 }
 
-std::unique_ptr<IAIEngine> make_native_engine(
-    const AIPackageManifest& manifest,
-    std::uint64_t seed) {
+/*
+{
+  "責務": { "ClosureAIEngineFactory": "関数で実体を作る factory。組み込み・外部の両方の package で使う（#444）" },
+  "処理": ["create_match_instance は保持した関数へ文脈を渡し、その結果を返す"],
+  "フィールド": { "maker_": "対局の文脈から実体を作る関数。読み取り専用の共有資源をキャプチャしてよい" },
+  "補足": ["キャプチャする資源は読み取り専用に限る。対局の状態は関数が返す実体の中に置く"]
+}
+*/
+class ClosureAIEngineFactory final : public IAIEngineFactory {
+public:
+    using Maker = std::function<std::unique_ptr<IAIEngine>(const MatchAIContext&)>;
+
+    /*
+    {
+      "責務": { "ClosureAIEngineFactory": "実体を作る関数を受け取る（#444）" },
+      "引数": { "maker": "対局の文脈から実体を作る関数" }
+    }
+    */
+    explicit ClosureAIEngineFactory(Maker maker) : maker_(std::move(maker)) {}
+
+    /*
+    {
+      "責務": { "create_match_instance": "保持した関数で 1 対局分の実体を作る（#444）" },
+      "引数": { "context": "対局の文脈" },
+      "戻り値": { "unique_ptr<IAIEngine>": "この対局だけが使う実体" }
+    }
+    */
+    std::unique_ptr<IAIEngine> create_match_instance(const MatchAIContext& context) const override {
+        return maker_(context);
+    }
+
+private:
+    Maker maker_;
+};
+
+/*
+{
+  "責務": { "make_native_factory": "組み込み AI の factory を作る。モデルの設定は一度だけ読む（#444）" },
+  "処理": [
+    "kadoka.random は seed を対局ごとに受け取り、実体を作る",
+    "kadoka.obake_kadoka・kadoka.obake_maru は設定を読み、読み取り専用で共有する",
+    "kadoka.slime は対局ごとに記憶表を作り、記憶を対局の間で持ち越さない（#309・#444）",
+    "モデル付きの評価 AI は model を一度読み、対局ごとに評価器を作る",
+    "未知の組み込み AI は読み込み時に拒否する"
+  ],
+  "引数": { "manifest": "検証済みの宣言" },
+  "戻り値": { "shared_ptr<const IAIEngineFactory>": "組み込み AI の factory" },
+  "副作用": "モデルファイルを読む",
+  "エラー": { "invalid_argument": "未知の組み込み AI の時" }
+}
+*/
+std::shared_ptr<const IAIEngineFactory> make_native_factory(const AIPackageManifest& manifest) {
     if (manifest.id == "kadoka.random") {
-        return std::make_unique<RandomAI>(seed);
+        return std::make_shared<ClosureAIEngineFactory>(
+            [](const MatchAIContext& context) -> std::unique_ptr<IAIEngine> {
+                return std::make_unique<RandomAI>(context.seed);
+            });
     }
     if (manifest.id == "kadoka.obake_kadoka") {
-        const ObakeKadokaConfig config = load_obake_kadoka_model(resolve_model_path(manifest));
-        return std::make_unique<ObakeKadokaAI>(seed, config);
+        // 設定は読み取り専用。対局ごとの実体は値として受け取り、互いに触らない
+        const auto config = std::make_shared<const ObakeKadokaConfig>(
+            load_obake_kadoka_model(resolve_model_path(manifest)));
+        return std::make_shared<ClosureAIEngineFactory>(
+            [config](const MatchAIContext& context) -> std::unique_ptr<IAIEngine> {
+                return std::make_unique<ObakeKadokaAI>(context.seed, *config);
+            });
+    }
+    if (manifest.id == "kadoka.slime") {
+        // 記憶表は AI 実体ごとに作る。対局の間で記憶を持ち越さない（#444）
+        return std::make_shared<ClosureAIEngineFactory>(
+            [](const MatchAIContext& context) -> std::unique_ptr<IAIEngine> {
+                return std::make_unique<SlimeAI>(kSlimeAIDefaultNodeCount, context.seed);
+            });
     }
     if (manifest.id == "kadoka.obake_maru") {
-        const ObakeMaruConfig config = load_obake_maru_model(resolve_model_path(manifest));
-        return std::make_unique<ObakeMaruAI>(seed, config);
+        const auto config = std::make_shared<const ObakeMaruConfig>(
+            load_obake_maru_model(resolve_model_path(manifest)));
+        return std::make_shared<ClosureAIEngineFactory>(
+            [config](const MatchAIContext& context) -> std::unique_ptr<IAIEngine> {
+                return std::make_unique<ObakeMaruAI>(context.seed, *config);
+            });
     }
 
     const std::string model_path = resolve_model_path(manifest);
     if (!model_path.empty()) {
-        const ModelRootDescriptor model = load_model_root_descriptor(model_path);
-        if (model.engine == "kadoka.evaluator_ai.v1") {
-            return std::make_unique<EvaluatorAI>(manifest.id, model);
+        const auto model = std::make_shared<const ModelRootDescriptor>(
+            load_model_root_descriptor(model_path));
+        if (model->engine == "kadoka.evaluator_ai.v1") {
+            const std::string id = manifest.id;
+            return std::make_shared<ClosureAIEngineFactory>(
+                [id, model](const MatchAIContext&) -> std::unique_ptr<IAIEngine> {
+                    return std::make_unique<EvaluatorAI>(id, *model);
+                });
         }
     }
 
@@ -68,39 +146,127 @@ std::string quote_arg(const std::string& value) {
 
 class PersistentExternalProcessAI final : public IAIEngine {
 public:
-    PersistentExternalProcessAI(AIPackageManifest manifest, bool script)
+    /*
+    {
+      "責務": { "PersistentExternalProcessAI": "1 対局分の外部プロセス実体を作る。プロセスはまだ起動しない（#444）" },
+      "引数": {
+        "manifest": "検証済みの宣言",
+        "script": "true なら Python などのスクリプトとして起動する",
+        "game_id": "対局の識別子。空なら、このプロセス内で一意な識別子を作る"
+      },
+      "副作用": "なし。プロセスは start_game か think で起動する"
+    }
+    */
+    PersistentExternalProcessAI(AIPackageManifest manifest, bool script, std::string game_id)
         : manifest_(std::move(manifest)),
-          session_(make_session_config(manifest_, script)) {}
+          session_(make_session_config(manifest_, script)),
+          game_id_(game_id.empty() ? make_game_id() : std::move(game_id)) {}
+
+    /*
+    {
+      "責務": { "start_game": "対局の開始を子プロセスへ伝え、ACK を確かめる（#444）" },
+      "処理": ["ensure_game_started を呼ぶ。失敗は記録せず、次の think で Error として返す"],
+      "引数": { "context": "対局の文脈。game_id はコンストラクタで渡し済み" },
+      "副作用": "子プロセスの起動と start_game の送信を行う（まだなら）"
+    }
+    */
+    void start_game(const MatchAIContext& context) override {
+        static_cast<void>(context);
+        try {
+            ensure_game_started();
+        } catch (...) {
+            // 開始に失敗しても対局は止めない。次の think で再試行し、結果を Error として返す
+        }
+    }
+
+    /*
+    {
+      "責務": { "end_game": "対局の終了を子プロセスへ伝える（#444）" },
+      "処理": [
+        "対局を開始していなければ何もしない",
+        "V2 の session は end_game で閉じる。ProcessPerMatch は子プロセスも終わる"
+      ],
+      "副作用": "end_game の送信、またはプロセスの終了を行う",
+      "エラー": "通知の失敗は対局の結果を変えないため無視する。プロセスは破棄時に閉じる"
+    }
+    */
+    void end_game() override {
+        if (!game_started_) return;
+        try {
+            session_.end_game();
+        } catch (...) {
+            // 終了の通知に失敗しても、対局の結果は既に決まっている
+        }
+        game_started_ = false;
+    }
 
     std::string id() const override { return manifest_.id; }
 
     AIOutput think(const AIInput& input) override {
-        return inspect(input).output;
+        try {
+            ensure_game_started();
+            return session_.think(input);
+        } catch (...) {
+            // 失敗は判断結果の Error・Timeout に変えて返す。想定外の例外はそのまま伝える
+            AIOutput failed;
+            failed.decision = decision_from_current_exception();
+            return failed;
+        }
     }
 
     AIInspection inspect(const AIInput& input) override {
         try {
+            ensure_game_started();
             return session_.inspect(input);
-        } catch (const ExternalAITimeoutError&) {
-            // 応答時間切れは例外で止めず、判断結果として返して再試行の対象にする
-            AIInspection timed_out;
-            timed_out.output.decision = decision_timeout();
-            return timed_out;
-        } catch (const ExternalAIProtocolError& error) {
-            // 不正な応答は安定したコードの Error として返す
-            AIInspection invalid;
-            invalid.output.decision = decision_error("invalid_response", error.what());
-            return invalid;
+        } catch (...) {
+            AIInspection failed;
+            failed.output.decision = decision_from_current_exception();
+            return failed;
         }
     }
 
 private:
+    // 対局の開始は一度だけ。V1 の session では start_game は何もしない
+    void ensure_game_started() {
+        if (game_started_) return;
+        session_.start_game(game_id_);
+        game_started_ = true;
+    }
+
+    // 対局の識別子は、このプロセス内で一意な番号から作る
+    static std::string make_game_id() {
+        static std::atomic<std::uint64_t> next_match{1};
+        return "match-" + std::to_string(next_match.fetch_add(1));
+    }
+
+    // 捕捉中の例外を判断結果へ変換する。知らない例外は再送出して呼び出し側へ伝える
+    static AIDecision decision_from_current_exception() {
+        try {
+            throw;
+        } catch (const ExternalAITimeoutError&) {
+            // 応答時間切れは再試行の対象になる Timeout
+            return decision_timeout();
+        } catch (const ExternalAIProcessExitError& error) {
+            return decision_error("process_exit", error.what());
+        } catch (const ExternalAIProtocolError& error) {
+            // 不正な応答は安定したコードの Error として返す
+            return decision_error("invalid_response", error.what());
+        } catch (...) {
+            // 通信以外の失敗（書き込みの失敗など）は従来どおり呼び出し側へ伝える
+            throw;
+        }
+    }
+
     static ExternalAISessionConfig make_session_config(
         const AIPackageManifest& manifest,
         bool script) {
         const std::filesystem::path entry = resolve_entry_path(manifest);
         ExternalAISessionConfig config;
         config.response_timeout = std::chrono::milliseconds(manifest.timeout_ms);
+        // package の protocol_version 2 以上は lifecycle と DecisionResult v2 を使う。従来の package は V1 のまま
+        config.protocol = manifest.protocol_version >= 2
+            ? ExternalAIProtocolVersion::V2
+            : ExternalAIProtocolVersion::V1;
 
         if (script) {
             config.executable = manifest.executable.empty() ? "python" : manifest.executable;
@@ -117,6 +283,8 @@ private:
 
     AIPackageManifest manifest_;
     ExternalAISession session_;
+    std::string game_id_;
+    bool game_started_{false};
 };
 
 // Compatibility transport for old external packages. New packages use
@@ -219,31 +387,54 @@ private:
     bool script_{};
 };
 
-std::unique_ptr<IAIEngine> make_external_engine(
-    const AIPackageManifest& manifest,
+/*
+{
+  "責務": { "make_external_factory": "外部プロセス・スクリプトの factory を作る。実体は対局ごとに別のプロセスになる（#444）" },
+  "処理": [
+    "宣言は共有の読み取り専用として持つ",
+    "create_match_instance ごとに新しい実体を作り、その実体が自分の子プロセスを持つ"
+  ],
+  "引数": {
+    "manifest": "検証済みの宣言",
+    "script": "true なら Python などのスクリプトとして起動する"
+  },
+  "戻り値": { "shared_ptr<const IAIEngineFactory>": "外部 AI の factory" },
+  "補足": ["プロセスは実体が持つため、対局の間で状態が漏れない"]
+}
+*/
+std::shared_ptr<const IAIEngineFactory> make_external_factory(
+    AIPackageManifest manifest,
     bool script) {
-    if (manifest.transport == "legacy_oneshot") {
-        return std::make_unique<LegacyOneshotExternalProcessAI>(manifest, script);
-    }
-    return std::make_unique<PersistentExternalProcessAI>(manifest, script);
+    const auto shared_manifest = std::make_shared<const AIPackageManifest>(std::move(manifest));
+    return std::make_shared<ClosureAIEngineFactory>(
+        [shared_manifest, script](const MatchAIContext& context) -> std::unique_ptr<IAIEngine> {
+            if (shared_manifest->transport == "legacy_oneshot") {
+                return std::make_unique<LegacyOneshotExternalProcessAI>(*shared_manifest, script);
+            }
+            return std::make_unique<PersistentExternalProcessAI>(*shared_manifest, script, context.game_id);
+        });
 }
 
 }  // namespace
 
-LoadedAIPackage load_ai_package(
-    const AIPackageManifest& manifest,
-    std::uint64_t seed) {
+std::unique_ptr<IAIEngine> LoadedAIPackage::create_match_instance(
+    const MatchAIContext& context) const {
+    if (!factory) throw std::logic_error("AI package has no factory: " + manifest.id);
+    return factory->create_match_instance(context);
+}
+
+LoadedAIPackage load_ai_package(const AIPackageManifest& manifest) {
     LoadedAIPackage loaded;
     loaded.manifest = manifest;
     switch (manifest.interface_type) {
         case AIPackageInterface::Native:
-            loaded.engine = make_native_engine(manifest, seed);
+            loaded.factory = make_native_factory(manifest);
             break;
         case AIPackageInterface::ExternalProcess:
-            loaded.engine = make_external_engine(manifest, false);
+            loaded.factory = make_external_factory(manifest, false);
             break;
         case AIPackageInterface::Python:
-            loaded.engine = make_external_engine(manifest, true);
+            loaded.factory = make_external_factory(manifest, true);
             break;
         case AIPackageInterface::DynamicLibrary:
         case AIPackageInterface::Network:

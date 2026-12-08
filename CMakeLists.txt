@@ -29,7 +29,11 @@ add_library(kadoka_othello_runtime
     src/game.cpp
     src/state.cpp
     src/score_value.cpp
+    src/search_budget.cpp
     src/position_identity.cpp
+    src/kadoka_othello/canonical_family.cpp
+    src/kadoka_othello/family_split.cpp
+    src/seed_context.cpp
     src/capability.cpp
     src/json_reader.cpp
     src/core_state.cpp
@@ -46,8 +50,57 @@ add_library(kadoka_othello_runtime
     src/obake_maru_model.cpp
     src/obake_maru.cpp
     src/package.cpp
+    src/artifact_fingerprint.cpp
+    src/artifact_envelope.cpp
+    src/model_pack_manifest.cpp
+    src/model_pack_catalog.cpp
+    src/model_pack_verify.cpp
+    src/model_pack_store.cpp
+    src/model_pack_runtime.cpp
+    src/model_pack_benchmark.cpp
+    src/model_pack_view.cpp
+    src/advanced_candidate.cpp
+    src/sha256.cpp
+    src/control_profile.cpp
+    src/character_band.cpp
     src/package_loader.cpp
     src/headless.cpp
+    src/kadoka_othello/slime_memory.cpp
+    src/kadoka_othello/slime_recall.cpp
+    src/kadoka_othello/opening_book.cpp
+    src/kadoka_othello/defensive_regression_gate.cpp
+    src/kadoka_othello/custom_opening_book.cpp
+    src/kadoka_othello/candidate_score_bundle.cpp
+    src/kadoka_othello/book_proposal.cpp
+    src/kadoka_othello/fallback_recipe.cpp
+    src/kadoka_othello/opening_bundle.cpp
+    src/kadoka_othello/opening_generation.cpp
+    src/kadoka_othello/phase_profile.cpp
+    src/kadoka_othello/midgame_evaluator.cpp
+    src/kadoka_othello/empty_region.cpp
+    src/kadoka_othello/parity_evaluator.cpp
+    src/kadoka_othello/late_evaluator.cpp
+    src/kadoka_othello/candidate_randomizer.cpp
+    src/kadoka_othello/dan_diagnostics.cpp
+    src/kadoka_othello/dan_fixture.cpp
+    src/kadoka_othello/dan_strength_gate.cpp
+    src/kadoka_othello/slime_experience.cpp
+    src/kadoka_othello/slime_ai.cpp
+    src/kadoka_othello/pgn_import.cpp
+    src/kadoka_othello/holdout_eval.cpp
+    src/kadoka_othello/bitboard_exact.cpp
+    src/kadoka_othello/strong_search.cpp
+    src/misere/features.cpp
+    src/misere/selfplay.cpp
+    src/misere/learner.cpp
+    src/misere/search.cpp
+    src/misere/runtime.cpp
+    src/misere/strength.cpp
+    src/misere/dataset_recipe.cpp
+    src/simple_learning/mlp10.cpp
+    src/simple_learning/artifact.cpp
+    src/simple_learning/training.cpp
+    src/simple_learning/trainer.cpp
 )
 
 add_dependencies(kadoka_othello_runtime kadoka_rule_check)
@@ -83,9 +136,12 @@ target_link_libraries(kadoka_headless_benchmark
 # League orchestration is intentionally outside the runtime library. It uses the
 # same packaged AI/headless path without becoming a dependency of game binaries.
 add_library(kadoka_othello_league_support
+    src/glicko2.cpp
     src/league.cpp
     src/league_registry.cpp
     src/league_scheduler.cpp
+    src/league_metrics.cpp
+    src/league_regression.cpp
 )
 
 target_link_libraries(kadoka_othello_league_support
@@ -104,6 +160,16 @@ target_link_libraries(kadoka_ai_league
         kadoka_othello_league_support
 )
 
+# スライムAI の自己対局で、記憶の経路長と想起時間の分布を集計する（#309）
+add_executable(kadoka_slime_selfplay
+    src/tools/slime_selfplay_main.cpp
+)
+
+target_link_libraries(kadoka_slime_selfplay
+    PRIVATE
+        kadoka_othello_runtime
+)
+
 # AI Creator is optional by design. Runtime/headless must remain buildable when
 # Creator support is disabled so the development path cannot become a runtime dependency.
 if(KADOKA_BUILD_AI_CREATOR)
@@ -114,7 +180,23 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/conversion.cpp
         src/dataset_pool.cpp
         src/confidence.cpp
+        src/calibration_eval.cpp
+        src/risk_calibration.cpp
+        src/defensive_selection.cpp
+        src/pessimistic_search.cpp
         src/relabel.cpp
+        src/teacher_label.cpp
+        src/kadoka_othello/candidate_coverage.cpp
+        src/kadoka_othello/hard_negative.cpp
+        src/kadoka_othello/family_label_merge.cpp
+        src/kadoka_othello/relabel_checkpoint.cpp
+        src/kadoka_othello/relabel_checkpoint_file.cpp
+        src/kadoka_othello/position_source.cpp
+        src/kadoka_othello/engine_pool.cpp
+        src/kadoka_othello/external_engine_adapter.cpp
+        src/kadoka_othello/relabel_planner.cpp
+        src/kadoka_othello/exact_handoff.cpp
+        src/kadoka_othello/relabel_record_schema.cpp
     )
 
     target_include_directories(kadoka_othello_creator_support
@@ -156,6 +238,34 @@ if(KADOKA_BUILD_AI_CREATOR)
             kadoka_othello_creator_support
     )
 endif()
+
+add_executable(kadoka_pgn_import_tool
+    src/tools/pgn_import_tool.cpp
+)
+
+target_link_libraries(kadoka_pgn_import_tool
+    PRIVATE
+        kadoka_othello_runtime
+)
+
+add_executable(kadoka_holdout_extract_tool
+    src/tools/holdout_extract_tool.cpp
+)
+
+# 6x6 初期局面などの完全読みを手動で実測するツール（CTest には入れない）
+add_executable(kadoka_bitboard_exact_tool
+    src/tools/bitboard_exact_tool.cpp
+)
+
+target_link_libraries(kadoka_bitboard_exact_tool
+    PRIVATE
+        kadoka_othello_runtime
+)
+
+target_link_libraries(kadoka_holdout_extract_tool
+    PRIVATE
+        kadoka_othello_runtime
+)
 
 add_executable(kadoka_script_evaluator_probe
     src/tools/script_evaluator_probe.cpp
@@ -239,6 +349,101 @@ if(BUILD_TESTING)
         COMMAND kadoka_othello_core_tests
     )
 
+    add_executable(kadoka_model_pack_store_tests
+        src/tests/model_pack_store_tests.cpp
+    )
+
+    target_link_libraries(kadoka_model_pack_store_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_model_pack_store_tests
+        COMMAND kadoka_model_pack_store_tests
+    )
+
+    add_executable(kadoka_model_pack_runtime_tests
+        src/tests/model_pack_runtime_tests.cpp
+    )
+
+    target_link_libraries(kadoka_model_pack_runtime_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_model_pack_runtime_tests
+        COMMAND kadoka_model_pack_runtime_tests
+    )
+
+    add_executable(kadoka_model_pack_benchmark_tests
+        src/tests/model_pack_benchmark_tests.cpp
+    )
+
+    target_link_libraries(kadoka_model_pack_benchmark_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_model_pack_benchmark_tests
+        COMMAND kadoka_model_pack_benchmark_tests
+    )
+
+    add_executable(kadoka_model_pack_view_tests
+        src/tests/model_pack_view_tests.cpp
+    )
+
+    target_link_libraries(kadoka_model_pack_view_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_model_pack_view_tests
+        COMMAND kadoka_model_pack_view_tests
+    )
+
+    add_executable(kadoka_advanced_candidate_tests
+        src/tests/advanced_candidate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_advanced_candidate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_advanced_candidate_tests
+        COMMAND kadoka_advanced_candidate_tests
+    )
+
+    # Advanced model pack の release ツールの自己検査と、標準ソースに重みが無いことの検査（#342）
+    add_test(
+        NAME model_pack_release_selftest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/model_pack_release.py selftest
+    )
+
+    add_test(
+        NAME model_pack_standard_source_has_no_weights
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/model_pack_release.py check-source --root ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    add_executable(kadoka_model_pack_catalog_tests
+        src/tests/model_pack_catalog_tests.cpp
+    )
+
+    target_link_libraries(kadoka_model_pack_catalog_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_model_pack_catalog_tests
+        COMMAND kadoka_model_pack_catalog_tests
+    )
+
     add_executable(kadoka_capability_tests
         src/tests/capability_tests.cpp
     )
@@ -251,6 +456,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_capability_tests
         COMMAND kadoka_capability_tests
+    )
+
+    add_executable(kadoka_artifact_envelope_tests
+        src/tests/artifact_envelope_tests.cpp
+    )
+
+    target_link_libraries(kadoka_artifact_envelope_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_artifact_envelope_tests
+        COMMAND kadoka_artifact_envelope_tests
     )
 
     add_executable(kadoka_package_manifest_tests
@@ -267,6 +486,532 @@ if(BUILD_TESTING)
         COMMAND kadoka_package_manifest_tests
     )
 
+    add_executable(kadoka_seed_context_tests
+        src/tests/seed_context_tests.cpp
+    )
+
+    target_link_libraries(kadoka_seed_context_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_seed_context_tests
+        COMMAND kadoka_seed_context_tests
+    )
+
+    add_executable(kadoka_opening_book_tests
+        src/tests/opening_book_tests.cpp
+    )
+
+    target_link_libraries(kadoka_opening_book_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_opening_book_tests
+        COMMAND kadoka_opening_book_tests
+    )
+
+    add_executable(kadoka_phase_profile_tests
+        src/tests/phase_profile_tests.cpp
+    )
+
+    target_link_libraries(kadoka_phase_profile_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_phase_profile_tests
+        COMMAND kadoka_phase_profile_tests
+    )
+
+    add_executable(kadoka_midgame_evaluator_tests
+        src/tests/midgame_evaluator_tests.cpp
+    )
+
+    target_link_libraries(kadoka_midgame_evaluator_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_midgame_evaluator_tests
+        COMMAND kadoka_midgame_evaluator_tests
+    )
+
+    add_executable(kadoka_parity_evaluator_tests
+        src/tests/parity_evaluator_tests.cpp
+    )
+
+    target_link_libraries(kadoka_parity_evaluator_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_parity_evaluator_tests
+        COMMAND kadoka_parity_evaluator_tests
+    )
+
+    add_executable(kadoka_late_evaluator_tests
+        src/tests/late_evaluator_tests.cpp
+    )
+
+    target_link_libraries(kadoka_late_evaluator_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_late_evaluator_tests
+        COMMAND kadoka_late_evaluator_tests
+    )
+
+    add_executable(kadoka_candidate_randomizer_tests
+        src/tests/candidate_randomizer_tests.cpp
+    )
+
+    target_link_libraries(kadoka_candidate_randomizer_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_candidate_randomizer_tests
+        COMMAND kadoka_candidate_randomizer_tests
+    )
+
+    # 有段者型 AI の診断と human-style fixture（#332）。fast は通常 CI、extended は拡張 CI
+    add_executable(kadoka_dan_diagnostics_tests
+        src/tests/dan_diagnostics_tests.cpp
+    )
+
+    target_compile_definitions(kadoka_dan_diagnostics_tests
+        PRIVATE
+            KADOKA_DAN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/tests/fixtures/dan"
+    )
+
+    target_link_libraries(kadoka_dan_diagnostics_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_dan_diagnostics_fast
+        COMMAND kadoka_dan_diagnostics_tests fast
+    )
+
+    add_test(
+        NAME kadoka_dan_diagnostics_extended
+        COMMAND kadoka_dan_diagnostics_tests extended
+    )
+
+    # 有段者型 AI の strength gate（#333）。判定規則と fixture の検査のみで、実対局は行わない
+    add_executable(kadoka_dan_strength_gate_tests
+        src/tests/dan_strength_gate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_dan_strength_gate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_dan_strength_gate_tests
+        COMMAND kadoka_dan_strength_gate_tests
+    )
+
+    add_executable(kadoka_defensive_regression_gate_tests
+        src/tests/defensive_regression_gate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_defensive_regression_gate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_defensive_regression_gate_tests
+        COMMAND kadoka_defensive_regression_gate_tests
+    )
+
+    add_executable(kadoka_custom_opening_book_tests
+        src/tests/custom_opening_book_tests.cpp
+    )
+
+    target_link_libraries(kadoka_custom_opening_book_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_custom_opening_book_tests
+        COMMAND kadoka_custom_opening_book_tests
+    )
+
+    add_executable(kadoka_candidate_score_bundle_tests
+        src/tests/candidate_score_bundle_tests.cpp
+    )
+
+    target_link_libraries(kadoka_candidate_score_bundle_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_candidate_score_bundle_tests
+        COMMAND kadoka_candidate_score_bundle_tests
+    )
+
+    add_executable(kadoka_book_proposal_tests
+        src/tests/book_proposal_tests.cpp
+    )
+
+    target_link_libraries(kadoka_book_proposal_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_book_proposal_tests
+        COMMAND kadoka_book_proposal_tests
+    )
+
+    add_executable(kadoka_fallback_recipe_tests
+        src/tests/fallback_recipe_tests.cpp
+    )
+
+    target_link_libraries(kadoka_fallback_recipe_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_fallback_recipe_tests
+        COMMAND kadoka_fallback_recipe_tests
+    )
+
+    add_executable(kadoka_opening_bundle_tests
+        src/tests/opening_bundle_tests.cpp
+    )
+
+    target_link_libraries(kadoka_opening_bundle_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_opening_bundle_tests
+        COMMAND kadoka_opening_bundle_tests
+    )
+
+    add_executable(kadoka_opening_generation_tests
+        src/tests/opening_generation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_opening_generation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_opening_generation_tests
+        COMMAND kadoka_opening_generation_tests
+    )
+
+    add_executable(kadoka_slime_memory_tests
+        src/tests/slime_memory_tests.cpp
+    )
+
+    target_link_libraries(kadoka_slime_memory_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_slime_memory_tests
+        COMMAND kadoka_slime_memory_tests
+    )
+
+    # 自己対局の記憶分布（#309）。同じ入力から同じ集計になることを確かめる（2回の実行を比べる）
+    set(kadoka_slime_selfplay_out "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
+    add_test(
+        NAME kadoka_slime_selfplay_first
+        COMMAND kadoka_slime_selfplay 40 6 9101 256
+            "${kadoka_slime_selfplay_out}/slime_selfplay_first.json"
+    )
+    add_test(
+        NAME kadoka_slime_selfplay_second
+        COMMAND kadoka_slime_selfplay 40 6 9101 256
+            "${kadoka_slime_selfplay_out}/slime_selfplay_second.json"
+    )
+    add_test(
+        NAME kadoka_slime_selfplay_reproducible
+        COMMAND ${CMAKE_COMMAND} -E compare_files
+            "${kadoka_slime_selfplay_out}/slime_selfplay_first.json"
+            "${kadoka_slime_selfplay_out}/slime_selfplay_second.json"
+    )
+    set_tests_properties(kadoka_slime_selfplay_first PROPERTIES FIXTURES_SETUP "kadoka_slime_selfplay_first_fx")
+    set_tests_properties(kadoka_slime_selfplay_second PROPERTIES FIXTURES_SETUP "kadoka_slime_selfplay_second_fx")
+    set_tests_properties(kadoka_slime_selfplay_reproducible PROPERTIES FIXTURES_REQUIRED "kadoka_slime_selfplay_first_fx;kadoka_slime_selfplay_second_fx")
+
+    # League の強さの artifact（#309）。Slime を Random・Obake と round robin で対局させ、集計と強さ帯の判定を fixture と照合する
+    set(kadoka_slime_league_out "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/slime_league")
+    set(kadoka_slime_league_registry "${kadoka_slime_league_out}/registry.jsonl")
+    set(kadoka_slime_league_games "${kadoka_slime_league_out}/games.jsonl")
+    set(kadoka_slime_league_summary "${kadoka_slime_league_out}/summary.json")
+    set(kadoka_slime_band_artifact "${kadoka_slime_league_out}/strength-band-artifact.json")
+    set(kadoka_slime_band_fixture "${CMAKE_CURRENT_SOURCE_DIR}/src/tests/fixtures/slime/strength-band-artifact-001.json")
+    add_test(
+        NAME kadoka_slime_league_reset
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${kadoka_slime_league_out}"
+    )
+    add_test(
+        NAME kadoka_slime_league_make_dir
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${kadoka_slime_league_out}"
+    )
+    add_test(
+        NAME kadoka_slime_league_add_random
+        COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
+            standard 6 9201 - random-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+    )
+    add_test(
+        NAME kadoka_slime_league_add_maru
+        COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
+            standard 6 9202 - maru-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+    )
+    add_test(
+        NAME kadoka_slime_league_add_kadoka
+        COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
+            standard 6 9203 - kadoka-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+    )
+    add_test(
+        NAME kadoka_slime_league_add_slime
+        COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
+            standard 6 9204 - slime-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/slime/manifest.json"
+    )
+    add_test(
+        NAME kadoka_slime_league_run
+        COMMAND kadoka_ai_league registry-run "${kadoka_slime_league_registry}"
+            round_robin 6 100 9900 "${kadoka_slime_league_games}" - -
+    )
+    add_test(
+        NAME kadoka_slime_league_summarize
+        COMMAND kadoka_ai_league summarize "${kadoka_slime_league_games}" "${kadoka_slime_league_summary}"
+    )
+    # 思考時間を含む集計は実行ごとに変わるので、決定的な項目だけを artifact にして fixture と照合する
+    add_test(
+        NAME kadoka_slime_band_artifact
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_slime_band.py
+            "${kadoka_slime_league_summary}" "${kadoka_slime_band_artifact}"
+    )
+    add_test(
+        NAME kadoka_slime_band_matches_fixture
+        COMMAND ${CMAKE_COMMAND} -E compare_files
+            "${kadoka_slime_band_artifact}"
+            "${kadoka_slime_band_fixture}"
+    )
+    set_tests_properties(kadoka_slime_league_make_dir PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_reset_fx")
+    set_tests_properties(kadoka_slime_league_reset PROPERTIES FIXTURES_SETUP "kadoka_slime_league_reset_fx")
+    set_tests_properties(kadoka_slime_league_make_dir PROPERTIES FIXTURES_SETUP "kadoka_slime_league_make_dir_fx")
+    set_tests_properties(kadoka_slime_league_add_random PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_make_dir_fx")
+    set_tests_properties(kadoka_slime_league_add_random PROPERTIES FIXTURES_SETUP "kadoka_slime_league_add_random_fx")
+    set_tests_properties(kadoka_slime_league_add_maru PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_add_random_fx")
+    set_tests_properties(kadoka_slime_league_add_maru PROPERTIES FIXTURES_SETUP "kadoka_slime_league_add_maru_fx")
+    set_tests_properties(kadoka_slime_league_add_kadoka PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_add_maru_fx")
+    set_tests_properties(kadoka_slime_league_add_kadoka PROPERTIES FIXTURES_SETUP "kadoka_slime_league_add_kadoka_fx")
+    set_tests_properties(kadoka_slime_league_add_slime PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_add_kadoka_fx")
+    set_tests_properties(kadoka_slime_league_add_slime PROPERTIES FIXTURES_SETUP "kadoka_slime_league_add_slime_fx")
+    set_tests_properties(kadoka_slime_league_run PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_add_slime_fx")
+    set_tests_properties(kadoka_slime_league_run PROPERTIES FIXTURES_SETUP "kadoka_slime_league_run_fx")
+    set_tests_properties(kadoka_slime_league_summarize PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_run_fx")
+    set_tests_properties(kadoka_slime_league_summarize PROPERTIES FIXTURES_SETUP "kadoka_slime_league_summarize_fx")
+    set_tests_properties(kadoka_slime_band_artifact PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_summarize_fx")
+    set_tests_properties(kadoka_slime_band_artifact PROPERTIES FIXTURES_SETUP "kadoka_slime_band_artifact_fx")
+    set_tests_properties(kadoka_slime_band_matches_fixture PROPERTIES FIXTURES_REQUIRED "kadoka_slime_band_artifact_fx")
+
+    add_executable(kadoka_pgn_import_tests
+        src/tests/pgn_import_tests.cpp
+    )
+
+    target_link_libraries(kadoka_pgn_import_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_pgn_import_tests
+        COMMAND kadoka_pgn_import_tests
+    )
+
+    add_executable(kadoka_holdout_eval_tests
+        src/tests/holdout_eval_tests.cpp
+    )
+
+    target_link_libraries(kadoka_holdout_eval_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_holdout_eval_tests
+        COMMAND kadoka_holdout_eval_tests
+    )
+
+    add_executable(kadoka_bitboard_exact_tests
+        src/tests/bitboard_exact_tests.cpp
+    )
+
+    target_link_libraries(kadoka_bitboard_exact_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_bitboard_exact_tests
+        COMMAND kadoka_bitboard_exact_tests
+    )
+
+    add_executable(kadoka_random_ai_tests
+        src/tests/random_ai_tests.cpp
+    )
+
+    target_link_libraries(kadoka_random_ai_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_random_ai_tests
+        COMMAND kadoka_random_ai_tests
+    )
+
+    add_executable(kadoka_random_uniformity_tests
+        src/tests/random_uniformity_tests.cpp
+    )
+
+    target_link_libraries(kadoka_random_uniformity_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    target_compile_definitions(kadoka_random_uniformity_tests
+        PRIVATE
+            KADOKA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
+    add_test(
+        NAME kadoka_random_uniformity_tests
+        COMMAND kadoka_random_uniformity_tests
+    )
+
+    add_executable(kadoka_control_profile_tests
+        src/tests/control_profile_tests.cpp
+    )
+
+    target_link_libraries(kadoka_control_profile_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_control_profile_tests
+        COMMAND kadoka_control_profile_tests
+    )
+
+    add_executable(kadoka_character_band_tests
+        src/tests/character_band_tests.cpp
+    )
+
+    target_link_libraries(kadoka_character_band_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_character_band_tests
+        COMMAND kadoka_character_band_tests
+    )
+
+    add_executable(kadoka_obake_maru_behavior_tests
+        src/tests/obake_maru_behavior_tests.cpp
+    )
+
+    target_link_libraries(kadoka_obake_maru_behavior_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    target_compile_definitions(kadoka_obake_maru_behavior_tests
+        PRIVATE
+            KADOKA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
+    add_test(
+        NAME kadoka_obake_maru_behavior_tests
+        COMMAND kadoka_obake_maru_behavior_tests
+    )
+
+    add_executable(kadoka_obake_kadoka_behavior_tests
+        src/tests/obake_kadoka_behavior_tests.cpp
+    )
+
+    target_link_libraries(kadoka_obake_kadoka_behavior_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    target_compile_definitions(kadoka_obake_kadoka_behavior_tests
+        PRIVATE
+            KADOKA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
+    add_test(
+        NAME kadoka_obake_kadoka_behavior_tests
+        COMMAND kadoka_obake_kadoka_behavior_tests
+    )
+
+    add_executable(kadoka_obake_maru_telemetry_tests
+        src/tests/obake_maru_telemetry_tests.cpp
+    )
+
+    target_link_libraries(kadoka_obake_maru_telemetry_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    target_compile_definitions(kadoka_obake_maru_telemetry_tests
+        PRIVATE
+            KADOKA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
+    add_test(
+        NAME kadoka_obake_maru_telemetry_tests
+        COMMAND kadoka_obake_maru_telemetry_tests
+    )
+
+    add_executable(kadoka_obake_kadoka_telemetry_tests
+        src/tests/obake_kadoka_telemetry_tests.cpp
+    )
+
+    target_link_libraries(kadoka_obake_kadoka_telemetry_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    target_compile_definitions(kadoka_obake_kadoka_telemetry_tests
+        PRIVATE
+            KADOKA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
+    add_test(
+        NAME kadoka_obake_kadoka_telemetry_tests
+        COMMAND kadoka_obake_kadoka_telemetry_tests
+    )
+
     add_executable(kadoka_position_identity_tests
         src/tests/position_identity_tests.cpp
     )
@@ -281,6 +1026,34 @@ if(BUILD_TESTING)
         COMMAND kadoka_position_identity_tests
     )
 
+    add_executable(kadoka_canonical_family_tests
+        src/tests/canonical_family_tests.cpp
+    )
+
+    target_link_libraries(kadoka_canonical_family_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_canonical_family_tests
+        COMMAND kadoka_canonical_family_tests
+    )
+
+    add_executable(kadoka_family_split_tests
+        src/tests/family_split_tests.cpp
+    )
+
+    target_link_libraries(kadoka_family_split_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_family_split_tests
+        COMMAND kadoka_family_split_tests
+    )
+
     add_executable(kadoka_score_value_tests
         src/tests/score_value_tests.cpp
     )
@@ -293,6 +1066,90 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_score_value_tests
         COMMAND kadoka_score_value_tests
+    )
+
+    add_executable(kadoka_search_budget_tests
+        src/tests/search_budget_tests.cpp
+    )
+
+    target_link_libraries(kadoka_search_budget_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_search_budget_tests
+        COMMAND kadoka_search_budget_tests
+    )
+
+    add_executable(kadoka_misere_variant_tests
+        src/tests/misere_variant_tests.cpp
+    )
+
+    target_link_libraries(kadoka_misere_variant_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_misere_variant_tests
+        COMMAND kadoka_misere_variant_tests
+    )
+
+    add_executable(kadoka_misere_ai_tests
+        src/tests/misere_ai_tests.cpp
+    )
+
+    target_link_libraries(kadoka_misere_ai_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_misere_ai_tests
+        COMMAND kadoka_misere_ai_tests
+    )
+
+    add_executable(kadoka_misere_dataset_recipe_tests
+        src/tests/misere_dataset_recipe_tests.cpp
+    )
+
+    target_link_libraries(kadoka_misere_dataset_recipe_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_misere_dataset_recipe_tests
+        COMMAND kadoka_misere_dataset_recipe_tests
+    )
+
+    add_executable(kadoka_simple_learning_mlp10_tests
+        src/tests/simple_learning_mlp10_tests.cpp
+    )
+
+    target_link_libraries(kadoka_simple_learning_mlp10_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_simple_learning_mlp10_tests
+        COMMAND kadoka_simple_learning_mlp10_tests
+    )
+
+    add_executable(kadoka_simple_learning_trainer_tests
+        src/tests/simple_learning_trainer_tests.cpp
+    )
+
+    target_link_libraries(kadoka_simple_learning_trainer_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_simple_learning_trainer_tests
+        COMMAND kadoka_simple_learning_trainer_tests
     )
 
     add_executable(kadoka_core_state_v2_tests
@@ -377,6 +1234,31 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
     )
 
+    # 集計の成果物（#196）は、同じ game log から同じバイト列になることを確かめる
+    set(kadoka_league_summary_first "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_summary_first.json")
+    set(kadoka_league_summary_second "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_summary_second.json")
+    add_test(
+        NAME kadoka_league_summary_first
+        COMMAND kadoka_ai_league summarize
+            "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_games.jsonl"
+            "${kadoka_league_summary_first}"
+    )
+    add_test(
+        NAME kadoka_league_summary_second
+        COMMAND kadoka_ai_league summarize
+            "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_games.jsonl"
+            "${kadoka_league_summary_second}"
+    )
+    add_test(
+        NAME kadoka_league_summary_reproducible
+        COMMAND ${CMAKE_COMMAND} -E compare_files
+            "${kadoka_league_summary_first}"
+            "${kadoka_league_summary_second}"
+    )
+    set_tests_properties(kadoka_league_summary_first PROPERTIES FIXTURES_REQUIRED "kadoka_ai_league_smoke_fx")
+    set_tests_properties(kadoka_league_summary_second PROPERTIES FIXTURES_REQUIRED "kadoka_ai_league_smoke_fx")
+    set_tests_properties(kadoka_league_summary_reproducible PROPERTIES FIXTURES_REQUIRED "kadoka_league_summary_first_fx;kadoka_league_summary_second_fx")
+
     add_test(
         NAME kadoka_league_registry_reset
         COMMAND ${CMAKE_COMMAND} -E rm -f
@@ -433,22 +1315,185 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_registry.jsonl"
     )
 
-    set_tests_properties(
-        kadoka_league_registry_add_champion
-        PROPERTIES DEPENDS kadoka_league_registry_reset
+    set_tests_properties(kadoka_league_registry_add_champion PROPERTIES FIXTURES_REQUIRED "kadoka_league_registry_reset_fx")
+    set_tests_properties(kadoka_league_registry_add_candidate PROPERTIES FIXTURES_REQUIRED "kadoka_league_registry_add_champion_fx")
+    set_tests_properties(kadoka_league_registry_run_candidate PROPERTIES FIXTURES_REQUIRED "kadoka_league_registry_add_candidate_fx")
+    set_tests_properties(kadoka_league_registry_table PROPERTIES FIXTURES_REQUIRED "kadoka_league_registry_run_candidate_fx")
+
+    # 回帰（#197）: 現チャンピオンと Hall of Fame の対局・報告が同じ入力から同じバイト列になることと、
+    # manifest が欠けた参加者があれば回帰を始めないこと（fail closed）を確かめる
+    set(kadoka_regression_out "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
+    set(kadoka_regression_registry "${kadoka_regression_out}/league_regression_registry.jsonl")
+    set(kadoka_regression_registry_a "${kadoka_regression_out}/league_regression_registry_a.jsonl")
+    set(kadoka_regression_registry_b "${kadoka_regression_out}/league_regression_registry_b.jsonl")
+    set(kadoka_regression_missing_registry "${kadoka_regression_out}/league_regression_missing_registry.jsonl")
+    set(kadoka_regression_missing_package "${kadoka_regression_out}/regression_missing/obake_kadoka")
+    set(kadoka_regression_report_a "${kadoka_regression_out}/league_regression_report_a.json")
+    set(kadoka_regression_report_b "${kadoka_regression_out}/league_regression_report_b.json")
+
+    add_test(
+        NAME kadoka_league_regression_reset
+        COMMAND ${CMAKE_COMMAND} -E rm -f
+            "${kadoka_regression_registry}"
+            "${kadoka_regression_registry_a}"
+            "${kadoka_regression_registry_b}"
+            "${kadoka_regression_missing_registry}"
+            "${kadoka_regression_report_a}"
+            "${kadoka_regression_report_b}"
+            "${kadoka_regression_out}/league_regression_games_a.jsonl"
+            "${kadoka_regression_out}/league_regression_games_b.jsonl"
     )
-    set_tests_properties(
-        kadoka_league_registry_add_candidate
-        PROPERTIES DEPENDS kadoka_league_registry_add_champion
+    add_test(
+        NAME kadoka_league_regression_add_champion
+        COMMAND kadoka_ai_league
+            registry-add
+            "${kadoka_regression_registry}"
+            champion
+            6
+            9301
+            champion-r
+            current-champion
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
     )
-    set_tests_properties(
-        kadoka_league_registry_run_candidate
-        PROPERTIES DEPENDS kadoka_league_registry_add_candidate
+    add_test(
+        NAME kadoka_league_regression_add_hall_of_fame
+        COMMAND kadoka_ai_league
+            registry-add
+            "${kadoka_regression_registry}"
+            hall_of_fame
+            6
+            9302
+            hof-r
+            previous-champion
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
     )
-    set_tests_properties(
-        kadoka_league_registry_table
-        PROPERTIES DEPENDS kadoka_league_registry_run_candidate
+    add_test(
+        NAME kadoka_league_regression_check
+        COMMAND kadoka_ai_league registry-check "${kadoka_regression_registry}"
     )
+    add_test(
+        NAME kadoka_league_regression_copy_a
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${kadoka_regression_registry}"
+            "${kadoka_regression_registry_a}"
+    )
+    add_test(
+        NAME kadoka_league_regression_copy_b
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${kadoka_regression_registry}"
+            "${kadoka_regression_registry_b}"
+    )
+    add_test(
+        NAME kadoka_league_regression_run_a
+        COMMAND kadoka_ai_league registry-regress
+            "${kadoka_regression_registry_a}"
+            6
+            1
+            9400
+            "${kadoka_regression_out}/league_regression_games_a.jsonl"
+            "${kadoka_regression_report_a}"
+    )
+    add_test(
+        NAME kadoka_league_regression_run_b
+        COMMAND kadoka_ai_league registry-regress
+            "${kadoka_regression_registry_b}"
+            6
+            1
+            9400
+            "${kadoka_regression_out}/league_regression_games_b.jsonl"
+            "${kadoka_regression_report_b}"
+    )
+    add_test(
+        NAME kadoka_league_regression_reproducible
+        COMMAND ${CMAKE_COMMAND} -E compare_files
+            "${kadoka_regression_report_a}"
+            "${kadoka_regression_report_b}"
+    )
+
+    # manifest が消えた Hall of Fame: 読めない行として検出し、回帰は開始せず失敗する
+    add_test(
+        NAME kadoka_league_regression_missing_reset
+        COMMAND ${CMAKE_COMMAND} -E rm -rf
+            "${kadoka_regression_out}/regression_missing"
+            "${kadoka_regression_missing_registry}"
+    )
+    add_test(
+        NAME kadoka_league_regression_missing_stage
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka"
+            "${kadoka_regression_missing_package}"
+    )
+    add_test(
+        NAME kadoka_league_regression_missing_add
+        COMMAND kadoka_ai_league registry-add
+            "${kadoka_regression_missing_registry}"
+            hall_of_fame
+            6
+            9303
+            hof-r
+            previous-champion
+            "${kadoka_regression_missing_package}/manifest.json"
+    )
+    add_test(
+        NAME kadoka_league_regression_missing_remove
+        COMMAND ${CMAKE_COMMAND} -E rm -rf
+            "${kadoka_regression_out}/regression_missing"
+    )
+    add_test(
+        NAME kadoka_league_regression_missing_check
+        COMMAND kadoka_ai_league registry-check "${kadoka_regression_missing_registry}"
+    )
+    add_test(
+        NAME kadoka_league_regression_missing_regress
+        COMMAND kadoka_ai_league registry-regress
+            "${kadoka_regression_missing_registry}"
+            6
+            1
+            9500
+            -
+            -
+    )
+    set_tests_properties(kadoka_league_regression_missing_check PROPERTIES WILL_FAIL TRUE)
+    set_tests_properties(kadoka_league_regression_missing_regress PROPERTIES WILL_FAIL TRUE)
+
+    set_tests_properties(kadoka_league_regression_add_champion PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_reset_fx")
+    set_tests_properties(kadoka_league_regression_add_hall_of_fame PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_add_champion_fx")
+    set_tests_properties(kadoka_league_regression_check PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_add_hall_of_fame_fx")
+    set_tests_properties(kadoka_league_regression_copy_a PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_check_fx")
+    set_tests_properties(kadoka_league_regression_copy_b PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_check_fx")
+    set_tests_properties(kadoka_league_regression_run_a PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_copy_a_fx")
+    set_tests_properties(kadoka_league_regression_run_b PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_copy_b_fx")
+    set_tests_properties(kadoka_league_regression_reproducible PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_run_a_fx;kadoka_league_regression_run_b_fx")
+    # reset（rm -rf）と stage（copy_directory）は同じ regression_missing を書くため、必ず reset の後に stage する。
+    # 並列（ctest -j）では両者に順序が無いと、削除が生成途中の複製と競合して失敗する
+    set_tests_properties(kadoka_league_regression_missing_stage PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_missing_reset_fx")
+    set_tests_properties(kadoka_league_regression_missing_add PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_missing_reset_fx;kadoka_league_regression_missing_stage_fx")
+    set_tests_properties(kadoka_league_regression_missing_remove PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_missing_add_fx")
+    set_tests_properties(kadoka_league_regression_missing_check PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_missing_remove_fx")
+    set_tests_properties(kadoka_league_regression_missing_regress PROPERTIES FIXTURES_REQUIRED "kadoka_league_regression_missing_check_fx")
+
+    # 依存は FIXTURES で明示する（#209 の league 修正）。DEPENDS は ctest -R で絞ると先行テストが実行されず失敗するため使わない
+    # 先行テストは FIXTURES_SETUP で fixture を作り、後続は FIXTURES_REQUIRED で要求する。ctest -R で後続だけ選んでも先行テストが補われる
+    set_tests_properties(kadoka_ai_league_smoke PROPERTIES FIXTURES_SETUP "kadoka_ai_league_smoke_fx")
+    set_tests_properties(kadoka_league_registry_add_candidate PROPERTIES FIXTURES_SETUP "kadoka_league_registry_add_candidate_fx")
+    set_tests_properties(kadoka_league_registry_add_champion PROPERTIES FIXTURES_SETUP "kadoka_league_registry_add_champion_fx")
+    set_tests_properties(kadoka_league_registry_reset PROPERTIES FIXTURES_SETUP "kadoka_league_registry_reset_fx")
+    set_tests_properties(kadoka_league_registry_run_candidate PROPERTIES FIXTURES_SETUP "kadoka_league_registry_run_candidate_fx")
+    set_tests_properties(kadoka_league_regression_add_champion PROPERTIES FIXTURES_SETUP "kadoka_league_regression_add_champion_fx")
+    set_tests_properties(kadoka_league_regression_add_hall_of_fame PROPERTIES FIXTURES_SETUP "kadoka_league_regression_add_hall_of_fame_fx")
+    set_tests_properties(kadoka_league_regression_check PROPERTIES FIXTURES_SETUP "kadoka_league_regression_check_fx")
+    set_tests_properties(kadoka_league_regression_copy_a PROPERTIES FIXTURES_SETUP "kadoka_league_regression_copy_a_fx")
+    set_tests_properties(kadoka_league_regression_copy_b PROPERTIES FIXTURES_SETUP "kadoka_league_regression_copy_b_fx")
+    set_tests_properties(kadoka_league_regression_missing_add PROPERTIES FIXTURES_SETUP "kadoka_league_regression_missing_add_fx")
+    set_tests_properties(kadoka_league_regression_missing_check PROPERTIES FIXTURES_SETUP "kadoka_league_regression_missing_check_fx")
+    set_tests_properties(kadoka_league_regression_missing_remove PROPERTIES FIXTURES_SETUP "kadoka_league_regression_missing_remove_fx")
+    set_tests_properties(kadoka_league_regression_missing_reset PROPERTIES FIXTURES_SETUP "kadoka_league_regression_missing_reset_fx")
+    set_tests_properties(kadoka_league_regression_missing_stage PROPERTIES FIXTURES_SETUP "kadoka_league_regression_missing_stage_fx")
+    set_tests_properties(kadoka_league_regression_reset PROPERTIES FIXTURES_SETUP "kadoka_league_regression_reset_fx")
+    set_tests_properties(kadoka_league_regression_run_a PROPERTIES FIXTURES_SETUP "kadoka_league_regression_run_a_fx")
+    set_tests_properties(kadoka_league_regression_run_b PROPERTIES FIXTURES_SETUP "kadoka_league_regression_run_b_fx")
+    set_tests_properties(kadoka_league_summary_first PROPERTIES FIXTURES_SETUP "kadoka_league_summary_first_fx")
+    set_tests_properties(kadoka_league_summary_second PROPERTIES FIXTURES_SETUP "kadoka_league_summary_second_fx")
 
     add_test(
         NAME kadoka_script_evaluator_in_process_smoke
@@ -500,6 +1545,7 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
     )
 
+    # 10x10 の内部用途（ベンチマーク）の対局。random は 10x10 のプレイヤーに選べないため、役割を benchmark にする（#311）
     add_test(
         NAME kadoka_obake_10x10_headless_smoke
         COMMAND kadoka_othello_headless
@@ -509,7 +1555,43 @@ if(BUILD_TESTING)
             10001
             "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            -
+            -
+            benchmark
     )
+
+    # 10x10 の通常の対局（player）。許可一覧の AI 同士は通る（#311）
+    add_test(
+        NAME kadoka_obake_10x10_player_smoke
+        COMMAND kadoka_othello_headless
+            1
+            10
+            "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/obake_10x10_player.jsonl"
+            10002
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            -
+            -
+            player
+    )
+
+    # 10x10 の通常の対局で、許可一覧に無い random を選んだら開始前に拒否される（#311）
+    add_test(
+        NAME kadoka_random_10x10_player_reject_smoke
+        COMMAND kadoka_othello_headless
+            1
+            10
+            "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/random_10x10_player_reject.jsonl"
+            10003
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            -
+            -
+            player
+    )
+    # 終了コードは 2 だが、拒否の機械可読な理由が出ることを合格の条件にする
+    set_tests_properties(kadoka_random_10x10_player_reject_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "reject=not_player_selectable side=black ai=kadoka.random board_size=10 role=player")
 
     if(KADOKA_BUILD_AI_CREATOR)
         add_test(
@@ -561,6 +1643,254 @@ if(BUILD_TESTING)
             COMMAND kadoka_confidence_tests
         )
 
+        add_executable(kadoka_calibration_eval_tests
+            src/tests/calibration_eval_tests.cpp
+        )
+
+        target_link_libraries(kadoka_calibration_eval_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_calibration_eval_tests
+            COMMAND kadoka_calibration_eval_tests
+        )
+
+        add_executable(kadoka_risk_calibration_tests
+            src/tests/risk_calibration_tests.cpp
+        )
+
+        target_link_libraries(kadoka_risk_calibration_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_risk_calibration_tests
+            COMMAND kadoka_risk_calibration_tests
+        )
+
+        add_executable(kadoka_defensive_selection_tests
+            src/tests/defensive_selection_tests.cpp
+        )
+
+        target_link_libraries(kadoka_defensive_selection_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_defensive_selection_tests
+            COMMAND kadoka_defensive_selection_tests
+        )
+
+        add_executable(kadoka_pessimistic_search_tests
+            src/tests/pessimistic_search_tests.cpp
+        )
+
+        target_link_libraries(kadoka_pessimistic_search_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_pessimistic_search_tests
+            COMMAND kadoka_pessimistic_search_tests
+        )
+
+        add_executable(kadoka_model_record_tests
+            src/tests/model_record_tests.cpp
+        )
+
+        target_link_libraries(kadoka_model_record_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_model_record_tests
+            COMMAND kadoka_model_record_tests
+        )
+
+        add_executable(kadoka_teacher_label_tests
+            src/tests/teacher_label_tests.cpp
+        )
+
+        target_link_libraries(kadoka_teacher_label_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_teacher_label_tests
+            COMMAND kadoka_teacher_label_tests
+        )
+
+        # 強い教師（反復深化）と holdout 評価の CLI は、判定関数を持つ創作支援ライブラリに依存する
+        add_executable(kadoka_strong_search_tests
+            src/tests/strong_search_tests.cpp
+        )
+
+        target_link_libraries(kadoka_strong_search_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_strong_search_tests
+            COMMAND kadoka_strong_search_tests
+        )
+
+        add_executable(kadoka_holdout_eval_tool
+            src/tools/holdout_eval_tool.cpp
+        )
+
+        target_link_libraries(kadoka_holdout_eval_tool
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_executable(kadoka_family_label_merge_tests
+            src/tests/family_label_merge_tests.cpp
+        )
+
+        target_link_libraries(kadoka_family_label_merge_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_family_label_merge_tests
+            COMMAND kadoka_family_label_merge_tests
+        )
+
+        add_executable(kadoka_candidate_coverage_tests
+            src/tests/candidate_coverage_tests.cpp
+        )
+
+        add_executable(kadoka_position_source_tests
+            src/tests/position_source_tests.cpp
+        )
+
+        target_link_libraries(kadoka_position_source_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_position_source_tests
+            COMMAND kadoka_position_source_tests
+        )
+
+        add_executable(kadoka_engine_pool_tests
+            src/tests/engine_pool_tests.cpp
+        )
+
+        target_link_libraries(kadoka_engine_pool_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_engine_pool_tests
+            COMMAND kadoka_engine_pool_tests
+        )
+
+        add_executable(kadoka_external_engine_adapter_tests
+            src/tests/external_engine_adapter_tests.cpp
+        )
+
+        target_link_libraries(kadoka_external_engine_adapter_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_external_engine_adapter_tests
+            COMMAND kadoka_external_engine_adapter_tests
+        )
+
+        add_executable(kadoka_relabel_planner_tests
+            src/tests/relabel_planner_tests.cpp
+        )
+
+        target_link_libraries(kadoka_relabel_planner_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_relabel_planner_tests
+            COMMAND kadoka_relabel_planner_tests
+        )
+
+        add_executable(kadoka_exact_handoff_tests
+            src/tests/exact_handoff_tests.cpp
+        )
+
+        target_link_libraries(kadoka_exact_handoff_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_exact_handoff_tests
+            COMMAND kadoka_exact_handoff_tests
+        )
+
+        add_executable(kadoka_relabel_record_schema_tests
+            src/tests/relabel_record_schema_tests.cpp
+        )
+
+        target_link_libraries(kadoka_relabel_record_schema_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_relabel_record_schema_tests
+            COMMAND kadoka_relabel_record_schema_tests
+        )
+
+        target_link_libraries(kadoka_candidate_coverage_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_candidate_coverage_tests
+            COMMAND kadoka_candidate_coverage_tests
+        )
+
+        add_executable(kadoka_hard_negative_tests
+            src/tests/hard_negative_tests.cpp
+        )
+
+        target_link_libraries(kadoka_hard_negative_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_hard_negative_tests
+            COMMAND kadoka_hard_negative_tests
+        )
+
+        add_executable(kadoka_relabel_checkpoint_tests
+            src/tests/relabel_checkpoint_tests.cpp
+        )
+
+        target_link_libraries(kadoka_relabel_checkpoint_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_relabel_checkpoint_tests
+            COMMAND kadoka_relabel_checkpoint_tests
+        )
+
         add_executable(kadoka_relabel_tests
             src/tests/relabel_tests.cpp
         )
@@ -593,6 +1923,92 @@ if(BUILD_TESTING)
                 8
                 12345
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json,1700,60,777,smoke"
+        )
+
+        # 中断再開の E2E（#209）: 1回目で checkpoint を作り、2回目は同じ checkpoint で再開する。
+        # 再開後の出力は最初から実行した出力と同じバイト列でなければならない（完了済みの記録を失わない）
+        set(kadoka_relabel_ckpt_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_checkpoint_smoke")
+        set(kadoka_relabel_ckpt_inputs
+            "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/board_state.jsonl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/game_aux.jsonl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/confidence.jsonl")
+        add_test(
+            NAME kadoka_relabel_checkpoint_smoke_reset
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "${kadoka_relabel_ckpt_dir}"
+        )
+        add_test(
+            NAME kadoka_relabel_checkpoint_smoke_prepare
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${kadoka_relabel_ckpt_dir}"
+        )
+        add_test(
+            NAME kadoka_relabel_checkpoint_smoke_fresh
+            COMMAND kadoka_relabel_tool
+                ${kadoka_relabel_ckpt_inputs}
+                "${kadoka_relabel_ckpt_dir}/first.jsonl"
+                sample-raw 1 1 1000 10000 all 8 12345
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json,1700,60,777,smoke"
+                --checkpoint=${kadoka_relabel_ckpt_dir}/checkpoint.json
+        )
+        add_test(
+            NAME kadoka_relabel_checkpoint_smoke_resume
+            COMMAND kadoka_relabel_tool
+                ${kadoka_relabel_ckpt_inputs}
+                "${kadoka_relabel_ckpt_dir}/resumed.jsonl"
+                sample-raw 1 1 1000 10000 all 8 12345
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json,1700,60,777,smoke"
+                --checkpoint=${kadoka_relabel_ckpt_dir}/checkpoint.json
+        )
+        add_test(
+            NAME kadoka_relabel_checkpoint_smoke_compare
+            COMMAND ${CMAKE_COMMAND} -E compare_files
+                "${kadoka_relabel_ckpt_dir}/first.jsonl"
+                "${kadoka_relabel_ckpt_dir}/resumed.jsonl"
+        )
+        set_tests_properties(kadoka_relabel_checkpoint_smoke_prepare PROPERTIES FIXTURES_REQUIRED "kadoka_relabel_checkpoint_smoke_reset_fx" FIXTURES_SETUP "kadoka_relabel_checkpoint_smoke_prepare_fx")
+        set_tests_properties(kadoka_relabel_checkpoint_smoke_fresh PROPERTIES FIXTURES_REQUIRED "kadoka_relabel_checkpoint_smoke_prepare_fx" FIXTURES_SETUP "kadoka_relabel_checkpoint_smoke_fresh_fx")
+        set_tests_properties(kadoka_relabel_checkpoint_smoke_resume PROPERTIES FIXTURES_REQUIRED "kadoka_relabel_checkpoint_smoke_fresh_fx" FIXTURES_SETUP "kadoka_relabel_checkpoint_smoke_resume_fx")
+        set_tests_properties(kadoka_relabel_checkpoint_smoke_compare PROPERTIES FIXTURES_REQUIRED "kadoka_relabel_checkpoint_smoke_resume_fx")
+        set_tests_properties(kadoka_relabel_checkpoint_smoke_reset PROPERTIES FIXTURES_SETUP "kadoka_relabel_checkpoint_smoke_reset_fx")
+
+        # 途中で止まった局面の再開（#209）: 2 engine の局面を engine 1 回で止め、同じ checkpoint で再開する。
+        # 再開後の記録は、最初から一度だけ実行した記録と一致しなければならない（engine 結果を欠かない）
+        add_test(
+            NAME kadoka_relabel_resume_engine_results
+            COMMAND ${Python3_EXECUTABLE} -I
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/relabel_resume_check.py"
+                $<TARGET_FILE:kadoka_relabel_tool>
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/board_state.jsonl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/game_aux.jsonl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/confidence.jsonl"
+                "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_resume_engine_results"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+        )
+
+        # 計画（teacher_plan）つきの中断再開（#205）: 計画つきの run を途中で止め、同じ checkpoint で再開した記録が
+        # 最初から一度だけ実行した記録と一致することを確かめる（engine 結果を欠かさず、重複させない）
+        add_test(
+            NAME kadoka_relabel_teacher_plan_resume
+            COMMAND ${Python3_EXECUTABLE} -I
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/relabel_resume_check.py"
+                $<TARGET_FILE:kadoka_relabel_tool>
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/board_state.jsonl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/game_aux.jsonl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/confidence.jsonl"
+                "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_teacher_plan_resume"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+                "--teacher-plan=T2"
+        )
+
+        # bounded memory（#209）: 局面数を増やしても CLI の最大メモリがほぼ増えないことを確かめる
+        add_test(
+            NAME kadoka_relabel_bounded_memory
+            COMMAND ${Python3_EXECUTABLE} -I
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/relabel_bounded_memory_check.py"
+                $<TARGET_FILE:kadoka_relabel_tool>
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+                "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_bounded_memory"
         )
 
         add_test(
@@ -628,10 +2044,17 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/dataset_recipe_metadata.json"
         )
 
+        # 依存は FIXTURES で明示する（league と同じ方式）。DEPENDS は ctest -R で絞ると先行テストが実行されず失敗するため使わない。
+        # attach_recipe が作る生成物を、後続の検査が要求する
+        set_tests_properties(
+            kadoka_dataset_tool_attach_recipe
+            PROPERTIES
+                FIXTURES_SETUP "kadoka_dataset_recipe_metadata_fx"
+        )
         set_tests_properties(
             kadoka_dataset_tool_metadata_validation
             PROPERTIES
-                DEPENDS kadoka_dataset_tool_attach_recipe
+                FIXTURES_REQUIRED "kadoka_dataset_recipe_metadata_fx"
         )
     endif()
 
@@ -642,6 +2065,23 @@ if(BUILD_TESTING)
     target_link_libraries(kadoka_external_ai_session_helper
         PRIVATE
             kadoka_othello_runtime
+    )
+
+    add_executable(kadoka_package_factory_tests
+        src/tests/package_factory_tests.cpp
+    )
+
+    target_link_libraries(kadoka_package_factory_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_dependencies(kadoka_package_factory_tests kadoka_external_ai_session_helper)
+
+    add_test(
+        NAME kadoka_package_factory_tests
+        COMMAND kadoka_package_factory_tests
+            "$<TARGET_FILE:kadoka_external_ai_session_helper>"
     )
 
     add_executable(kadoka_external_ai_session_test

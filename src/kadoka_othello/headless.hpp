@@ -48,6 +48,34 @@ struct HeadlessConfig {
     std::string record_game_id;
 };
 
+/*
+{
+  "責務": { "HeadlessAICallSample": "AI の1呼び出しの標本。思考時間と、呼び出し時点の石数を持つ（#196 の後続）" },
+  "フィールド": {
+    "think_us": "この呼び出しの思考時間（マイクロ秒）",
+    "discs": "呼び出し時点で盤面にある石の数（黒と白の合計）。局面の段階（slice）を決める"
+  },
+  "補足": ["標本は1手の試行ごとに作る。不正な提案も呼び出しに含める"]
+}
+*/
+struct HeadlessAICallSample {
+    double think_us{};
+    std::size_t discs{};
+};
+
+/*
+{
+  "責務": { "HeadlessAIMetrics": "手番側ごとの AI 呼び出しの集計と、標本・不正な提案の記録を表す（#196, #197）" },
+  "フィールド": {
+    "calls": "AI を呼び出した回数（不正な提案も含む）",
+    "total_think_us・max_think_us": "思考時間の合計と最大",
+    "call_samples": "呼び出しごとの標本。p50・p95 と slice 集計の元になる",
+    "invalid_discs": "Core が受理しなかった提案ごとに、その時点の石数を並べたもの。件数は不正な提案の数",
+    "detail_recorded": "標本と不正な提案の記録を取った集計なら true。旧形式の記録は false"
+  },
+  "補足": ["detail_recorded が false の集計では、標本から作る指標（p50・p95・slice・帰属）を未設定にする"]
+}
+*/
 struct HeadlessAIMetrics {
     std::size_t calls{};
     double total_think_us{};
@@ -60,15 +88,41 @@ struct HeadlessAIMetrics {
     std::size_t simulation_reports{};
     std::size_t depth_reports{};
     std::size_t search_effort_reports{};
+
+    // 呼び出しごとの標本（#197）。collect_metrics が有効な時だけ作る
+    std::vector<HeadlessAICallSample> call_samples;
+    // 不正な提案ごとの石数（#197）。手番側への帰属に使う
+    std::vector<std::size_t> invalid_discs;
+    // 標本と不正な提案の記録を取った集計か（#197）
+    bool detail_recorded{};
 };
 
+/*
+{
+  "責務": { "HeadlessSummary": "Headless の対局の集計。投了扱いの理由ごとの数を、勝敗とは別に持つ（#194）" },
+  "処理": [
+    "forfeits は投了扱いの全数を表す。その内訳は timeouts・ai_errors・ai_cancellations（AI の失敗）と、残りの再試行の上限による投了",
+    "投了扱いの対局は勝敗にも含める。理由は内訳の項目で区別する"
+  ],
+  "フィールド": {
+    "forfeits": "投了扱いの対局数（再試行の上限・時間切れ・AI の失敗を含む）",
+    "timeouts": "時間切れで投了扱いになった対局数",
+    "ai_errors": "AI の異常終了などで投了扱いになった対局数",
+    "ai_cancellations": "中断で投了扱いになった対局数",
+    "invalid_move_attempts": "Core が受理しなかった提案の数（再試行で解消したものも含む）"
+  }
+}
+*/
 struct HeadlessSummary {
     std::size_t games{};
     std::size_t black_wins{};
     std::size_t white_wins{};
     std::size_t draws{};
-    // 再試行の上限で投了扱いになった対局数。勝敗には含まれる。
+    // 投了扱いになった対局数。勝敗には含まれる。内訳は下の3つと再試行の上限。
     std::size_t forfeits{};
+    std::size_t timeouts{};
+    std::size_t ai_errors{};
+    std::size_t ai_cancellations{};
     std::size_t total_black_discs{};
     std::size_t total_white_discs{};
     std::int64_t total_disc_difference{};

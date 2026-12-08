@@ -215,6 +215,35 @@ void test_ai_candidate_validation() {
 
 }  // namespace
 
+// 候補の型付きスコア（ScoreValue）への読み取りと、inspection の版を確認する（#450）
+void test_candidate_typed_score() {
+    AICandidate legacy{Position{2, 3}, 0.42, 0.70};
+    const ScoreValue value = candidate_value_score(legacy);
+    KADOKA_REQUIRE(std::abs(value.value - 0.42) < 1e-12);
+    KADOKA_REQUIRE(value.semantic == ScoreSemantic::Heuristic);
+    KADOKA_REQUIRE(value.perspective == ScorePerspective::SideToMove);
+    KADOKA_REQUIRE(value.certainty == ScoreCertainty::Estimated);
+    KADOKA_REQUIRE(value.scale_id == kAICandidateUnspecifiedScaleId);
+    KADOKA_REQUIRE(validate_score(value));
+
+    // Q を提供しない候補は空を返す
+    KADOKA_REQUIRE(!candidate_q_score(legacy).has_value());
+
+    // Q を提供する候補は Q の意味で読む。視点は value と同じ
+    legacy.q = 0.3;
+    legacy.value_perspective = ScorePerspective::None;
+    const auto q = candidate_q_score(legacy);
+    KADOKA_REQUIRE(q.has_value());
+    KADOKA_REQUIRE(std::abs(q->value - 0.3) < 1e-12);
+    KADOKA_REQUIRE(q->semantic == ScoreSemantic::Q);
+    KADOKA_REQUIRE(q->perspective == ScorePerspective::None);
+
+    // inspection の版は v2 で始まる
+    const AIInspection inspection;
+    KADOKA_REQUIRE(inspection.schema_version == kAIInspectionSchemaVersion);
+    KADOKA_REQUIRE(kAIInspectionSchemaVersion == 2);
+}
+
 int main() {
     try {
         test_enum_string_round_trip();
@@ -228,6 +257,7 @@ int main() {
         test_ai_candidate_default_contract();
         test_ai_candidate_validation();
         test_none_perspective_contract();
+        test_candidate_typed_score();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

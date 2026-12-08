@@ -27,6 +27,37 @@ src/packages/obake_kadoka/
 - illegal attemptも新しいattemptとして短期memoryを上書きする。
 - 忘れた場所へ後で再挑戦することはある。
 
+## Behavior fixture（#294）
+
+`src/tests/obake_kadoka_behavior_tests.cpp`（`kadoka_obake_kadoka_behavior_tests`）で、Kadoka の振る舞いを 6・8・10 の盤面ごとに固定する。
+
+| 項目 | 確かめること |
+| --- | --- |
+| fixed-seed replay | 同じ seed（4242）の 12 回の trace は一致し、別 seed の trace とは少なくとも 1 手で異なる |
+| 空マスだけを選ぶ | 試行はすべて空マスで、`legal_moves_used` は `false`（合法性は見ない） |
+| illegal-attempt の意味論 | 初回の推定 reject 数は 0。同じ盤面が続くと、2 回目以降の推定 reject 数は 1 以上になる |
+
+regression artifact は `src/tests/fixtures/obake_kadoka/behavior-artifact-001.json`（スキーマ `obake-kadoka-behavior-artifact-v1`）に置く。盤面ごとの trace（行・列）と推定 reject 数の列を書く。テストは生成結果を fixture と一字一句比べ、差があれば生成結果を標準エラーに出して失敗する。
+
+## Telemetry と profile（#295）
+
+`inspect()` の診断に、試行の計測と profile を出す。計測は手の選択結果と reject 推定だけから作り、乱数や候補の評価値には影響しない。`think()` が選ぶ手は計測の有無で変わらない（`src/tests/obake_kadoka_telemetry_tests.cpp` で確かめる）。
+
+| 診断の key | 意味 |
+| --- | --- |
+| `attempt_count` | 選んだ手の回数（think と inspect の両方を数える。inspect の値は、その呼び出しの手を含む） |
+| `invalid_attempt_count` | reject と推定された試行の合計 |
+| `invalid_attempt.same_board` | 理由 `same_board`（直前の試行の後に同じ盤面が再び来た）による推定 reject 数 |
+| `rejected_square_retry_count` | reject と推定された直後に、同じマスを選び直した回数 |
+| `distinct_squares` | これまでに選ばれた異なるマスの数（10x10 まで） |
+| `diversity` | `distinct_squares` を `attempt_count` で割った値。0 から 1 まで。試行が無ければ 0 |
+| `profile.id` | `kadoka.obake_kadoka` |
+| `profile.version` | profile の版（`0.1.0`。`manifest.json` の version と揃える） |
+| `profile.role` | `weak_character` |
+| `profile.strategy` | `obake_tunable_evaluator_plus_randomizer` |
+
+理由は `ObakeKadokaInvalidReason` の列挙で増やす。現在の理由は `SameBoardRepeat` だけで、推定 reject の根拠そのものである。
+
 ## Obake-style evaluator
 
 通常戦略知識を意図的に持たない。
@@ -81,3 +112,7 @@ hot `think()` path:
 `inspect()` はanalysis pathなのでcandidate/diagnostics用allocationを許可する。
 
 大量self-playでは通常Game/Headlessの `think()` pathを使う。
+
+## Target-band gate
+
+強さの帯の判定は [target-band gate](character-band-gate.md)（#296） に従う。

@@ -1,5 +1,13 @@
 # AI Package仕様
 
+## 要約
+
+- package は読み込み時に宣言（manifest）と factory を持つ。実体（`IAIEngine`）は持たない（#444）。
+- 対局ごとに `create_match_instance(MatchAIContext)` で実体を作る。乱数・記憶・外部プロセスは実体ごとに分かれ、対局の間で漏れない。
+- 組み込み AI のモデル設定と評価器の読み込み元は、読み込み時に一度だけ読み、読み取り専用で共有する。
+- league は package をリーグ全体で一度だけ読み、対局ごとに実体を作って、対局の終わりに `end_game` を呼ぶ。
+- 乱数 stream の導出（`SeedContext` と `derive_seed`）は `doc/seed-context.md` を参照する（#455）。
+
 ## 目的
 
 built-in / external AIを共通package contractで扱う。
@@ -104,6 +112,22 @@ v2 は盤面・規則・役割を構造化した `capability` を持つ。
 - 盤面の一辺は偶数・4以上・64以下
 - `extensions` はオブジェクトなら無視する（未知の拡張の受け皿）
 - v2 では未知のトップレベルキーを拒否する（fail closed）
+- `artifacts` は成果物への参照の配列（省略可）。各要素は `type`・`path`・`fingerprint` だけを持つ
+  - `type` は `model`・`book`・`tree` のいずれか
+  - `path` は manifest のフォルダからの相対パス。絶対パスと `..` は拒否する
+  - `fingerprint` は `fnv1a64:` と小文字の16進数16桁。形式は `artifact_fingerprint.hpp` の `fingerprint_file` が作る値と同じ
+  - 読み込み時に成果物の内容を計算し、一致しなければ宣言全体を拒否する（fail closed）。成果物が無い・読めない場合も拒否する
+  - 同じパスの重複は拒否する
+
+fingerprint は FNV-1a 64 bit であり、参照の取り違えと破損の検出が目的。改ざんに対する暗号学的な保証はない。
+
+### 有効な設定の同一性（effective_manifest_identity）
+
+既定値を適用した後の宣言から `fnv1a64:` の同一性を作る。リーグの参加者 ID の一部になる。
+
+- 含む: `id`・`version`・`protocol_version`・`interface`・`entry`・`model`・`transport`・`executable`・`timeout_ms`・`capability`（順序は無視）・`artifacts`（順序は無視）
+- 含まない: `name`・`metadata`・`capabilities`（表示用・自由形式）と、manifest の置かれた場所
+- 値は長さを付けて書くため、区切り文字を含む値でも別の宣言と混ざらない
 
 ### v1 からの移行
 
@@ -114,6 +138,77 @@ v2 は盤面・規則・役割を構造化した `capability` を持つ。
 - 役割は全役割を許可する（v1 には役割の宣言が無いため）
 
 読み込み時の検証で、`board_sizes` が偶数・4以上でない v1 は移行せず拒否する。
+
+## Factoryと対局単位の実体（#444）
+
+### 役割の分離
+
+```text
+LoadedAIPackage
+  - manifest（読み込み後は変えない）
+  - factory（shared_ptr<const IAIEngineFactory>）
+      create_match_instance(MatchAIContext) -> unique_ptr<IAIEngine>
+```
+
+- `LoadedAIPackage` は実体を持たない。以前の `engine` と `view()` は撤去した。
+- 実体が必要な呼び出し側は `create_match_instance` で作り、`AIPackage{engine.get()}` で渡す。
+- 実体は作った呼び出し側が持つ。対局が終わったら破棄する。
+
+### MatchAIContext
+
+| フィールド | 意味 |
+|---|---|
+| `game_id` | 対局の識別子。外部プロセスの対局識別に使う。空なら実体が作る |
+| `participant_id` | 参加者の識別子。動作には使わない |
+| `seed` | この対局専用の乱数 seed |
+
+盤面・規則・時間は `AIInput` で手ごとに渡すため、文脈には含めない。
+
+### 実体の lifecycle
+
+`IAIEngine` は `start_game(MatchAIContext)` と `end_game()` を持つ。既定の実装は何もしない。
+
+- 外部プロセスの実体（persistent）は、`start_game` で子プロセスを起動し、`end_game` で終了させる。
+- `start_game` が失敗しても例外は投げず、次の `think` が `Error` の判断結果を返す。
+- 対局の状態を持たない実体（Random など）は、既定の実装のままでよい。
+- factory で毎回新しい実体を作るため、`reset` は必須にしない。
+
+### interface ごとの factory
+
+| interface | factory の中身 | 対局ごとに作るもの |
+|---|---|---|
+| `native`（Random） | seed を受け取る | `RandomAI(seed)` |
+| `native`（Obake Kadoka・Obake Maru） | 設定を読み、読み取り専用で共有する | 設定の値を受け取った実体 |
+| `native`（モデル付き評価 AI） | `model.json` を読み、読み取り専用で共有する | `EvaluatorAI`（評価器の資産は対局ごとに読む） |
+| `external_process` / `python` | 宣言を読み取り専用で共有する | 子プロセスを持つ実体（persistent） |
+
+未知の組み込み AI と未実装の interface は、読み込み時に拒否する。
+
+### 共有してよいものと、してはいけないもの
+
+- 共有してよい: manifest、モデルの設定、評価器の読み込み元の値。どれも読み取り専用。
+- 共有してはいけない: 乱数、直前の手の記憶、外部プロセス、セッション。すべて実体の中に置く。
+
+### League での扱い
+
+- `run_league_game` の前に、参加者ごとに `load_ai_package` を一度だけ呼ぶ。
+- 対局ごとに `create_match_instance` で実体を作り、`start_game` の後に対局を行い、`end_game` で閉じる。
+- seed は対局ごとに導出する（従来と同じ）。対局の記録は同じ値を残す。
+
+### 検証
+
+`src/tests/package_factory_tests.cpp` で次を確かめる。
+
+- Random: 同じ seed の別の実体は、他の対局の乱数を使っても同じ手を返す。
+- Obake Kadoka: 記憶を溜めた実体の影響は、新しい実体へ残らない。
+- 外部プロセス: 対局ごとの実体は別のプロセスで、片方の `end_game` がもう片方を止めない。
+
+### 残り（次の作業）
+
+- Obake・評価 AI の大きな重みを、実体が `shared_ptr<const ...>` で受け取る形へ変える。現在は設定の値を複製する。
+- 評価器の資産を factory で一度だけ読む。現在は対局ごとに読む（読み込みの回数だけが増える）。
+- 対局の文脈へ盤面・規則・時間の capability を入れる。
+- Slime・Tree の永続成果物の更新は、対局の後の段階へ分ける（別 Issue の範囲）。
 
 ## Model files
 

@@ -127,6 +127,13 @@ Core の出来事（`accepted_move`・`illegal_move`・`pass`・`terminal`）と
 - `forfeit` の直後には必ず `terminal` が続く。勝者は相手側で、石数は投了時点の盤面から書く。
 - `result.detail` は AI が報告した失敗コードを入れる任意の追加キー。理由の分岐には使わない。v1 の旧い記録には無いので、読むときは無くてもよい。
 
+### 読む側の規約
+
+- 指し手の事象は `accepted_move`（Core の受理）と `move`（外部取り込みの変換）の両方を指し手として読む（`is_move_event_type`）。書く側は `accepted_move` を正本として書き続ける。
+- 取り込み（`import_game_record`）と holdout の再生（`replay_game_states`）は、この判定を使う。
+- 事象の `ply` は、その事象を行った後の手数である。Recorder の `accepted_move`・`pass` と、外部取り込み（pgn 変換）の `move`・`pass` は同じ規約で書く。読む側は `ply` をそのまま局面の ply に使い、`ply + 1` のような加算をしない。
+- 規約を統一したのは、Core の join 規則（GameAux と同じ `game_id + ply` の BoardState がある）に合わせるため。以前の pgn 変換は手の前の ply を書いていたため、その時期に変換した記録は変換し直す（同じ JSONL からは規約の違いを判別できないため、読む側で両方を扱わない）。
+
 ### 不変条件（`validate_game_record`）
 
 - `game_id` は空でなく、全記録で同じである。

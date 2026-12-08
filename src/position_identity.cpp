@@ -60,6 +60,10 @@ const char* player_text(Player player) noexcept {
 
 }  // namespace
 
+Position map_position_under_symmetry(BoardSymmetry symmetry, Position position, std::size_t board_size) noexcept {
+    return map_position(symmetry, position, board_size);
+}
+
 PositionIdentity make_position_identity(
     const Board& board,
     Player side_to_move,

@@ -1,0 +1,75 @@
+# 設計書の目次
+
+> この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
+
+## 要約
+
+- 目的: 設計書の入口として、機能別の親ページと全文書へのリンクを一覧にする。
+- 状態: 機能ごとの親ページを表にまとめた。新しい文書を追加したら、この表にも行を足す。
+- 最終確認日: 2026-12-05
+
+## 使い方
+
+読みたい機能の行を選び、リンク先の要約から読み始めてください。
+
+## 機能別設計の表
+
+| 文書 | 何が分かるか |
+| --- | --- |
+| [AI Creator](ai-creator.md) | （要約なし） |
+| [AI League](ai-league.md) | （要約なし） |
+| [AI Package仕様](ai-package.md) | （要約なし） |
+| [AI Protocol](ai-protocol.md) | （要約なし） |
+| [Kadoka Othello AI Architecture](architecture.md) | （要約なし） |
+| [Advanced Model Pack](advanced-model-pack.md) | Advanced model の宣言（資源・区分・成果物）、登録と一覧、導入・検証・選択・benchmark・CI の設計と実装範囲（Parent #173） |
+| [Artifact Envelope](artifact-envelope.md) | （要約なし） |
+| [Build](build.md) | （要約なし） |
+| [Capability Descriptor](capability.md) | （要約なし） |
+| [Character target-band gate](character-band-gate.md) | character AI（Obake Maru・Obake Kadoka）の強さが、狙った帯の中にあるかを rating で判定する gate を定める（Parent #84・#8 |
+| [Coding Rules](coding-rules.md) | （要約なし） |
+| [Confidence / Uncertainty / 再評価優先度](confidence-uncertainty.md) | （要約なし） |
+| [Context Routing](context-routing.md) | （要約なし） |
+| [Canonical Core API](core-api.md) | （要約なし） |
+| [現在実装](current-state.md) | （要約なし） |
+| [Model Data Conversion](data-conversion.md) | （要約なし） |
+| [State / Dataset Format](data-format.md) | （要約なし） |
+| [有段者型AI の候補単位 diagnostics と human-style fixture](dan-diagnostics.md) | 有段者型AIの候補ごとの trace（phase・中盤・parity・終盤・選択）の形式と、特徴の関係で検査する fixture の形式、完了条件の状況（#332） |
+| [有段者型AI の strength gate（target-band・League 基準）](dan-strength-gate.md) | 有段者型AIが Random・Obake・#80 に対して明確に上回るか、phase slice の誤魔化しや計算量・探索非依存を守れているかを判定する規則と、人間校正（#441）の併記を定める（Issue #333）。実対局の測定値による判定は保留。 |
+| [Dataset Pool / Dataset Recipe](dataset-pool.md) | （要約なし） |
+| [文書言語ポリシー](document-language-policy.md) | （要約なし） |
+| [External AI Protocol](external-ai-protocol.md) | （要約なし） |
+| [Persistent External AI Session](external-ai-session.md) | （要約なし） |
+| [Kadoka AI Family Model Metadata](family-model-metadata.md) | （要約なし） |
+| [Game Record v1](game-record-v1.md) | （要約なし） |
+| [負けオセロ AI（Misère Othello）](misere-ai.md) | 負けオセロ（石が少ない側が勝ち）専用の評価関数・自己対戦・学習・浅い探索 AI を作る（Parent #158、子 #318〜#325）。標準オセロの評価を符号反転して使わない。 |
+| [Simple Learning 10x10 軽量モデル（mlp10）](simple-learning.md) | 10x10 向けの固定 architecture（301→128→64、policy 101、value 1）の推論・CPU 学習・artifact の save/load と互換性検査（Issue #313）。学習 run の再現情報・checkpoint と再開・局単位の holdout 評価・artifact の version（Parent #155、Issue #314）。 |
+| [Kadoka Model Record v2](model-data.md) | （要約なし） |
+| [Kadoka Model Format](model-format.md) | （要約なし） |
+| [Multi-engine Relabeling / Active Re-evaluation](multi-engine-relabeling.md) | （要約なし） |
+| [Obake Kadoka AI](obake-kadoka.md) | （要約なし） |
+| [Obake Maru AI](obake-maru.md) | （要約なし） |
+| [定石 adapter（general opening book）](opening-book-adapter.md) | 8x8 の序盤で定石を引き、候補を選び、外れたら midgame へ渡す adapter の設計を定める（Issue #326）。定石の中身と contract（#440・#391）は未実装で保留。 |
+| [特定定石 book の schema と lookup](custom-opening-book.md) | source/runtime の 2 層、局面キーと checksum、6・8・10 の正準形の lookup と対称変換の戻し（Issue #284・#285）。定石データと対局中の再入場 policy は範囲外。 |
+| [特定定石 AI の relabel・提案・学習・bundle](specialized-opening-pipeline.md) | 候補スコア bundle（complete・partial・unresolved、exact の分離）と Book 提案（eligible・hold・reject、衝突、差分）を実装した範囲（Issue #286・#287）。fallback 学習の Recipe と分割（#288）、bundle の manifest・atomic 切替・rollback（#289）、段階実行と再開（#290）を実装。fallback model の学習器本体は未実装。 |
+| [防御型AI の regression gate](defensive-regression-gate.md) | major-blunder・collapse の低減、false-safe、強さの非劣性、過剰防御、latency を profile で判定し、昇格可否と機械可読な理由を返す（Issue #283）。exact/holdout の実測と #5 への書き出しは未実装。 |
+| [Phase Profile（局面 phase と評価 weight の blend）](phase-profile.md) | 有段者型AIの序盤・中盤・偶数理論・終盤の切り替えを、root position から決まる phase と連続 blend として定める（Issue #327）。評価器（#328〜#330）と strategy asset（#439）は未実装で、注入の形に留める。 |
+| [中盤評価器（解放度中心の midgame evaluator）](midgame-evaluator.md) | 有段者型AIの中盤の主評価器を、解放度（unique 数を標準、sum は別名）を中心に定める。候補ごとの raw feature・寄与・診断を純粋関数で出し、深い探索は使わない（Issue #328）。IAIEngine への接続と stable primitive（#394）は未接続。 |
+| [偶数理論 / parity evaluator（空き領域分解と parity heuristic）](parity-evaluator.md) | 有段者型AIの終盤の偶数理論を、4 近傍の空き領域分解・着手後の再分解・相手の到達可能性・即時 pass・逆 parity の信頼度で定量化する。候補ごとの score と診断を純粋関数で出す（Issue #329）。weight の最終値は #333、共通 primitive は #394 へ委ねる。 |
+| [終盤評価器（late evaluator）](late-evaluator.md) | 有段者型AIの最終盤だけで石差・確定石・parity・強制列と終局の exact 結果を加える軽量評価器を、候補ごとの raw feature・寄与・診断・ScoreValue として定める（Issue #330）。確定石は #394 の正式版、score semantics は #384、weight の最終値は #333 へ委ねる。 |
+| [候補手の randomizer（top-candidate weighted randomizer と seed replay）](candidate-randomizer.md) | 有段者型AIの候補 score から、eligibility cutoff と softmax / rank 重み（決定論モードを含む）で 1 手を選ぶ純粋関数を定める。安定順・one-move fast path・`candidate_choice` の seed stream・確率の診断を持つ（Issue #331）。IAIEngine への接続と強さの最終調整（#333・#441）は未実装。 |
+| [Position Identity](position-identity.md) | （要約なし） |
+| [外部棋譜（PGN）の取り込み](external-game-import.md) | PGN の棋譜を、合法性を確かめながら GameRecord に変換する。未終局は既定で捨て、件数を集計する。実データ約13.9万局の集計（非合法 0・未終局 413）を記録する。 |
+| [Random AI](random-ai.md) | Random AI（`kadoka.random`）を、合法手の一様 sampler として固定し、他の character AI と比べる基準（control）にする（Paren |
+| [AI Runtime / AI Creator境界](runtime-creator-boundary.md) | （要約なし） |
+| [ScoreValue](score-value.md) | （要約なし） |
+| [Script Evaluator Runtime](script-evaluator-runtime.md) | （要約なし） |
+| [Script Evaluator](script-evaluator.md) | （要約なし） |
+| [SearchBudget / SearchDeadline](search-budget.md) | （要約なし） |
+| [SeedContext と Seed 導出](seed-context.md) | （要約なし） |
+| [兄弟プロジェクト連携方針](sibling-project-alignment.md) | （要約なし） |
+| [スライムAI: 魔素記憶（Core）](slime-memory.md) | 局面と指し手の記憶を、有限の魔素（mana）ノードの経路として保持する。記憶の配置・再経験・忘却・想起時間・棋譜の取り込み・保存・検査を、乱数の種で再現できる形で実装する。 |
+| [Teacher Label（教師品質・派生値・昇格履歴）](teacher-label.md) | relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。 |
+
+## 正本と更新ルール
+
+設計変更と同じ作業で、該当文書を更新してください。文書の検査は `python3 tools/check_docs.py`、リンクの検査は `python3 tools/check_links.py doc/*.md` で行います。

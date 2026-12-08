@@ -67,6 +67,16 @@ void add_feature_diagnostics(
 
 }  // namespace
 
+ObakeKadokaProfile obake_kadoka_profile() {
+    // manifest.json の version と揃える。値を変えたら版も上げる
+    return ObakeKadokaProfile{
+        "kadoka.obake_kadoka",
+        "0.1.0",
+        "weak_character",
+        "obake_tunable_evaluator_plus_randomizer",
+    };
+}
+
 ObakeKadokaAI::ObakeKadokaAI(
     std::uint64_t seed,
     ObakeKadokaConfig config)
@@ -147,6 +157,22 @@ AIInspection ObakeKadokaAI::inspect(const AIInput& input) {
     inspection.diagnostics.push_back({"candidate_count", std::to_string(count)});
     inspection.diagnostics.push_back({"randomizer_temperature", std::to_string(config_.randomizer_temperature)});
 
+    // 計測と profile は診断に出すだけで、上で決めた手（selected）には影響しない（#295）
+    const ObakeKadokaProfile profile = obake_kadoka_profile();
+    inspection.diagnostics.push_back({"profile.id", profile.id});
+    inspection.diagnostics.push_back({"profile.version", profile.version});
+    inspection.diagnostics.push_back({"profile.role", profile.role});
+    inspection.diagnostics.push_back({"profile.strategy", profile.strategy});
+    inspection.diagnostics.push_back({"attempt_count", std::to_string(telemetry_.attempts)});
+    inspection.diagnostics.push_back({"invalid_attempt_count", std::to_string(telemetry_.invalid_attempts)});
+    inspection.diagnostics.push_back({
+        "invalid_attempt.same_board",
+        std::to_string(telemetry_.invalid_by_reason[static_cast<std::size_t>(ObakeKadokaInvalidReason::SameBoardRepeat)]),
+    });
+    inspection.diagnostics.push_back({"rejected_square_retry_count", std::to_string(telemetry_.rejected_square_retries)});
+    inspection.diagnostics.push_back({"distinct_squares", std::to_string(telemetry_.distinct_squares)});
+    inspection.diagnostics.push_back({"diversity", std::to_string(telemetry_.diversity)});
+
     if (selected_candidate != nullptr) {
         inspection.diagnostics.push_back({"selected_score", std::to_string(selected_candidate->evaluation.score)});
         add_feature_diagnostics(
@@ -210,12 +236,25 @@ std::uint64_t ObakeKadokaAI::hash_board(const Board& board) const noexcept {
 }
 
 void ObakeKadokaAI::infer_previous_attempt_result(std::uint64_t current_hash) noexcept {
-    if (recent_count_ == 0 || config_.memory_depth == 0) return;
-    const std::size_t last_index = recent_count_ < config_.memory_depth
+    const std::optional<std::size_t> last_index = last_attempt_index();
+    if (!last_index) return;
+    AttemptMemory& last = recent_[*last_index];
+    if (!last.valid) return;
+
+    const bool rejected = last.board_hash == current_hash;
+    // 推定が新しく立った時だけ数える。同じ試行を二度数えないため
+    if (rejected && !last.inferred_rejected) {
+        ++telemetry_.invalid_attempts;
+        ++telemetry_.invalid_by_reason[static_cast<std::size_t>(ObakeKadokaInvalidReason::SameBoardRepeat)];
+    }
+    last.inferred_rejected = rejected;
+}
+
+std::optional<std::size_t> ObakeKadokaAI::last_attempt_index() const noexcept {
+    if (recent_count_ == 0 || config_.memory_depth == 0) return std::nullopt;
+    return recent_count_ < config_.memory_depth
         ? recent_count_ - 1
         : (recent_cursor_ + config_.memory_depth - 1) % config_.memory_depth;
-    AttemptMemory& last = recent_[last_index];
-    if (last.valid) last.inferred_rejected = last.board_hash == current_hash;
 }
 
 const ObakeKadokaAI::AttemptMemory* ObakeKadokaAI::find_recent(Position move) const noexcept {
@@ -223,6 +262,31 @@ const ObakeKadokaAI::AttemptMemory* ObakeKadokaAI::find_recent(Position move) co
         if (recent_[i].valid && recent_[i].move == move) return &recent_[i];
     }
     return nullptr;
+}
+
+void ObakeKadokaAI::record_telemetry(Position move) noexcept {
+    // 計測は記録の前に行う。直前の試行が reject と推定されていて同じマスを選んだ時は retry として数える
+    ++telemetry_.attempts;
+    const std::optional<std::size_t> last_index = last_attempt_index();
+    if (last_index) {
+        const AttemptMemory& last = recent_[*last_index];
+        if (last.valid && last.inferred_rejected && last.move == move) {
+            ++telemetry_.rejected_square_retries;
+        }
+    }
+
+    const std::size_t index = move.row * 10 + move.col;
+    if (index < chosen_squares_.size() && !chosen_squares_[index]) {
+        chosen_squares_[index] = true;
+        ++telemetry_.distinct_squares;
+    }
+    telemetry_.diversity = telemetry_.attempts == 0
+        ? 0.0
+        : static_cast<double>(telemetry_.distinct_squares) / static_cast<double>(telemetry_.attempts);
+}
+
+ObakeKadokaTelemetry ObakeKadokaAI::telemetry() const noexcept {
+    return telemetry_;
 }
 
 Position ObakeKadokaAI::choose_weighted(
@@ -241,6 +305,8 @@ Position ObakeKadokaAI::choose_weighted(
 }
 
 void ObakeKadokaAI::remember(Position move, std::uint64_t board_hash) noexcept {
+    // 計測は memory を書き換える前に行う（直前の試行の推定を読むため）
+    record_telemetry(move);
     if (config_.memory_depth == 0) return;
     AttemptMemory memory{move, board_hash, false, true};
     if (recent_count_ < config_.memory_depth) {

@@ -1,0 +1,122 @@
+{
+  "band": "undetermined",
+  "checks": [
+    {
+      "draws": 9,
+      "games": 200,
+      "judgement": "met",
+      "lower": "kadoka.obake_maru",
+      "lower_wins": 81,
+      "upper": "kadoka.obake_kadoka",
+      "upper_wins": 110,
+      "z": 2.098
+    },
+    {
+      "draws": 11,
+      "games": 200,
+      "judgement": "undetermined",
+      "lower": "kadoka.obake_kadoka",
+      "lower_wins": 95,
+      "upper": "kadoka.slime",
+      "upper_wins": 94,
+      "z": -0.073
+    }
+  ],
+  "pairs": [
+    {
+      "draws": 9,
+      "first": "kadoka.obake_kadoka@0.1.0:b6:s9203:h4f1955ad42ada879",
+      "first_disc_difference": 387,
+      "first_wins": 110,
+      "games": 200,
+      "second": "kadoka.obake_maru@0.1.0:b6:s9202:hb2eabcc3dd6b2792",
+      "second_wins": 81
+    },
+    {
+      "draws": 8,
+      "first": "kadoka.obake_kadoka@0.1.0:b6:s9203:h4f1955ad42ada879",
+      "first_disc_difference": 541,
+      "first_wins": 117,
+      "games": 200,
+      "second": "kadoka.random@0.1.0:b6:s9201:h94886f877327cd7a",
+      "second_wins": 75
+    },
+    {
+      "draws": 11,
+      "first": "kadoka.obake_kadoka@0.1.0:b6:s9203:h4f1955ad42ada879",
+      "first_disc_difference": 250,
+      "first_wins": 95,
+      "games": 200,
+      "second": "kadoka.slime@0.1.0:b6:s9204:h933e11d25b36520a",
+      "second_wins": 94
+    },
+    {
+      "draws": 10,
+      "first": "kadoka.obake_maru@0.1.0:b6:s9202:hb2eabcc3dd6b2792",
+      "first_disc_difference": -104,
+      "first_wins": 97,
+      "games": 200,
+      "second": "kadoka.random@0.1.0:b6:s9201:h94886f877327cd7a",
+      "second_wins": 93
+    },
+    {
+      "draws": 14,
+      "first": "kadoka.obake_maru@0.1.0:b6:s9202:hb2eabcc3dd6b2792",
+      "first_disc_difference": -559,
+      "first_wins": 72,
+      "games": 200,
+      "second": "kadoka.slime@0.1.0:b6:s9204:h933e11d25b36520a",
+      "second_wins": 114
+    },
+    {
+      "draws": 9,
+      "first": "kadoka.random@0.1.0:b6:s9201:h94886f877327cd7a",
+      "first_disc_difference": -161,
+      "first_wins": 92,
+      "games": 200,
+      "second": "kadoka.slime@0.1.0:b6:s9204:h933e11d25b36520a",
+      "second_wins": 99
+    }
+  ],
+  "participants": [
+    {
+      "disc_difference": 1178,
+      "draws": 28,
+      "games": 600,
+      "id": "kadoka.obake_kadoka@0.1.0:b6:s9203:h4f1955ad42ada879",
+      "losses": 250,
+      "score": 0.56,
+      "wins": 322
+    },
+    {
+      "disc_difference": -1050,
+      "draws": 33,
+      "games": 600,
+      "id": "kadoka.obake_maru@0.1.0:b6:s9202:hb2eabcc3dd6b2792",
+      "losses": 317,
+      "score": 0.444167,
+      "wins": 250
+    },
+    {
+      "disc_difference": -598,
+      "draws": 27,
+      "games": 600,
+      "id": "kadoka.random@0.1.0:b6:s9201:h94886f877327cd7a",
+      "losses": 313,
+      "score": 0.455833,
+      "wins": 260
+    },
+    {
+      "disc_difference": 470,
+      "draws": 34,
+      "games": 600,
+      "id": "kadoka.slime@0.1.0:b6:s9204:h933e11d25b36520a",
+      "losses": 259,
+      "score": 0.54,
+      "wins": 307
+    }
+  ],
+  "schema": "kadoka.slime_league_artifact.v1",
+  "source_schema": "kadoka.league_summary.v1",
+  "z_threshold": 2.0
+}

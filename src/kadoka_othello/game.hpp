@@ -85,8 +85,8 @@ public:
     explicit Game(GameConfig config);
     /*
     {
-      "責務": { "Game": "盤面サイズと規則の識別子を指定して対局を作る" },
-      "エラー": { "invalid_argument": "ミゼールはまだ実装していないため拒否する" }
+      "責務": { "Game": "盤面サイズと規則の識別子を指定して対局を作る（標準・ミゼールのどちらも可）" },
+      "補足": "規則の違いは勝敗の判定（decide_winner）だけに効き、合法手と反転は共有する（#318）"
     }
     */
     Game(std::size_t board_size, RulesetIdentity rules);

@@ -108,7 +108,8 @@
 
 ### Multi-engine Relabeling
 
-- `kadoka.relabel_record.v1` でbefore/after label、engine別結果、disagreement、exact結果、provenanceを保存。
+- `kadoka.relabel_record.v2`（v1 は読み込みのみ）でbefore/after label、engine別結果、disagreement、exact結果、provenanceを保存。
+- `build_teacher_label()` で relabel 記録から教師品質（T0/T2/T3/T4。T1 は未割り当て）・regret・policy目標・rankを派生し、`upgrade_teacher_label()` で版・親ID・履歴を付けて昇格する（`kadoka.teacher_label.v1`、詳細は `doc/teacher-label.md`）。
 - Game Record `BoardState` + Confidence Sampleを `game_id + ply` で入力可能。
 - 複数AI packageを同一局面へfresh loadして再評価。
 - engineごとにmodel ID/version、rating/RD、search config、seed、selected move legality、metrics、candidate value/policy/Q、diagnosticsを保持。
