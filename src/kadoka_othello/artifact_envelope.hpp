@@ -147,6 +147,43 @@ void check_provenance_graph(const std::vector<ArtifactEnvelope>& envelopes);
 
 /*
 {
+  "責務": { "provenance_lineage": "成果物の全ての祖先の fingerprint を、親が先に来る順序で返す（#399）" },
+  "処理": [
+    "check_provenance_graph で集合を先に検査する",
+    "root から親へ DFS し、各祖先を1回ずつ集める（root 自身は含めない）",
+    "同じ祖先が複数の経路にあっても、最初に完了した位置で1回だけ返す"
+  ],
+  "引数": {
+    "envelopes": "祖先をたどる集合",
+    "root_fingerprint": "調べる成果物の fingerprint"
+  },
+  "戻り値": { "vector<string>": "祖先の fingerprint。親が子より前に来る順序" },
+  "エラー": { "invalid_argument": "集合が不正、root が集合に無い時" }
+}
+*/
+[[nodiscard]] std::vector<std::string> provenance_lineage(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    std::string_view root_fingerprint);
+
+/*
+{
+  "責務": { "provenance_lineage_types": "成果物と全祖先の種類を、初めて現れた順に重複なく返す（#399）" },
+  "処理": ["provenance_lineage の祖先に root を加え、それぞれの種類を集める"],
+  "引数": {
+    "envelopes": "祖先をたどる集合",
+    "root_fingerprint": "調べる成果物の fingerprint"
+  },
+  "戻り値": { "vector<ArtifactType>": "系譜に含まれる種類の一覧。promotion gate が必要な種類を確かめるために使う" },
+  "エラー": { "invalid_argument": "provenance_lineage と同じ" },
+  "補足": ["系譜の種類が必要な集合（例: Dataset と Model）を含むかは、呼び出し側が判断する"]
+}
+*/
+[[nodiscard]] std::vector<ArtifactType> provenance_lineage_types(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    std::string_view root_fingerprint);
+
+/*
+{
   "責務": { "migrate_envelope": "schema の版を上げた新しい envelope を作る。既存の envelope は書き換えない（#457）" },
   "処理": [
     "移行元を validate_envelope で確かめる",

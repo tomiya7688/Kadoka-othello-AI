@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "kadoka_othello/artifact_envelope.hpp"
+#include "kadoka_othello/artifact_fingerprint.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -147,6 +148,73 @@ void test_artifact_type_names_round_trip() {
 
 }  // namespace
 
+// 名前ごとに内容が違う envelope を作る。系譜の検査で同じ fingerprint にならないようにする（#399）
+ArtifactEnvelope named_envelope(const std::string& name, ArtifactType type, std::vector<ArtifactRef> parents = {}) {
+    ArtifactEnvelope envelope;
+    envelope.schema_id = "kadoka.test_artifact";
+    envelope.schema_version = 1;
+    envelope.type = type;
+    envelope.parents = std::move(parents);
+    envelope.code_fingerprint = "fnv1a64:0000000000000001";
+    envelope.config_fingerprint = fingerprint_bytes(name);
+    envelope.rules_identity = "standard.v1";
+    envelope.board_size = 8;
+    envelope.fingerprint = compute_envelope_fingerprint(envelope);
+    return envelope;
+}
+
+ArtifactRef ref_to(const ArtifactEnvelope& envelope) {
+    return ArtifactRef{envelope.type, envelope.fingerprint, std::nullopt};
+}
+
+// 系譜は親が先に来る順で、同じ祖先を1回だけ返す（ダイヤモンド型の親子）
+void test_lineage_is_parent_first_and_unique() {
+    const ArtifactEnvelope dataset = named_envelope("dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope left = named_envelope("left", ArtifactType::Model, {ref_to(dataset)});
+    const ArtifactEnvelope right = named_envelope("right", ArtifactType::Model, {ref_to(dataset)});
+    const ArtifactEnvelope top = named_envelope("top", ArtifactType::Model, {ref_to(left), ref_to(right)});
+    const std::vector<ArtifactEnvelope> all{top, right, left, dataset};
+
+    const std::vector<std::string> lineage = provenance_lineage(all, top.fingerprint);
+    KADOKA_REQUIRE(lineage.size() == 3);
+    const auto position = [&lineage](const std::string& fp) {
+        return static_cast<std::size_t>(std::find(lineage.begin(), lineage.end(), fp) - lineage.begin());
+    };
+    KADOKA_REQUIRE(position(dataset.fingerprint) < position(left.fingerprint));
+    KADOKA_REQUIRE(position(dataset.fingerprint) < position(right.fingerprint));
+    KADOKA_REQUIRE(std::find(lineage.begin(), lineage.end(), top.fingerprint) == lineage.end());
+
+    // 祖先が無い成果物の系譜は空
+    KADOKA_REQUIRE(provenance_lineage(all, dataset.fingerprint).empty());
+    // 集合に無い根は拒否する
+    expect_invalid(
+        [&] { static_cast<void>(provenance_lineage(all, fingerprint_bytes("missing"))); });
+}
+
+// 系譜の種類は、根を含めて初めての出現順に重複なく返す
+void test_lineage_types_cover_the_chain() {
+    const ArtifactEnvelope dataset = named_envelope("dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope model_a = named_envelope("model-a", ArtifactType::Model, {ref_to(dataset)});
+    const ArtifactEnvelope model_b = named_envelope("model-b", ArtifactType::Model, {ref_to(dataset)});
+    const ArtifactEnvelope decision =
+        named_envelope("decision", ArtifactType::PromotionDecision, {ref_to(model_a), ref_to(model_b)});
+    const std::vector<ArtifactEnvelope> all{decision, model_b, model_a, dataset};
+
+    const std::vector<ArtifactType> types = provenance_lineage_types(all, decision.fingerprint);
+    KADOKA_REQUIRE(types.size() == 3);
+    KADOKA_REQUIRE(std::find(types.begin(), types.end(), ArtifactType::Dataset) != types.end());
+    KADOKA_REQUIRE(std::find(types.begin(), types.end(), ArtifactType::Model) != types.end());
+    KADOKA_REQUIRE(types.back() == ArtifactType::PromotionDecision);
+}
+
+// 親が集合に無い系譜は作らない（欠けた provenance を黙って受けない）
+void test_lineage_rejects_missing_parent() {
+    const ArtifactEnvelope dataset = named_envelope("dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope child = named_envelope("child", ArtifactType::Model, {ref_to(dataset)});
+    expect_invalid([&] { static_cast<void>(provenance_lineage({child}, child.fingerprint)); });
+    expect_invalid([&] { static_cast<void>(provenance_lineage_types({child}, child.fingerprint)); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -155,6 +223,9 @@ int main() {
         test_provenance_graph_requires_known_parents();
         test_schema_migration_produces_new_artifact();
         test_artifact_type_names_round_trip();
+        test_lineage_is_parent_first_and_unique();
+        test_lineage_types_cover_the_chain();
+        test_lineage_rejects_missing_parent();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

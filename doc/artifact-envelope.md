@@ -47,6 +47,11 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 
 旧い版の成果物は、読み込み用に残す。新旧は `check_provenance_graph` で一緒に検査できる。
 
+## 系譜の問い合わせ（#399）
+
+- `provenance_lineage`: 成果物の全ての祖先を、親が先に来る順序で返します。同じ祖先が複数の経路にあっても1回だけ返します。根は含みません。集合は先に `check_provenance_graph` で検査するため、欠けた親・循環・根の欠落は拒否します。
+- `provenance_lineage_types`: 根と祖先の種類を、初めて現れた順に重複なく返します。promotion gate は、この結果に必要な種類（例: Dataset と Model）が含まれるかで系譜の完全性を確かめます。種類の要件の判断は呼び出し側が行います。
+
 ## 旧形式からの変換
 
 - 種類の名前（`model`・`book`・`tree` など、`artifact_type_name` が返す snake_case）は `artifact_type_from_name` で種類に戻す。知らない名前は空になり、呼び出し側が拒否する。

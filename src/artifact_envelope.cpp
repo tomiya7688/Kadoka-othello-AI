@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 
@@ -187,6 +188,65 @@ void check_provenance_graph(const std::vector<ArtifactEnvelope>& envelopes) {
             }
         }
     }
+}
+
+
+std::vector<std::string> provenance_lineage(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    std::string_view root_fingerprint) {
+    // 先に集合全体を検査する。欠けた親や循環があれば、系譜を返さない
+    check_provenance_graph(envelopes);
+    std::map<std::string, std::size_t> index;
+    for (std::size_t i = 0; i < envelopes.size(); ++i) {
+        index.emplace(envelopes[i].fingerprint, i);
+    }
+    const auto root_found = index.find(std::string(root_fingerprint));
+    if (root_found == index.end()) {
+        throw std::invalid_argument("lineage root is not in the provenance set");
+    }
+    const std::size_t root = root_found->second;
+
+    // 親を先に積む後順の DFS。同じ祖先は visited で1回だけ通す
+    std::vector<std::string> ordered;
+    std::set<std::size_t> visited{root};
+    std::vector<std::pair<std::size_t, std::size_t>> stack{{root, 0}};
+    while (!stack.empty()) {
+        const std::size_t node = stack.back().first;
+        const std::size_t next = stack.back().second;
+        const auto& parents = envelopes[node].parents;
+        if (next == parents.size()) {
+            if (node != root) ordered.push_back(envelopes[node].fingerprint);
+            stack.pop_back();
+            continue;
+        }
+        stack.back().second = next + 1;
+        const auto found = index.find(parents[next].fingerprint);
+        if (found == index.end()) {
+            throw std::invalid_argument("artifact parent is not in the provenance set");
+        }
+        if (visited.insert(found->second).second) {
+            stack.push_back({found->second, 0});
+        }
+    }
+    return ordered;
+}
+
+std::vector<ArtifactType> provenance_lineage_types(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    std::string_view root_fingerprint) {
+    const std::vector<std::string> ancestors = provenance_lineage(envelopes, root_fingerprint);
+    std::map<std::string, ArtifactType> type_of;
+    for (const ArtifactEnvelope& envelope : envelopes) {
+        type_of.emplace(envelope.fingerprint, envelope.type);
+    }
+    // 祖先を先に、根を最後に並べ、種類を初めての出現順に重複なく返す
+    std::vector<ArtifactType> types;
+    const auto add_type = [&types](ArtifactType type) {
+        if (std::find(types.begin(), types.end(), type) == types.end()) types.push_back(type);
+    };
+    for (const std::string& fingerprint : ancestors) add_type(type_of.at(fingerprint));
+    add_type(type_of.at(std::string(root_fingerprint)));
+    return types;
 }
 
 }  // namespace kadoka::othello
