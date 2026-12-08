@@ -59,12 +59,11 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 | --- | --- | --- |
 | AI package | 完了 | `artifacts` が `ArtifactRef` を使う。`verify_artifacts` は locator で内容を検証する |
 | Model（モデル記録） | 完了 | `model_artifact_ref` で `model_fingerprint` を参照にする |
-| Dataset | 未完了 | `DatasetProvenance` に成果物の fingerprint が無いため、Dataset の fingerprint を定める作業が先 |
-| Decision | 未完了 | `AIDecision` は fingerprint を持たず、判断の provenance の型を決める作業が先 |
+| Dataset | 完了 | `make_dataset_envelope`。`DatasetProvenance` は親の fingerprint を持たないため、親は呼び出し側が ArtifactRef で渡す。意味のある来歴を `dataset_provenance_fingerprint` で config_fingerprint にまとめ、created_at と license は対象外（`src/kadoka_othello/artifact_adapters.hpp`） |
+| Decision（昇格判定） | 完了 | `make_promotion_decision_envelope`。対象は `PromotionDecision`。判定の根拠（結果・理由の順・盤面ごとの指標）を `promotion_decision_fingerprint` に含め、親は評価したモデル（種類 Model）だけ。`AIDecision`（手の判断）は対象外 |
 | League 指標 | 未完了 | `LeagueMetricsRef`（#447）は名前の衝突を避けた文字列の形のままで、統合は後続 |
 
 ## 未対応（#457 の残り）
 
-- Dataset・Decision の adapter（上の表）。
-- `RulesetIdentity` の型化（現在は文字列）。
+- `RulesetIdentity` の型化（完了: `ruleset_identity_text` で `standard.v1` の形の文字列にする。envelope の `rules_identity` はこの形を使う）。
 - `LeagueMetricsRef` の `ArtifactRef` への統合。

@@ -36,6 +36,7 @@ add_library(kadoka_othello_runtime
     src/seed_context.cpp
     src/capability.cpp
     src/json_reader.cpp
+    src/artifact_adapters.cpp
     src/core_state.cpp
     src/game_record.cpp
     src/ai.cpp
@@ -484,6 +485,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_package_manifest_tests
         COMMAND kadoka_package_manifest_tests
+    )
+
+    add_executable(kadoka_artifact_adapter_tests
+        src/tests/artifact_adapters_tests.cpp
+    )
+
+    target_link_libraries(kadoka_artifact_adapter_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_artifact_adapter_tests
+        COMMAND kadoka_artifact_adapter_tests
     )
 
     add_executable(kadoka_seed_context_tests
