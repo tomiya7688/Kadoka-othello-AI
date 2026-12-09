@@ -39,9 +39,60 @@ FORBIDDEN_PREFIXES = (
 )
 
 
+# League は Dataset を直接参照しない（mutable な Dataset との直結を禁止する・#396）
+LEAGUE_FORBIDDEN_PREFIXES = (
+    "kadoka_othello/dataset_pool",
+    "kadoka_othello/relabel",
+)
+
+
+def header_graph() -> dict[str, list[str]]:
+    """src/ 以下のヘッダの include 関係を、src からの相対パスで返す。"""
+    graph: dict[str, list[str]] = {}
+    for header in (ROOT / "src").rglob("*.hpp"):
+        key = str(header.relative_to(ROOT / "src"))
+        deps: list[str] = []
+        for match in INCLUDE.finditer(header.read_text(encoding="utf-8")):
+            target = ROOT / "src" / match.group(1)
+            if target.suffix == ".hpp" and target.exists():
+                deps.append(str(target.relative_to(ROOT / "src")))
+        graph[key] = deps
+    return graph
+
+
+def find_cycles(graph: dict[str, list[str]]) -> list[list[str]]:
+    """include の循環を返す（DFS の後退辺）。"""
+    state: dict[str, int] = {}
+    cycles: list[list[str]] = []
+
+    def visit(node: str, stack: list[str]) -> None:
+        state[node] = 1
+        stack.append(node)
+        for dep in graph.get(node, []):
+            if state.get(dep) == 1:
+                cycles.append(stack[stack.index(dep):] + [dep])
+            elif dep not in state:
+                visit(dep, stack)
+        stack.pop()
+        state[node] = 2
+
+    for node in graph:
+        if node not in state:
+            visit(node, [])
+    return cycles
+
+
 def violations() -> list[str]:
     """基盤のヘッダが禁止した層を include している箇所を返す。"""
     found: list[str] = []
+    for header in sorted((ROOT / "src" / "kadoka_othello").glob("league*.hpp")):
+        rel = str(header.relative_to(ROOT))
+        for number, line in enumerate(header.read_text(encoding="utf-8").splitlines(), start=1):
+            match = INCLUDE.search(line)
+            if match and match.group(1).startswith(LEAGUE_FORBIDDEN_PREFIXES):
+                found.append(f"{rel}:{number}: League が Dataset 層に依存 {match.group(1)}")
+    for cycle in find_cycles(header_graph()):
+        found.append("include の循環: " + " -> ".join(cycle))
     for rel in FOUNDATION:
         path = ROOT / rel
         if not path.exists():
