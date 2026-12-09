@@ -3,6 +3,7 @@
 #include <iostream>
 #include <stdexcept>
 
+#include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/artifact_generation.hpp"
 #include "test_support.hpp"
 
@@ -54,11 +55,55 @@ void test_generation_is_published_only_when_complete() {
     fs::remove_all(root);
 }
 
+ArtifactEnvelope generation_envelope() {
+    ArtifactEnvelope envelope;
+    envelope.schema_id = "kadoka.test_artifact";
+    envelope.schema_version = 1;
+    envelope.type = ArtifactType::Model;
+    envelope.code_fingerprint = fingerprint_bytes("gen-code");
+    envelope.config_fingerprint = fingerprint_bytes("gen-config");
+    envelope.rules_identity = "standard.v1";
+    envelope.board_size = 8;
+    envelope.fingerprint = compute_envelope_fingerprint(envelope);
+    return envelope;
+}
+
+// 世代の整合性: 記録した sha256 と違うファイル・欠けたファイル・単純でない名前を拒否する（#410）
+void test_generation_manifest_detects_changes() {
+    const fs::path root = fs::temp_directory_path() / "kadoka_generation_manifest_test";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    std::ofstream(root / "weights.bin") << "weights-v1";
+    std::ofstream(root / "model.json") << "{}";
+    const ArtifactEnvelope envelope = generation_envelope();
+    write_generation_manifest(root, envelope, {"weights.bin", "model.json"});
+    verify_generation_manifest(root);
+
+    std::ofstream(root / "weights.bin", std::ios::trunc) << "weights-changed";
+    expect_runtime_error([&] { verify_generation_manifest(root); });
+    std::ofstream(root / "weights.bin", std::ios::trunc) << "weights-v1";
+    verify_generation_manifest(root);
+
+    fs::remove(root / "model.json");
+    expect_runtime_error([&] { verify_generation_manifest(root); });
+
+    expect_runtime_error([&] { verify_generation_manifest(root / "absent"); });
+    bool rejected = false;
+    try {
+        write_generation_manifest(root, envelope, {"../escape.bin"});
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+    fs::remove_all(root);
+}
+
 }  // namespace
 
 int main() {
     try {
         test_generation_is_published_only_when_complete();
+        test_generation_manifest_detects_changes();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

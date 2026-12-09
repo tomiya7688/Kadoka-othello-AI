@@ -2,6 +2,10 @@
 
 #include <filesystem>
 #include <functional>
+#include <string>
+#include <vector>
+
+#include "kadoka_othello/artifact_envelope.hpp"
 
 namespace kadoka::othello {
 
@@ -24,5 +28,39 @@ namespace kadoka::othello {
 void write_generation_atomically(
     const std::filesystem::path& final_directory,
     const std::function<void(const std::filesystem::path&)>& writer);
+
+/*
+{
+  "責務": { "write_generation_manifest": "世代のディレクトリに、envelope と各ファイルの sha256 を書いた generation.json を作る（#410・整合性）" },
+  "処理": [
+    "envelope を validate_envelope で確かめ、各ファイルの sha256 を sha256_of_file で求める",
+    "generation.json に envelope の記録と、ファイル名と sha256 の一覧を書く。ファイル名は相対の単純な名前だけ"
+  ],
+  "引数": {
+    "directory": "世代のディレクトリ（既にあり、ファイルが書かれていること）",
+    "envelope": "この世代の envelope",
+    "file_names": "世代に含めるファイル名"
+  },
+  "副作用": "directory/generation.json を作る",
+  "エラー": { "invalid_argument": "ファイル名が単純でない、または envelope が不正な時" }
+}
+*/
+void write_generation_manifest(
+    const std::filesystem::path& directory,
+    const ArtifactEnvelope& envelope,
+    const std::vector<std::string>& file_names);
+
+/*
+{
+  "責務": { "verify_generation_manifest": "generation.json の sha256 と、ファイルの現在の内容が一致することを確かめる（#410・改ざんの検出）" },
+  "処理": [
+    "generation.json を読み、envelope の fingerprint が内容と一致することを確かめる",
+    "記録された各ファイルの sha256 が、今のファイルの内容と一致することを確かめる。欠けたファイルも拒否する"
+  ],
+  "引数": { "directory": "検査する世代のディレクトリ" },
+  "エラー": { "runtime_error": "manifest が無い・読めない、ファイルが欠けた、または sha256 が一致しない時" }
+}
+*/
+void verify_generation_manifest(const std::filesystem::path& directory);
 
 }  // namespace kadoka::othello
