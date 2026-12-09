@@ -45,6 +45,7 @@ add_library(kadoka_othello_runtime
     src/config_layers.cpp
     src/ai_match_factory.cpp
     src/opening_set.cpp
+    src/data_roles.cpp
     src/artifact_registry.cpp
     src/league_resolution.cpp
     src/artifact_generation.cpp
@@ -496,6 +497,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_artifact_registry_tests
         COMMAND kadoka_artifact_registry_tests
+    )
+
+    add_executable(kadoka_data_roles_tests
+        src/tests/data_roles_tests.cpp
+    )
+
+    target_link_libraries(kadoka_data_roles_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_data_roles_tests
+        COMMAND kadoka_data_roles_tests
     )
 
     add_executable(kadoka_opening_set_tests

@@ -173,3 +173,11 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 - `LeagueMetricsRef` の `ArtifactRef` への統合（完了）。
 - League の対局記録は `make_league_game_envelope` で envelope にする（#447）。
 - Relabel・Engine の adapter は未実装（#399）。
+
+## データの役割と隔離（#383）
+
+- `DataRole` は、学習（training）・調整（tuning）・ベンチマーク（benchmark）・最終検証（final_holdout）を表します。
+- `check_role_disjoint` は、役割の違う対局が同じ識別子を共有していないことを確かめます。
+- `inherited_role` は、派生の成果物が親の中で最も厳しい役割を引き継ぐことを表します。
+- `check_final_holdout_isolated` は、候補の学習・調整に使った対局と最終検証の対局が重ならないことを確かめます。
+
