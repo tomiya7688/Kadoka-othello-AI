@@ -40,6 +40,7 @@ add_library(kadoka_othello_runtime
     src/input_contract.cpp
     src/move_encoding.cpp
     src/metric_registry.cpp
+    src/promotion_transaction.cpp
     src/core_state.cpp
     src/game_record.cpp
     src/ai.cpp
@@ -460,6 +461,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_capability_tests
         COMMAND kadoka_capability_tests
+    )
+
+    add_executable(kadoka_promotion_transaction_tests
+        src/tests/promotion_transaction_tests.cpp
+    )
+
+    target_link_libraries(kadoka_promotion_transaction_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_promotion_transaction_tests
+        COMMAND kadoka_promotion_transaction_tests
     )
 
     add_executable(kadoka_metric_registry_tests

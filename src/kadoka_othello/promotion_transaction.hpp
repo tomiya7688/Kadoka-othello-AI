@@ -1,0 +1,105 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "kadoka_othello/artifact_envelope.hpp"
+
+namespace kadoka::othello {
+
+// 昇格の段階。Idle → Prepared → Committed か Aborted の一方向だけに進む（#398）
+enum class PromotionPhase {
+    Idle,
+    Prepared,
+    Committed,
+    Aborted,
+};
+
+/*
+{
+  "責務": { "PromotionTransaction": "チャンピオンの切り替えを2相で行う。準備の検査を通ったものだけを確定でき、確定の前は現在のチャンピオンを変えない（#398）" },
+  "処理": [
+    "prepare: 判定の系譜が必要な種類を持ち、昇格対象が評価した候補と一致することを確かめて Prepared にする",
+    "commit: Prepared の時だけ、チャンピオンを候補に切り替えて Committed にする",
+    "abort: Prepared の時だけ、チャンピオンを変えずに Aborted にする"
+  ],
+  "補足": ["二重の commit・準備の無い commit・終わった取引の再利用は拒否する。チャンピオンの切り替えは commit の中だけで行う"]
+}
+*/
+class PromotionTransaction {
+public:
+    /*
+    {
+      "責務": { "PromotionTransaction 初期化": "現在のチャンピオンの fingerprint を持って Idle で始める" },
+      "引数": { "champion": "現在のチャンピオンの fingerprint（空は不可）" },
+      "エラー": { "invalid_argument": "チャンピオンが空の時" }
+    }
+    */
+    explicit PromotionTransaction(std::string champion);
+
+    /*
+    {
+      "責務": { "prepare": "判定の系譜を検査し、候補の昇格を準備する（#398）" },
+      "処理": [
+        "phase が Idle の時だけ始める（終わった取引や準備済みの取引は拒否する）",
+        "envelopes の中の decision から系譜をたどり、required の種類が揃うか確かめる",
+        "candidate が判定で評価したモデルであることを check_promotion_target で確かめる"
+      ],
+      "引数": {
+        "envelopes": "判定と系譜の集合",
+        "decision_fingerprint": "昇格判定の fingerprint",
+        "candidate_fingerprint": "昇格させるモデルの fingerprint",
+        "required": "系譜に必要な種類"
+      },
+      "副作用": "成功すると phase を Prepared にし、候補を保持する",
+      "エラー": { "invalid_argument": "phase が Idle でない、系譜が不完全、または候補が判定と一致しない時（phase は変えない）" }
+    }
+    */
+    void prepare(
+        const std::vector<ArtifactEnvelope>& envelopes,
+        const std::string& decision_fingerprint,
+        const std::string& candidate_fingerprint,
+        const std::vector<ArtifactType>& required);
+
+    /*
+    {
+      "責務": { "commit": "準備済みの候補をチャンピオンにする。この関数だけがチャンピオンを変える（#398）" },
+      "処理": ["phase が Prepared の時だけ、候補をチャンピオンにし Committed にする"],
+      "副作用": "チャンピオンを候補に切り替える",
+      "エラー": { "invalid_argument": "phase が Prepared でない時（チャンピオンは変えない）" }
+    }
+    */
+    void commit();
+
+    /*
+    {
+      "責務": { "abort": "準備済みの昇格を取り消す。チャンピオンは変えない（#398）" },
+      "処理": ["phase が Prepared の時だけ Aborted にする"],
+      "エラー": { "invalid_argument": "phase が Prepared でない時" }
+    }
+    */
+    void abort();
+
+    /*
+    {
+      "責務": { "champion": "現在のチャンピオンの fingerprint を返す" },
+      "戻り値": { "string": "確定したチャンピオン。取引が確定するまでは変わらない" }
+    }
+    */
+    [[nodiscard]] const std::string& champion() const noexcept { return champion_; }
+
+    /*
+    {
+      "責務": { "phase": "取引の現在の段階を返す" },
+      "戻り値": { "PromotionPhase": "Idle・Prepared・Committed・Aborted のいずれか" }
+    }
+    */
+    [[nodiscard]] PromotionPhase phase() const noexcept { return phase_; }
+
+private:
+    std::string champion_;
+    std::string candidate_;
+    PromotionPhase phase_{PromotionPhase::Idle};
+};
+
+}  // namespace kadoka::othello
