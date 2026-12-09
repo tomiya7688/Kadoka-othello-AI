@@ -645,4 +645,44 @@ ArtifactEnvelope make_benchmark_envelope(
     return envelope;
 }
 
+ArtifactEnvelope make_relabel_recipe_envelope(
+    const RelabelBudget& budget,
+    const std::vector<RelabelEngineSpec>& engines,
+    const std::string& code_fingerprint,
+    const RulesetIdentity& rules,
+    std::size_t board_size,
+    const std::vector<ArtifactRef>& parents) {
+    require_fingerprint(code_fingerprint, "code_fingerprint");
+    std::string text;
+    text += field("max_positions", std::to_string(budget.max_positions));
+    text += field("max_engine_calls", std::to_string(budget.max_engine_calls));
+    text += field("max_exact_nodes", std::to_string(budget.max_exact_nodes));
+    text += field("max_elapsed_ms", std::to_string(budget.max_elapsed_ms));
+    text += field("candidate_mode", std::to_string(static_cast<int>(budget.candidate_mode)));
+    text += field("top_k", std::to_string(budget.top_k));
+    text += field("enable_exact_endgame", budget.enable_exact_endgame ? "true" : "false");
+    text += field("teacher_plan", budget.teacher_plan ? "set" : "none");
+    // エンジンは並びに意味がある（先に読んだものが優先される）ので、並べ替えない
+    text += field("engines.count", std::to_string(engines.size()));
+    for (std::size_t index = 0; index < engines.size(); ++index) {
+        const RelabelEngineSpec& engine = engines[index];
+        const std::string prefix = "engines." + std::to_string(index) + ".";
+        text += field(prefix + "seed", std::to_string(engine.seed));
+        text += field(prefix + "rating", number_text(engine.rating));
+        text += field(prefix + "rating_deviation", number_text(engine.rating_deviation));
+        text += field(prefix + "search_config", engine.search_config);
+    }
+    ArtifactEnvelope envelope;
+    envelope.schema_id = "kadoka.relabel_recipe";
+    envelope.schema_version = 1;
+    envelope.type = ArtifactType::DatasetRecipe;
+    envelope.parents = parents;
+    envelope.code_fingerprint = code_fingerprint;
+    envelope.config_fingerprint = fingerprint_bytes("kadoka.relabel_recipe.config.v1\n" + text);
+    envelope.rules_identity = ruleset_identity_text(rules);
+    envelope.board_size = board_size;
+    envelope.fingerprint = compute_envelope_fingerprint(envelope);
+    return envelope;
+}
+
 }  // namespace kadoka::othello

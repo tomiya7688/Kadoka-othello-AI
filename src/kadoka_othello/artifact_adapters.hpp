@@ -10,6 +10,7 @@
 #include "kadoka_othello/input_contract.hpp"
 #include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/metric_registry.hpp"
+#include "kadoka_othello/relabel.hpp"
 #include "simple_learning/mlp10.hpp"
 #include "kadoka_othello/model_data.hpp"
 #include "kadoka_othello/opening_book.hpp"
@@ -399,6 +400,35 @@ void require_environment_match(const ExecutionEnvironment& expected, const Execu
     const std::vector<MetricDescriptor>& metrics,
     const std::string& code_fingerprint,
     const RulesetIdentity& rules,
+    const std::vector<ArtifactRef>& parents);
+
+/*
+{
+  "責務": { "make_relabel_recipe_envelope": "再ラベルの手順（予算・エンジンの設定）から DatasetRecipe の envelope を作る（#399・Relabel adapter）" },
+  "処理": [
+    "予算のうち結果に影響する項目（件数・エンジン呼び出し・ノード・時間・候補モード・top_k・終盤の正確計算）を含める",
+    "チェックポイントと計測の設定は含めない（再開や時間の測り方で、ラベルの内容は変えないため）",
+    "エンジンの seed・rating・search_config を含める。manifest のパスは含めない（親の参照で同一性を示すため）",
+    "親は再ラベルに使ったデータと、エンジンの成果物の参照を呼び出し側が渡す"
+  ],
+  "引数": {
+    "budget": "再ラベルの予算",
+    "engines": "使うエンジンの設定の並び",
+    "code_fingerprint": "再ラベルを実行したコードの fingerprint（空は不可）",
+    "rules": "規則の同一性",
+    "board_size": "盤面の一辺",
+    "parents": "データ・エンジンの参照"
+  },
+  "戻り値": { "ArtifactEnvelope": "DatasetRecipe の envelope" },
+  "エラー": { "invalid_argument": "code_fingerprint または親の形式が不正な時" }
+}
+*/
+[[nodiscard]] ArtifactEnvelope make_relabel_recipe_envelope(
+    const RelabelBudget& budget,
+    const std::vector<RelabelEngineSpec>& engines,
+    const std::string& code_fingerprint,
+    const RulesetIdentity& rules,
+    std::size_t board_size,
     const std::vector<ArtifactRef>& parents);
 
 /*

@@ -8,6 +8,7 @@
 #include "kadoka_othello/artifact_adapters.hpp"
 #include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/model_data.hpp"
+#include "kadoka_othello/relabel.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/board.hpp"
 #include "simple_learning/mlp10.hpp"
@@ -607,6 +608,39 @@ void test_benchmark_identity_follows_metric_registry() {
     expect_invalid_argument([&] { static_cast<void>(make_benchmark_envelope({}, "bad", rules, {})); });
 }
 
+// 再ラベルの手順は、結果に影響する予算とエンジンの設定で決まり、チェックポイントと計測では変わらない（#399）
+void test_relabel_recipe_identity() {
+    RelabelBudget budget;
+    RelabelEngineSpec engine;
+    engine.manifest_path = "packages/a/manifest.json";
+    engine.seed = 3;
+    engine.search_config = "depth=8";
+    const RulesetIdentity rules{GameVariant::Standard, 1};
+    const ArtifactEnvelope recipe =
+        make_relabel_recipe_envelope(budget, {engine}, fingerprint_bytes("relabel"), rules, 8, {model_ref("engine")});
+    validate_envelope(recipe);
+    KADOKA_REQUIRE(recipe.type == ArtifactType::DatasetRecipe);
+
+    // チェックポイントと計測の設定は、同一性を変えない
+    RelabelBudget timed = budget;
+    timed.benchmark_engines = true;
+    timed.checkpoint.checkpoint_path = "resume.ckpt";
+    KADOKA_REQUIRE(make_relabel_recipe_envelope(timed, {engine}, fingerprint_bytes("relabel"), rules, 8, {model_ref("engine")})
+                       .fingerprint == recipe.fingerprint);
+    // 予算や探索の設定が違えば、別の手順になる
+    RelabelBudget bigger = budget;
+    bigger.max_positions = 200;
+    KADOKA_REQUIRE(make_relabel_recipe_envelope(bigger, {engine}, fingerprint_bytes("relabel"), rules, 8, {model_ref("engine")})
+                       .fingerprint != recipe.fingerprint);
+    RelabelEngineSpec other = engine;
+    other.search_config = "depth=9";
+    KADOKA_REQUIRE(make_relabel_recipe_envelope(budget, {other}, fingerprint_bytes("relabel"), rules, 8, {model_ref("engine")})
+                       .fingerprint != recipe.fingerprint);
+    expect_invalid_argument([&] {
+        static_cast<void>(make_relabel_recipe_envelope(budget, {engine}, "bad", rules, 8, {}));
+    });
+}
+
 }  // namespace
 
 int main() {
@@ -632,6 +666,7 @@ int main() {
         test_hardware_differences_are_warnings();
         test_execution_environment_record_round_trips();
         test_benchmark_identity_follows_metric_registry();
+        test_relabel_recipe_identity();
         test_fast_profile_requires_matching_environment();
         test_training_run_envelope_follows_run_content();
         test_record_input_contract_must_match_runtime();

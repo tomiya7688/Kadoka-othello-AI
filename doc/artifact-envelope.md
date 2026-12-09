@@ -134,6 +134,12 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 - 固定の入力から作る envelope の fingerprint（`fnv1a64:3a07e24be6eaf56d`）を golden として持ちます。schema の対象の項目・並び・版を変えると、この値が変わり、テストが失敗します。
 - 移行（`migrate_envelope`）は元の envelope を変えません。移行後は新しい版・新しい fingerprint で、元を唯一の親に持ちます。
 
+## 再ラベルの手順（#399）
+
+- `make_relabel_recipe_envelope` は、再ラベルの予算（件数・エンジン呼び出し・ノード・時間・候補モード・top_k・終盤の正確計算）とエンジンの設定（seed・rating・search_config）から、種類 `dataset_recipe` の envelope を作ります。
+- チェックポイントと計測の設定は含めません。再開や時間の測り方で、ラベルの内容は変わらないためです。
+- エンジンの manifest のパスは含めません。エンジンの成果物は親の参照で示します。
+
 ## 旧形式からの変換
 
 - 種類の名前（`model`・`book`・`tree` など、`artifact_type_name` が返す snake_case）は `artifact_type_from_name` で種類に戻す。知らない名前は空になり、呼び出し側が拒否する。
