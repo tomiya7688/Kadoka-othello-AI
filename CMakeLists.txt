@@ -38,6 +38,7 @@ add_library(kadoka_othello_runtime
     src/json_reader.cpp
     src/artifact_adapters.cpp
     src/input_contract.cpp
+    src/move_encoding.cpp
     src/core_state.cpp
     src/game_record.cpp
     src/ai.cpp
@@ -458,6 +459,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_capability_tests
         COMMAND kadoka_capability_tests
+    )
+
+    add_executable(kadoka_move_encoding_tests
+        src/tests/move_encoding_tests.cpp
+    )
+
+    target_link_libraries(kadoka_move_encoding_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_move_encoding_tests
+        COMMAND kadoka_move_encoding_tests
     )
 
     add_executable(kadoka_input_contract_tests
