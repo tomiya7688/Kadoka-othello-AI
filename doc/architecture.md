@@ -179,3 +179,10 @@ Headless Runnerは `AIPackage` を黒・白それぞれ受け取り、GUIを介�
 Dataset生成時も、対局そのものはRuntime、重い整形・変換・再評価はCreator/Tooling側に分離する。
 
 AIの強さや実装言語はRunnerの責務ではない。
+
+## 依存の向き（#396）
+
+- 基盤の契約（成果物の同一性・登録簿・入力契約・手の表現・指標・設定・AI の実体の段階・昇格の取引）は、学習・リーグ・adapter・パッケージの層に依存しません。
+- この規則は `tools/check_layers.py` が検査し、ゲート（`tools/unit_gate.py`）の一項目になっています。
+- 基盤の一覧を増やす時は、そのヘッダを `FOUNDATION` に加えます。禁止する層は `FORBIDDEN_PREFIXES` に書きます。
+

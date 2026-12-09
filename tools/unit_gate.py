@@ -62,6 +62,7 @@ def main() -> int:
     results.append(run("docs", ["python3", "tools/check_docs.py", "doc"]))
     docs = sorted(glob.glob(str(ROOT / "doc" / "*.md")))
     results.append(run("links", ["python3", "tools/check_links.py", *docs]))
+    results.append(run("layers", ["python3", "tools/check_layers.py"]))
 
     changed, added, stat = diff_lines(args.base)
     size_ok = changed >= args.min_lines
