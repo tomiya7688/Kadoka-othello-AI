@@ -685,4 +685,30 @@ ArtifactEnvelope make_relabel_recipe_envelope(
     return envelope;
 }
 
+std::vector<PositionIdentity> model_record_positions(const std::vector<ModelRecord>& records) {
+    std::vector<PositionIdentity> positions;
+    for (const ModelRecord& record : records) {
+        if (record.board.size() != record.board_size * record.board_size) {
+            throw std::invalid_argument("model record board size does not match the board");
+        }
+        Board board(record.board_size);
+        for (std::size_t row = 0; row < record.board_size; ++row) {
+            for (std::size_t col = 0; col < record.board_size; ++col) {
+                board.set(Position{row, col}, record.board[row * record.board_size + col]);
+            }
+        }
+        positions.push_back(make_position_identity(board, record.player, record.ruleset));
+    }
+    return positions;
+}
+
+std::vector<ModelRecord> dedupe_model_records(const std::vector<ModelRecord>& records) {
+    const std::vector<std::size_t> representative = canonical_first_occurrence(model_record_positions(records));
+    std::vector<ModelRecord> kept;
+    for (std::size_t index = 0; index < records.size(); ++index) {
+        if (representative[index] == index) kept.push_back(records[index]);
+    }
+    return kept;
+}
+
 }  // namespace kadoka::othello

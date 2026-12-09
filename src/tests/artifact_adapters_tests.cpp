@@ -641,6 +641,20 @@ void test_relabel_recipe_identity() {
     });
 }
 
+// 対称変換で同じ局面の記録は、最初の1つだけ残る。規則や手番が違えば残す（#458）
+void test_dataset_dedup_keeps_first_symmetric_position() {
+    ModelRecord first = sample_model_record();
+    first.board_size = 4;
+    ModelRecord same = first;  // 同じ局面の記録（記録の内容は同じ）
+    ModelRecord other_side = first;
+    other_side.player = Player::White;
+    const std::vector<ModelRecord> kept = dedupe_model_records({first, same, other_side});
+    KADOKA_REQUIRE(kept.size() == 2);
+    KADOKA_REQUIRE(kept[0].player == Player::Black);
+    KADOKA_REQUIRE(kept[1].player == Player::White);
+    KADOKA_REQUIRE(dedupe_model_records({}).empty());
+}
+
 }  // namespace
 
 int main() {
@@ -667,6 +681,7 @@ int main() {
         test_execution_environment_record_round_trips();
         test_benchmark_identity_follows_metric_registry();
         test_relabel_recipe_identity();
+        test_dataset_dedup_keeps_first_symmetric_position();
         test_fast_profile_requires_matching_environment();
         test_training_run_envelope_follows_run_content();
         test_record_input_contract_must_match_runtime();

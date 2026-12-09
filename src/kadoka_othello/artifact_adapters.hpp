@@ -10,6 +10,7 @@
 #include "kadoka_othello/input_contract.hpp"
 #include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/metric_registry.hpp"
+#include "kadoka_othello/position_identity.hpp"
 #include "kadoka_othello/relabel.hpp"
 #include "simple_learning/mlp10.hpp"
 #include "kadoka_othello/model_data.hpp"
@@ -180,6 +181,31 @@ void check_records_share_ruleset(const std::vector<ModelRecord>& records);
 }
 */
 void check_record_input_contract(const ModelRecord& record, const InputContract& runtime);
+
+/*
+{
+  "責務": { "model_record_positions": "ModelRecord の局面を、位置の同一性（規則・盤面の大きさ・手番・盤面）として取り出す（#458・Dataset の dedup の入力）" },
+  "処理": ["記録の規則・盤面の大きさ・手番・盤面から PositionIdentity を作る（盤面の検査を含む）"],
+  "引数": { "records": "局面の記録の並び" },
+  "戻り値": { "vector<PositionIdentity>": "記録と同じ順の局面の同一性" },
+  "エラー": { "invalid_argument": "盤面の大きさが合わない記録がある時" }
+}
+*/
+[[nodiscard]] std::vector<PositionIdentity> model_record_positions(const std::vector<ModelRecord>& records);
+
+/*
+{
+  "責務": { "dedupe_model_records": "対称変換で同じになる局面の記録を、最初の1つだけ残す（#458・Dataset の dedup adapter）" },
+  "処理": [
+    "model_record_positions で局面の同一性を作り、canonical_first_occurrence で代表を求める",
+    "代表自身の記録だけを、元の順序を保って残す"
+  ],
+  "引数": { "records": "重複を除く記録の並び" },
+  "戻り値": { "vector<ModelRecord>": "重複を除いた記録。残った記録は元の順序" },
+  "エラー": { "invalid_argument": "model_record_positions と同じ" }
+}
+*/
+[[nodiscard]] std::vector<ModelRecord> dedupe_model_records(const std::vector<ModelRecord>& records);
 
 /*
 {
