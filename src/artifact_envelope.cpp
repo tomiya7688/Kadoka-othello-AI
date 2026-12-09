@@ -655,4 +655,29 @@ void require_teacher_pin(const ArtifactEnvelope& distilled, const std::string& t
     }
 }
 
+ArtifactEnvelope make_next_generation(
+    const ArtifactEnvelope& base,
+    const std::string& new_config_fingerprint,
+    const std::vector<ArtifactRef>& extra_parents) {
+    validate_envelope(base);
+    if (!is_valid_fingerprint(new_config_fingerprint)) {
+        throw std::invalid_argument("new generation config fingerprint has an invalid form");
+    }
+    if (new_config_fingerprint == base.config_fingerprint) {
+        throw std::invalid_argument("a new generation must change its config; the base would be the same content");
+    }
+    ArtifactEnvelope next;
+    next.schema_id = base.schema_id;
+    next.schema_version = base.schema_version;
+    next.type = base.type;
+    next.parents.push_back(ArtifactRef{base.type, base.fingerprint, std::nullopt});
+    next.parents.insert(next.parents.end(), extra_parents.begin(), extra_parents.end());
+    next.code_fingerprint = base.code_fingerprint;
+    next.config_fingerprint = new_config_fingerprint;
+    next.rules_identity = base.rules_identity;
+    next.board_size = base.board_size;
+    next.fingerprint = compute_envelope_fingerprint(next);
+    return next;
+}
+
 }  // namespace kadoka::othello

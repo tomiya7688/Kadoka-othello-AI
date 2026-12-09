@@ -499,6 +499,22 @@ void test_artifact_type_names_are_pinned() {
     }
 }
 
+// 次の世代は基を変えずに新しい fingerprint で作られ、基を親に持つ（#410）
+void test_next_generation_leaves_base_unchanged() {
+    const ArtifactEnvelope data = named_envelope("gen-data2", ArtifactType::Dataset);
+    const ArtifactEnvelope base = named_envelope("gen-base", ArtifactType::Model, {ref_to(data)});
+    const std::string base_fingerprint = base.fingerprint;
+    const ArtifactEnvelope next = make_next_generation(base, fingerprint_bytes("gen-next"), {ref_to(data)});
+    validate_envelope(next);
+    KADOKA_REQUIRE(base.fingerprint == base_fingerprint);
+    KADOKA_REQUIRE(next.fingerprint != base.fingerprint);
+    KADOKA_REQUIRE(next.parents.size() == 2);
+    KADOKA_REQUIRE(next.parents[0].fingerprint == base.fingerprint);
+    KADOKA_REQUIRE(next.type == base.type);
+    // 設定が同じ次の世代は作らない
+    expect_invalid([&] { static_cast<void>(make_next_generation(base, base.config_fingerprint, {})); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -524,6 +540,7 @@ int main() {
         test_retention_roots_keep_aliases_and_newest_generations();
         test_distillation_pins_its_teacher();
         test_artifact_type_names_are_pinned();
+        test_next_generation_leaves_base_unchanged();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

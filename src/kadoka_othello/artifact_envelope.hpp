@@ -349,6 +349,28 @@ void require_teacher_pin(const ArtifactEnvelope& distilled, const std::string& t
 
 /*
 {
+  "責務": { "make_next_generation": "基の世代を変えずに、その次の世代を新しい envelope として作る（#410・new generation fingerprint）" },
+  "処理": [
+    "基の世代を validate_envelope で確かめ、基を親（種類と fingerprint）に持つ新しい envelope を作る",
+    "種類と schema・規則・盤面は基から引き継ぎ、設定の fingerprint（new_config_fingerprint）と追加の親を新しく入れる",
+    "新しい設定が基と同じなら拒否する（同じ内容を別の世代として作らない）"
+  ],
+  "引数": {
+    "base": "次の世代の基（変えない）",
+    "new_config_fingerprint": "次の世代の設定の fingerprint",
+    "extra_parents": "基に加えて親にする成果物（データなど）"
+  },
+  "戻り値": { "ArtifactEnvelope": "新しい世代の envelope。基は変わらない" },
+  "エラー": { "invalid_argument": "基が不正、設定が基と同じ、または親の形式が不正な時" }
+}
+*/
+[[nodiscard]] ArtifactEnvelope make_next_generation(
+    const ArtifactEnvelope& base,
+    const std::string& new_config_fingerprint,
+    const std::vector<ArtifactRef>& extra_parents);
+
+/*
+{
   "責務": { "check_generation_chain": "学習・自己対局の世代の並びが、前の世代を親に持つ一本の鎖で、未来の世代を参照しないことを確かめる（#429）" },
   "処理": [
     "check_provenance_graph で集合を先に検査する",
