@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -248,6 +249,47 @@ void require_lineage_types(
     const std::vector<ArtifactEnvelope>& envelopes,
     std::string_view root_fingerprint,
     const std::vector<ArtifactType>& required);
+
+/*
+{
+  "責務": { "protected_artifacts": "残すと決めた根（roots）と、その全祖先の fingerprint を返す（保持方針・#431）" },
+  "処理": [
+    "check_provenance_graph で集合を先に検査する",
+    "各根について provenance_lineage と同じ DFS で祖先をたどる",
+    "根と祖先を重複なく集める"
+  ],
+  "引数": {
+    "envelopes": "保持方針の対象の集合",
+    "roots": "残す成果物の fingerprint（チャンピオン・公開中のモデルなど）"
+  },
+  "戻り値": { "set<string>": "保護する fingerprint の集合" },
+  "エラー": { "invalid_argument": "集合が不正、または根が集合に無い時" }
+}
+*/
+[[nodiscard]] std::set<std::string> protected_artifacts(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    const std::vector<std::string>& roots);
+
+/*
+{
+  "責務": { "collectable_artifacts": "保持方針で守られていない成果物の fingerprint を、集合の順に返す（回収の候補・#431）" },
+  "処理": [
+    "protected_artifacts で守る集合を求める",
+    "集合の中で守られないものだけを、入力の順序で返す",
+    "何も削除しない。削除は呼び出し側が判断する"
+  ],
+  "引数": {
+    "envelopes": "保持方針の対象の集合",
+    "roots": "残す成果物の fingerprint"
+  },
+  "戻り値": { "vector<string>": "回収の候補の fingerprint" },
+  "エラー": { "invalid_argument": "protected_artifacts と同じ" },
+  "補足": ["親が守られるなら子も守られる。子を残すと、その由来を失わないため"]
+}
+*/
+[[nodiscard]] std::vector<std::string> collectable_artifacts(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    const std::vector<std::string>& roots);
 
 /*
 {

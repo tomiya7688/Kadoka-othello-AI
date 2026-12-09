@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <set>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -335,6 +336,29 @@ void test_artifact_record_rejects_tampering() {
     expect_invalid([&] { static_cast<void>(parse_artifact_record_json("[]")); });
 }
 
+// 残す根の系譜は守られ、それ以外だけが回収の候補になる（#431）
+void test_retention_protects_the_lineage_of_kept_roots() {
+    const ArtifactEnvelope dataset = named_envelope("keep-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope champion = named_envelope("keep-champion", ArtifactType::Model, {ref_to(dataset)});
+    const ArtifactEnvelope old_model = named_envelope("keep-old", ArtifactType::Model, {ref_to(dataset)});
+    const ArtifactEnvelope orphan = named_envelope("keep-orphan", ArtifactType::Dataset);
+    const std::vector<ArtifactEnvelope> all{orphan, old_model, champion, dataset};
+
+    const std::set<std::string> kept = protected_artifacts(all, {champion.fingerprint});
+    KADOKA_REQUIRE(kept.size() == 2);
+    KADOKA_REQUIRE(kept.count(champion.fingerprint) == 1);
+    KADOKA_REQUIRE(kept.count(dataset.fingerprint) == 1);
+
+    // 回収の候補は、守られない古いモデルと孤立したデータだけ。入力の順に返す
+    const std::vector<std::string> collectable = collectable_artifacts(all, {champion.fingerprint});
+    KADOKA_REQUIRE(collectable.size() == 2);
+    KADOKA_REQUIRE(collectable[0] == orphan.fingerprint);
+    KADOKA_REQUIRE(collectable[1] == old_model.fingerprint);
+
+    // 集合に無い根は拒否する
+    expect_invalid([&] { static_cast<void>(protected_artifacts(all, {fingerprint_bytes("gone")})); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -352,6 +376,7 @@ int main() {
         test_promotion_gate_checks_lineage_completeness();
         test_artifact_record_round_trips();
         test_artifact_record_rejects_tampering();
+        test_retention_protects_the_lineage_of_kept_roots();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

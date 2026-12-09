@@ -490,4 +490,32 @@ ArtifactRecord parse_artifact_record_json(std::string_view text) {
     return record;
 }
 
+std::set<std::string> protected_artifacts(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    const std::vector<std::string>& roots) {
+    check_provenance_graph(envelopes);
+    std::set<std::string> kept;
+    for (const std::string& root : roots) {
+        // 根自身と、その系譜（祖先）を守る。系譜は provenance_lineage と同じ検査を通る
+        kept.insert(root);
+        for (const std::string& ancestor : provenance_lineage(envelopes, root)) {
+            kept.insert(ancestor);
+        }
+    }
+    return kept;
+}
+
+std::vector<std::string> collectable_artifacts(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    const std::vector<std::string>& roots) {
+    const std::set<std::string> kept = protected_artifacts(envelopes, roots);
+    std::vector<std::string> collectable;
+    for (const ArtifactEnvelope& envelope : envelopes) {
+        if (kept.count(envelope.fingerprint) == 0) {
+            collectable.push_back(envelope.fingerprint);
+        }
+    }
+    return collectable;
+}
+
 }  // namespace kadoka::othello

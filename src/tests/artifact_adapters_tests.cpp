@@ -461,6 +461,26 @@ void test_record_to_training_example_keeps_ruleset() {
     });
 }
 
+// 昇格は、判定で評価した候補の fingerprint と一致する成果物だけに許す（#430）
+void test_promotion_publishes_only_the_evaluated_candidate() {
+    const std::string candidate = model_ref("candidate").fingerprint;
+    const std::string champion = model_ref("champion").fingerprint;
+    const ArtifactEnvelope decision = make_promotion_decision_envelope(
+        sample_decision(), fingerprint_bytes("code"), RulesetIdentity{GameVariant::Standard, 1},
+        {model_ref("candidate"), model_ref("champion")});
+    check_promotion_target(decision, candidate, candidate);
+
+    // チャンピオンや、評価していない版は拒否する
+    expect_invalid_argument([&] { check_promotion_target(decision, candidate, champion); });
+    expect_invalid_argument([&] { check_promotion_target(decision, candidate, fingerprint_bytes("other")); });
+    // 評価していない候補は、判定の対象にならない
+    expect_invalid_argument([&] { check_promotion_target(decision, fingerprint_bytes("unseen"), fingerprint_bytes("unseen")); });
+    // 判定ではない envelope は拒否する
+    expect_invalid_argument([&] {
+        check_promotion_target(ArtifactEnvelope{}, candidate, candidate);
+    });
+}
+
 }  // namespace
 
 int main() {
@@ -481,6 +501,7 @@ int main() {
         test_model_record_envelope_rejects_duplicate_model_parent();
         test_records_in_a_dataset_share_one_ruleset();
         test_opening_book_envelope_follows_table_and_rules();
+        test_promotion_publishes_only_the_evaluated_candidate();
         test_training_run_envelope_follows_run_content();
         test_record_input_contract_must_match_runtime();
         test_record_to_training_example_keeps_ruleset();

@@ -481,4 +481,23 @@ RecordTrainingExample record_to_training_example(
     return example;
 }
 
+void check_promotion_target(
+    const ArtifactEnvelope& decision,
+    const std::string& candidate_fingerprint,
+    const std::string& promoted_fingerprint) {
+    if (decision.type != ArtifactType::PromotionDecision) {
+        throw std::invalid_argument("promotion target must be checked against a promotion decision");
+    }
+    const bool evaluated = std::any_of(decision.parents.begin(), decision.parents.end(), [&](const ArtifactRef& parent) {
+        return parent.type == ArtifactType::Model && parent.fingerprint == candidate_fingerprint;
+    });
+    if (!evaluated) {
+        throw std::invalid_argument("the candidate was not evaluated by this promotion decision");
+    }
+    // 評価した候補と同じ fingerprint だけを昇格させる（チャンピオンや別の版は拒否する）
+    if (promoted_fingerprint != candidate_fingerprint) {
+        throw std::invalid_argument("promotion must publish exactly the evaluated candidate fingerprint");
+    }
+}
+
 }  // namespace kadoka::othello

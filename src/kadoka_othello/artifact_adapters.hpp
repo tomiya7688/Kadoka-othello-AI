@@ -219,6 +219,28 @@ struct RecordTrainingExample {
 
 /*
 {
+  "責務": { "check_promotion_target": "昇格させるモデルが、判定で評価した候補と同じ fingerprint であることを確かめる（#430）" },
+  "処理": [
+    "decision の種類が PromotionDecision であること",
+    "評価した候補（candidate_fingerprint）が decision の親（種類 Model）にあること",
+    "昇格させる fingerprint（promoted_fingerprint）が、評価した候補と一致すること。チャンピオンや別のモデルは拒否する"
+  ],
+  "引数": {
+    "decision": "昇格判定の envelope",
+    "candidate_fingerprint": "判定で評価した候補モデルの fingerprint",
+    "promoted_fingerprint": "昇格させようとしている成果物の fingerprint"
+  },
+  "エラー": { "invalid_argument": "種類が違う、候補が判定の親に無い、または昇格の fingerprint が候補と違う時" },
+  "補足": ["評価していない成果物を、名前や版の違いで昇格させないための検査。判定の内容は check_provenance_graph で別に確かめる"]
+}
+*/
+void check_promotion_target(
+    const ArtifactEnvelope& decision,
+    const std::string& candidate_fingerprint,
+    const std::string& promoted_fingerprint);
+
+/*
+{
   "責務": { "make_opening_book_envelope": "定石の表から Book の ArtifactEnvelope を作る（#399）" },
   "処理": [
     "config_fingerprint は表の fingerprint（内容と規則から作られる）を使う",
