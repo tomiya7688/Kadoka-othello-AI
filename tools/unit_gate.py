@@ -1,6 +1,7 @@
 """作業単位の検証ゲート。ビルド・テスト・文書・リンク・個人情報・差分量を1コマンドで確かめる。
 
-使い方: python3 tools/unit_gate.py [--base origin/main]
+使い方: python3 tools/unit_gate.py [--base origin/main] [--min-lines 5000]
+差分行数は下限（1単位の目標）。下限に届かない単位は失敗にする。
 終了コードは 0（全部通過）か 1（どれか失敗）。
 """
 from __future__ import annotations
@@ -52,6 +53,7 @@ def diff_lines(base: str) -> tuple[int, str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--min-lines", type=int, default=5000)
     args = parser.parse_args()
 
     results = []
@@ -62,7 +64,9 @@ def main() -> int:
     results.append(run("links", ["python3", "tools/check_links.py", *docs]))
 
     changed, added, stat = diff_lines(args.base)
-    print(f"[INFO] diff size: {changed} lines (base {args.base})")
+    size_ok = changed >= args.min_lines
+    print(f"[{'OK' if size_ok else 'NG'}] diff size: {changed} lines (下限 {args.min_lines})")
+    results.append(size_ok)
 
     # 個人のアドレスではない定型（コミットの Co-Authored-By など）は除く
     leaks = [m.group(0) for m in EMAIL.finditer(added) if m.group(0) not in ALLOWED_EMAILS]
