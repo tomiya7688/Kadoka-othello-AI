@@ -13,6 +13,24 @@ inline constexpr const char* kDanStrengthGateProfileVersion = "dan_strength_gate
 // 強さの判定に必要な最小対局数（misere の kMinGatedGames と揃える）
 inline constexpr std::size_t kDanMinGames = 200;
 
+/*
+{
+  "責務": { "multiple_comparison_alpha": "複数の比較を同時に行う時の、1 回の比較に使う有意水準（Bonferroni・#393）" },
+  "処理": [
+    "全体の有意水準 alpha が 0 より大きく 1 未満であることを確かめる",
+    "比較の回数が 1 以上であることを確かめる",
+    "alpha を比較の回数で割った値を返す（全体で誤判定を alpha 以下に抑える）"
+  ],
+  "引数": {
+    "alpha": "全体の有意水準",
+    "comparisons": "同時に行う比較の回数"
+  },
+  "戻り値": { "double": "1 回の比較の有意水準" },
+  "エラー": { "invalid_argument": "alpha が範囲の外、または比較の回数が 0 の時" }
+}
+*/
+[[nodiscard]] double multiple_comparison_alpha(double alpha, std::size_t comparisons);
+
 // 人間校正（#441）の状態。#441 が insufficient_evidence の間は、League gate を通っても有段者相当とは表示しない
 inline constexpr const char* kHumanCalibrationInsufficient = "insufficient_evidence";
 

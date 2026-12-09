@@ -168,4 +168,14 @@ DanStrengthReport evaluate_dan_strength_gate(
     return report;
 }
 
+double multiple_comparison_alpha(double alpha, std::size_t comparisons) {
+    if (!(alpha > 0.0 && alpha < 1.0)) {
+        throw std::invalid_argument("alpha must be between 0 and 1");
+    }
+    if (comparisons == 0) {
+        throw std::invalid_argument("comparisons must be at least 1");
+    }
+    return alpha / static_cast<double>(comparisons);
+}
+
 }  // namespace kadoka::othello::dan_gate

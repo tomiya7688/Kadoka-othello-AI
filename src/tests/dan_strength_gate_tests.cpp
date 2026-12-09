@@ -241,6 +241,26 @@ void test_gate_throws_on_inconsistent_input() {
 
 }  // namespace
 
+// 複数の比較の有意水準は全体を比較の回数で割る。範囲外は拒否する（#393）
+void test_multiple_comparison_alpha_is_bonferroni() {
+    KADOKA_REQUIRE(multiple_comparison_alpha(0.05, 1) == 0.05);
+    KADOKA_REQUIRE(std::abs(multiple_comparison_alpha(0.05, 5) - 0.01) < 1e-12);
+    bool rejected = false;
+    try {
+        static_cast<void>(multiple_comparison_alpha(0.0, 2));
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+    rejected = false;
+    try {
+        static_cast<void>(multiple_comparison_alpha(0.05, 0));
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
 int main() {
     try {
         test_score_rate_counts_draws_as_half();
@@ -265,5 +285,6 @@ int main() {
         return 1;
     }
     std::cout << "dan strength gate tests passed\n";
+    test_multiple_comparison_alpha_is_bonferroni();
     return 0;
 }
