@@ -64,4 +64,17 @@ std::vector<MetricDescriptor> builtin_metric_registry() {
     };
 }
 
+std::vector<std::string> comparison_warnings(
+    const std::vector<MetricDescriptor>& metrics,
+    bool same_family) {
+    std::vector<std::string> warnings;
+    if (same_family) return warnings;
+    for (const MetricDescriptor& metric : metrics) {
+        if (!metric.comparable_across_families) {
+            warnings.push_back("warning: " + metric_key(metric) + " is not comparable across search families");
+        }
+    }
+    return warnings;
+}
+
 }  // namespace kadoka::othello

@@ -75,4 +75,22 @@ void validate_metric_descriptor(const MetricDescriptor& descriptor);
 */
 [[nodiscard]] std::vector<MetricDescriptor> builtin_metric_registry();
 
+/*
+{
+  "責務": { "comparison_warnings": "家族をまたぐ比較で使えない指標を、report に出す警告の文字列にする（#413）" },
+  "処理": [
+    "same_family が true なら警告は出さない",
+    "家族をまたいで比べられない指標（comparable_across_families が false）ごとに、指標の識別子を含む警告を1つ返す"
+  ],
+  "引数": {
+    "metrics": "report に載せる指標の並び",
+    "same_family": "比較の対象が同じ探索の家族か"
+  },
+  "戻り値": { "vector<string>": "警告の並び。警告が無ければ空" }
+}
+*/
+[[nodiscard]] std::vector<std::string> comparison_warnings(
+    const std::vector<MetricDescriptor>& metrics,
+    bool same_family);
+
 }  // namespace kadoka::othello

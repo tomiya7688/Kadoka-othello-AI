@@ -66,6 +66,16 @@ void test_descriptor_rules_are_enforced() {
     expect_invalid([&] { validate_metric_descriptor(no_namespace); });
 }
 
+// 家族をまたぐ比較で使えない指標は、report に警告として出る（#413）
+void test_cross_family_warnings_name_each_metric() {
+    const std::vector<MetricDescriptor> registry = builtin_metric_registry();
+    KADOKA_REQUIRE(comparison_warnings(registry, true).empty());
+    const std::vector<std::string> warnings = comparison_warnings(registry, false);
+    // 時間の2つは許し、ノード数などの4つは警告にする
+    KADOKA_REQUIRE(warnings.size() == 4);
+    KADOKA_REQUIRE(warnings[0].find("ai.search.total_nodes@v1") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -74,6 +84,7 @@ int main() {
         test_units_and_versions_block_comparison();
         test_cross_family_comparison_is_limited();
         test_descriptor_rules_are_enforced();
+        test_cross_family_warnings_name_each_metric();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

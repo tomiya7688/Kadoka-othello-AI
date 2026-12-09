@@ -541,4 +541,18 @@ void require_environment_match(const ExecutionEnvironment& expected, const Execu
     throw std::invalid_argument("execution environment differs in: " + list);
 }
 
+std::vector<std::string> environment_warnings(
+    const ExecutionEnvironment& expected,
+    const ExecutionEnvironment& actual) {
+    std::vector<std::string> warnings;
+    if (expected.cpu_model != actual.cpu_model) {
+        warnings.push_back("warning: hardware differs in cpu_model: " + expected.cpu_model + " and " + actual.cpu_model);
+    }
+    if (expected.logical_cpus != actual.logical_cpus) {
+        warnings.push_back("warning: hardware differs in logical_cpus: " + std::to_string(expected.logical_cpus) +
+                           " and " + std::to_string(actual.logical_cpus));
+    }
+    return warnings;
+}
+
 }  // namespace kadoka::othello

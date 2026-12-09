@@ -309,6 +309,24 @@ void require_environment_match(const ExecutionEnvironment& expected, const Execu
 
 /*
 {
+  "責務": { "environment_warnings": "ハードウェアの違いを、拒否せずに警告として返す（#402・ハードウェアの違い）" },
+  "処理": [
+    "cpu_model と logical_cpus の違いを、項目ごとに警告の文字列にする",
+    "ソフトウェアの違い（os・arch・compiler・build_type）は警告に含めない（一致の要求で拒否する対象）"
+  ],
+  "引数": {
+    "expected": "基準にする実行環境",
+    "actual": "比べる実行環境"
+  },
+  "戻り値": { "vector<string>": "ハードウェアの違いの警告。違いが無ければ空" }
+}
+*/
+[[nodiscard]] std::vector<std::string> environment_warnings(
+    const ExecutionEnvironment& expected,
+    const ExecutionEnvironment& actual);
+
+/*
+{
   "責務": { "make_opening_book_envelope": "定石の表から Book の ArtifactEnvelope を作る（#399）" },
   "処理": [
     "config_fingerprint は表の fingerprint（内容と規則から作られる）を使う",

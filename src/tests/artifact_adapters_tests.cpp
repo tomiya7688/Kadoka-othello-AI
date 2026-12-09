@@ -514,6 +514,26 @@ void test_execution_environment_identity() {
     expect_invalid_argument([&] { static_cast<void>(execution_environment_fingerprint(no_cpu)); });
 }
 
+// ハードウェアの違いは警告に出し、ソフトウェアの違いは警告に含めない（#402）
+void test_hardware_differences_are_warnings() {
+    ExecutionEnvironment base;
+    base.os = "linux-6";
+    base.arch = "x86_64";
+    base.compiler = "gcc-13";
+    base.build_type = "Release";
+    base.cpu_model = "model-a";
+    base.logical_cpus = 4;
+    KADOKA_REQUIRE(environment_warnings(base, base).empty());
+
+    ExecutionEnvironment faster = base;
+    faster.cpu_model = "model-b";
+    KADOKA_REQUIRE(environment_warnings(base, faster).size() == 1);
+    ExecutionEnvironment other_compiler = base;
+    other_compiler.compiler = "clang-18";
+    KADOKA_REQUIRE(environment_warnings(base, other_compiler).empty());
+    expect_invalid_argument([&] { require_environment_match(base, other_compiler); });
+}
+
 }  // namespace
 
 int main() {
@@ -536,6 +556,7 @@ int main() {
         test_opening_book_envelope_follows_table_and_rules();
         test_promotion_publishes_only_the_evaluated_candidate();
         test_execution_environment_identity();
+        test_hardware_differences_are_warnings();
         test_training_run_envelope_follows_run_content();
         test_record_input_contract_must_match_runtime();
         test_record_to_training_example_keeps_ruleset();
