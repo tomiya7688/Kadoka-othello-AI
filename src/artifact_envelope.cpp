@@ -680,4 +680,22 @@ ArtifactEnvelope make_next_generation(
     return next;
 }
 
+std::pair<std::vector<std::string>, std::vector<std::string>> plan_schema_migrations(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    SchemaSupport support) {
+    if (support.min_version > support.max_version) {
+        throw std::invalid_argument("reader schema support range is empty");
+    }
+    std::vector<std::string> needs_migration;
+    std::vector<std::string> unsupported;
+    for (const ArtifactEnvelope& envelope : envelopes) {
+        if (envelope.schema_version < support.min_version) {
+            needs_migration.push_back(envelope.fingerprint);
+        } else if (envelope.schema_version > support.max_version) {
+            unsupported.push_back(envelope.fingerprint);
+        }
+    }
+    return {needs_migration, unsupported};
+}
+
 }  // namespace kadoka::othello

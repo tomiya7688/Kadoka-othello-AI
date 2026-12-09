@@ -6,6 +6,7 @@
 #include <string>
 #include <set>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace kadoka::othello {
@@ -509,5 +510,25 @@ struct SchemaSupport {
 }
 */
 void check_schema_supported(const ArtifactEnvelope& envelope, SchemaSupport support);
+
+/*
+{
+  "責務": { "plan_schema_migrations": "読み手の範囲に対して、移行が必要な成果物と読めない成果物を分けて返す（#400・移行ツールの境界）" },
+  "処理": [
+    "何も変えない（計画だけを返す）",
+    "範囲より古い版は移行の候補（needs_migration）、新しい版は読めない（unsupported）に分ける",
+    "範囲の中の成果物は含めない"
+  ],
+  "引数": {
+    "envelopes": "確かめる成果物の集合",
+    "support": "読み手が対応する版の範囲"
+  },
+  "戻り値": { "pair<vector<string>, vector<string>>": "(移行の候補の fingerprint, 読めない fingerprint)" },
+  "エラー": { "invalid_argument": "範囲が空の時" }
+}
+*/
+[[nodiscard]] std::pair<std::vector<std::string>, std::vector<std::string>> plan_schema_migrations(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    SchemaSupport support);
 
 }  // namespace kadoka::othello

@@ -515,6 +515,18 @@ void test_next_generation_leaves_base_unchanged() {
     expect_invalid([&] { static_cast<void>(make_next_generation(base, base.config_fingerprint, {})); });
 }
 
+// 移行の計画は、古い成果物を移行の候補に、新しすぎる成果物を読めないものに分け、何も変えない（#400）
+void test_migration_plan_classifies_without_changing() {
+    const ArtifactEnvelope v1 = named_envelope("plan-v1", ArtifactType::Dataset);
+    const ArtifactEnvelope v2 = migrate_envelope(v1, 2, "kadoka.test_artifact");
+    const ArtifactEnvelope v3 = migrate_envelope(v2, 3, "kadoka.test_artifact");
+    const auto plan = plan_schema_migrations({v1, v2, v3}, SchemaSupport{2, 2});
+    KADOKA_REQUIRE(plan.first == std::vector<std::string>({v1.fingerprint}));
+    KADOKA_REQUIRE(plan.second == std::vector<std::string>({v3.fingerprint}));
+    KADOKA_REQUIRE(v1.schema_version == 1);
+    expect_invalid([&] { static_cast<void>(plan_schema_migrations({v1}, SchemaSupport{3, 2})); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -541,6 +553,7 @@ int main() {
         test_distillation_pins_its_teacher();
         test_artifact_type_names_are_pinned();
         test_next_generation_leaves_base_unchanged();
+        test_migration_plan_classifies_without_changing();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
