@@ -481,6 +481,39 @@ void test_promotion_publishes_only_the_evaluated_candidate() {
     });
 }
 
+// 実行環境の fingerprint は内容で決まり、違う項目を名前で返し、一致を要求できる（#402）
+void test_execution_environment_identity() {
+    ExecutionEnvironment base;
+    base.os = "linux-6";
+    base.arch = "x86_64";
+    base.compiler = "gcc-13";
+    base.build_type = "Release";
+    base.cpu_model = "model-a";
+    base.logical_cpus = 4;
+    const std::string expected = execution_environment_fingerprint(base);
+    KADOKA_REQUIRE(expected.rfind("fnv1a64:", 0) == 0);
+    KADOKA_REQUIRE(execution_environment_fingerprint(base) == expected);
+
+    ExecutionEnvironment faster = base;
+    faster.cpu_model = "model-b";
+    faster.logical_cpus = 8;
+    KADOKA_REQUIRE(execution_environment_fingerprint(faster) != expected);
+    const std::vector<std::string> names = environment_mismatches(base, faster);
+    KADOKA_REQUIRE(names.size() == 2);
+    KADOKA_REQUIRE(names[0] == "cpu_model");
+    KADOKA_REQUIRE(names[1] == "logical_cpus");
+    expect_invalid_argument([&] { require_environment_match(base, faster); });
+    require_environment_match(base, base);
+
+    // 必須の項目が空、または論理 CPU が 0 の環境は拒否する
+    ExecutionEnvironment unnamed = base;
+    unnamed.compiler.clear();
+    expect_invalid_argument([&] { static_cast<void>(execution_environment_fingerprint(unnamed)); });
+    ExecutionEnvironment no_cpu = base;
+    no_cpu.logical_cpus = 0;
+    expect_invalid_argument([&] { static_cast<void>(execution_environment_fingerprint(no_cpu)); });
+}
+
 }  // namespace
 
 int main() {
@@ -502,6 +535,7 @@ int main() {
         test_records_in_a_dataset_share_one_ruleset();
         test_opening_book_envelope_follows_table_and_rules();
         test_promotion_publishes_only_the_evaluated_candidate();
+        test_execution_environment_identity();
         test_training_run_envelope_follows_run_content();
         test_record_input_contract_must_match_runtime();
         test_record_to_training_example_keeps_ruleset();

@@ -455,6 +455,11 @@ time profile・opening set・実行環境は、中身を解釈せず文字列と
 - 含まないもの: Rating の前後の値・経過時間・AI 集計（再計算や実行の揺れで変わる派生値・測定値のため）・metrics_ref の場所（locator）。
 - `make_league_game_envelope` は、対局記録を `league_evaluation` の envelope にします。親は両参加者（種類 `ai_package`）と metrics_ref。両側が同じ参加者なら親は1つにまとめます。v1 の記録は拒否します。
 
+実行環境は `ExecutionEnvironment`（OS・CPU 構成・コンパイラ・ビルド種別・CPU 型番・論理 CPU 数）で表し、`execution_environment_fingerprint` で fingerprint にします（#402）。
+
+- `environment_mismatches` は、違う項目を固定の順で返します。ハードウェアの項目（`cpu_model`・`logical_cpus`）とソフトウェアの項目（`os`・`arch`・`compiler`・`build_type`）が、どれも結果の比べやすさに影響します。
+- `require_environment_match` は、fast profile の昇格のように一致が必要な場面で、違う項目があれば拒否します。一致を求めない場面では、違う項目を警告として扱えます。
+
 `parse_league_game_record` は v1 と v2 の両方を読みます。
 
 ## 再試行上限の扱い（#443）

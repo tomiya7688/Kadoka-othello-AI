@@ -500,4 +500,45 @@ void check_promotion_target(
     }
 }
 
+std::string execution_environment_fingerprint(const ExecutionEnvironment& env) {
+    if (env.os.empty() || env.arch.empty() || env.compiler.empty() || env.build_type.empty()) {
+        throw std::invalid_argument("execution environment requires os, arch, compiler and build_type");
+    }
+    if (env.logical_cpus == 0) {
+        throw std::invalid_argument("execution environment requires at least one logical cpu");
+    }
+    std::string text;
+    text += field("os", env.os);
+    text += field("arch", env.arch);
+    text += field("compiler", env.compiler);
+    text += field("build_type", env.build_type);
+    text += field("cpu_model", env.cpu_model);
+    text += field("logical_cpus", std::to_string(env.logical_cpus));
+    return fingerprint_bytes("kadoka.execution_environment.v1\n" + text);
+}
+
+std::vector<std::string> environment_mismatches(
+    const ExecutionEnvironment& expected,
+    const ExecutionEnvironment& actual) {
+    std::vector<std::string> names;
+    if (expected.os != actual.os) names.push_back("os");
+    if (expected.arch != actual.arch) names.push_back("arch");
+    if (expected.compiler != actual.compiler) names.push_back("compiler");
+    if (expected.build_type != actual.build_type) names.push_back("build_type");
+    if (expected.cpu_model != actual.cpu_model) names.push_back("cpu_model");
+    if (expected.logical_cpus != actual.logical_cpus) names.push_back("logical_cpus");
+    return names;
+}
+
+void require_environment_match(const ExecutionEnvironment& expected, const ExecutionEnvironment& actual) {
+    const std::vector<std::string> names = environment_mismatches(expected, actual);
+    if (names.empty()) return;
+    std::string list;
+    for (const std::string& name : names) {
+        if (!list.empty()) list += ", ";
+        list += name;
+    }
+    throw std::invalid_argument("execution environment differs in: " + list);
+}
+
 }  // namespace kadoka::othello

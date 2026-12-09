@@ -241,6 +241,74 @@ void check_promotion_target(
 
 /*
 {
+  "責務": { "ExecutionEnvironment": "評価や対局を実行した環境（OS・CPU・コンパイラ・ビルド種別）を表す。結果の比べやすさの判断に使う（#402）" },
+  "フィールド": {
+    "os": "OS の名前と版（例: linux-6.x）。空は不可",
+    "arch": "CPU の構成（例: x86_64）。空は不可",
+    "compiler": "コンパイラの名前と版。空は不可",
+    "build_type": "ビルドの種別（例: Release）。空は不可",
+    "cpu_model": "CPU の型番。空は未知",
+    "logical_cpus": "論理 CPU の数。1 以上"
+  },
+  "補足": ["ハードウェアの項目（cpu_model・logical_cpus）と、ソフトウェアの項目（os・arch・compiler・build_type）を分けて比べる"]
+}
+*/
+struct ExecutionEnvironment {
+    std::string os;
+    std::string arch;
+    std::string compiler;
+    std::string build_type;
+    std::string cpu_model;
+    std::size_t logical_cpus{0};
+};
+
+/*
+{
+  "責務": { "execution_environment_fingerprint": "実行環境の内容から fingerprint を作る（#402）" },
+  "処理": [
+    "必須の項目（os・arch・compiler・build_type）が空でないこと、論理 CPU が 1 以上であることを確かめる",
+    "項目を長さ付きで並べて fingerprint にする"
+  ],
+  "引数": { "env": "fingerprint を計算する実行環境" },
+  "戻り値": { "string": "fnv1a64:<16桁>" },
+  "エラー": { "invalid_argument": "必須の項目が空、または論理 CPU が 0 の時" }
+}
+*/
+[[nodiscard]] std::string execution_environment_fingerprint(const ExecutionEnvironment& env);
+
+/*
+{
+  "責務": { "environment_mismatches": "2 つの実行環境で違う項目の名前を、固定の順で返す（#402）" },
+  "処理": ["os・arch・compiler・build_type・cpu_model・logical_cpus の順に比べる"],
+  "引数": {
+    "expected": "基準にする実行環境",
+    "actual": "比べる実行環境"
+  },
+  "戻り値": { "vector<string>": "違う項目の名前。同じなら空" }
+}
+*/
+[[nodiscard]] std::vector<std::string> environment_mismatches(
+    const ExecutionEnvironment& expected,
+    const ExecutionEnvironment& actual);
+
+/*
+{
+  "責務": { "require_environment_match": "fast profile の昇格など、実行環境が一致しなければならない場面で、違えば拒否する（#402）" },
+  "処理": [
+    "environment_mismatches で違う項目を求める",
+    "違う項目が1つでもあれば、項目名を含めて拒否する。ハードウェアだけの違いも拒否する"
+  ],
+  "引数": {
+    "expected": "基準にする実行環境",
+    "actual": "比べる実行環境"
+  },
+  "エラー": { "invalid_argument": "どれかの項目が違う時" }
+}
+*/
+void require_environment_match(const ExecutionEnvironment& expected, const ExecutionEnvironment& actual);
+
+/*
+{
   "責務": { "make_opening_book_envelope": "定石の表から Book の ArtifactEnvelope を作る（#399）" },
   "処理": [
     "config_fingerprint は表の fingerprint（内容と規則から作られる）を使う",
