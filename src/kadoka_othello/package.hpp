@@ -53,6 +53,8 @@ struct AIPackageManifest {
     std::string transport{"persistent"};
     std::string executable;
     std::size_t timeout_ms{5000};
+    // 子プロセスの寿命（#452）。process_per_match（既定）か reusable_with_reset（protocol v2 だけ）
+    std::string session_mode{"process_per_match"};
 
     // v2 の成果物参照（#445・#457）。共有の ArtifactRef を使う。locator が manifest からの相対パス、読み込み時に内容を検証する
     std::vector<ArtifactRef> artifacts;

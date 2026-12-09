@@ -381,6 +381,28 @@ void test_effective_identity_follows_declared_behavior() {
 
 }  // namespace
 
+// 子プロセスの寿命は既定が process_per_match、再利用は protocol v2 だけに許す（#452）
+void test_session_mode_is_declared_and_checked() {
+    const AIPackageManifest plain = parse_ai_manifest(kV2Sample, "");
+    KADOKA_REQUIRE(plain.session_mode == "process_per_match");
+
+    std::string reusable = kV2Sample;
+    const std::string transport_literal = "\"transport\": \"persistent\",";
+    reusable.replace(reusable.find(transport_literal), transport_literal.size(), transport_literal + " \"session_mode\": \"reusable_with_reset\",");
+    // protocol_version が 1 のままでは拒否する
+    expect_rejected([&] { (void)parse_ai_manifest(reusable, ""); });
+    std::string v2 = reusable;
+    const std::string version_literal = "\"protocol_version\": 1";
+    v2.replace(v2.find(version_literal), version_literal.size(), "\"protocol_version\": 2");
+    KADOKA_REQUIRE(parse_ai_manifest(v2, "").session_mode == "reusable_with_reset");
+    // 宣言が違う（未知の値・文字列でない）は拒否する
+    std::string unknown = kV2Sample;
+    unknown.replace(unknown.find(transport_literal), transport_literal.size(), transport_literal + " \"session_mode\": \"forever\",");
+    expect_rejected([&] { (void)parse_ai_manifest(unknown, ""); });
+    // 寿命が違えば、同一性（identity）も変わる
+    KADOKA_REQUIRE(effective_manifest_identity(parse_ai_manifest(v2, "")) != effective_manifest_identity(plain));
+}
+
 int main() {
     try {
         test_v1_is_migrated_to_standard_all_roles();
@@ -401,6 +423,7 @@ int main() {
         test_artifact_fingerprint_is_verified_at_load();
         test_artifact_refs_are_validated();
         test_effective_identity_follows_declared_behavior();
+        test_session_mode_is_declared_and_checked();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

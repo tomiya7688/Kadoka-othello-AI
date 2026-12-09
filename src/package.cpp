@@ -21,7 +21,7 @@ constexpr std::size_t kMaxManifestBoardSize = 64;
 const std::set<std::string> kV2TopLevelKeys{
     "schema_version", "id", "name", "version", "protocol_version",
     "interface", "entry", "model", "metadata", "capability",
-    "capabilities", "transport", "executable", "timeout_ms", "extensions",
+    "capabilities", "transport", "executable", "timeout_ms", "session_mode", "extensions",
     "artifacts",
 };
 
@@ -242,6 +242,19 @@ void parse_common(const JsonValue& root, AIPackageManifest& manifest) {
         if (manifest.timeout_ms == 0) {
             throw std::invalid_argument("timeout_ms must be greater than zero");
         }
+    }
+    if (const JsonValue* value = root.find("session_mode")) {
+        // 子プロセスの寿命（#452）。未知の値は拒否し、再利用は protocol v2 だけに許す
+        if (value->kind != JsonValue::Kind::String) {
+            throw std::invalid_argument("session_mode must be a string");
+        }
+        if (value->string != "process_per_match" && value->string != "reusable_with_reset") {
+            throw std::invalid_argument("session_mode is not known: " + value->string);
+        }
+        if (value->string == "reusable_with_reset" && manifest.protocol_version < 2) {
+            throw std::invalid_argument("reusable_with_reset requires protocol_version 2");
+        }
+        manifest.session_mode = value->string;
     }
     if (const JsonValue* value = root.find("capabilities")) {
         manifest.capabilities = read_string_array(*value, "capabilities");
@@ -601,6 +614,7 @@ std::string effective_manifest_identity(const AIPackageManifest& manifest) {
     line("transport", manifest.transport);
     line("executable", manifest.executable);
     line("timeout_ms", std::to_string(manifest.timeout_ms));
+    line("session_mode", manifest.session_mode);
     line("capability_version", std::to_string(manifest.capability.capability_version));
     line("supported_board_sizes", sorted_sizes(manifest.capability.supported_board_sizes));
     line("player_selectable_board_sizes", sorted_sizes(manifest.capability.player_selectable_board_sizes));
