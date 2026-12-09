@@ -37,6 +37,7 @@ add_library(kadoka_othello_runtime
     src/capability.cpp
     src/json_reader.cpp
     src/artifact_adapters.cpp
+    src/input_contract.cpp
     src/core_state.cpp
     src/game_record.cpp
     src/ai.cpp
@@ -457,6 +458,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_capability_tests
         COMMAND kadoka_capability_tests
+    )
+
+    add_executable(kadoka_input_contract_tests
+        src/tests/input_contract_tests.cpp
+    )
+
+    target_link_libraries(kadoka_input_contract_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_input_contract_tests
+        COMMAND kadoka_input_contract_tests
     )
 
     add_executable(kadoka_artifact_envelope_tests

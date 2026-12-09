@@ -23,6 +23,7 @@
 | [Kadoka Othello AI Architecture](architecture.md) | （要約なし） |
 | [Advanced Model Pack](advanced-model-pack.md) | Advanced model の宣言（資源・区分・成果物）、登録と一覧、導入・検証・選択・benchmark・CI の設計と実装範囲（Parent #173） |
 | [Artifact Envelope](artifact-envelope.md) | （要約なし） |
+| [Input Contract](input-contract.md) | モデルの入力契約と、学習と実行の drift の検査（#406） |
 | [Build](build.md) | （要約なし） |
 | [Capability Descriptor](capability.md) | （要約なし） |
 | [Character target-band gate](character-band-gate.md) | character AI（Obake Maru・Obake Kadoka）の強さが、狙った帯の中にあるかを rating で判定する gate を定める（Parent #84・#8 |
