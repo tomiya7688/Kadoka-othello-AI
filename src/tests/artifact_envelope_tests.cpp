@@ -359,6 +359,24 @@ void test_retention_protects_the_lineage_of_kept_roots() {
     expect_invalid([&] { static_cast<void>(protected_artifacts(all, {fingerprint_bytes("gone")})); });
 }
 
+// 読み手の対応範囲の外の schema は、古くても新しくても読まない（fail-closed・#400）
+void test_reader_rejects_unsupported_schema_versions() {
+    const ArtifactEnvelope v1 = named_envelope("schema-v1", ArtifactType::Dataset);
+    const ArtifactEnvelope v2 = migrate_envelope(v1, 2);
+    const SchemaSupport reader_v1{1, 1};
+    check_schema_supported(v1, reader_v1);
+    // 新しい版（v2）は、v1 しか読めない読み手では拒否する
+    expect_invalid([&] { check_schema_supported(v2, reader_v1); });
+    // 古い版（v1）は、v2 以上しか読めない読み手では拒否する
+    expect_invalid([&] { check_schema_supported(v1, SchemaSupport{2, 3}); });
+    // 範囲が空の読み手は、どの版も読まない
+    expect_invalid([&] { check_schema_supported(v1, SchemaSupport{3, 2}); });
+    // 移行しても元の envelope は変わらない（移行後は新しい fingerprint）
+    KADOKA_REQUIRE(v1.schema_version == 1);
+    KADOKA_REQUIRE(v2.fingerprint != v1.fingerprint);
+    check_schema_supported(v2, SchemaSupport{1, 2});
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -377,6 +395,7 @@ int main() {
         test_artifact_record_round_trips();
         test_artifact_record_rejects_tampering();
         test_retention_protects_the_lineage_of_kept_roots();
+        test_reader_rejects_unsupported_schema_versions();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

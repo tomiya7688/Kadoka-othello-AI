@@ -380,4 +380,36 @@ void check_rules_compatibility(const std::vector<ArtifactEnvelope>& envelopes);
     std::uint32_t new_schema_version,
     std::string_view new_schema_id = {});
 
+/*
+{
+  "責務": { "SchemaSupport": "読み手が扱える schema の版の範囲（両端を含む）。範囲の外は読まない（#400）" },
+  "フィールド": {
+    "min_version": "読める最も古い版",
+    "max_version": "読める最も新しい版"
+  }
+}
+*/
+struct SchemaSupport {
+    std::uint32_t min_version{1};
+    std::uint32_t max_version{1};
+};
+
+/*
+{
+  "責務": { "check_schema_supported": "envelope の schema 版が、読み手の対応範囲にあることを確かめる（fail-closed・#400）" },
+  "処理": [
+    "範囲の下限より古い版は拒否する（移行は明示的な移行ツールで行う）",
+    "範囲の上限より新しい版は拒否する（知らない版の意味を推測しない）",
+    "範囲が空（下限が上限より大きい）なら拒否する"
+  ],
+  "引数": {
+    "envelope": "確かめる envelope",
+    "support": "読み手が対応する版の範囲"
+  },
+  "エラー": { "invalid_argument": "範囲の外の版、または範囲が不正な時" },
+  "補足": ["移行は migrate_envelope で新しい成果物を作る。読み手が古い版を黙って読み替えることはしない"]
+}
+*/
+void check_schema_supported(const ArtifactEnvelope& envelope, SchemaSupport support);
+
 }  // namespace kadoka::othello

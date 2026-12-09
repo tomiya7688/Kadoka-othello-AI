@@ -518,4 +518,16 @@ std::vector<std::string> collectable_artifacts(
     return collectable;
 }
 
+void check_schema_supported(const ArtifactEnvelope& envelope, SchemaSupport support) {
+    if (support.min_version > support.max_version) {
+        throw std::invalid_argument("reader schema support range is empty");
+    }
+    if (envelope.schema_version < support.min_version) {
+        throw std::invalid_argument("artifact schema is older than this reader supports; migrate it first");
+    }
+    if (envelope.schema_version > support.max_version) {
+        throw std::invalid_argument("artifact schema is newer than this reader supports");
+    }
+}
+
 }  // namespace kadoka::othello
