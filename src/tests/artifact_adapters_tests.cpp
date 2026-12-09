@@ -8,6 +8,7 @@
 #include "kadoka_othello/artifact_adapters.hpp"
 #include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/model_data.hpp"
+#include "kadoka_othello/model_pack_manifest.hpp"
 #include "kadoka_othello/relabel.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/board.hpp"
@@ -655,6 +656,31 @@ void test_dataset_dedup_keeps_first_symmetric_position() {
     KADOKA_REQUIRE(dedupe_model_records({}).empty());
 }
 
+// モデルパックの envelope は、正規の宣言の内容で fingerprint が決まり、版が違えば別になる（#397）
+void test_model_pack_envelope_follows_declaration() {
+    const std::string sha = "sha256:" + std::string(64, 'a');
+    const auto pack_json = [&](const std::string& version) {
+        return std::string(R"({"schema_id":"kadoka.model_pack","schema_version":1,"id":"adv.alpha","version":")") + version +
+               R"(","model_class":"advanced","model_type":"policy_value","capability":{"supported_board_sizes":[8,10],)"
+               R"("player_selectable_board_sizes":[8],"supported_variants":["standard"],"roles":["player","benchmark"],)"
+               R"("capability_version":1},"resources":{"ram_mb":2048,"gpu":"gpu_optional","threads":4,"expected_move_ms":300},)"
+               R"("artifacts":[{"path":"weights/model.bin","size_bytes":1024,"sha256":")" + sha +
+               R"("}],"license":"CC0-1.0","training_version":"t-2026-01","strength_estimate":"dan band 3"})";
+    };
+    const ModelPackManifest pack = parse_model_pack_manifest(pack_json("1.0.0"));
+    const ArtifactEnvelope envelope = make_model_pack_envelope(pack, fingerprint_bytes("pack-code"), {model_ref("member")});
+    validate_envelope(envelope);
+    KADOKA_REQUIRE(envelope.type == ArtifactType::ModelPack);
+    KADOKA_REQUIRE(envelope.rules_identity == "standard.v1");
+    KADOKA_REQUIRE(!envelope.board_size.has_value());  // 2 つの大きさを対応するので盤面に依らない扱い
+    // 同じ宣言は同じ envelope。版が違えば別の envelope
+    KADOKA_REQUIRE(make_model_pack_envelope(parse_model_pack_manifest(pack_json("1.0.0")), fingerprint_bytes("pack-code"),
+                                            {model_ref("member")}).fingerprint == envelope.fingerprint);
+    KADOKA_REQUIRE(make_model_pack_envelope(parse_model_pack_manifest(pack_json("1.0.1")), fingerprint_bytes("pack-code"),
+                                            {model_ref("member")}).fingerprint != envelope.fingerprint);
+    expect_invalid_argument([&] { static_cast<void>(make_model_pack_envelope(pack, "bad", {})); });
+}
+
 }  // namespace
 
 int main() {
@@ -682,6 +708,7 @@ int main() {
         test_benchmark_identity_follows_metric_registry();
         test_relabel_recipe_identity();
         test_dataset_dedup_keeps_first_symmetric_position();
+        test_model_pack_envelope_follows_declaration();
         test_fast_profile_requires_matching_environment();
         test_training_run_envelope_follows_run_content();
         test_record_input_contract_must_match_runtime();

@@ -8,6 +8,7 @@
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/dataset_pool.hpp"
 #include "kadoka_othello/input_contract.hpp"
+#include "kadoka_othello/model_pack_manifest.hpp"
 #include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/metric_registry.hpp"
 #include "kadoka_othello/position_identity.hpp"
@@ -192,6 +193,28 @@ void check_record_input_contract(const ModelRecord& record, const InputContract&
 }
 */
 [[nodiscard]] std::vector<PositionIdentity> model_record_positions(const std::vector<ModelRecord>& records);
+/*
+{
+  "責務": { "make_model_pack_envelope": "検証済みのモデルパックの宣言から ModelPack の envelope を作る（#397・同じ原則を適用）" },
+  "処理": [
+    "validate_model_pack_manifest で宣言を確かめ、正規の文字列（serialize_model_pack_manifest）から fingerprint を作る",
+    "規則は対応する勝敗規則の一覧（並べ替え済み）、盤面は対応する大きさが 1 つの時だけ書く",
+    "親は呼び出し側が渡す（パックに入るモデルなどの参照）"
+  ],
+  "引数": {
+    "manifest": "モデルパックの宣言",
+    "code_fingerprint": "パックを作ったコードの fingerprint（空は不可）",
+    "parents": "パックに入る成果物の参照"
+  },
+  "戻り値": { "ArtifactEnvelope": "ModelPack の envelope" },
+  "エラー": { "invalid_argument": "宣言が不正、または code_fingerprint・親の形式が不正な時" }
+}
+*/
+[[nodiscard]] ArtifactEnvelope make_model_pack_envelope(
+    const ModelPackManifest& manifest,
+    const std::string& code_fingerprint,
+    const std::vector<ArtifactRef>& parents);
+
 
 /*
 {

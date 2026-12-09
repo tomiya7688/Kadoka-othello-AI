@@ -711,4 +711,38 @@ std::vector<ModelRecord> dedupe_model_records(const std::vector<ModelRecord>& re
     return kept;
 }
 
+ArtifactEnvelope make_model_pack_envelope(
+    const ModelPackManifest& manifest,
+    const std::string& code_fingerprint,
+    const std::vector<ArtifactRef>& parents) {
+    validate_model_pack_manifest(manifest);
+    require_fingerprint(code_fingerprint, "code_fingerprint");
+    const std::string text = serialize_model_pack_manifest(manifest);
+    std::vector<std::string> variants;
+    for (const GameVariant variant : manifest.capability.supported_variants) {
+        variants.push_back(std::string(game_variant_name(variant)) + ".v1");
+    }
+    std::sort(variants.begin(), variants.end());
+    variants.erase(std::unique(variants.begin(), variants.end()), variants.end());
+    std::string rules;
+    for (const std::string& name : variants) {
+        if (!rules.empty()) rules += "+";
+        rules += name;
+    }
+    std::vector<std::size_t> sizes = manifest.capability.supported_board_sizes;
+    std::sort(sizes.begin(), sizes.end());
+    sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
+    ArtifactEnvelope envelope;
+    envelope.schema_id = "kadoka.model_pack";
+    envelope.schema_version = 1;
+    envelope.type = ArtifactType::ModelPack;
+    envelope.parents = parents;
+    envelope.code_fingerprint = code_fingerprint;
+    envelope.config_fingerprint = fingerprint_bytes("kadoka.model_pack.v1\n" + text);
+    envelope.rules_identity = rules;
+    envelope.board_size = sizes.size() == 1 ? std::optional<std::size_t>(sizes.front()) : std::nullopt;
+    envelope.fingerprint = compute_envelope_fingerprint(envelope);
+    return envelope;
+}
+
 }  // namespace kadoka::othello
