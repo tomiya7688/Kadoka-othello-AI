@@ -248,5 +248,35 @@ int main(int argc, char** argv) {
         KADOKA_REQUIRE(process_exit);
     }
 
+    // 対局の範囲を抜けると end_game が送られ、process_per_match は次の対局を始められない（#452）
+    {
+        Game game(8);
+        ExternalAISessionConfig config = make_config(helper);
+        config.protocol = ExternalAIProtocolVersion::V2;
+        ExternalAISession session(std::move(config));
+        {
+            ExternalMatchScope scope(session, "match-scope-1");
+            KADOKA_REQUIRE(ai_output_selected_move(session.think(input_for(game))).has_value());
+        }
+        bool rejected = false;
+        try {
+            session.start_game("match-scope-2");
+        } catch (const std::logic_error&) {
+            rejected = true;
+        }
+        KADOKA_REQUIRE(rejected);
+    }
+
+    // 明示の close の後で範囲を抜けても、end_game は2回送られない（例外も出ない）
+    {
+        ExternalAISessionConfig config = make_config(helper);
+        config.protocol = ExternalAIProtocolVersion::V2;
+        ExternalAISession session(std::move(config));
+        {
+            ExternalMatchScope scope(session, "match-scope-3");
+            scope.close();
+        }
+    }
+
     return 0;
 }

@@ -233,4 +233,45 @@ private:
     AIInspection exchange_v2(std::string_view command, const AIInput& input);
 };
 
+/*
+{
+  "責務": { "ExternalMatchScope": "対局の開始と終了を1つの範囲にする。範囲を抜けたら、対局の終了（end_game）を必ず送る（#452・明示的な対局の境界）" },
+  "処理": [
+    "構築で start_game を送り、対局を始める",
+    "close で end_game を送って対局を閉じる。close の後は何もしない",
+    "範囲を抜ける時、まだ閉じていなければ end_game を送る（例外の経路でも対局を閉じるため）"
+  ],
+  "補足": ["範囲を抜ける時の end_game の失敗は、例外にせず捨てる（デストラクタから例外を投げないため）。失敗を知りたい時は close を明示的に呼ぶ"]
+}
+*/
+class ExternalMatchScope {
+public:
+    /*
+    {
+      "責務": { "ExternalMatchScope 初期化": "対局を始める（start_game）" },
+      "引数": {
+        "session": "対局を行う外部 AI の session",
+        "game_id": "対局の識別子（start_game と同じ規則）"
+      },
+      "エラー": { "invalid_argument・logic_error": "start_game と同じ" }
+    }
+    */
+    ExternalMatchScope(ExternalAISession& session, std::string_view game_id);
+    ~ExternalMatchScope();
+    ExternalMatchScope(const ExternalMatchScope&) = delete;
+    ExternalMatchScope& operator=(const ExternalMatchScope&) = delete;
+
+    /*
+    {
+      "責務": { "close": "対局を終える（end_game）。2 回目以降は何もしない" },
+      "エラー": { "logic_error": "end_game と同じ（対局の状態が合わない時）" }
+    }
+    */
+    void close();
+
+private:
+    ExternalAISession& session_;
+    bool open_{true};
+};
+
 }  // namespace kadoka::othello

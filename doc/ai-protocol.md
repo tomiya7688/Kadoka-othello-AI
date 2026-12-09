@@ -187,3 +187,10 @@ unknown diagnosticは通常の `AIInspection::diagnostics` として保持でき
 ### ModelRecord v2 adapter
 
 `make_model_record` は `AIInspection` を `kadoka.model_record.v2` の記録へ写す（#446）。判断結果（`AIOutput::decision`）はそのまま写し、候補の value と Q は `candidate_value_score`・`candidate_q_score` で型付きの `ScoreValue` にする。診断は key/value のまま、版（`schema_version`）を `diagnostics_schema_version` へ写す。Pass の判断では手を捏造しない。詳細は [doc/model-data.md](model-data.md) を参照。
+
+## 対局の境界（#452）
+
+- `ExternalMatchScope` は、対局の開始（`start_game`）と終了（`end_game`）を1つの範囲にします。
+- 範囲を抜けた時に `end_game` を必ず送ります（例外の経路でも）。`close` で明示的に閉じることもできます。
+- `process_per_match` の子プロセスは、範囲を抜けた後に次の対局を始められません（テストで確かめた）。
+

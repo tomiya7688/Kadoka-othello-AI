@@ -741,4 +741,23 @@ AIInspection ExternalAISession::exchange_v2(std::string_view command, const AIIn
     return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id)));
 }
 
+ExternalMatchScope::ExternalMatchScope(ExternalAISession& session, std::string_view game_id) : session_(session) {
+    session_.start_game(game_id);
+}
+
+ExternalMatchScope::~ExternalMatchScope() {
+    if (!open_) return;
+    try {
+        session_.end_game();
+    } catch (...) {
+        // デストラクタからは例外を投げない。失敗を知りたい時は close を明示的に呼ぶ
+    }
+}
+
+void ExternalMatchScope::close() {
+    if (!open_) return;
+    open_ = false;
+    session_.end_game();
+}
+
 }  // namespace kadoka::othello
