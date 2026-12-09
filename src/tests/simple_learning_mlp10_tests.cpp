@@ -785,9 +785,47 @@ void test_make_training_example_rejects_bad_targets() {
 
 }  // namespace
 
+/*
+{
+  "責務": {
+    "test_input_contract_fingerprint_is_checked_on_load": "入力契約の fingerprint が書かれ、内容と食い違う契約は manifest を作り直しても読み込みで拒否することを確かめる（#406）"
+  }
+}
+*/
+void test_input_contract_fingerprint_is_checked_on_load() {
+    TempDir dir("contract_fingerprint");
+    save_artifact(dir.path.string(), initialize_network(21), sample_metadata());
+    const std::filesystem::path contract_path = dir.path / "input_contract.json";
+
+    // 書かれた fingerprint は、読み直した契約から計算した値と一致する
+    std::string text = read_bytes(contract_path);
+    KADOKA_REQUIRE(text.find("\"contract_fingerprint\": \"fnv1a64:") != std::string::npos);
+    KADOKA_REQUIRE(load_artifact(dir.path.string()).metadata.model_id == sample_metadata().model_id);
+
+    // 盤面の一辺を変え、manifest を作り直しても、契約の照合で拒否する
+    std::string changed = text;
+    const std::string board_field = "\"board_size\": 10";
+    changed.replace(changed.find(board_field), board_field.size(), "\"board_size\": 8");
+    write_bytes(contract_path, changed);
+    refresh_manifest(dir.path);
+    expect_throw([&] { return load_artifact(dir.path.string()).metadata.model_id; });
+
+    // fingerprint だけを書き換えた場合も、内容との食い違いとして拒否する
+    write_bytes(contract_path, text);
+    refresh_manifest(dir.path);
+    std::string forged = text;
+    const std::string marker = "\"contract_fingerprint\": \"fnv1a64:";
+    const std::size_t at = forged.find(marker) + marker.size();
+    forged[at] = forged[at] == '0' ? '1' : '0';
+    write_bytes(contract_path, forged);
+    refresh_manifest(dir.path);
+    expect_throw([&] { return load_artifact(dir.path.string()).metadata.model_id; });
+}
+
 int main() {
     try {
         test_architecture_constants();
+        test_input_contract_fingerprint_is_checked_on_load();
         test_seeded_initialization_is_reproducible();
         test_encoding_counts_and_phase();
         test_pass_is_the_only_choice_when_no_move();

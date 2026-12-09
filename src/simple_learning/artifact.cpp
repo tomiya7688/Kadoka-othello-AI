@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "kadoka_othello/input_contract.hpp"
 #include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/sha256.hpp"
 
@@ -26,6 +27,17 @@ constexpr std::string_view kManifestFormatV1 = "kadoka.simple_learning.manifest.
 constexpr std::string_view kModelFormatV1 = "kadoka.simple_learning.model.v1";
 constexpr std::string_view kMetadataFormatV1 = "kadoka.simple_learning.metadata.v1";
 constexpr std::string_view kInputContractFormatV1 = "kadoka.simple_learning.input_contract.v1";
+
+// 実行時の入力契約（この実装が読む入力）。学習時の記録と照合する（#406）
+InputContract simple_learning_runtime_contract() {
+    InputContract contract;
+    contract.name = std::string(kSimpleLearningInputContractV1);
+    contract.board_size = kBoardSize10;
+    contract.input_size = kInputSize;
+    contract.move_encoding = std::string(kSimpleLearningMoveEncodingV1);
+    contract.perspective = "side_to_move";
+    return contract;
+}
 
 // 固定 architecture の tensor order（名前と形）。network.json に書き、読み込み時に照合する
 /*
@@ -425,7 +437,8 @@ void save_artifact(
         ",\"sha256\":" + json_quote(weights_sha) + "}\n"
         "}\n";
 
-    // input_contract.json: 入力の並びと盤面・MoveEncoding の版
+    // input_contract.json: 入力の並びと盤面・MoveEncoding の版。契約の fingerprint も書く（#406）
+    const std::string contract_fingerprint = input_contract_fingerprint(simple_learning_runtime_contract());
     const std::string input_contract_json =
         "{\n"
         "  \"format\": \"" + std::string(kInputContractFormatV1) + "\",\n"
@@ -433,6 +446,7 @@ void save_artifact(
         "  \"board_size\": " + std::to_string(kBoardSize10) + ",\n"
         "  \"input_size\": " + std::to_string(kInputSize) + ",\n"
         "  \"perspective\": \"side_to_move\",\n"
+        "  \"contract_fingerprint\": " + json_quote(contract_fingerprint) + ",\n"
         "  \"layout\": [\n"
         "    {\"name\":\"own\",\"offset\":0,\"size\":100},\n"
         "    {\"name\":\"opponent\",\"offset\":100,\"size\":100},\n"
@@ -547,6 +561,18 @@ LoadedArtifact load_artifact(const std::string& directory) {
     expect_uint(uint_field(contract, "input_size", "input_contract"), kInputSize, "入力の長さ");
     expect_equal(string_field(contract, "move_encoding", "input_contract"), kSimpleLearningMoveEncodingV1, "MoveEncoding の版");
     expect_equal(string_field(contract, "perspective", "input_contract"), "side_to_move", "入力の視点");
+    // 学習時の契約を読み直し、実行時の契約と一致することと、記録された fingerprint が一致することを確かめる（#406）
+    InputContract trained;
+    trained.name = string_field(contract, "input_contract", "input_contract");
+    trained.board_size = uint_field(contract, "board_size", "input_contract");
+    trained.input_size = uint_field(contract, "input_size", "input_contract");
+    trained.move_encoding = string_field(contract, "move_encoding", "input_contract");
+    trained.perspective = string_field(contract, "perspective", "input_contract");
+    const std::string recorded = string_field(contract, "contract_fingerprint", "input_contract");
+    if (recorded != input_contract_fingerprint(trained)) {
+        throw std::runtime_error("input_contract の fingerprint が内容と一致しない（改ざんまたは破損）");
+    }
+    check_input_contract_compatible(trained, simple_learning_runtime_contract());
 
     // 3. model.json: engine・architecture・参照先
     const JsonValue model = read_json(files, std::string(kModelFileName));
