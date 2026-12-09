@@ -43,6 +43,7 @@ add_library(kadoka_othello_runtime
     src/promotion_transaction.cpp
     src/ai_instance_lifecycle.cpp
     src/config_layers.cpp
+    src/ai_match_factory.cpp
     src/artifact_registry.cpp
     src/league_resolution.cpp
     src/artifact_generation.cpp
@@ -494,6 +495,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_artifact_registry_tests
         COMMAND kadoka_artifact_registry_tests
+    )
+
+    add_executable(kadoka_ai_match_factory_tests
+        src/tests/ai_match_factory_tests.cpp
+    )
+
+    target_link_libraries(kadoka_ai_match_factory_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_ai_match_factory_tests
+        COMMAND kadoka_ai_match_factory_tests
     )
 
     add_executable(kadoka_config_layers_tests
