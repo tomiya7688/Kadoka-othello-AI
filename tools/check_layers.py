@@ -108,9 +108,41 @@ def violations() -> list[str]:
     return found
 
 
+MATRIX_BEGIN = "<!-- layers-matrix:begin -->"
+MATRIX_END = "<!-- layers-matrix:end -->"
+
+
+def matrix_markdown() -> str:
+    """依存の規則を Markdown の表にする（doc/architecture.md の表と同期する・#396）。"""
+    rows = ["| 対象 | 禁止する依存 |", "| --- | --- |"]
+    rows.append(f"| 基盤のヘッダ（{len(FOUNDATION)} 個） | {', '.join('`' + p + '`' for p in FORBIDDEN_PREFIXES)} |")
+    rows.append("| League のヘッダ | `kadoka_othello/dataset_pool`・`kadoka_othello/relabel` |")
+    rows.append("| src/kadoka_othello のヘッダ全体 | include の循環 |")
+    return "\n".join(rows)
+
+
+def check_doc_in_sync() -> list[str]:
+    """doc/architecture.md の表が、規則から生成した表と一致するかを確かめる。"""
+    text = (ROOT / "doc" / "architecture.md").read_text(encoding="utf-8")
+    if MATRIX_BEGIN not in text or MATRIX_END not in text:
+        return ["doc/architecture.md に依存の表の目印が無い"]
+    current = text.split(MATRIX_BEGIN, 1)[1].split(MATRIX_END, 1)[0].strip()
+    return [] if current == matrix_markdown() else ["doc/architecture.md の依存の表が規則と一致しない（--write-doc で更新）"]
+
+
 def main() -> int:
-    """違反を表示し、無ければ成功にする。"""
-    problems = violations()
+    """違反を表示し、無ければ成功にする。--matrix で表を出す。--write-doc で文書の表を更新する。"""
+    if "--matrix" in sys.argv:
+        print(matrix_markdown())
+        return 0
+    if "--write-doc" in sys.argv:
+        path = ROOT / "doc" / "architecture.md"
+        text = path.read_text(encoding="utf-8")
+        head, rest = text.split(MATRIX_BEGIN, 1)
+        _, tail = rest.split(MATRIX_END, 1)
+        path.write_text(head + MATRIX_BEGIN + "\n" + matrix_markdown() + "\n" + MATRIX_END + tail, encoding="utf-8")
+        return 0
+    problems = violations() + check_doc_in_sync()
     for problem in problems:
         print(problem)
     print("layers: OK" if not problems else f"layers: {len(problems)} 件の違反")

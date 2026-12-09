@@ -189,3 +189,13 @@ AIの強さや実装言語はRunnerの責務ではない。
 - League のヘッダは Dataset・Relabel の層（`dataset_pool`・`relabel`）を直接 include しません。Dataset は、League の記録を通した参照で結びます。
 - src/kadoka_othello のヘッダの include 関係に循環があれば、ゲートは失敗します。
 
+## 依存の表（自動生成）
+
+<!-- layers-matrix:begin -->
+| 対象 | 禁止する依存 |
+| --- | --- |
+| 基盤のヘッダ（12 個） | `simple_learning/`, `kadoka_othello/league`, `kadoka_othello/model_data`, `kadoka_othello/artifact_adapters`, `kadoka_othello/package` |
+| League のヘッダ | `kadoka_othello/dataset_pool`・`kadoka_othello/relabel` |
+| src/kadoka_othello のヘッダ全体 | include の循環 |
+<!-- layers-matrix:end -->
+
