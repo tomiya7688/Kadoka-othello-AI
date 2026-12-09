@@ -266,6 +266,17 @@ void test_bundle_alias_switch_is_all_or_nothing() {
     expect_invalid([&] { registry.set_aliases({{"champion_model", model.fingerprint}, {"champion_model", model_old.fingerprint}}); });
 }
 
+// 削除の監査の記録は、削除した成果物・理由・時刻を含み、時刻の形式が違えば拒否する（#431）
+void test_deletion_audit_record() {
+    const std::string line = deletion_audit_json({fingerprint_bytes("old-a")}, "superseded", "2026-12-09T00:00:00Z");
+    KADOKA_REQUIRE(line.find("\"reason\":\"superseded\"") != std::string::npos);
+    KADOKA_REQUIRE(line.find("\"at\":\"2026-12-09T00:00:00Z\"") != std::string::npos);
+    KADOKA_REQUIRE(line.find(fingerprint_bytes("old-a")) != std::string::npos);
+    expect_invalid([] { static_cast<void>(deletion_audit_json({}, "superseded", "2026-12-09T00:00:00Z")); });
+    expect_invalid([] { static_cast<void>(deletion_audit_json({"x"}, "", "2026-12-09T00:00:00Z")); });
+    expect_invalid([] { static_cast<void>(deletion_audit_json({"x"}, "superseded", "yesterday")); });
+}
+
 }  // namespace
 
 int main() {
@@ -279,6 +290,7 @@ int main() {
         test_league_record_references_resolve_to_artifacts();
         test_rollback_targets_and_pins_are_protected();
         test_bundle_alias_switch_is_all_or_nothing();
+        test_deletion_audit_record();
         test_record_environment_must_match();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

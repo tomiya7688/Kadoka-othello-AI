@@ -158,6 +158,27 @@ private:
   "戻り値": { "string": "行で区切った記録" }
 }
 */
+/*
+{
+  "責務": { "deletion_audit_json": "削除した成果物の記録（監査ログの1行）を作る（#431・deletion audit log）" },
+  "処理": [
+    "削除の時刻は呼び出し側が渡す（この関数は時計を読まない）。validate_provenance と同じ形（UTC の RFC3339）であることを確かめる",
+    "削除した fingerprint と理由を、1行の JSON にする"
+  ],
+  "引数": {
+    "removed": "削除した fingerprint の並び（空は不可）",
+    "reason": "削除の理由（空は不可）",
+    "at": "削除の時刻（YYYY-MM-DDTHH:MM:SSZ）"
+  },
+  "戻り値": { "string": "1行の JSON オブジェクト" },
+  "エラー": { "invalid_argument": "削除の一覧が空、理由が空、または時刻の形式が違う時" }
+}
+*/
+[[nodiscard]] std::string deletion_audit_json(
+    const std::vector<std::string>& removed,
+    const std::string& reason,
+    const std::string& at);
+
 [[nodiscard]] std::string registry_snapshot_text(const ArtifactRegistry& registry);
 
 /*

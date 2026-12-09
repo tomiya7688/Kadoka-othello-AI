@@ -203,4 +203,26 @@ ArtifactRegistry load_registry_snapshot(const std::string& text) {
     return registry;
 }
 
+std::string deletion_audit_json(
+    const std::vector<std::string>& removed,
+    const std::string& reason,
+    const std::string& at) {
+    if (removed.empty()) {
+        throw std::invalid_argument("a deletion audit record needs at least one removed artifact");
+    }
+    if (reason.empty()) {
+        throw std::invalid_argument("a deletion audit record needs a reason");
+    }
+    ArtifactProvenance stamp;
+    stamp.created_at = at;
+    validate_provenance(stamp);  // 時刻の形式（UTC の RFC3339）を、出所の情報と同じ規則で確かめる
+    std::string out = "{\"format\":\"kadoka.deletion_audit.v1\",\"at\":\"" + at + "\",\"reason\":\"" + reason +
+                      "\",\"removed\":[";
+    for (std::size_t index = 0; index < removed.size(); ++index) {
+        if (index > 0) out += ",";
+        out += "\"" + removed[index] + "\"";
+    }
+    return out + "]}";
+}
+
 }  // namespace kadoka::othello
