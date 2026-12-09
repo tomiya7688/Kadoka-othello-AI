@@ -155,6 +155,14 @@ public:
     */
     [[nodiscard]] std::size_t board_size() const noexcept { return board_size_; }
 
+    /*
+    {
+      "責務": { "rules": "表が対象とする勝敗規則と規則の版を返す（#399 の envelope の規則に使う）" },
+      "戻り値": { "RulesetIdentity": "表の規則の同一性" }
+    }
+    */
+    [[nodiscard]] RulesetIdentity rules() const noexcept { return rules_; }
+
 private:
     /*
     {

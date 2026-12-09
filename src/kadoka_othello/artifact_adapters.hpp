@@ -7,6 +7,7 @@
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/dataset_pool.hpp"
 #include "kadoka_othello/model_data.hpp"
+#include "kadoka_othello/opening_book.hpp"
 #include "kadoka_othello/promotion.hpp"
 
 namespace kadoka::othello {
@@ -153,5 +154,27 @@ namespace kadoka::othello {
 }
 */
 void check_records_share_ruleset(const std::vector<ModelRecord>& records);
+
+/*
+{
+  "責務": { "make_opening_book_envelope": "定石の表から Book の ArtifactEnvelope を作る（#399）" },
+  "処理": [
+    "config_fingerprint は表の fingerprint（内容と規則から作られる）を使う",
+    "rules_identity は表の規則、board_size は表の盤面の一辺を入れる",
+    "親は呼び出し側が渡す（表を作った Dataset・対局記録など）。compute_envelope_fingerprint で fingerprint を計算する"
+  ],
+  "引数": {
+    "book": "envelope を作る定石の表",
+    "code_fingerprint": "表を作ったコードの fingerprint（空は不可）",
+    "parents": "表の元になった成果物の参照"
+  },
+  "戻り値": { "ArtifactEnvelope": "Book の envelope" },
+  "エラー": { "invalid_argument": "code_fingerprint・表の fingerprint・親の形式が不正な時" }
+}
+*/
+[[nodiscard]] ArtifactEnvelope make_opening_book_envelope(
+    const opening::OpeningBook& book,
+    const std::string& code_fingerprint,
+    const std::vector<ArtifactRef>& parents);
 
 }  // namespace kadoka::othello

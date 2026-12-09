@@ -365,4 +365,23 @@ void check_records_share_ruleset(const std::vector<ModelRecord>& records) {
     }
 }
 
+ArtifactEnvelope make_opening_book_envelope(
+    const opening::OpeningBook& book,
+    const std::string& code_fingerprint,
+    const std::vector<ArtifactRef>& parents) {
+    require_fingerprint(code_fingerprint, "code_fingerprint");
+    require_fingerprint(book.fingerprint(), "opening book fingerprint");
+    ArtifactEnvelope envelope;
+    envelope.schema_id = "kadoka.opening_book";
+    envelope.schema_version = 1;
+    envelope.type = ArtifactType::Book;
+    envelope.parents = parents;
+    envelope.code_fingerprint = code_fingerprint;
+    envelope.config_fingerprint = book.fingerprint();
+    envelope.rules_identity = ruleset_identity_text(book.rules());
+    envelope.board_size = book.board_size();
+    envelope.fingerprint = compute_envelope_fingerprint(envelope);
+    return envelope;
+}
+
 }  // namespace kadoka::othello

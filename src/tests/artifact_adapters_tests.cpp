@@ -339,6 +339,28 @@ void test_records_in_a_dataset_share_one_ruleset() {
     expect_invalid_argument([&] { check_records_share_ruleset({standard, newer}); });
 }
 
+// 定石の表の envelope は、表の fingerprint と規則を持つ（#399）
+void test_opening_book_envelope_follows_table_and_rules() {
+    const opening::OpeningBook standard =
+        opening::OpeningBook::from_entries(8, RulesetIdentity{GameVariant::Standard, 1}, {});
+    const opening::OpeningBook misere =
+        opening::OpeningBook::from_entries(8, RulesetIdentity{GameVariant::Misere, 1}, {});
+    const ArtifactEnvelope envelope =
+        make_opening_book_envelope(standard, fingerprint_bytes("book-code"), {model_ref("source")});
+    validate_envelope(envelope);
+    KADOKA_REQUIRE(envelope.type == ArtifactType::Book);
+    KADOKA_REQUIRE(envelope.config_fingerprint == standard.fingerprint());
+    KADOKA_REQUIRE(envelope.rules_identity == "standard.v1");
+    KADOKA_REQUIRE(envelope.board_size.value_or(0) == 8);
+    // 規則が違う表は別の envelope になる
+    const ArtifactEnvelope other =
+        make_opening_book_envelope(misere, fingerprint_bytes("book-code"), {model_ref("source")});
+    KADOKA_REQUIRE(other.fingerprint != envelope.fingerprint);
+    KADOKA_REQUIRE(other.rules_identity == "misere.v1");
+    // 不正な code_fingerprint は拒否する
+    expect_invalid_argument([&] { static_cast<void>(make_opening_book_envelope(standard, "bad", {})); });
+}
+
 }  // namespace
 
 int main() {
@@ -358,6 +380,7 @@ int main() {
         test_model_record_envelope_does_not_invent_unknown_model();
         test_model_record_envelope_rejects_duplicate_model_parent();
         test_records_in_a_dataset_share_one_ruleset();
+        test_opening_book_envelope_follows_table_and_rules();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
