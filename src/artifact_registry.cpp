@@ -77,4 +77,32 @@ std::vector<std::string> ArtifactRegistry::retained_fingerprints() const {
     return {kept.begin(), kept.end()};
 }
 
+std::vector<std::string> ArtifactRegistry::collect(const std::vector<std::string>& candidates) {
+    for (const std::string& fingerprint : candidates) {
+        if (!contains(fingerprint)) {
+            throw std::invalid_argument("collect candidate is not registered");
+        }
+    }
+    const std::vector<std::string> kept_list = retained_fingerprints();
+    const std::set<std::string> kept(kept_list.begin(), kept_list.end());
+    std::set<std::string> to_remove;
+    for (const std::string& fingerprint : candidates) {
+        if (kept.count(fingerprint) == 0) to_remove.insert(fingerprint);
+    }
+    // 残る成果物が消す成果物を親に持つなら、何も消さずに拒否する（親の参照を壊さない）
+    for (const auto& [fingerprint, envelope] : artifacts_) {
+        if (to_remove.count(fingerprint) != 0) continue;
+        for (const ArtifactRef& parent : envelope.parents) {
+            if (to_remove.count(parent.fingerprint) != 0) {
+                throw std::invalid_argument("a remaining artifact still depends on a collected one");
+            }
+        }
+    }
+    std::vector<std::string> removed;
+    for (const std::string& fingerprint : to_remove) {
+        if (artifacts_.erase(fingerprint) != 0) removed.push_back(fingerprint);
+    }
+    return removed;
+}
+
 }  // namespace kadoka::othello

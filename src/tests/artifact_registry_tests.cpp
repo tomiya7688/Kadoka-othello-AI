@@ -91,6 +91,51 @@ void test_retained_set_follows_aliases() {
     KADOKA_REQUIRE(ArtifactRegistry{}.retained_fingerprints().empty());
 }
 
+// 保持される成果物は消せず、保持されない候補だけが消える（#397・#431）
+void test_collect_removes_only_unretained_candidates() {
+    ArtifactRegistry registry;
+    const ArtifactEnvelope dataset = named("col-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope champion = named("col-champion", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope old = named("col-old", ArtifactType::Model, {ref(dataset)});
+    registry.add(dataset);
+    registry.add(champion);
+    registry.add(old);
+    registry.set_alias("champion", champion.fingerprint);
+
+    // 系譜（データ）と役割の先（チャンピオン）は消さず、古いモデルだけが消える
+    const std::vector<std::string> removed =
+        registry.collect({dataset.fingerprint, champion.fingerprint, old.fingerprint});
+    KADOKA_REQUIRE(removed.size() == 1);
+    KADOKA_REQUIRE(removed[0] == old.fingerprint);
+    KADOKA_REQUIRE(!registry.contains(old.fingerprint));
+    KADOKA_REQUIRE(registry.contains(champion.fingerprint));
+    KADOKA_REQUIRE(registry.contains(dataset.fingerprint));
+    // 登録の無い候補があれば、何も消さずに拒否する
+    expect_invalid([&] { registry.collect({fingerprint_bytes("ghost")}); });
+    KADOKA_REQUIRE(registry.contains(champion.fingerprint));
+}
+
+// 残る成果物が消す成果物を親に持つなら、何も消さずに拒否する。両方を候補にすれば消せる（#397）
+void test_collect_refuses_to_break_a_remaining_child() {
+    ArtifactRegistry registry;
+    const ArtifactEnvelope dataset = named("col2-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope champion = named("col2-champion", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope old = named("col2-old", ArtifactType::Model, {ref(dataset)});
+    // loose は役割にも候補にもならない。残ったまま old を親に持つ
+    const ArtifactEnvelope loose = named("col2-loose", ArtifactType::Model, {ref(old)});
+    registry.add(dataset);
+    registry.add(champion);
+    registry.add(old);
+    registry.add(loose);
+    registry.set_alias("champion", champion.fingerprint);
+
+    expect_invalid([&] { registry.collect({old.fingerprint}); });
+    KADOKA_REQUIRE(registry.contains(old.fingerprint));
+    const std::vector<std::string> removed = registry.collect({old.fingerprint, loose.fingerprint});
+    KADOKA_REQUIRE(removed.size() == 2);
+    KADOKA_REQUIRE(!registry.contains(old.fingerprint));
+}
+
 }  // namespace
 
 int main() {
@@ -98,6 +143,8 @@ int main() {
         test_artifacts_are_immutable_and_need_registered_parents();
         test_alias_switch_and_rollback_leave_artifacts_unchanged();
         test_retained_set_follows_aliases();
+        test_collect_removes_only_unretained_candidates();
+        test_collect_refuses_to_break_a_remaining_child();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

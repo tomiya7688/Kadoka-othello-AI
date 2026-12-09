@@ -89,6 +89,22 @@ public:
     */
     [[nodiscard]] std::vector<std::string> retained_fingerprints() const;
 
+    /*
+    {
+      "責務": { "collect": "保持されていない成果物だけを登録簿から消す（削除方針・#397・#431）" },
+      "処理": [
+        "役割が指す成果物と、その系譜は消さない",
+        "候補のうち、保持されないものだけを消す。候補でない成果物は消さない",
+        "消した fingerprint を返す。消した成果物を親に持つ成果物は無い（系譜は保持の中にある）"
+      ],
+      "引数": { "candidates": "消してよいかを判断する fingerprint の並び" },
+      "副作用": "保持されない候補を登録簿から消す",
+      "戻り値": { "vector<string>": "実際に消した fingerprint" },
+      "エラー": { "invalid_argument": "候補が登録されていない時（何も消さない）" }
+    }
+    */
+    std::vector<std::string> collect(const std::vector<std::string>& candidates);
+
 private:
     std::map<std::string, ArtifactEnvelope> artifacts_;
     std::map<std::string, std::string> aliases_;
