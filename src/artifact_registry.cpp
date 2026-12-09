@@ -64,6 +64,25 @@ void ArtifactRegistry::pin(const std::string& fingerprint) {
     pinned_.insert(fingerprint);
 }
 
+void ArtifactRegistry::set_aliases(const std::vector<std::pair<std::string, std::string>>& changes) {
+    // 検査を全部先に行い、1 つでも不正なら何も変えない（部分的な昇格を起こさない）
+    std::set<std::string> roles;
+    for (const auto& [role, fingerprint] : changes) {
+        if (role.empty()) {
+            throw std::invalid_argument("alias role must not be empty");
+        }
+        if (!roles.insert(role).second) {
+            throw std::invalid_argument("alias role appears more than once in one change: " + role);
+        }
+        if (!contains(fingerprint)) {
+            throw std::invalid_argument("alias must point to a registered artifact");
+        }
+    }
+    for (const auto& [role, fingerprint] : changes) {
+        set_alias(role, fingerprint);
+    }
+}
+
 void ArtifactRegistry::rollback_alias(const std::string& role) {
     const auto found = history_.find(role);
     if (found == history_.end() || found->second.empty()) {

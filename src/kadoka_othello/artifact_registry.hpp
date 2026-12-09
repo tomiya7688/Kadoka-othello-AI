@@ -68,6 +68,20 @@ public:
 
     /*
     {
+      "責務": { "set_aliases": "複数の役割（例: モデルと定石）を、1回の呼び出しで全部切り替える。一部だけの切り替えはしない（#398・バンドル昇格）" },
+      "処理": [
+        "全ての役割の名前と fingerprint を、先に検査する（どれか1つでも不正なら、何も変えない）",
+        "検査を通ったら、全ての役割を切り替え、それぞれの履歴に残す"
+      ],
+      "引数": { "changes": "役割と切り替え先 fingerprint の組。同じ役割は1回だけ" },
+      "副作用": "全部が通った時だけ、全ての役割を切り替える",
+      "エラー": { "invalid_argument": "役割が空、fingerprint が未登録、役割が重複する時（何も変えない）" }
+    }
+    */
+    void set_aliases(const std::vector<std::pair<std::string, std::string>>& changes);
+
+    /*
+    {
       "責務": { "alias": "役割が今指す fingerprint を返す" },
       "エラー": { "invalid_argument": "役割が未設定の時" }
     }

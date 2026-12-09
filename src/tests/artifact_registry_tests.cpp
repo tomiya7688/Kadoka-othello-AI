@@ -240,6 +240,32 @@ void test_rollback_targets_and_pins_are_protected() {
     expect_invalid([&] { registry.pin(fingerprint_bytes("unregistered")); });
 }
 
+// 複数の役割は全部切り替わるか、1 つも切り替わらない（バンドル昇格・#398）
+void test_bundle_alias_switch_is_all_or_nothing() {
+    ArtifactRegistry registry;
+    const ArtifactEnvelope dataset = named("bundle-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope model = named("bundle-model", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope book = named("bundle-book", ArtifactType::Book, {ref(dataset)});
+    const ArtifactEnvelope model_old = named("bundle-model-old", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope book_old = named("bundle-book-old", ArtifactType::Book, {ref(dataset)});
+    for (const ArtifactEnvelope* envelope : {&dataset, &model, &book, &model_old, &book_old}) registry.add(*envelope);
+    registry.set_aliases({{"champion_model", model_old.fingerprint}, {"champion_book", book_old.fingerprint}});
+
+    // 1 つでも未登録なら、どちらの役割も変わらない
+    expect_invalid([&] {
+        registry.set_aliases({{"champion_model", model.fingerprint}, {"champion_book", fingerprint_bytes("ghost")}});
+    });
+    KADOKA_REQUIRE(registry.alias("champion_model") == model_old.fingerprint);
+    KADOKA_REQUIRE(registry.alias("champion_book") == book_old.fingerprint);
+
+    // 全部が通れば、全部切り替わる
+    registry.set_aliases({{"champion_model", model.fingerprint}, {"champion_book", book.fingerprint}});
+    KADOKA_REQUIRE(registry.alias("champion_model") == model.fingerprint);
+    KADOKA_REQUIRE(registry.alias("champion_book") == book.fingerprint);
+    // 同じ役割を1回の切り替えで2度書くのは拒否する
+    expect_invalid([&] { registry.set_aliases({{"champion_model", model.fingerprint}, {"champion_model", model_old.fingerprint}}); });
+}
+
 }  // namespace
 
 int main() {
@@ -252,6 +278,7 @@ int main() {
         test_registry_snapshot_round_trips_and_rejects_tampering();
         test_league_record_references_resolve_to_artifacts();
         test_rollback_targets_and_pins_are_protected();
+        test_bundle_alias_switch_is_all_or_nothing();
         test_record_environment_must_match();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
