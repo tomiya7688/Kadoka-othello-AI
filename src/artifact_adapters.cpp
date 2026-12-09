@@ -618,4 +618,31 @@ ExecutionEnvironment parse_execution_environment_json(std::string_view text) {
     return env;
 }
 
+ArtifactEnvelope make_benchmark_envelope(
+    const std::vector<MetricDescriptor>& metrics,
+    const std::string& code_fingerprint,
+    const RulesetIdentity& rules,
+    const std::vector<ArtifactRef>& parents) {
+    require_fingerprint(code_fingerprint, "code_fingerprint");
+    std::vector<std::string> keys;
+    for (const MetricDescriptor& metric : metrics) {
+        validate_metric_descriptor(metric);
+        // 鍵は名前空間・名前・版・単位を含み、単位が変われば別の指標として扱う
+        keys.push_back(metric_key(metric) + "|" + metric.unit);
+    }
+    std::string text;
+    text += list_fields("metrics", sorted_copy(std::move(keys)));
+    ArtifactEnvelope envelope;
+    envelope.schema_id = "kadoka.benchmark";
+    envelope.schema_version = 1;
+    envelope.type = ArtifactType::Benchmark;
+    envelope.parents = parents;
+    envelope.code_fingerprint = code_fingerprint;
+    envelope.config_fingerprint = fingerprint_bytes("kadoka.benchmark.config.v1\n" + text);
+    envelope.rules_identity = ruleset_identity_text(rules);
+    envelope.board_size = std::nullopt;
+    envelope.fingerprint = compute_envelope_fingerprint(envelope);
+    return envelope;
+}
+
 }  // namespace kadoka::othello

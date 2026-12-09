@@ -585,6 +585,28 @@ void test_execution_environment_record_round_trips() {
     expect_invalid_argument([&] { static_cast<void>(parse_execution_environment_json("[]")); });
 }
 
+// ベンチマークの同一性は報告する指標（単位・版を含む）で決まる（#413）
+void test_benchmark_identity_follows_metric_registry() {
+    const std::vector<MetricDescriptor> metrics{
+        MetricDescriptor{"ai.time", "total_ai_think_us", "us", 1, true},
+        MetricDescriptor{"ai.search", "total_nodes", "nodes", 1, false},
+    };
+    const RulesetIdentity rules{GameVariant::Standard, 1};
+    const ArtifactEnvelope bench = make_benchmark_envelope(metrics, fingerprint_bytes("bench"), rules, {model_ref("subject")});
+    validate_envelope(bench);
+    KADOKA_REQUIRE(bench.type == ArtifactType::Benchmark);
+    // 指標の並びが違っても同じ
+    const std::vector<MetricDescriptor> reversed{metrics[1], metrics[0]};
+    KADOKA_REQUIRE(make_benchmark_envelope(reversed, fingerprint_bytes("bench"), rules, {model_ref("subject")}).fingerprint ==
+                   bench.fingerprint);
+    // 単位が違えば、別のベンチマーク
+    std::vector<MetricDescriptor> changed = metrics;
+    changed[0].unit = "ms";
+    KADOKA_REQUIRE(make_benchmark_envelope(changed, fingerprint_bytes("bench"), rules, {model_ref("subject")}).fingerprint !=
+                   bench.fingerprint);
+    expect_invalid_argument([&] { static_cast<void>(make_benchmark_envelope({}, "bad", rules, {})); });
+}
+
 }  // namespace
 
 int main() {
@@ -609,6 +631,7 @@ int main() {
         test_execution_environment_identity();
         test_hardware_differences_are_warnings();
         test_execution_environment_record_round_trips();
+        test_benchmark_identity_follows_metric_registry();
         test_fast_profile_requires_matching_environment();
         test_training_run_envelope_follows_run_content();
         test_record_input_contract_must_match_runtime();

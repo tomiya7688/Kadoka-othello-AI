@@ -9,6 +9,7 @@
 #include "kadoka_othello/dataset_pool.hpp"
 #include "kadoka_othello/input_contract.hpp"
 #include "kadoka_othello/json_reader.hpp"
+#include "kadoka_othello/metric_registry.hpp"
 #include "simple_learning/mlp10.hpp"
 #include "kadoka_othello/model_data.hpp"
 #include "kadoka_othello/opening_book.hpp"
@@ -375,6 +376,30 @@ void require_environment_match(const ExecutionEnvironment& expected, const Execu
 }
 */
 [[nodiscard]] ExecutionEnvironment parse_execution_environment_json(std::string_view text);
+
+/*
+{
+  "責務": { "make_benchmark_envelope": "ベンチマークの結果が報告する指標の登録から Benchmark の envelope を作る（#413・benchmark artifact）" },
+  "処理": [
+    "報告する指標の鍵（名前空間・名前・版・単位）を、鍵の順に並べて config_fingerprint にする",
+    "指標の単位や版が変われば、ベンチマークの同一性も変わる（比べられない結果を同じものとして扱わないため）",
+    "親は呼び出し側が渡す（ベンチマークの対象の成果物など）"
+  ],
+  "引数": {
+    "metrics": "報告する指標の登録（validate_metric_descriptor で確かめる）",
+    "code_fingerprint": "ベンチマークを実行したコードの fingerprint（空は不可）",
+    "rules": "規則の同一性",
+    "parents": "ベンチマークの対象の成果物の参照"
+  },
+  "戻り値": { "ArtifactEnvelope": "Benchmark の envelope" },
+  "エラー": { "invalid_argument": "指標の宣言・code_fingerprint・親の形式が不正な時" }
+}
+*/
+[[nodiscard]] ArtifactEnvelope make_benchmark_envelope(
+    const std::vector<MetricDescriptor>& metrics,
+    const std::string& code_fingerprint,
+    const RulesetIdentity& rules,
+    const std::vector<ArtifactRef>& parents);
 
 /*
 {
