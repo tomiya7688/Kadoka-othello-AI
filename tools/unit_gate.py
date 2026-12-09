@@ -1,7 +1,7 @@
 """作業単位の検証ゲート。ビルド・テスト・文書・リンク・個人情報・差分量を1コマンドで確かめる。
 
-使い方: python3 tools/unit_gate.py [--base origin/main]
-差分行数は表示のみ（下限は設けない）。
+使い方: python3 tools/unit_gate.py [--base origin/main] [--guide-lines 5000]
+差分行数は目安との比較を表示するだけで、ゲートは止めない。
 終了コードは 0（全部通過）か 1（どれか失敗）。
 """
 from __future__ import annotations
@@ -53,6 +53,7 @@ def diff_lines(base: str) -> tuple[int, str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--guide-lines", type=int, default=5000)
     args = parser.parse_args()
 
     results = []
@@ -64,7 +65,9 @@ def main() -> int:
     results.append(run("layers", ["python3", "tools/check_layers.py"]))
 
     changed, added, stat = diff_lines(args.base)
-    print(f"[INFO] diff size: {changed} lines (base {args.base})")
+    # 目安との比較は表示のみ。目安に届かなくてもゲートは止めない
+    note = "目安に届いています" if changed >= args.guide_lines else "目安に届いていません（止めません）"
+    print(f"[INFO] diff size: {changed} lines / 目安 {args.guide_lines} 行: {note} (base {args.base})")
 
     # 個人のアドレスではない定型（コミットの Co-Authored-By など）は除く
     leaks = [m.group(0) for m in EMAIL.finditer(added) if m.group(0) not in ALLOWED_EMAILS]
