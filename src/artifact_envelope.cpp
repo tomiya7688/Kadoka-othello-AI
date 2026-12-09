@@ -530,4 +530,40 @@ void check_schema_supported(const ArtifactEnvelope& envelope, SchemaSupport supp
     }
 }
 
+void check_generation_chain(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    const std::vector<std::string>& generations) {
+    check_provenance_graph(envelopes);
+    std::map<std::string, const ArtifactEnvelope*> by_fingerprint;
+    for (const ArtifactEnvelope& envelope : envelopes) {
+        by_fingerprint.emplace(envelope.fingerprint, &envelope);
+    }
+    // 世代の位置（古い順）。同じ世代が2回現れたら拒否する
+    std::map<std::string, std::size_t> position;
+    for (std::size_t i = 0; i < generations.size(); ++i) {
+        if (by_fingerprint.count(generations[i]) == 0) {
+            throw std::invalid_argument("generation is not in the envelope set");
+        }
+        if (!position.emplace(generations[i], i).second) {
+            throw std::invalid_argument("generation appears more than once in the chain");
+        }
+    }
+    for (std::size_t i = 0; i < generations.size(); ++i) {
+        const ArtifactEnvelope& generation = *by_fingerprint.at(generations[i]);
+        bool links_previous = i == 0;
+        for (const ArtifactRef& parent : generation.parents) {
+            const auto found = position.find(parent.fingerprint);
+            if (found == position.end()) continue;  // 世代の外の成果物（データなど）は鎖の検査の対象外
+            // 未来の世代を親に持つと、自己教師の循環になる
+            if (found->second >= i) {
+                throw std::invalid_argument("generation refers to a later or the same generation");
+            }
+            if (i > 0 && found->second == i - 1) links_previous = true;
+        }
+        if (!links_previous) {
+            throw std::invalid_argument("generation chain is broken: it does not descend from the previous one");
+        }
+    }
+}
+
 }  // namespace kadoka::othello

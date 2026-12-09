@@ -377,6 +377,30 @@ void test_reader_rejects_unsupported_schema_versions() {
     check_schema_supported(v2, SchemaSupport{1, 2});
 }
 
+// 世代は前の世代を親に持つ一本の鎖でなければならず、未来の世代を参照してはならない（#429）
+void test_generation_chain_is_linear_and_acyclic() {
+    const ArtifactEnvelope data = named_envelope("gen-data", ArtifactType::Dataset);
+    const ArtifactEnvelope gen0 = named_envelope("gen-0", ArtifactType::Model, {ref_to(data)});
+    const ArtifactEnvelope gen1 = named_envelope("gen-1", ArtifactType::Model, {ref_to(gen0), ref_to(data)});
+    const ArtifactEnvelope gen2 = named_envelope("gen-2", ArtifactType::Model, {ref_to(gen1)});
+    const std::vector<ArtifactEnvelope> all{gen2, gen1, gen0, data};
+    check_generation_chain(all, {gen0.fingerprint, gen1.fingerprint, gen2.fingerprint});
+
+    // 世代を飛ばした鎖（gen1 が gen0 を親に持たない）は拒否する
+    const ArtifactEnvelope skipped = named_envelope("gen-skip", ArtifactType::Model, {ref_to(data)});
+    const ArtifactEnvelope after_skip = named_envelope("gen-after", ArtifactType::Model, {ref_to(skipped)});
+    expect_invalid([&] {
+        check_generation_chain({after_skip, skipped, gen0, data}, {gen0.fingerprint, skipped.fingerprint, after_skip.fingerprint});
+    });
+    // 集合に無い世代、同じ世代の重複も拒否する
+    expect_invalid([&] { check_generation_chain(all, {gen0.fingerprint, fingerprint_bytes("ghost")}); });
+    expect_invalid([&] { check_generation_chain(all, {gen0.fingerprint, gen0.fingerprint}); });
+    // 未来の世代を親に持つ（古い世代 A が後の世代 B を親に持つ）参照は、循環になるので拒否する
+    const ArtifactEnvelope later = named_envelope("gen-later", ArtifactType::Model, {ref_to(data)});
+    const ArtifactEnvelope earlier = named_envelope("gen-earlier", ArtifactType::Model, {ref_to(later)});
+    expect_invalid([&] { check_generation_chain({earlier, later, data}, {earlier.fingerprint, later.fingerprint}); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -396,6 +420,7 @@ int main() {
         test_artifact_record_rejects_tampering();
         test_retention_protects_the_lineage_of_kept_roots();
         test_reader_rejects_unsupported_schema_versions();
+        test_generation_chain_is_linear_and_acyclic();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

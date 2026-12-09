@@ -293,6 +293,26 @@ void require_lineage_types(
 
 /*
 {
+  "責務": { "check_generation_chain": "学習・自己対局の世代の並びが、前の世代を親に持つ一本の鎖で、未来の世代を参照しないことを確かめる（#429）" },
+  "処理": [
+    "check_provenance_graph で集合を先に検査する",
+    "世代の fingerprint が集合にあり、重複しないこと",
+    "2 番目以降の世代は、直前の世代を親に持つこと（世代を飛ばさない）",
+    "どの世代も、自分より後の世代を親に持たないこと（自己教師の循環を作らない）"
+  ],
+  "引数": {
+    "envelopes": "世代の集合",
+    "generations": "古い順に並べた世代の fingerprint"
+  },
+  "エラー": { "invalid_argument": "世代が集合に無い、重複、鎖が切れている、または未来の世代を参照する時" }
+}
+*/
+void check_generation_chain(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    const std::vector<std::string>& generations);
+
+/*
+{
   "責務": { "artifact_metadata_json": "envelope の内容と出所の情報を、1つの JSON オブジェクトの文字列にする（#399）" },
   "処理": [
     "envelope の schema・種類・fingerprint・親の参照（種類・fingerprint・locator）を書く",
