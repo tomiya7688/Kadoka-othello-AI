@@ -261,5 +261,5 @@ Obake Kadokaはnative modelなので、Dataset generationでper-move process sta
 
 - manifest の `session_mode` は、子プロセスの寿命を宣言します。既定は `process_per_match`（対局ごとに起動）です。
 - `reusable_with_reset` は、対局の間で子プロセスを再利用します。protocol_version が 2 以上の時だけ許します。
-- 未知の値は拒否します。寿命は同一性（effective manifest identity）に含まれるため、寿命を変えると別のパッケージとして扱います。
+- 未知の値は拒否します。寿命は同一性（effective manifest identity）に含めます。ただし既定の `process_per_match` の時は含めません。既存のパッケージの同一性を変えないためです。
 

@@ -614,7 +614,10 @@ std::string effective_manifest_identity(const AIPackageManifest& manifest) {
     line("transport", manifest.transport);
     line("executable", manifest.executable);
     line("timeout_ms", std::to_string(manifest.timeout_ms));
-    line("session_mode", manifest.session_mode);
+    // 既定の寿命（process_per_match）の時は書かない。既存のパッケージの同一性を変えないため（#452）
+    if (manifest.session_mode != "process_per_match") {
+        line("session_mode", manifest.session_mode);
+    }
     line("capability_version", std::to_string(manifest.capability.capability_version));
     line("supported_board_sizes", sorted_sizes(manifest.capability.supported_board_sizes));
     line("player_selectable_board_sizes", sorted_sizes(manifest.capability.player_selectable_board_sizes));
