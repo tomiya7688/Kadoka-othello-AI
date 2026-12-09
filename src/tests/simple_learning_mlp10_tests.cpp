@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -875,10 +876,39 @@ void test_golden_feature_fixture() {
     KADOKA_REQUIRE(fingerprint_bytes(bytes) == std::string(kGoldenInitialFeatureFingerprint));
 }
 
+/*
+{
+  "責務": {
+    "test_loader_is_read_only": "load_artifact が、ファイルの中身もディレクトリの内容も変えないことを確かめる（#401・runtime の読み込みは read-only）"
+  }
+}
+*/
+void test_loader_is_read_only() {
+    TempDir dir("read_only");
+    save_artifact(dir.path.string(), initialize_network(31), sample_metadata());
+
+    // 読み込み前の全ファイルの内容と、ディレクトリの一覧を記録する
+    const auto snapshot = [&dir]() {
+        std::map<std::string, std::string> files;
+        for (const auto& entry : std::filesystem::directory_iterator(dir.path)) {
+            files[entry.path().filename().string()] = read_bytes(entry.path());
+        }
+        return files;
+    };
+    const std::map<std::string, std::string> before = snapshot();
+
+    static_cast<void>(load_artifact(dir.path.string()));
+    static_cast<void>(load_artifact(dir.path.string()));
+
+    // 読み込みの後も、ファイルの一覧と内容は同じで、新しいファイルは増えていない
+    KADOKA_REQUIRE(snapshot() == before);
+}
+
 int main() {
     try {
         test_architecture_constants();
         test_color_inversion_regression();
+        test_loader_is_read_only();
         test_golden_feature_fixture();
         test_input_contract_fingerprint_is_checked_on_load();
         test_seeded_initialization_is_reproducible();
