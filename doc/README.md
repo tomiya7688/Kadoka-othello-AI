@@ -22,6 +22,7 @@
 | [AI Protocol](ai-protocol.md) | （要約なし） |
 | [Kadoka Othello AI Architecture](architecture.md) | （要約なし） |
 | [Advanced Model Pack](advanced-model-pack.md) | Advanced model の宣言（資源・区分・成果物）、登録と一覧、導入・検証・選択・benchmark・CI の設計と実装範囲（Parent #173） |
+| [Artifact Identity Contract](artifact-identity-contract.md) | 成果物の同一性・系譜・昇格・保持・実行環境の契約の地図（#397〜#438 の整理） |
 | [Artifact Envelope](artifact-envelope.md) | （要約なし） |
 | [AI Instance Lifecycle](ai-instance-lifecycle.md) | AI の実体の段階と、対局ごとの状態の境界（#409） |
 | [Config Precedence](config-precedence.md) | 設定の鍵の規則・上書きの順序・同じ段の重複の拒否（#432） |

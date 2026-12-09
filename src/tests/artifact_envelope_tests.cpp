@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <utility>
 #include <set>
 #include <iostream>
 #include <stdexcept>
@@ -476,6 +477,28 @@ void test_distillation_pins_its_teacher() {
     expect_invalid([&] { require_teacher_pin(named_envelope("distill-bare", ArtifactType::Model, {ref_to(data)}), teacher.fingerprint); });
 }
 
+// 成果物の種類の名前は固定（#437）。名前を変えると、すべての fingerprint が変わるため
+void test_artifact_type_names_are_pinned() {
+    const std::vector<std::pair<ArtifactType, std::string>> expected{
+        {ArtifactType::Dataset, "dataset"},
+        {ArtifactType::DatasetRecipe, "dataset_recipe"},
+        {ArtifactType::TrainingRun, "training_run"},
+        {ArtifactType::Model, "model"},
+        {ArtifactType::Book, "book"},
+        {ArtifactType::Tree, "tree"},
+        {ArtifactType::AIPackage, "ai_package"},
+        {ArtifactType::FullEngine, "full_engine"},
+        {ArtifactType::LeagueEvaluation, "league_evaluation"},
+        {ArtifactType::Benchmark, "benchmark"},
+        {ArtifactType::PromotionDecision, "promotion_decision"},
+        {ArtifactType::ModelPack, "model_pack"},
+    };
+    for (const auto& [type, name] : expected) {
+        KADOKA_REQUIRE(artifact_type_name(type) == name);
+        KADOKA_REQUIRE(artifact_type_from_name(name) == std::optional<ArtifactType>(type));
+    }
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -500,6 +523,7 @@ int main() {
         test_golden_envelope_and_migration_preserves_source();
         test_retention_roots_keep_aliases_and_newest_generations();
         test_distillation_pins_its_teacher();
+        test_artifact_type_names_are_pinned();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
