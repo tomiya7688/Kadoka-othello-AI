@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace kadoka::othello {
 
@@ -107,5 +108,18 @@ private:
     std::uint64_t epoch_{0};
     std::optional<std::uint64_t> match_seed_;
 };
+
+/*
+{
+  "責務": { "check_batch_isolation": "リーグのバッチの中で、AI の実体が1つずつ別々であることを確かめる（#409）" },
+  "処理": [
+    "識別名が空の実体が無いこと",
+    "同じ識別名の実体が2つ無いこと（同じ実体を2つの対局で共有すると、状態が漏れるため）"
+  ],
+  "引数": { "instances": "バッチに入れる AI の実体の並び" },
+  "エラー": { "invalid_argument": "識別名が重複する、または空の実体がある時" }
+}
+*/
+void check_batch_isolation(const std::vector<AIInstanceLifecycle>& instances);
 
 }  // namespace kadoka::othello

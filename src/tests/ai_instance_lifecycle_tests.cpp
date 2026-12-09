@@ -1,4 +1,5 @@
 #include <iostream>
+#include <vector>
 #include <stdexcept>
 
 #include "kadoka_othello/ai_instance_lifecycle.hpp"
@@ -56,12 +57,23 @@ void test_lifecycle_order_and_isolation_are_enforced() {
     expect_invalid([&] { AIInstanceLifecycle empty(""); });
 }
 
+// バッチの中で同じ実体を2つの対局に使うと、状態が漏れるので拒否する（#409）
+void test_batch_isolation_rejects_shared_instances() {
+    std::vector<AIInstanceLifecycle> batch;
+    batch.emplace_back("ai-x");
+    batch.emplace_back("ai-y");
+    check_batch_isolation(batch);
+    batch.emplace_back("ai-x");
+    expect_invalid([&] { check_batch_isolation(batch); });
+}
+
 }  // namespace
 
 int main() {
     try {
         test_state_tokens_do_not_leak_across_matches();
         test_lifecycle_order_and_isolation_are_enforced();
+        test_batch_isolation_rejects_shared_instances();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

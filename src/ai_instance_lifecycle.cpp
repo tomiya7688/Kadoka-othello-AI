@@ -1,6 +1,8 @@
 #include "kadoka_othello/ai_instance_lifecycle.hpp"
 
+#include <set>
 #include <stdexcept>
+#include <vector>
 #include <utility>
 
 namespace kadoka::othello {
@@ -55,6 +57,18 @@ void AIInstanceLifecycle::require_current(const AIStateToken& token) const {
     }
     if (token.epoch != epoch_) {
         throw std::invalid_argument("state token is from an earlier match");
+    }
+}
+
+void check_batch_isolation(const std::vector<AIInstanceLifecycle>& instances) {
+    std::set<std::string> ids;
+    for (const AIInstanceLifecycle& instance : instances) {
+        if (instance.instance_id().empty()) {
+            throw std::invalid_argument("batch contains an AI instance without an id");
+        }
+        if (!ids.insert(instance.instance_id()).second) {
+            throw std::invalid_argument("batch shares one AI instance between matches: " + instance.instance_id());
+        }
     }
 }
 
