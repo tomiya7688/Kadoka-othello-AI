@@ -1,7 +1,11 @@
 #include "kadoka_othello/artifact_registry.hpp"
 
+#include <algorithm>
 #include <set>
+#include <sstream>
 #include <stdexcept>
+
+#include "kadoka_othello/json_reader.hpp"
 
 namespace kadoka::othello {
 
@@ -14,6 +18,7 @@ void ArtifactRegistry::add(const ArtifactEnvelope& envelope) {
         }
     }
     artifacts_.emplace(envelope.fingerprint, envelope);
+    order_.push_back(envelope.fingerprint);
 }
 
 const ArtifactEnvelope& ArtifactRegistry::get(const std::string& fingerprint) const {
@@ -61,6 +66,18 @@ void ArtifactRegistry::rollback_alias(const std::string& role) {
     found->second.pop_back();
 }
 
+std::vector<std::pair<std::string, std::string>> ArtifactRegistry::aliases_for_snapshot() const {
+    return {aliases_.begin(), aliases_.end()};
+}
+
+std::vector<ArtifactEnvelope> ArtifactRegistry::envelopes_in_order() const {
+    std::vector<ArtifactEnvelope> ordered;
+    for (const std::string& fingerprint : order_) {
+        ordered.push_back(artifacts_.at(fingerprint));
+    }
+    return ordered;
+}
+
 std::vector<std::string> ArtifactRegistry::retained_fingerprints() const {
     std::vector<std::string> roots;
     for (const auto& [role, fingerprint] : aliases_) {
@@ -100,9 +117,58 @@ std::vector<std::string> ArtifactRegistry::collect(const std::vector<std::string
     }
     std::vector<std::string> removed;
     for (const std::string& fingerprint : to_remove) {
-        if (artifacts_.erase(fingerprint) != 0) removed.push_back(fingerprint);
+        if (artifacts_.erase(fingerprint) != 0) {
+            removed.push_back(fingerprint);
+            order_.erase(std::find(order_.begin(), order_.end(), fingerprint));
+        }
     }
     return removed;
+}
+
+std::string registry_snapshot_text(const ArtifactRegistry& registry) {
+    // 役割の現在の指す先だけを、1 行目に書く。履歴は保存しない
+    std::string text = "{\"format\":\"kadoka.registry_snapshot.v1\",\"aliases\":{";
+    bool first = true;
+    for (const auto& [role, fingerprint] : registry.aliases_for_snapshot()) {
+        if (!first) text += ",";
+        first = false;
+        text += "\"" + role + "\":\"" + fingerprint + "\"";
+    }
+    text += "}}\n";
+    // 成果物は親が先に来る順に書く（読み直しで親が先に登録されるように）
+    for (const ArtifactEnvelope& envelope : registry.envelopes_in_order()) {
+        text += artifact_metadata_json(envelope, ArtifactProvenance{}) + "\n";
+    }
+    return text;
+}
+
+ArtifactRegistry load_registry_snapshot(const std::string& text) {
+    std::istringstream lines(text);
+    std::string header;
+    if (!std::getline(lines, header)) {
+        throw std::invalid_argument("registry snapshot is empty");
+    }
+    const JsonValue root = parse_json_strict(header);
+    const JsonValue* format = root.find("format");
+    const JsonValue* aliases = root.find("aliases");
+    if (root.kind != JsonValue::Kind::Object || format == nullptr || format->string != "kadoka.registry_snapshot.v1" ||
+        aliases == nullptr || aliases->kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("registry snapshot header is not recognized");
+    }
+    ArtifactRegistry registry;
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (line.empty()) continue;
+        // 記録の読み直しで fingerprint を照合してから登録する（親は add が未登録なら拒否する）
+        registry.add(parse_artifact_record_json(line).envelope);
+    }
+    for (const auto& [role, value] : aliases->object) {
+        if (value.kind != JsonValue::Kind::String) {
+            throw std::invalid_argument("registry snapshot alias must name a fingerprint");
+        }
+        registry.set_alias(role, value.string);
+    }
+    return registry;
 }
 
 }  // namespace kadoka::othello

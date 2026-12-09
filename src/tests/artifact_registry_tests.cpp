@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <algorithm>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 #include "kadoka_othello/artifact_fingerprint.hpp"
@@ -136,6 +138,39 @@ void test_collect_refuses_to_break_a_remaining_child() {
     KADOKA_REQUIRE(!registry.contains(old.fingerprint));
 }
 
+// 登録簿の保存と読み直しは、成果物と役割を戻し、改ざんと欠けた親を拒否する（#397・永続化）
+void test_registry_snapshot_round_trips_and_rejects_tampering() {
+    ArtifactRegistry registry;
+    const ArtifactEnvelope dataset = named("snap-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope model = named("snap-model", ArtifactType::Model, {ref(dataset)});
+    registry.add(dataset);
+    registry.add(model);
+    registry.set_alias("champion", model.fingerprint);
+    const std::string text = registry_snapshot_text(registry);
+
+    const ArtifactRegistry back = load_registry_snapshot(text);
+    KADOKA_REQUIRE(back.contains(model.fingerprint) && back.contains(dataset.fingerprint));
+    KADOKA_REQUIRE(back.alias("champion") == model.fingerprint);
+    KADOKA_REQUIRE(back.get(model.fingerprint).config_fingerprint == model.config_fingerprint);
+
+    // 成果物の記録を書き換えると、fingerprint の照合で拒否する
+    std::string forged = text;
+    const std::string marker = model.config_fingerprint;
+    forged.replace(forged.find(marker), marker.size(), fingerprint_bytes("forged"));
+    expect_invalid([&] { static_cast<void>(load_registry_snapshot(forged)); });
+    // 親（dataset）の記録を抜くと、子が未登録の親を持つので拒否する
+    std::string without_parent;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        // 記録の先頭が dataset の記録だけを抜く（モデルの親の一覧にある dataset とは区別する）
+        const std::string dataset_prefix = "{\"format\":\"kadoka.artifact_record.v1\",\"schema_id\":\"kadoka.test_artifact\",\"schema_version\":1,\"type\":\"dataset\"";
+        if (line.rfind(dataset_prefix, 0) != 0) without_parent += line + "\n";
+    }
+    KADOKA_REQUIRE(std::count(text.begin(), text.end(), '\n') - std::count(without_parent.begin(), without_parent.end(), '\n') == 1);
+    expect_invalid([&] { static_cast<void>(load_registry_snapshot(without_parent)); });
+}
+
 }  // namespace
 
 int main() {
@@ -145,6 +180,7 @@ int main() {
         test_retained_set_follows_aliases();
         test_collect_removes_only_unretained_candidates();
         test_collect_refuses_to_break_a_remaining_child();
+        test_registry_snapshot_round_trips_and_rejects_tampering();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

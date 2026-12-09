@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -89,6 +90,10 @@ public:
     */
     [[nodiscard]] std::vector<std::string> retained_fingerprints() const;
 
+    // 保存用の読み出し。役割は名前順、成果物は登録の順（親が先）で返す
+    [[nodiscard]] std::vector<std::pair<std::string, std::string>> aliases_for_snapshot() const;
+    [[nodiscard]] std::vector<ArtifactEnvelope> envelopes_in_order() const;
+
     /*
     {
       "責務": { "collect": "保持されていない成果物だけを登録簿から消す（削除方針・#397・#431）" },
@@ -107,8 +112,37 @@ public:
 
 private:
     std::map<std::string, ArtifactEnvelope> artifacts_;
+    std::vector<std::string> order_;
     std::map<std::string, std::string> aliases_;
     std::map<std::string, std::vector<std::string>> history_;
 };
+
+/*
+{
+  "責務": { "registry_snapshot_text": "登録簿の成果物と役割を、1行ずつの記録（JSON）にする。読み直しで照合できる（#397・永続化）" },
+  "処理": [
+    "1 行目は役割（alias）の一覧、以降は成果物の記録（artifact_metadata_json）を、登録の順（親が先）に書く",
+    "役割の指す先は fingerprint で書く。履歴は書かない（現在の参照だけを保存する）"
+  ],
+  "引数": { "registry": "保存する登録簿" },
+  "戻り値": { "string": "行で区切った記録" }
+}
+*/
+[[nodiscard]] std::string registry_snapshot_text(const ArtifactRegistry& registry);
+
+/*
+{
+  "責務": { "load_registry_snapshot": "registry_snapshot_text の記録から登録簿を作り直す。各成果物の内容と親を照合する（#397）" },
+  "処理": [
+    "各成果物の記録を parse_artifact_record_json で読み、fingerprint の照合を通す",
+    "親が先に現れることを確かめて、add で登録する",
+    "役割の記録は、登録済みの fingerprint を指す時だけ設定する"
+  ],
+  "引数": { "text": "registry_snapshot_text が書いた記録" },
+  "戻り値": { "ArtifactRegistry": "読み直した登録簿" },
+  "エラー": { "invalid_argument": "記録の形式、fingerprint の不一致、親の欠落、未登録の役割の指す先がある時" }
+}
+*/
+[[nodiscard]] ArtifactRegistry load_registry_snapshot(const std::string& text);
 
 }  // namespace kadoka::othello
