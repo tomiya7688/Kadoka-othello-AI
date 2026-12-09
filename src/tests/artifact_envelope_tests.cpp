@@ -429,6 +429,32 @@ void test_provenance_report_lists_the_lineage() {
     expect_invalid([&] { static_cast<void>(provenance_report(all, fingerprint_bytes("nope"))); });
 }
 
+constexpr const char* kGoldenSchemaV1Fingerprint = "fnv1a64:3a07e24be6eaf56d";
+
+// 固定の入力から作る envelope の fingerprint は固定値（golden）で、移行は元を変えない（#400）
+void test_golden_envelope_and_migration_preserves_source() {
+    ArtifactEnvelope source;
+    source.schema_id = "kadoka.golden";
+    source.schema_version = 1;
+    source.type = ArtifactType::Dataset;
+    source.code_fingerprint = "fnv1a64:0000000000000011";
+    source.config_fingerprint = "fnv1a64:0000000000000022";
+    source.rules_identity = "standard.v1";
+    source.board_size = 8;
+    source.fingerprint = compute_envelope_fingerprint(source);
+    // 固定値。schema の規則（対象の項目・並び・版）を変えたら、この値も変わるので更新が必要になる
+    KADOKA_REQUIRE(source.fingerprint == std::string(kGoldenSchemaV1Fingerprint));
+
+    // 移行は元を変えず、新しい版の fingerprint を持つ新しい成果物を作る
+    const ArtifactEnvelope migrated = migrate_envelope(source, 2, "kadoka.golden");
+    KADOKA_REQUIRE(source.schema_version == 1);
+    KADOKA_REQUIRE(source.fingerprint == std::string(kGoldenSchemaV1Fingerprint));
+    KADOKA_REQUIRE(migrated.fingerprint != source.fingerprint);
+    validate_envelope(migrated);
+    KADOKA_REQUIRE(migrated.parents.size() == 1);
+    KADOKA_REQUIRE(migrated.parents[0].fingerprint == source.fingerprint);
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -450,6 +476,7 @@ int main() {
         test_reader_rejects_unsupported_schema_versions();
         test_generation_chain_is_linear_and_acyclic();
         test_provenance_report_lists_the_lineage();
+        test_golden_envelope_and_migration_preserves_source();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

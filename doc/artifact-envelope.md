@@ -122,6 +122,11 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 - `artifact_metadata_json` は、envelope の全項目（schema・種類・fingerprint・3 つの fingerprint・規則・盤面・親の参照）と出所の情報を、1行の JSON（`kadoka.artifact_record.v1`）にします。空の項目は `null` です。
 - `parse_artifact_record_json` は、その JSON を読みます。読んだ内容から fingerprint を計算し直して照合するため、内容を書き換えた記録は拒否します。種類の名前が知らないもの、形式が違うもの、知らない項目（記録・親・出所のどこでも）も拒否します（fail-closed）。
 
+## 固定値と移行（#400）
+
+- 固定の入力から作る envelope の fingerprint（`fnv1a64:3a07e24be6eaf56d`）を golden として持ちます。schema の対象の項目・並び・版を変えると、この値が変わり、テストが失敗します。
+- 移行（`migrate_envelope`）は元の envelope を変えません。移行後は新しい版・新しい fingerprint で、元を唯一の親に持ちます。
+
 ## 旧形式からの変換
 
 - 種類の名前（`model`・`book`・`tree` など、`artifact_type_name` が返す snake_case）は `artifact_type_from_name` で種類に戻す。知らない名前は空になり、呼び出し側が拒否する。
