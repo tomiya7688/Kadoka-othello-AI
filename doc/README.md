@@ -24,6 +24,7 @@
 | [Advanced Model Pack](advanced-model-pack.md) | Advanced model の宣言（資源・区分・成果物）、登録と一覧、導入・検証・選択・benchmark・CI の設計と実装範囲（Parent #173） |
 | [Artifact Envelope](artifact-envelope.md) | （要約なし） |
 | [AI Instance Lifecycle](ai-instance-lifecycle.md) | AI の実体の段階と、対局ごとの状態の境界（#409） |
+| [Config Precedence](config-precedence.md) | 設定の鍵の規則・上書きの順序・同じ段の重複の拒否（#432） |
 | [Move Encoding](move-encoding.md) | policy の添字と手の位置の対応（盤面の大きさごと・#407） |
 | [Input Contract](input-contract.md) | モデルの入力契約と、学習と実行の drift の検査（#406） |
 | [Build](build.md) | （要約なし） |
