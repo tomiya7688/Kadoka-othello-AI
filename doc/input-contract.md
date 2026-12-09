@@ -38,6 +38,12 @@
 - 読み込み（`load_artifact`）は、ファイルの項目から契約を組み立て直し、(1) 記録された fingerprint と内容が一致すること、(2) 実行時の契約（この実装が読む入力）と一致することを確かめます。どちらかが違えば拒否します。
 - manifest の sha256 は別に検査されるため、契約を書き換えた場合は manifest を作り直しても、この照合で拒否されます。
 
+## 記録の入力契約の照合（ModelRecord）
+
+- `check_record_input_contract` は、ModelRecord が記録した入力契約の名前・手の表現・盤面の一辺が、実行時の契約と一致するかを確かめます。
+- 違う項目があれば、どの項目かを含めて拒否します。入力の長さと視点は記録に入らないため、照合しません。
+- 記録を学習に使う前に、この照合で契約の食い違いを止めます（#406）。
+
 ## 回帰検査（simple_learning）
 
 - 色の入れ替え: 盤面の黒と白を入れ替え、手番も入れ替えて符号化すると、入力と合法性マスクが同じになることを確かめます（視点は手番側）。
@@ -47,4 +53,4 @@
 ## 未対応
 
 - Mine・Defense・Evaluate Learning・Simple Learning の他の artifact への適用は後続です（#406）。
-- model_record の入力契約（`ModelRecordIdentity::input_contract`）を、この型へ置き換える作業は後続です。
+- ModelRecord の入力契約の文字列（`ModelRecordIdentity::input_contract`）を、この型へ置き換える作業は後続です。照合は `check_record_input_contract` で行います。

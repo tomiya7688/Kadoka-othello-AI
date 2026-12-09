@@ -389,6 +389,31 @@ void test_training_run_envelope_follows_run_content() {
     expect_invalid_argument([&] { static_cast<void>(make_training_run_envelope(metadata, "bad", {})); });
 }
 
+// 記録の入力契約・手の表現・盤面が実行時と一致する時だけ通す（#406）
+void test_record_input_contract_must_match_runtime() {
+    const ModelRecord record = sample_model_record();  // 4x4・core_state・row_col
+    InputContract runtime;
+    runtime.name = "kadoka.core_state.v1";
+    runtime.board_size = 4;
+    runtime.input_size = 16;
+    runtime.move_encoding = "kadoka.move.row_col.v1";
+    runtime.perspective = "side_to_move";
+    check_record_input_contract(record, runtime);
+
+    InputContract bigger = runtime;
+    bigger.board_size = 8;
+    expect_invalid_argument([&] { check_record_input_contract(record, bigger); });
+    InputContract other_move = runtime;
+    other_move.move_encoding = "kadoka.move.index.v1";
+    expect_invalid_argument([&] { check_record_input_contract(record, other_move); });
+    InputContract other_name = runtime;
+    other_name.name = "kadoka.other.v1";
+    expect_invalid_argument([&] { check_record_input_contract(record, other_name); });
+    InputContract broken = runtime;
+    broken.input_size = 0;
+    expect_invalid_argument([&] { check_record_input_contract(record, broken); });
+}
+
 }  // namespace
 
 int main() {
@@ -410,6 +435,7 @@ int main() {
         test_records_in_a_dataset_share_one_ruleset();
         test_opening_book_envelope_follows_table_and_rules();
         test_training_run_envelope_follows_run_content();
+        test_record_input_contract_must_match_runtime();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

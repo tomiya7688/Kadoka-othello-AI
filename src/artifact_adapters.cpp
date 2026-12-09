@@ -418,4 +418,19 @@ ArtifactEnvelope make_training_run_envelope(
     return envelope;
 }
 
+void check_record_input_contract(const ModelRecord& record, const InputContract& runtime) {
+    validate_input_contract(runtime);
+    if (record.identity.input_contract != runtime.name) {
+        throw std::invalid_argument("model record input contract differs: " + record.identity.input_contract +
+                                    " and " + runtime.name);
+    }
+    if (record.identity.move_encoding != runtime.move_encoding) {
+        throw std::invalid_argument("model record move encoding differs: " + record.identity.move_encoding +
+                                    " and " + runtime.move_encoding);
+    }
+    if (record.board_size != runtime.board_size) {
+        throw std::invalid_argument("model record board size differs from the runtime input contract");
+    }
+}
+
 }  // namespace kadoka::othello

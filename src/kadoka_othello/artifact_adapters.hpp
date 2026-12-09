@@ -6,6 +6,7 @@
 #include "kadoka_othello/artifact_envelope.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/dataset_pool.hpp"
+#include "kadoka_othello/input_contract.hpp"
 #include "kadoka_othello/model_data.hpp"
 #include "kadoka_othello/opening_book.hpp"
 #include "kadoka_othello/promotion.hpp"
@@ -155,6 +156,25 @@ namespace kadoka::othello {
 }
 */
 void check_records_share_ruleset(const std::vector<ModelRecord>& records);
+
+/*
+{
+  "責務": { "check_record_input_contract": "ModelRecord が記録した入力契約・手の表現・盤面の大きさが、実行時の入力契約と一致することを確かめる（#406）" },
+  "処理": [
+    "記録の identity の input_contract と、実行時の契約の name が同じであること",
+    "記録の identity の move_encoding と、実行時の契約の move_encoding が同じであること",
+    "記録の盤面の一辺と、実行時の契約の board_size が同じであること",
+    "違えば、どの項目が違うかを含めて拒否する（記録と実行の drift を黙って通さない）"
+  ],
+  "引数": {
+    "record": "確かめる ModelRecord",
+    "runtime": "実行時に読む入力契約（validate_input_contract で確かめる）"
+  },
+  "エラー": { "invalid_argument": "どれかの項目が違う時、または契約が不正な時" },
+  "補足": ["入力の長さ（input_size）と視点は、記録に入らないため照合しない"]
+}
+*/
+void check_record_input_contract(const ModelRecord& record, const InputContract& runtime);
 
 /*
 {
