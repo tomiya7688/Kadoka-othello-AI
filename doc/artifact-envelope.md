@@ -168,6 +168,9 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 | Book（定石の表） | 完了 | `make_opening_book_envelope`。config_fingerprint に表の fingerprint、規則と盤面は表から。親は呼び出し側が渡す（#399） |
 | TrainingRun（simple_learning の学習 run） | 完了 | `make_training_run_envelope`。config_fingerprint は `training_run_fingerprint`（モデル・seed・件数・更新数・trainer の版・run の fingerprint）。親は学習に使った Dataset など（#399） |
 | League 対局記録 | 完了 | `make_league_game_envelope`。内容の fingerprint（`league_game_fingerprint`）を config_fingerprint に入れ、親は両参加者と metrics_ref。種類は league_evaluation（`doc/ai-league.md`） |
+| Relabel（再ラベルの手順） | 完了 | `make_relabel_recipe_envelope`。種類は dataset_recipe。結果に影響する設定だけを同一性に含める（#399） |
+| FullEngine（フルエンジン） | 完了 | `make_full_engine_envelope`。識別名・版・パッケージ・設定・規則と盤面の fingerprint。親に元の AI パッケージを必ず持つ（#399） |
+| ModelPack（モデルパック） | 完了 | `make_model_pack_envelope`。正規の宣言（`serialize_model_pack_manifest`）から fingerprint を作る（#397） |
 | League 指標 | 完了 | `LeagueGameRecord::metrics_ref` は共有の `ArtifactRef` を使う。種類は `artifact_type_name` の名前で書き、読み込みで種類と fingerprint の形式を検査する（`LeagueMetricsRef` は削除）（#447・#457） |
 
 ## 完了の範囲（#457）
@@ -175,7 +178,7 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 - `RulesetIdentity` の型化（完了: `ruleset_identity_text` で `standard.v1` の形の文字列にする。envelope の `rules_identity` はこの形を使う）。
 - `LeagueMetricsRef` の `ArtifactRef` への統合（完了）。
 - League の対局記録は `make_league_game_envelope` で envelope にする（#447）。
-- Relabel・Engine の adapter は未実装（#399）。
+- 上の表の adapter（Dataset・Relabel・Training・Model・Book・FullEngine・ModelPack・League・Decision）は、いずれも envelope を作り、テストで確かめている。
 
 ## データの役割と隔離（#383）
 
