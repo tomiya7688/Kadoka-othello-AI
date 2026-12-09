@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -72,6 +73,25 @@ struct ResolvedConfigValue {
   "戻り値": { "vector<string>": "1 行ずつの設定。空なら空の並び" }
 }
 */
+/*
+{
+  "責務": { "resolve_config_strict": "宣言された鍵の集合だけを受け入れて設定を解決する。知らない鍵は既定値で埋めず拒否する（#432・unknown key policy）" },
+  "処理": [
+    "各段の鍵が known_keys に含まれることを確かめる（含まなければ拒否する）",
+    "その後は resolve_config と同じ規則で解決する"
+  ],
+  "引数": {
+    "layers": "前から順に並べた段",
+    "known_keys": "宣言された鍵の集合"
+  },
+  "戻り値": { "map<string, ResolvedConfigValue>": "解決後の設定" },
+  "エラー": { "invalid_argument": "宣言されていない鍵がある時、または resolve_config と同じ理由" }
+}
+*/
+[[nodiscard]] std::map<std::string, ResolvedConfigValue> resolve_config_strict(
+    const std::vector<ConfigLayer>& layers,
+    const std::set<std::string>& known_keys);
+
 [[nodiscard]] std::vector<std::string> dump_effective_config(
     const std::map<std::string, ResolvedConfigValue>& resolved);
 

@@ -1,4 +1,5 @@
 #include <iostream>
+#include <set>
 #include <stdexcept>
 
 #include "kadoka_othello/config_layers.hpp"
@@ -68,6 +69,16 @@ void test_effective_config_dump_and_fingerprint() {
     KADOKA_REQUIRE(effective_config_fingerprint(changed) != expected);
 }
 
+// 宣言されていない鍵は、どの段にあっても拒否する（#432）
+void test_strict_resolution_rejects_undeclared_keys() {
+    const std::set<std::string> declared{"search.depth", "search.budget_ms"};
+    const auto ok = resolve_config_strict({{"defaults", {{"search.depth", "8"}}}}, declared);
+    KADOKA_REQUIRE(ok.at("search.depth").value == "8");
+    expect_invalid([&] {
+        static_cast<void>(resolve_config_strict({{"override", {{"search.typo", "8"}}}}, declared));
+    });
+}
+
 }  // namespace
 
 int main() {
@@ -75,6 +86,7 @@ int main() {
         test_later_layers_win_and_keep_their_source();
         test_conflicts_and_bad_keys_are_rejected();
         test_effective_config_dump_and_fingerprint();
+        test_strict_resolution_rejects_undeclared_keys();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

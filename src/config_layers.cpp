@@ -58,4 +58,17 @@ std::string effective_config_fingerprint(const std::map<std::string, ResolvedCon
     return fingerprint_bytes("kadoka.effective_config.v1\n" + text);
 }
 
+std::map<std::string, ResolvedConfigValue> resolve_config_strict(
+    const std::vector<ConfigLayer>& layers,
+    const std::set<std::string>& known_keys) {
+    for (const ConfigLayer& layer : layers) {
+        for (const ConfigEntry& entry : layer.entries) {
+            if (known_keys.count(entry.key) == 0) {
+                throw std::invalid_argument("config key is not declared: " + entry.key);
+            }
+        }
+    }
+    return resolve_config(layers);
+}
+
 }  // namespace kadoka::othello
