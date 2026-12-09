@@ -1,5 +1,7 @@
 #include "kadoka_othello/metric_registry.hpp"
 
+#include <cmath>
+#include <sstream>
 #include <stdexcept>
 
 namespace kadoka::othello {
@@ -82,6 +84,28 @@ std::optional<MetricDescriptor> league_metric_for_field(const std::string& field
         if (metric.name == field) return metric;
     }
     return std::nullopt;
+}
+
+std::vector<std::string> metric_report_lines(
+    const std::vector<MetricReading>& readings,
+    bool same_family) {
+    std::vector<std::string> lines;
+    std::vector<MetricDescriptor> reported;
+    for (const MetricReading& reading : readings) {
+        validate_metric_descriptor(reading.descriptor);
+        if (!std::isfinite(reading.value) || reading.value < 0.0) {
+            throw std::invalid_argument("metric reading must be finite and non-negative: " +
+                                        metric_key(reading.descriptor));
+        }
+        std::ostringstream line;
+        line << metric_key(reading.descriptor) << " = " << reading.value << " " << reading.descriptor.unit;
+        lines.push_back(line.str());
+        reported.push_back(reading.descriptor);
+    }
+    for (const std::string& warning : comparison_warnings(reported, same_family)) {
+        lines.push_back(warning);
+    }
+    return lines;
 }
 
 }  // namespace kadoka::othello

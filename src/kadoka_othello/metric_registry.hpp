@@ -103,4 +103,38 @@ void validate_metric_descriptor(const MetricDescriptor& descriptor);
 */
 [[nodiscard]] std::optional<MetricDescriptor> league_metric_for_field(const std::string& field);
 
+/*
+{
+  "責務": { "MetricReading": "指標の1つの測定値（登録簿の指標と、その値）（#413）" },
+  "フィールド": {
+    "descriptor": "測定した指標",
+    "value": "測定値。有限で 0 以上であること（負・NaN・Inf は拒否する）"
+  }
+}
+*/
+struct MetricReading {
+    MetricDescriptor descriptor;
+    double value{0.0};
+};
+
+/*
+{
+  "責務": { "metric_report_lines": "測定値を、単位と警告つきの報告の行にする（#413・report の単位と警告）" },
+  "処理": [
+    "各測定値を確かめる（有限で 0 以上、指標の宣言が正しいこと）",
+    "各行は '識別子 = 値 単位' の形で書く",
+    "家族をまたぐ比較の警告（comparison_warnings）を、行の後ろに続けて書く"
+  ],
+  "引数": {
+    "readings": "報告する測定値の並び",
+    "same_family": "測定値が同じ探索の家族から来たか"
+  },
+  "戻り値": { "vector<string>": "報告の行" },
+  "エラー": { "invalid_argument": "値が負・NaN・Inf の時、または指標の宣言が不正な時" }
+}
+*/
+[[nodiscard]] std::vector<std::string> metric_report_lines(
+    const std::vector<MetricReading>& readings,
+    bool same_family);
+
 }  // namespace kadoka::othello

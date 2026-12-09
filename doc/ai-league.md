@@ -470,6 +470,7 @@ AI の指標は `MetricDescriptor`（名前空間・名前・単位・版・家�
 - `comparability_problem` は、2 つの指標の値を比べてよいかを判定します。名前・単位・版が違う時と、家族をまたぐ比較が許されない時は、理由を返します。report は、この理由を警告として出します。
 - `comparison_warnings` は、家族をまたぐ比較で使えない指標ごとに、警告の文字列を返します。report はこの警告を載せます。
 - `make_benchmark_envelope` は、ベンチマークの結果が報告する指標の登録（鍵・単位・版）から Benchmark の envelope を作ります。指標の単位や版が変われば、ベンチマークの同一性も変わります（#413）。
+- `metric_report_lines` は、測定値を「識別子 = 値 単位」の行にします。家族をまたぐ比較の警告は、行の後ろに続けます。値は有限で 0 以上でなければ拒否します（#413）。
 - `league_metric_for_field` は、リーグの対局記録の項目名（例: `total_ai_think_us`）から、登録簿の指標を引きます。
 
 `parse_league_game_record` は v1 と v2 の両方を読みます。

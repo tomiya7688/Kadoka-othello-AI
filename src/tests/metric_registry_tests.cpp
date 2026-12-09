@@ -1,3 +1,4 @@
+#include <cmath>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -87,6 +88,23 @@ void test_league_fields_map_to_registry() {
     }
 }
 
+// 報告の行は単位を含み、家族をまたぐ比較の警告を続け、負・NaN・Inf の値は拒否する（#413）
+void test_metric_report_lines_carry_units_and_warnings() {
+    const MetricReading think{MetricDescriptor{"ai.time", "total_ai_think_us", "us", 1, true}, 1500.0};
+    const MetricReading nodes{MetricDescriptor{"ai.search", "total_nodes", "nodes", 1, false}, 42.0};
+    const std::vector<std::string> same = metric_report_lines({think, nodes}, true);
+    KADOKA_REQUIRE(same.size() == 2);
+    KADOKA_REQUIRE(same[0].find("us") != std::string::npos);
+    const std::vector<std::string> across = metric_report_lines({think, nodes}, false);
+    KADOKA_REQUIRE(across.size() == 3);
+    KADOKA_REQUIRE(across[2].find("warning") != std::string::npos);
+    MetricReading broken = think;
+    broken.value = std::nan("");
+    expect_invalid([&] { static_cast<void>(metric_report_lines({broken}, true)); });
+    broken.value = -1.0;
+    expect_invalid([&] { static_cast<void>(metric_report_lines({broken}, true)); });
+}
+
 }  // namespace
 
 int main() {
@@ -97,6 +115,7 @@ int main() {
         test_descriptor_rules_are_enforced();
         test_cross_family_warnings_name_each_metric();
         test_league_fields_map_to_registry();
+        test_metric_report_lines_carry_units_and_warnings();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
