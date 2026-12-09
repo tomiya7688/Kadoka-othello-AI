@@ -534,6 +534,25 @@ void test_hardware_differences_are_warnings() {
     expect_invalid_argument([&] { require_environment_match(base, other_compiler); });
 }
 
+// fast profile の昇格は環境の一致を要求し、それ以外は違いを警告にする（#402）
+void test_fast_profile_requires_matching_environment() {
+    ExecutionEnvironment base;
+    base.os = "linux-6";
+    base.arch = "x86_64";
+    base.compiler = "gcc-13";
+    base.build_type = "Release";
+    base.cpu_model = "model-a";
+    base.logical_cpus = 4;
+    ExecutionEnvironment faster = base;
+    faster.cpu_model = "model-b";
+    // 一致する fast profile は通る
+    KADOKA_REQUIRE(check_fast_profile_promotion(base, base, true).empty());
+    // 違う fast profile は拒否する
+    expect_invalid_argument([&] { static_cast<void>(check_fast_profile_promotion(base, faster, true)); });
+    // fast profile でない昇格は、違いを警告として返す
+    KADOKA_REQUIRE(check_fast_profile_promotion(base, faster, false).size() == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -557,6 +576,7 @@ int main() {
         test_promotion_publishes_only_the_evaluated_candidate();
         test_execution_environment_identity();
         test_hardware_differences_are_warnings();
+        test_fast_profile_requires_matching_environment();
         test_training_run_envelope_follows_run_content();
         test_record_input_contract_must_match_runtime();
         test_record_to_training_example_keeps_ruleset();

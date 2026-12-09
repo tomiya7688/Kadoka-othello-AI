@@ -555,4 +555,16 @@ std::vector<std::string> environment_warnings(
     return warnings;
 }
 
+std::vector<std::string> check_fast_profile_promotion(
+    const ExecutionEnvironment& expected,
+    const ExecutionEnvironment& actual,
+    bool fast_profile) {
+    if (fast_profile) {
+        // fast profile の昇格は、ハードウェアも含めて一致が必要。違えば拒否する
+        require_environment_match(expected, actual);
+        return {};
+    }
+    return environment_warnings(expected, actual);
+}
+
 }  // namespace kadoka::othello

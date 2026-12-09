@@ -327,6 +327,27 @@ void require_environment_match(const ExecutionEnvironment& expected, const Execu
 
 /*
 {
+  "責務": { "check_fast_profile_promotion": "fast profile での昇格は実行環境の一致を要求し、それ以外の昇格は違いを警告として返す（#402）" },
+  "処理": [
+    "fast_profile が true なら require_environment_match で一致を確かめる（違えば拒否する）",
+    "fast_profile が false なら、違いを environment_warnings の警告として返す"
+  ],
+  "引数": {
+    "expected": "昇格の基準になる実行環境",
+    "actual": "昇格の結果を出した実行環境",
+    "fast_profile": "fast profile での昇格かどうか"
+  },
+  "戻り値": { "vector<string>": "警告の並び（fast profile では空）" },
+  "エラー": { "invalid_argument": "fast profile で実行環境が一致しない時" }
+}
+*/
+[[nodiscard]] std::vector<std::string> check_fast_profile_promotion(
+    const ExecutionEnvironment& expected,
+    const ExecutionEnvironment& actual,
+    bool fast_profile);
+
+/*
+{
   "責務": { "make_opening_book_envelope": "定石の表から Book の ArtifactEnvelope を作る（#399）" },
   "処理": [
     "config_fingerprint は表の fingerprint（内容と規則から作られる）を使う",
