@@ -122,7 +122,24 @@ std::vector<std::string> ArtifactRegistry::retained_fingerprints() const {
         all.push_back(envelope);
     }
     if (roots.empty()) return {};
-    const std::set<std::string> kept = protected_artifacts(all, roots);
+    std::set<std::string> kept = protected_artifacts(all, roots);
+    // 保持される成果物を評価した昇格の判定は、その根拠として一緒に残す（判定の依存を保護する・#431）
+    bool grew = true;
+    while (grew) {
+        grew = false;
+        for (const ArtifactEnvelope& envelope : all) {
+            if (envelope.type != ArtifactType::PromotionDecision || kept.count(envelope.fingerprint) != 0) continue;
+            for (const ArtifactRef& parent : envelope.parents) {
+                if (kept.count(parent.fingerprint) != 0) {
+                    for (const std::string& evidence : protected_artifacts(all, {envelope.fingerprint})) {
+                        kept.insert(evidence);
+                    }
+                    grew = true;
+                    break;
+                }
+            }
+        }
+    }
     return {kept.begin(), kept.end()};
 }
 

@@ -277,6 +277,28 @@ void test_deletion_audit_record() {
     expect_invalid([] { static_cast<void>(deletion_audit_json({"x"}, "superseded", "yesterday")); });
 }
 
+// 保持される成果物を評価した昇格の判定は、根拠として一緒に保持される（#431）
+void test_promotion_decision_is_retained_as_evidence() {
+    ArtifactRegistry registry;
+    const ArtifactEnvelope dataset = named("evd-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope champion = named("evd-champion", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope rival = named("evd-rival", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope decision = make_promotion_decision_envelope(
+        PromotionDecision{}, fingerprint_bytes("code"), RulesetIdentity{GameVariant::Standard, 1},
+        {ref(champion), ref(rival)});
+    // other は、残る成果物のどれにも評価されていない。その判定は根拠として残らない
+    const ArtifactEnvelope other = named("evd-other", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope unrelated = named("evd-unrelated", ArtifactType::PromotionDecision, {ref(other)});
+    for (const ArtifactEnvelope* envelope : {&dataset, &champion, &rival, &other}) registry.add(*envelope);
+    registry.add(decision);
+    registry.add(unrelated);
+    registry.set_alias("champion", champion.fingerprint);
+    const std::vector<std::string> retained = registry.retained_fingerprints();
+    KADOKA_REQUIRE(std::find(retained.begin(), retained.end(), decision.fingerprint) != retained.end());
+    KADOKA_REQUIRE(std::find(retained.begin(), retained.end(), unrelated.fingerprint) == retained.end());
+    KADOKA_REQUIRE(std::find(retained.begin(), retained.end(), other.fingerprint) == retained.end());
+}
+
 }  // namespace
 
 int main() {
@@ -291,6 +313,7 @@ int main() {
         test_rollback_targets_and_pins_are_protected();
         test_bundle_alias_switch_is_all_or_nothing();
         test_deletion_audit_record();
+        test_promotion_decision_is_retained_as_evidence();
         test_record_environment_must_match();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
