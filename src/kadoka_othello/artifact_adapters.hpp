@@ -9,6 +9,7 @@
 #include "kadoka_othello/model_data.hpp"
 #include "kadoka_othello/opening_book.hpp"
 #include "kadoka_othello/promotion.hpp"
+#include "simple_learning/artifact.hpp"
 
 namespace kadoka::othello {
 
@@ -174,6 +175,41 @@ void check_records_share_ruleset(const std::vector<ModelRecord>& records);
 */
 [[nodiscard]] ArtifactEnvelope make_opening_book_envelope(
     const opening::OpeningBook& book,
+    const std::string& code_fingerprint,
+    const std::vector<ArtifactRef>& parents);
+
+/*
+{
+  "責務": { "training_run_fingerprint": "学習 run の意味のある内容（モデル・seed・件数・更新数・trainer の版・run の fingerprint）から fingerprint を作る（#399）" },
+  "処理": [
+    "run_id と run_fingerprint が空なら未設定として書く",
+    "学習の結果に影響する項目だけを含める。作成日時などの表示用の項目は持たない"
+  ],
+  "引数": { "metadata": "学習 run の metadata" },
+  "戻り値": { "string": "fnv1a64:<16桁>" }
+}
+*/
+[[nodiscard]] std::string training_run_fingerprint(const simple_learning::ArtifactMetadata& metadata);
+
+/*
+{
+  "責務": { "make_training_run_envelope": "学習 run の metadata から TrainingRun の ArtifactEnvelope を作る（#399）" },
+  "処理": [
+    "config_fingerprint は training_run_fingerprint の結果を使う",
+    "board_size は simple_learning の盤面（10 のみ）、rules_identity は standard.v1 にする",
+    "親は学習に使った Dataset などの参照。compute_envelope_fingerprint で fingerprint を計算する"
+  ],
+  "引数": {
+    "metadata": "学習 run の metadata",
+    "code_fingerprint": "学習に使ったコードの fingerprint（空は不可）",
+    "parents": "学習に使った成果物の参照（Dataset など）"
+  },
+  "戻り値": { "ArtifactEnvelope": "TrainingRun の envelope" },
+  "エラー": { "invalid_argument": "code_fingerprint・親の形式が不正な時" }
+}
+*/
+[[nodiscard]] ArtifactEnvelope make_training_run_envelope(
+    const simple_learning::ArtifactMetadata& metadata,
     const std::string& code_fingerprint,
     const std::vector<ArtifactRef>& parents);
 

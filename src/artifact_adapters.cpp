@@ -384,4 +384,38 @@ ArtifactEnvelope make_opening_book_envelope(
     return envelope;
 }
 
+std::string training_run_fingerprint(const simple_learning::ArtifactMetadata& metadata) {
+    if (metadata.model_id.empty()) {
+        throw std::invalid_argument("training run requires a model_id");
+    }
+    std::string text;
+    text += field("model_id", metadata.model_id);
+    text += field("init_seed", std::to_string(metadata.init_seed));
+    text += field("training_seed", std::to_string(metadata.training_seed));
+    text += field("training_examples", std::to_string(metadata.training_examples));
+    text += field("training_updates", std::to_string(metadata.training_updates));
+    text += field("trainer_version", metadata.trainer_version);
+    text += field("run_id", metadata.run_id);
+    text += field("run_fingerprint", metadata.run_fingerprint);
+    return fingerprint_bytes("kadoka.training_run.config.v1\n" + text);
+}
+
+ArtifactEnvelope make_training_run_envelope(
+    const simple_learning::ArtifactMetadata& metadata,
+    const std::string& code_fingerprint,
+    const std::vector<ArtifactRef>& parents) {
+    require_fingerprint(code_fingerprint, "code_fingerprint");
+    ArtifactEnvelope envelope;
+    envelope.schema_id = "kadoka.simple_learning.training_run";
+    envelope.schema_version = 1;
+    envelope.type = ArtifactType::TrainingRun;
+    envelope.parents = parents;
+    envelope.code_fingerprint = code_fingerprint;
+    envelope.config_fingerprint = training_run_fingerprint(metadata);
+    envelope.rules_identity = ruleset_identity_text(RulesetIdentity{GameVariant::Standard, 1});
+    envelope.board_size = simple_learning::kBoardSize10;
+    envelope.fingerprint = compute_envelope_fingerprint(envelope);
+    return envelope;
+}
+
 }  // namespace kadoka::othello

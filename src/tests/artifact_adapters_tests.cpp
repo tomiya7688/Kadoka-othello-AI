@@ -361,6 +361,34 @@ void test_opening_book_envelope_follows_table_and_rules() {
     expect_invalid_argument([&] { static_cast<void>(make_opening_book_envelope(standard, "bad", {})); });
 }
 
+// 学習 run の envelope は、学習の結果に影響する項目で fingerprint が決まる（#399）
+void test_training_run_envelope_follows_run_content() {
+    simple_learning::ArtifactMetadata metadata;
+    metadata.model_id = "run-model";
+    metadata.init_seed = 7;
+    metadata.training_seed = 8;
+    metadata.training_examples = 100;
+    metadata.training_updates = 20;
+    metadata.trainer_version = "trainer.v1";
+    const ArtifactEnvelope envelope =
+        make_training_run_envelope(metadata, fingerprint_bytes("train-code"), {model_ref("dataset")});
+    validate_envelope(envelope);
+    KADOKA_REQUIRE(envelope.type == ArtifactType::TrainingRun);
+    KADOKA_REQUIRE(envelope.board_size.value_or(0) == 10);
+    KADOKA_REQUIRE(envelope.config_fingerprint == training_run_fingerprint(metadata));
+
+    simple_learning::ArtifactMetadata more = metadata;
+    more.training_updates = 21;
+    KADOKA_REQUIRE(training_run_fingerprint(more) != training_run_fingerprint(metadata));
+    KADOKA_REQUIRE(make_training_run_envelope(more, fingerprint_bytes("train-code"), {model_ref("dataset")}).fingerprint !=
+                   envelope.fingerprint);
+
+    simple_learning::ArtifactMetadata unnamed = metadata;
+    unnamed.model_id.clear();
+    expect_invalid_argument([&] { static_cast<void>(training_run_fingerprint(unnamed)); });
+    expect_invalid_argument([&] { static_cast<void>(make_training_run_envelope(metadata, "bad", {})); });
+}
+
 }  // namespace
 
 int main() {
@@ -381,6 +409,7 @@ int main() {
         test_model_record_envelope_rejects_duplicate_model_parent();
         test_records_in_a_dataset_share_one_ruleset();
         test_opening_book_envelope_follows_table_and_rules();
+        test_training_run_envelope_follows_run_content();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
