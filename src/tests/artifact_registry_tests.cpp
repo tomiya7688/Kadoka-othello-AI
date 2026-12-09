@@ -6,6 +6,7 @@
 
 #include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/artifact_registry.hpp"
+#include "kadoka_othello/league_resolution.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -171,6 +172,32 @@ void test_registry_snapshot_round_trips_and_rejects_tampering() {
     expect_invalid([&] { static_cast<void>(load_registry_snapshot(without_parent)); });
 }
 
+// 過去の対局記録の参加者と metrics は、登録簿の成果物として辿れる。欠けた参照は報告する（#397）
+void test_league_record_references_resolve_to_artifacts() {
+    ArtifactRegistry registry;
+    const ArtifactEnvelope black = named("res-black", ArtifactType::AIPackage);
+    const ArtifactEnvelope white = named("res-white", ArtifactType::AIPackage);
+    registry.add(black);
+    registry.add(white);
+    LeagueGameRecord record;
+    record.schema_version = 2;
+    record.black_participant_fingerprint = black.fingerprint;
+    record.white_participant_fingerprint = white.fingerprint;
+    KADOKA_REQUIRE(resolve_league_references(registry, record).size() == 2);
+
+    // metrics を登録すると、3 つ目として解決される。空の参照は解決しない
+    const ArtifactEnvelope metrics = named("res-metrics", ArtifactType::LeagueEvaluation, {ref(black)});
+    registry.add(metrics);
+    record.metrics_ref = ArtifactRef{ArtifactType::LeagueEvaluation, metrics.fingerprint, std::nullopt};
+    KADOKA_REQUIRE(resolve_league_references(registry, record).size() == 3);
+    record.white_participant_fingerprint.clear();
+    KADOKA_REQUIRE(resolve_league_references(registry, record).size() == 2);
+
+    // 登録されていない metrics は、黙って省かず拒否する
+    record.metrics_ref = ArtifactRef{ArtifactType::LeagueEvaluation, fingerprint_bytes("absent"), std::nullopt};
+    expect_invalid([&] { static_cast<void>(resolve_league_references(registry, record)); });
+}
+
 }  // namespace
 
 int main() {
@@ -181,6 +208,7 @@ int main() {
         test_collect_removes_only_unretained_candidates();
         test_collect_refuses_to_break_a_remaining_child();
         test_registry_snapshot_round_trips_and_rejects_tampering();
+        test_league_record_references_resolve_to_artifacts();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -98,6 +98,7 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 - 役割は登録済みの fingerprint だけを指します。切り替えは `set_alias` の1回で、直前の指す先を履歴に残します。
 - `rollback_alias` は、役割を1つ前の fingerprint へ戻します。成果物の内容は変えません。
 - `retained_fingerprints` は、役割が指す成果物とその系譜を返します。回収の候補を決める時の保持方針（#431）に使います。
+- `resolve_league_references`（`src/kadoka_othello/league_resolution.hpp`）は、過去の対局記録の参加者と metrics の参照を、登録簿の成果物として辿ります。登録の無い参照は、黙って省かず拒否します。登録簿の基盤のヘッダは league に依存しないため、この関数は別のヘッダに置きます。
 - `registry_snapshot_text` は、登録簿を保存用の行の並びにします（1 行目は役割の現在の指す先、以降は成果物の記録を親が先の順で）。`load_registry_snapshot` は、各記録を fingerprint で照合して登録し直します。親が欠けた記録や、改ざんされた記録は拒否します。
 
 ## 削除の方針（#397・#431）

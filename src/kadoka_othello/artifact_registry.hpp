@@ -145,4 +145,5 @@ private:
 */
 [[nodiscard]] ArtifactRegistry load_registry_snapshot(const std::string& text);
 
+
 }  // namespace kadoka::othello

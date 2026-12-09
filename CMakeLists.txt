@@ -44,6 +44,7 @@ add_library(kadoka_othello_runtime
     src/ai_instance_lifecycle.cpp
     src/config_layers.cpp
     src/artifact_registry.cpp
+    src/league_resolution.cpp
     src/artifact_generation.cpp
     src/core_state.cpp
     src/game_record.cpp
