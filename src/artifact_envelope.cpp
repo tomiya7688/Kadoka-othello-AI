@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "kadoka_othello/artifact_fingerprint.hpp"
+#include "kadoka_othello/json_reader.hpp"
 
 namespace kadoka::othello {
 
@@ -333,10 +334,17 @@ std::string artifact_metadata_json(
     const ArtifactEnvelope& envelope,
     const ArtifactProvenance& provenance) {
     validate_provenance(provenance);
-    std::string out = "{\"schema_id\":" + json_text(envelope.schema_id) +
+    std::string out = "{\"format\":\"kadoka.artifact_record.v1\"" +
+                      std::string(",\"schema_id\":") + json_text(envelope.schema_id) +
                       ",\"schema_version\":" + std::to_string(envelope.schema_version) +
                       ",\"type\":" + json_text(std::string(artifact_type_name(envelope.type))) +
-                      ",\"fingerprint\":" + json_text(envelope.fingerprint) + ",\"parents\":[";
+                      ",\"fingerprint\":" + json_text(envelope.fingerprint) +
+                      ",\"code_fingerprint\":" + json_optional_text(envelope.code_fingerprint) +
+                      ",\"config_fingerprint\":" + json_optional_text(envelope.config_fingerprint) +
+                      ",\"rules_identity\":" + json_optional_text(envelope.rules_identity) +
+                      ",\"board_size\":" +
+                      (envelope.board_size ? std::to_string(*envelope.board_size) : std::string("null")) +
+                      ",\"parents\":[";
     for (std::size_t i = 0; i < envelope.parents.size(); ++i) {
         const ArtifactRef& parent = envelope.parents[i];
         if (i > 0) out += ",";
@@ -378,6 +386,108 @@ void require_lineage_types(
         names += std::string(artifact_type_name(type));
     }
     throw std::invalid_argument("artifact lineage is missing required types: " + names);
+}
+
+
+namespace {
+
+// 必須の項目を取り出す。無ければ拒否する
+const JsonValue& required_member(const JsonValue& object, std::string_view key) {
+    const JsonValue* found = object.find(key);
+    if (found == nullptr) {
+        throw std::invalid_argument("artifact record is missing " + std::string(key));
+    }
+    return *found;
+}
+
+std::string text_member(const JsonValue& object, std::string_view key) {
+    const JsonValue& value = required_member(object, key);
+    if (value.kind != JsonValue::Kind::String) {
+        throw std::invalid_argument("artifact record " + std::string(key) + " must be a string");
+    }
+    return value.string;
+}
+
+// null は空の文字列として読む（writer の json_optional_text と対応する）
+std::string nullable_text_member(const JsonValue& object, std::string_view key) {
+    const JsonValue& value = required_member(object, key);
+    if (value.kind == JsonValue::Kind::Null) return {};
+    if (value.kind != JsonValue::Kind::String) {
+        throw std::invalid_argument("artifact record " + std::string(key) + " must be a string or null");
+    }
+    return value.string;
+}
+
+std::size_t unsigned_member(const JsonValue& object, std::string_view key) {
+    const JsonValue& value = required_member(object, key);
+    if (value.kind != JsonValue::Kind::Number || value.number_token.empty() ||
+        value.number_token.find_first_not_of("0123456789") != std::string::npos) {
+        throw std::invalid_argument("artifact record " + std::string(key) + " must be a non-negative integer");
+    }
+    return static_cast<std::size_t>(std::stoull(value.number_token));
+}
+
+}  // namespace
+
+ArtifactRecord parse_artifact_record_json(std::string_view text) {
+    const JsonValue root = parse_json_strict(text);
+    if (root.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("artifact record must be a JSON object");
+    }
+    if (text_member(root, "format") != "kadoka.artifact_record.v1") {
+        throw std::invalid_argument("unsupported artifact record format");
+    }
+
+    ArtifactRecord record;
+    ArtifactEnvelope& envelope = record.envelope;
+    envelope.schema_id = text_member(root, "schema_id");
+    envelope.schema_version = static_cast<std::uint32_t>(unsigned_member(root, "schema_version"));
+    const std::optional<ArtifactType> type = artifact_type_from_name(text_member(root, "type"));
+    if (!type) {
+        throw std::invalid_argument("artifact record has an unknown type");
+    }
+    envelope.type = *type;
+    envelope.fingerprint = text_member(root, "fingerprint");
+    envelope.code_fingerprint = nullable_text_member(root, "code_fingerprint");
+    envelope.config_fingerprint = nullable_text_member(root, "config_fingerprint");
+    envelope.rules_identity = nullable_text_member(root, "rules_identity");
+    const JsonValue& board = required_member(root, "board_size");
+    if (board.kind != JsonValue::Kind::Null) {
+        envelope.board_size = unsigned_member(root, "board_size");
+    }
+
+    const JsonValue& parents = required_member(root, "parents");
+    if (parents.kind != JsonValue::Kind::Array) {
+        throw std::invalid_argument("artifact record parents must be an array");
+    }
+    for (const JsonValue& item : parents.array) {
+        if (item.kind != JsonValue::Kind::Object) {
+            throw std::invalid_argument("artifact record parent must be an object");
+        }
+        const std::optional<ArtifactType> parent_type = artifact_type_from_name(text_member(item, "type"));
+        if (!parent_type) {
+            throw std::invalid_argument("artifact record parent has an unknown type");
+        }
+        ArtifactRef ref;
+        ref.type = *parent_type;
+        ref.fingerprint = text_member(item, "fingerprint");
+        const std::string locator = nullable_text_member(item, "locator");
+        if (!locator.empty()) ref.locator = locator;
+        envelope.parents.push_back(std::move(ref));
+    }
+
+    const JsonValue& provenance = required_member(root, "provenance");
+    if (provenance.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("artifact record provenance must be an object");
+    }
+    record.provenance.created_at = nullable_text_member(provenance, "created_at");
+    record.provenance.license = nullable_text_member(provenance, "license");
+    record.provenance.source = nullable_text_member(provenance, "source");
+
+    // 読んだ内容から fingerprint を計算し直して照合する。書き換えられていれば、ここで拒否する
+    validate_envelope(envelope);
+    validate_provenance(record.provenance);
+    return record;
 }
 
 }  // namespace kadoka::othello

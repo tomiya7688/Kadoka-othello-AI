@@ -271,6 +271,36 @@ void require_lineage_types(
 
 /*
 {
+  "責務": { "ArtifactRecord": "読み込んだ成果物の envelope と出所の情報の組（#399）" },
+  "フィールド": {
+    "envelope": "成果物の envelope（fingerprint は読んだ内容と一致することを確かめ済み）",
+    "provenance": "出所の情報（null の項目は空の文字列になる）"
+  }
+}
+*/
+struct ArtifactRecord {
+    ArtifactEnvelope envelope;
+    ArtifactProvenance provenance;
+};
+
+/*
+{
+  "責務": { "parse_artifact_record_json": "artifact_metadata_json が書いた1行の JSON を読み、内容の fingerprint を照合する（#399）" },
+  "処理": [
+    "format が kadoka.artifact_record.v1 であることを確かめる",
+    "種類の名前は artifact_type_from_name で読み、知らない名前は拒否する",
+    "読んだ envelope を validate_envelope で確かめ、書き換えられた内容を拒否する",
+    "出所の情報は validate_provenance で確かめる"
+  ],
+  "引数": { "text": "artifact_metadata_json が書いた JSON 文字列" },
+  "戻り値": { "ArtifactRecord": "検査を通った envelope と出所の情報" },
+  "エラー": { "invalid_argument": "形式・項目・種類・fingerprint の照合のどれかが合わない時" }
+}
+*/
+[[nodiscard]] ArtifactRecord parse_artifact_record_json(std::string_view text);
+
+/*
+{
   "責務": { "check_rules_compatibility": "親と子の規則の同一性が一致することを確かめる。Standard と Misère など、規則の違う成果物の混在を拒否する（#389）" },
   "処理": [
     "check_provenance_graph で集合を先に検査する",

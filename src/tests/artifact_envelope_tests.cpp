@@ -291,6 +291,50 @@ void test_promotion_gate_checks_lineage_completeness() {
     expect_invalid([&] { require_lineage_types(all, decision.fingerprint, with_benchmark); });
 }
 
+// 書いた記録を読み直すと、envelope と出所の情報が同じになる（#399）
+void test_artifact_record_round_trips() {
+    ArtifactEnvelope dataset = named_envelope("record-dataset", ArtifactType::Dataset);
+    ArtifactRef parent = ref_to(dataset);
+    parent.locator = std::string("records/dataset.jsonl");
+    ArtifactEnvelope model = named_envelope("record-model", ArtifactType::Model, {parent});
+    ArtifactProvenance provenance;
+    provenance.created_at = "2026-12-09T00:00:00Z";
+    provenance.license = "CC0-1.0";
+
+    const std::string text = artifact_metadata_json(model, provenance);
+    const ArtifactRecord back = parse_artifact_record_json(text);
+    KADOKA_REQUIRE(back.envelope.fingerprint == model.fingerprint);
+    KADOKA_REQUIRE(back.envelope.type == ArtifactType::Model);
+    KADOKA_REQUIRE(back.envelope.code_fingerprint == model.code_fingerprint);
+    KADOKA_REQUIRE(back.envelope.config_fingerprint == model.config_fingerprint);
+    KADOKA_REQUIRE(back.envelope.rules_identity == model.rules_identity);
+    KADOKA_REQUIRE(back.envelope.board_size == model.board_size);
+    KADOKA_REQUIRE(back.envelope.parents.size() == 1);
+    KADOKA_REQUIRE(back.envelope.parents[0].locator == parent.locator);
+    KADOKA_REQUIRE(back.provenance.created_at == provenance.created_at);
+    KADOKA_REQUIRE(back.provenance.license == provenance.license);
+    KADOKA_REQUIRE(back.provenance.source.empty());
+}
+
+// 内容を書き換えた記録は、fingerprint の照合で拒否する（#399）
+void test_artifact_record_rejects_tampering() {
+    const ArtifactEnvelope dataset = named_envelope("tamper-dataset", ArtifactType::Dataset);
+    const std::string text = artifact_metadata_json(dataset, ArtifactProvenance{});
+    const std::string config = dataset.config_fingerprint;
+    std::string tampered = text;
+    tampered.replace(tampered.find(config), config.size(), fingerprint_bytes("other-config"));
+    expect_invalid([&] { static_cast<void>(parse_artifact_record_json(tampered)); });
+
+    // 形式の違う記録と、知らない種類の名前は拒否する
+    std::string unknown_format = text;
+    unknown_format.replace(unknown_format.find("kadoka.artifact_record.v1"), 25, "kadoka.artifact_record.v9");
+    expect_invalid([&] { static_cast<void>(parse_artifact_record_json(unknown_format)); });
+    std::string unknown_type = text;
+    unknown_type.replace(unknown_type.find("\"type\":\"dataset\""), 16, "\"type\":\"mystery\"");
+    expect_invalid([&] { static_cast<void>(parse_artifact_record_json(unknown_type)); });
+    expect_invalid([&] { static_cast<void>(parse_artifact_record_json("[]")); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -306,6 +350,8 @@ int main() {
         test_provenance_is_kept_outside_the_fingerprint();
         test_provenance_rejects_malformed_values();
         test_promotion_gate_checks_lineage_completeness();
+        test_artifact_record_round_trips();
+        test_artifact_record_rejects_tampering();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
