@@ -152,6 +152,56 @@ void test_candidate_order_name() {
 
 }  // namespace
 
+template <typename Callable>
+void expect_throw_invalid(Callable&& callable) {
+    bool rejected = false;
+    try {
+        callable();
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
+SeedContext replay_context() {
+    SeedContext context;
+    context.root_seed = 12345;
+    context.game_id = "game-9";
+    context.ply = 14;
+    context.component_id = "search";
+    context.candidate_index = 3;
+    context.purpose = "replay-check";
+    return context;
+}
+
+// 再現用の記録は、文脈と seed を読み直して同じ文脈に戻る（#455）
+void test_replay_record_round_trips() {
+    const SeedContext context = replay_context();
+    const std::string text = seed_replay_json(context);
+    const SeedContext back = parse_seed_replay_json(text);
+    KADOKA_REQUIRE(derive_seed(back) == derive_seed(context));
+    KADOKA_REQUIRE(back.root_seed == context.root_seed);
+    KADOKA_REQUIRE(back.game_id == context.game_id);
+    KADOKA_REQUIRE(back.candidate_index == context.candidate_index);
+    KADOKA_REQUIRE(!back.worker_index.has_value());
+}
+
+// 文脈や記録された seed が書き換えられていたら、読み直しで拒否する（#455）
+void test_replay_record_rejects_tampering() {
+    const std::string text = seed_replay_json(replay_context());
+    std::string other_root = text;
+    other_root.replace(other_root.find("\"12345\""), 7, "\"12346\"");
+    expect_throw_invalid([&] { static_cast<void>(parse_seed_replay_json(other_root)); });
+
+    const std::string marker = "\"derived_seed\":\"";
+    std::string forged = text;
+    const std::size_t at = forged.find(marker) + marker.size();
+    forged[at] = forged[at] == '1' ? '2' : '1';
+    expect_throw_invalid([&] { static_cast<void>(parse_seed_replay_json(forged)); });
+
+    expect_throw_invalid([&] { static_cast<void>(parse_seed_replay_json("[]")); });
+}
+
 int main() {
     try {
         test_golden_vectors();
@@ -162,6 +212,8 @@ int main() {
         test_optional_indices_are_distinct();
         test_invalid_contexts_are_rejected();
         test_candidate_order_name();
+        test_replay_record_round_trips();
+        test_replay_record_rejects_tampering();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

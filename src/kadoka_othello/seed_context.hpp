@@ -108,6 +108,34 @@ std::mt19937_64 make_seed_rng(const SeedContext& context);
 
 /*
 {
+  "責務": { "seed_replay_json": "成果物に残す再現用の記録を、1行の JSON にする（#455・artifact/replay metadata）" },
+  "処理": [
+    "SeedContext の全項目と、その文脈から導いた seed（derived_seed）を書く",
+    "seed は桁落ちを避けるため文字列で書く。空の任意項目は null にする"
+  ],
+  "引数": { "context": "再現に使った文脈" },
+  "戻り値": { "string": "1行の JSON オブジェクト" },
+  "エラー": { "invalid_argument": "文脈が検査を通らない時（serialize_seed_context と同じ）" }
+}
+*/
+[[nodiscard]] std::string seed_replay_json(const SeedContext& context);
+
+/*
+{
+  "責務": { "parse_seed_replay_json": "seed_replay_json の記録を読み、文脈から seed を導き直して一致を確かめる（#455）" },
+  "処理": [
+    "書式が正しいことを確かめ、文脈の項目を取り出す",
+    "取り出した文脈から derive_seed を計算し直し、記録された derived_seed と一致しなければ拒否する"
+  ],
+  "引数": { "text": "seed_replay_json が書いた JSON 文字列" },
+  "戻り値": { "SeedContext": "検査を通った文脈。この文脈で同じ乱数の流れが再現できる" },
+  "エラー": { "invalid_argument": "書式の違い、項目の欠落、または記録された seed が一致しない時（改ざんを含む）" }
+}
+*/
+[[nodiscard]] SeedContext parse_seed_replay_json(std::string_view text);
+
+/*
+{
   "責務": { "candidate_order_name": "候補順序の規約を書式用の名前へ変換する（#455）" },
   "引数": { "policy": "候補順序の規約" },
   "戻り値": "規約の名前（例: move_position_ascending:v1）",

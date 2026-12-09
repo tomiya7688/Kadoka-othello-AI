@@ -104,3 +104,10 @@ kadoka.seed.v1|derivation=1|root=<root>|game=<len>:<game_id>|ply=<ply>|component
 - worker 単位の決定論モード（並列の結果の集約順の規約と検査）。
 - artifact・replay の metadata への書き出しと、読み戻し。
 - 既存の乱数経路への移行（値が変わるため、別の作業で版を上げて行う）。
+
+## 再現用の記録（artifact/replay metadata・#455）
+
+- `seed_replay_json` は、再現に使った文脈（root・対局・手数・構成要素・候補・ワーカー・目的・派生版）と、そこから導いた seed を、1行の JSON にします。数は桁落ちを避けるため文字列で書きます。
+- `parse_seed_replay_json` は、記録から文脈を読み、seed を導き直して記録と一致することを確かめます。文脈や seed が書き換えられていれば拒否します。
+- 成果物には、この記録を一緒に残します。後から同じ乱数の流れを再現できることを確かめるためです。
+

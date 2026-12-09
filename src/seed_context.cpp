@@ -1,5 +1,7 @@
 #include "kadoka_othello/seed_context.hpp"
 
+#include "kadoka_othello/json_reader.hpp"
+
 #include <stdexcept>
 
 namespace kadoka::othello {
@@ -88,6 +90,92 @@ std::string_view candidate_order_name(CandidateOrderPolicy policy) noexcept {
             return "move_position_ascending:v1";
     }
     return "unknown";
+}
+
+
+namespace {
+
+// 任意の項目（候補・ワーカー）を null か数値の文字列で書く
+std::string optional_number_json(const std::optional<std::uint64_t>& value) {
+    return value ? "\"" + std::to_string(*value) + "\"" : std::string("null");
+}
+
+const JsonValue& seed_member(const JsonValue& object, std::string_view key) {
+    const JsonValue* found = object.find(key);
+    if (found == nullptr) {
+        throw std::invalid_argument("seed replay record is missing " + std::string(key));
+    }
+    return *found;
+}
+
+std::string seed_text_member(const JsonValue& object, std::string_view key) {
+    const JsonValue& value = seed_member(object, key);
+    if (value.kind != JsonValue::Kind::String) {
+        throw std::invalid_argument("seed replay " + std::string(key) + " must be a string");
+    }
+    return value.string;
+}
+
+// 桁落ちを避けるため、数は文字列で受け取って 64bit で読む
+std::uint64_t seed_u64_member(const JsonValue& object, std::string_view key) {
+    const std::string text = seed_text_member(object, key);
+    if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos) {
+        throw std::invalid_argument("seed replay " + std::string(key) + " must be a decimal number");
+    }
+    return static_cast<std::uint64_t>(std::stoull(text));
+}
+
+std::optional<std::uint64_t> seed_optional_member(const JsonValue& object, std::string_view key) {
+    const JsonValue& value = seed_member(object, key);
+    if (value.kind == JsonValue::Kind::Null) return std::nullopt;
+    if (value.kind != JsonValue::Kind::String || value.string.empty() ||
+        value.string.find_first_not_of("0123456789") != std::string::npos) {
+        throw std::invalid_argument("seed replay " + std::string(key) + " must be a number or null");
+    }
+    return static_cast<std::uint64_t>(std::stoull(value.string));
+}
+
+}  // namespace
+
+std::string seed_replay_json(const SeedContext& context) {
+    const std::uint64_t seed = derive_seed(context);  // 検査を兼ねる
+    std::string out = "{\"format\":\"kadoka.seed_replay.v1\"";
+    out += ",\"derivation_version\":\"" + std::to_string(context.derivation_version) + "\"";
+    out += ",\"root_seed\":\"" + std::to_string(context.root_seed) + "\"";
+    out += ",\"game_id\":" + json_quote(context.game_id);
+    out += ",\"ply\":\"" + std::to_string(context.ply) + "\"";
+    out += ",\"component_id\":" + json_quote(context.component_id);
+    out += ",\"candidate_index\":" + optional_number_json(context.candidate_index);
+    out += ",\"worker_index\":" + optional_number_json(context.worker_index);
+    out += ",\"purpose\":" + json_quote(context.purpose);
+    out += ",\"derived_seed\":\"" + std::to_string(seed) + "\"}";
+    return out;
+}
+
+SeedContext parse_seed_replay_json(std::string_view text) {
+    const JsonValue root = parse_json_strict(text);
+    if (root.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("seed replay record must be a JSON object");
+    }
+    if (seed_text_member(root, "format") != "kadoka.seed_replay.v1") {
+        throw std::invalid_argument("unsupported seed replay format");
+    }
+    SeedContext context;
+    context.derivation_version = static_cast<std::uint32_t>(seed_u64_member(root, "derivation_version"));
+    context.root_seed = seed_u64_member(root, "root_seed");
+    context.game_id = seed_text_member(root, "game_id");
+    context.ply = seed_u64_member(root, "ply");
+    context.component_id = seed_text_member(root, "component_id");
+    context.candidate_index = seed_optional_member(root, "candidate_index");
+    context.worker_index = seed_optional_member(root, "worker_index");
+    context.purpose = seed_text_member(root, "purpose");
+
+    // 記録された seed を、読んだ文脈から導き直して照合する。書き換えられていれば拒否する
+    const std::uint64_t recorded = seed_u64_member(root, "derived_seed");
+    if (derive_seed(context) != recorded) {
+        throw std::invalid_argument("seed replay derived seed does not match its context");
+    }
+    return context;
 }
 
 }  // namespace kadoka::othello
