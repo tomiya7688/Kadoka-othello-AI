@@ -31,6 +31,7 @@
 | 実行環境 | 結果の比べやすさ | `ExecutionEnvironment` | `artifact_adapter_tests` |
 | 設定の段 | 上書きの順序 | `resolve_config`・`resolve_config_strict` | `config_layers_tests` |
 | AI の実体の段階 | 対局ごとの状態 | `AIInstanceLifecycle` | `ai_instance_lifecycle_tests` |
+| 昇格の判定（統合） | 対象・系譜・隔離・環境を1つの報告にまとめる | `evaluate_promotion_gate` | `promotion_gate_tests` |
 | データの役割 | 学習・調整・ベンチマーク・最終検証の隔離 | `check_role_disjoint`・`inherited_role`・`check_final_holdout_isolated` | `data_roles_tests` |
 | 依存の向き | 基盤が上位に依存しない | `tools/check_layers.py` | ゲート |
 

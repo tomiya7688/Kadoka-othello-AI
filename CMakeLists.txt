@@ -46,6 +46,7 @@ add_library(kadoka_othello_runtime
     src/ai_match_factory.cpp
     src/opening_set.cpp
     src/data_roles.cpp
+    src/promotion_gate.cpp
     src/artifact_registry.cpp
     src/league_resolution.cpp
     src/artifact_generation.cpp
@@ -511,6 +512,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_legal_move_parity_tests
         COMMAND kadoka_legal_move_parity_tests
+    )
+
+    add_executable(kadoka_promotion_gate_tests
+        src/tests/promotion_gate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_promotion_gate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_promotion_gate_tests
+        COMMAND kadoka_promotion_gate_tests
     )
 
     add_executable(kadoka_data_roles_tests
