@@ -5,6 +5,7 @@
 
 #include "kadoka_othello/move_encoding.hpp"
 #include "kadoka_othello/position_identity.hpp"
+#include "simple_learning/mlp10.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -109,6 +110,20 @@ void test_symmetry_keeps_move_indices_bijective() {
     }
 }
 
+// 学習の policy の添字（simple_learning）と、手の表現の契約（10x10）が同じ対応になる（#407）
+void test_simple_learning_policy_matches_move_encoding() {
+    const MoveEncoding encoding = encoding_for(10);
+    KADOKA_REQUIRE(simple_learning::kPolicySize == policy_size(encoding));
+    KADOKA_REQUIRE(simple_learning::kPassIndex == pass_index(encoding));
+    for (std::size_t index = 0; index < simple_learning::kPassIndex; ++index) {
+        const Position learned = simple_learning::index_to_square(index);
+        const std::optional<Position> contract = decode_move(encoding, index);
+        KADOKA_REQUIRE(contract.has_value());
+        KADOKA_REQUIRE(contract->row == learned.row && contract->col == learned.col);
+        KADOKA_REQUIRE(encode_move(encoding, learned) == index);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -117,6 +132,7 @@ int main() {
         test_golden_indices();
         test_legal_mask_contract();
         test_symmetry_keeps_move_indices_bijective();
+        test_simple_learning_policy_matches_move_encoding();
         test_wrong_board_size_and_bounds_are_rejected();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
