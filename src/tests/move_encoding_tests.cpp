@@ -4,6 +4,7 @@
 #include <string>
 
 #include "kadoka_othello/move_encoding.hpp"
+#include "kadoka_othello/position_identity.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -81,6 +82,33 @@ void test_wrong_board_size_and_bounds_are_rejected() {
     expect_invalid([] { static_cast<void>(legal_policy_mask(encoding_for(8), {Position{0, 9}})); });
 }
 
+// 全ての対称変換で、変換後の升の添字は1対1のまま（升の全てが1回ずつ現れ、Pass は残る）（#407）
+void test_symmetry_keeps_move_indices_bijective() {
+    const BoardSymmetry symmetries[] = {
+        BoardSymmetry::Identity,       BoardSymmetry::Rotate90,       BoardSymmetry::Rotate180,
+        BoardSymmetry::Rotate270,      BoardSymmetry::FlipHorizontal, BoardSymmetry::FlipVertical,
+        BoardSymmetry::Transpose,      BoardSymmetry::AntiTranspose,
+    };
+    for (const std::size_t size : {6u, 8u, 10u}) {
+        const MoveEncoding encoding = encoding_for(size);
+        for (const BoardSymmetry symmetry : symmetries) {
+            std::vector<bool> seen(policy_size(encoding), false);
+            for (std::size_t row = 0; row < size; ++row) {
+                for (std::size_t col = 0; col < size; ++col) {
+                    const Position moved = map_position_under_symmetry(symmetry, Position{row, col}, size);
+                    const std::size_t index = encode_move(encoding, moved);
+                    // 同じ添字が2つの升に割り当たらないこと
+                    KADOKA_REQUIRE(!seen[index]);
+                    seen[index] = true;
+                    KADOKA_REQUIRE(decode_move(encoding, index).has_value());
+                }
+            }
+            // 升の全てが1回ずつ現れ、Pass の添字だけが残る
+            KADOKA_REQUIRE(!seen[pass_index(encoding)]);
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -88,6 +116,7 @@ int main() {
         test_encode_decode_is_bijective_for_every_board_size();
         test_golden_indices();
         test_legal_mask_contract();
+        test_symmetry_keeps_move_indices_bijective();
         test_wrong_board_size_and_bounds_are_rejected();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
