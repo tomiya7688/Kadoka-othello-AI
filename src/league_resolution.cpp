@@ -27,4 +27,13 @@ std::vector<ArtifactEnvelope> resolve_league_references(
     return resolved;
 }
 
+void check_record_environment(const LeagueGameRecord& record, const ExecutionEnvironment& env) {
+    if (record.execution_environment_fingerprint.empty()) {
+        throw std::invalid_argument("league record does not name its execution environment");
+    }
+    if (record.execution_environment_fingerprint != execution_environment_fingerprint(env)) {
+        throw std::invalid_argument("league record was produced by a different execution environment");
+    }
+}
+
 }  // namespace kadoka::othello

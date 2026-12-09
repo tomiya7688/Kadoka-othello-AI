@@ -185,4 +185,5 @@ AIの強さや実装言語はRunnerの責務ではない。
 - 基盤の契約（成果物の同一性・登録簿・入力契約・手の表現・指標・設定・AI の実体の段階・昇格の取引）は、学習・リーグ・adapter・パッケージの層に依存しません。
 - この規則は `tools/check_layers.py` が検査し、ゲート（`tools/unit_gate.py`）の一項目になっています。
 - 基盤の一覧を増やす時は、そのヘッダを `FOUNDATION` に加えます。禁止する層は `FORBIDDEN_PREFIXES` に書きます。
+- 基盤に含まれるヘッダは、現在 artifact_envelope・artifact_fingerprint・artifact_registry・artifact_generation・input_contract・move_encoding・metric_registry・config_layers・ai_instance_lifecycle・promotion_transaction・seed_context・position_identity です。
 

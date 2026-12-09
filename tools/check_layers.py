@@ -24,6 +24,9 @@ FOUNDATION = [
     "src/kadoka_othello/config_layers.hpp",
     "src/kadoka_othello/ai_instance_lifecycle.hpp",
     "src/kadoka_othello/promotion_transaction.hpp",
+    "src/kadoka_othello/artifact_generation.hpp",
+    "src/kadoka_othello/seed_context.hpp",
+    "src/kadoka_othello/position_identity.hpp",
 ]
 
 # 基盤が依存してはならない層（学習・リーグ・adapter・モデル記録）

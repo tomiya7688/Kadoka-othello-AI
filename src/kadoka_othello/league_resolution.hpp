@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "kadoka_othello/artifact_envelope.hpp"
+#include "kadoka_othello/artifact_adapters.hpp"
 #include "kadoka_othello/artifact_registry.hpp"
 #include "kadoka_othello/league.hpp"
 
@@ -27,5 +28,21 @@ namespace kadoka::othello {
 [[nodiscard]] std::vector<ArtifactEnvelope> resolve_league_references(
     const ArtifactRegistry& registry,
     const LeagueGameRecord& record);
+
+/*
+{
+  "責務": { "check_record_environment": "対局記録が参照する実行環境の fingerprint が、実際に使った環境と一致することを確かめる（#402・結果の参照）" },
+  "処理": [
+    "記録の execution_environment_fingerprint が空（未知）なら、一致の確認はできないので拒否する",
+    "記録の値が、env から計算した fingerprint と一致しなければ拒否する"
+  ],
+  "引数": {
+    "record": "確かめる対局記録（v2）",
+    "env": "その対局を実行した環境"
+  },
+  "エラー": { "invalid_argument": "記録の環境が未知、または env と一致しない時" }
+}
+*/
+void check_record_environment(const LeagueGameRecord& record, const ExecutionEnvironment& env);
 
 }  // namespace kadoka::othello

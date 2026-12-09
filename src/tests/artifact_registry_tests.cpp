@@ -198,6 +198,25 @@ void test_league_record_references_resolve_to_artifacts() {
     expect_invalid([&] { static_cast<void>(resolve_league_references(registry, record)); });
 }
 
+// 対局記録の実行環境は、実際に使った環境の fingerprint と一致する時だけ通す（#402）
+void test_record_environment_must_match() {
+    ExecutionEnvironment env;
+    env.os = "linux-6";
+    env.arch = "x86_64";
+    env.compiler = "gcc-13";
+    env.build_type = "Release";
+    env.cpu_model = "model-a";
+    env.logical_cpus = 4;
+    LeagueGameRecord record;
+    record.schema_version = 2;
+    expect_invalid([&] { check_record_environment(record, env); });  // 未知の環境
+    record.execution_environment_fingerprint = execution_environment_fingerprint(env);
+    check_record_environment(record, env);
+    ExecutionEnvironment other = env;
+    other.cpu_model = "model-b";
+    expect_invalid([&] { check_record_environment(record, other); });
+}
+
 }  // namespace
 
 int main() {
@@ -209,6 +228,7 @@ int main() {
         test_collect_refuses_to_break_a_remaining_child();
         test_registry_snapshot_round_trips_and_rejects_tampering();
         test_league_record_references_resolve_to_artifacts();
+        test_record_environment_must_match();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
