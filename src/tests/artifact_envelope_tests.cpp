@@ -334,6 +334,13 @@ void test_artifact_record_rejects_tampering() {
     unknown_type.replace(unknown_type.find("\"type\":\"dataset\""), 16, "\"type\":\"mystery\"");
     expect_invalid([&] { static_cast<void>(parse_artifact_record_json(unknown_type)); });
     expect_invalid([&] { static_cast<void>(parse_artifact_record_json("[]")); });
+    // 知らない項目（記録の本体・親・出所のどこでも）は拒否する（fail-closed）
+    std::string extra_top = text;
+    extra_top.insert(1, "\"future_field\":1,");
+    expect_invalid([&] { static_cast<void>(parse_artifact_record_json(extra_top)); });
+    std::string extra_provenance = text;
+    extra_provenance.replace(extra_provenance.find("\"provenance\":{"), 14, "\"provenance\":{\"x\":1,");
+    expect_invalid([&] { static_cast<void>(parse_artifact_record_json(extra_provenance)); });
 }
 
 // 残す根の系譜は守られ、それ以外だけが回収の候補になる（#431）

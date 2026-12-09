@@ -98,7 +98,7 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 - `ArtifactProvenance` は、作成日時（UTC の RFC3339）・ライセンス・取得元を持ちます。fingerprint の対象ではありません。ライセンスや取得元を書き直しても、内容の同一性は変わりません。
 - `validate_provenance` は、日時の形（`YYYY-MM-DDTHH:MM:SSZ`）・長さ（256 文字以下）・制御文字の無さを確かめます。
 - `artifact_metadata_json` は、envelope の全項目（schema・種類・fingerprint・3 つの fingerprint・規則・盤面・親の参照）と出所の情報を、1行の JSON（`kadoka.artifact_record.v1`）にします。空の項目は `null` です。
-- `parse_artifact_record_json` は、その JSON を読みます。読んだ内容から fingerprint を計算し直して照合するため、内容を書き換えた記録は拒否します。種類の名前が知らないもの、形式が違うものも拒否します。
+- `parse_artifact_record_json` は、その JSON を読みます。読んだ内容から fingerprint を計算し直して照合するため、内容を書き換えた記録は拒否します。種類の名前が知らないもの、形式が違うもの、知らない項目（記録・親・出所のどこでも）も拒否します（fail-closed）。
 
 ## 旧形式からの変換
 

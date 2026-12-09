@@ -430,11 +430,29 @@ std::size_t unsigned_member(const JsonValue& object, std::string_view key) {
 
 }  // namespace
 
+namespace {
+
+// 知らない項目は拒否する（読み手が知らない意味を黙って捨てないため・#400）
+void require_known_keys(const JsonValue& object, const std::set<std::string>& known, const char* where) {
+    for (const auto& [key, value] : object.object) {
+        static_cast<void>(value);
+        if (known.count(key) == 0) {
+            throw std::invalid_argument(std::string("artifact record has an unknown key in ") + where + ": " + key);
+        }
+    }
+}
+
+}  // namespace
+
 ArtifactRecord parse_artifact_record_json(std::string_view text) {
     const JsonValue root = parse_json_strict(text);
     if (root.kind != JsonValue::Kind::Object) {
         throw std::invalid_argument("artifact record must be a JSON object");
     }
+    require_known_keys(root,
+                       {"format", "schema_id", "schema_version", "type", "fingerprint", "code_fingerprint",
+                        "config_fingerprint", "rules_identity", "board_size", "parents", "provenance"},
+                       "the record");
     if (text_member(root, "format") != "kadoka.artifact_record.v1") {
         throw std::invalid_argument("unsupported artifact record format");
     }
@@ -465,6 +483,7 @@ ArtifactRecord parse_artifact_record_json(std::string_view text) {
         if (item.kind != JsonValue::Kind::Object) {
             throw std::invalid_argument("artifact record parent must be an object");
         }
+        require_known_keys(item, {"type", "fingerprint", "locator"}, "a parent");
         const std::optional<ArtifactType> parent_type = artifact_type_from_name(text_member(item, "type"));
         if (!parent_type) {
             throw std::invalid_argument("artifact record parent has an unknown type");
@@ -481,6 +500,7 @@ ArtifactRecord parse_artifact_record_json(std::string_view text) {
     if (provenance.kind != JsonValue::Kind::Object) {
         throw std::invalid_argument("artifact record provenance must be an object");
     }
+    require_known_keys(provenance, {"created_at", "license", "source"}, "provenance");
     record.provenance.created_at = nullable_text_member(provenance, "created_at");
     record.provenance.license = nullable_text_member(provenance, "license");
     record.provenance.source = nullable_text_member(provenance, "source");
