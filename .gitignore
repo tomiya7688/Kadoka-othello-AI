@@ -13,3 +13,4 @@ build-safety-clang/
 .DS_Store
 Thumbs.db
 .claude/handoff.md
+__pycache__/
