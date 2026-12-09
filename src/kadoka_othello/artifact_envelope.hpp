@@ -185,6 +185,25 @@ void check_provenance_graph(const std::vector<ArtifactEnvelope>& envelopes);
 
 /*
 {
+  "責務": { "provenance_report": "成果物の系譜を、人が読める行の並びにする（end-to-end の系譜の問い合わせ・#399）" },
+  "処理": [
+    "根を先頭に、その親を字下げして並べる。同じ祖先が複数の経路にある時は、初めての出現でだけ展開する",
+    "各行は、種類・fingerprint・規則・盤面の大きさを含める。locator があれば末尾に書く"
+  ],
+  "引数": {
+    "envelopes": "系譜をたどる集合",
+    "root_fingerprint": "報告の根の fingerprint"
+  },
+  "戻り値": { "vector<string>": "1 行ずつの報告" },
+  "エラー": { "invalid_argument": "集合が不正、または根が集合に無い時" }
+}
+*/
+[[nodiscard]] std::vector<std::string> provenance_report(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    std::string_view root_fingerprint);
+
+/*
+{
   "責務": { "ArtifactProvenance": "成果物の表示・出所の情報（作成日時・ライセンス・取得元）。fingerprint の対象にしない（#399）" },
   "フィールド": {
     "created_at": "作成日時（UTC の RFC3339。YYYY-MM-DDTHH:MM:SSZ）。空は未設定",

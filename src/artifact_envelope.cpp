@@ -1,6 +1,7 @@
 #include "kadoka_othello/artifact_envelope.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <cstddef>
 #include <map>
 #include <set>
@@ -564,6 +565,49 @@ void check_generation_chain(
             throw std::invalid_argument("generation chain is broken: it does not descend from the previous one");
         }
     }
+}
+
+std::vector<std::string> provenance_report(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    std::string_view root_fingerprint) {
+    check_provenance_graph(envelopes);
+    std::map<std::string, const ArtifactEnvelope*> by_fingerprint;
+    for (const ArtifactEnvelope& envelope : envelopes) {
+        by_fingerprint.emplace(envelope.fingerprint, &envelope);
+    }
+    const auto root_found = by_fingerprint.find(std::string(root_fingerprint));
+    if (root_found == by_fingerprint.end()) {
+        throw std::invalid_argument("report root is not in the provenance set");
+    }
+
+    // 根から親へ字下げして並べる。展開済みの成果物は、2 回目以降は参照だけを書く
+    std::vector<std::string> lines;
+    std::set<std::string> expanded;
+    const std::function<void(const ArtifactEnvelope&, std::size_t)> visit =
+        [&](const ArtifactEnvelope& node, std::size_t depth) {
+            std::string line(depth * 2, ' ');
+            line += std::string(artifact_type_name(node.type)) + " " + node.fingerprint;
+            if (!node.rules_identity.empty()) line += " rules=" + node.rules_identity;
+            if (node.board_size) line += " board=" + std::to_string(*node.board_size);
+            if (!expanded.insert(node.fingerprint).second) {
+                lines.push_back(line + " (see above)");
+                return;
+            }
+            lines.push_back(line);
+            for (const ArtifactRef& parent : node.parents) {
+                const ArtifactEnvelope& next = *by_fingerprint.at(parent.fingerprint);
+                if (parent.locator) {
+                    // 場所は報告の末尾に付ける。fingerprint の対象ではない
+                    const std::size_t before = lines.size();
+                    visit(next, depth + 1);
+                    lines[before] += " at " + *parent.locator;
+                } else {
+                    visit(next, depth + 1);
+                }
+            }
+        };
+    visit(*root_found->second, 0);
+    return lines;
 }
 
 }  // namespace kadoka::othello

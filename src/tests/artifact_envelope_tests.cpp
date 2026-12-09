@@ -401,6 +401,27 @@ void test_generation_chain_is_linear_and_acyclic() {
     expect_invalid([&] { check_generation_chain({earlier, later, data}, {earlier.fingerprint, later.fingerprint}); });
 }
 
+// 系譜の報告は根から親へ字下げし、展開済みの祖先は参照だけにする（#399）
+void test_provenance_report_lists_the_lineage() {
+    const ArtifactEnvelope dataset = named_envelope("rep-dataset", ArtifactType::Dataset);
+    ArtifactRef located = ref_to(dataset);
+    located.locator = std::string("data/rep.jsonl");
+    const ArtifactEnvelope left = named_envelope("rep-left", ArtifactType::Model, {located});
+    const ArtifactEnvelope right = named_envelope("rep-right", ArtifactType::Model, {ref_to(dataset)});
+    const ArtifactEnvelope top = named_envelope("rep-top", ArtifactType::PromotionDecision, {ref_to(left), ref_to(right)});
+    const std::vector<ArtifactEnvelope> all{top, right, left, dataset};
+
+    const std::vector<std::string> lines = provenance_report(all, top.fingerprint);
+    KADOKA_REQUIRE(lines.size() == 5);
+    KADOKA_REQUIRE(lines[0].rfind("promotion_decision " + top.fingerprint, 0) == 0);
+    KADOKA_REQUIRE(lines[1].rfind("  model " + left.fingerprint, 0) == 0);
+    KADOKA_REQUIRE(lines[2].rfind("    dataset " + dataset.fingerprint, 0) == 0);
+    KADOKA_REQUIRE(lines[2].find("at data/rep.jsonl") != std::string::npos);
+    // 2 回目に出る同じ成果物は、展開せず参照だけにする
+    KADOKA_REQUIRE(lines[4].find("(see above)") != std::string::npos);
+    expect_invalid([&] { static_cast<void>(provenance_report(all, fingerprint_bytes("nope"))); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -421,6 +442,7 @@ int main() {
         test_retention_protects_the_lineage_of_kept_roots();
         test_reader_rejects_unsupported_schema_versions();
         test_generation_chain_is_linear_and_acyclic();
+        test_provenance_report_lists_the_lineage();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
