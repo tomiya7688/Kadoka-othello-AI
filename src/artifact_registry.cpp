@@ -57,6 +57,13 @@ const std::string& ArtifactRegistry::alias(const std::string& role) const {
     return found->second;
 }
 
+void ArtifactRegistry::pin(const std::string& fingerprint) {
+    if (!contains(fingerprint)) {
+        throw std::invalid_argument("only registered artifacts can be pinned");
+    }
+    pinned_.insert(fingerprint);
+}
+
 void ArtifactRegistry::rollback_alias(const std::string& role) {
     const auto found = history_.find(role);
     if (found == history_.end() || found->second.empty()) {
@@ -84,6 +91,12 @@ std::vector<std::string> ArtifactRegistry::retained_fingerprints() const {
         static_cast<void>(role);
         roots.push_back(fingerprint);
     }
+    // 巻き戻し先（履歴）と固定された成果物も、保持の根にする
+    for (const auto& [role, earlier] : history_) {
+        static_cast<void>(role);
+        roots.insert(roots.end(), earlier.begin(), earlier.end());
+    }
+    roots.insert(roots.end(), pinned_.begin(), pinned_.end());
     std::vector<ArtifactEnvelope> all;
     for (const auto& [fingerprint, envelope] : artifacts_) {
         static_cast<void>(fingerprint);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <utility>
 #include <string>
 #include <string_view>
@@ -88,6 +89,20 @@ public:
       "戻り値": { "vector<string>": "保持する fingerprint。役割の指す先が無い時は空" }
     }
     */
+    /*
+    {
+      "責務": { "pin": "成果物を保持対象として固定する（保持の種類・#431）。登録済みの fingerprint だけ" },
+      "エラー": { "invalid_argument": "未登録の fingerprint の時" }
+    }
+    */
+    void pin(const std::string& fingerprint);
+
+    /*
+    {
+      "責務": { "retained_fingerprints": "保持すべき fingerprint を返す。役割の現在の先、役割の巻き戻し先（履歴）、固定（pin）と、その系譜" },
+      "補足": ["巻き戻し先を保持するのは、rollback_alias が必ず成功するため"]
+    }
+    */
     [[nodiscard]] std::vector<std::string> retained_fingerprints() const;
 
     // 保存用の読み出し。役割は名前順、成果物は登録の順（親が先）で返す
@@ -113,6 +128,7 @@ public:
 private:
     std::map<std::string, ArtifactEnvelope> artifacts_;
     std::vector<std::string> order_;
+    std::set<std::string> pinned_;
     std::map<std::string, std::string> aliases_;
     std::map<std::string, std::vector<std::string>> history_;
 };

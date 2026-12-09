@@ -217,6 +217,29 @@ void test_record_environment_must_match() {
     expect_invalid([&] { check_record_environment(record, other); });
 }
 
+// 巻き戻し先と固定された成果物は保持され、回収の候補にならない（#431）
+void test_rollback_targets_and_pins_are_protected() {
+    ArtifactRegistry registry;
+    const ArtifactEnvelope dataset = named("pin-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope first = named("pin-first", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope second = named("pin-second", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope pinned = named("pin-pinned", ArtifactType::Model, {ref(dataset)});
+    registry.add(dataset);
+    registry.add(first);
+    registry.add(second);
+    registry.add(pinned);
+    registry.set_alias("champion", first.fingerprint);
+    registry.set_alias("champion", second.fingerprint);
+    registry.pin(pinned.fingerprint);
+    // 現在の役割の先（second）、巻き戻し先（first）、固定（pinned）は保持される
+    const std::vector<std::string> retained = registry.retained_fingerprints();
+    for (const ArtifactEnvelope* kept : {&first, &second, &pinned}) {
+        KADOKA_REQUIRE(std::find(retained.begin(), retained.end(), kept->fingerprint) != retained.end());
+    }
+    KADOKA_REQUIRE(registry.collect({first.fingerprint, pinned.fingerprint}).empty());
+    expect_invalid([&] { registry.pin(fingerprint_bytes("unregistered")); });
+}
+
 }  // namespace
 
 int main() {
@@ -228,6 +251,7 @@ int main() {
         test_collect_refuses_to_break_a_remaining_child();
         test_registry_snapshot_round_trips_and_rejects_tampering();
         test_league_record_references_resolve_to_artifacts();
+        test_rollback_targets_and_pins_are_protected();
         test_record_environment_must_match();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
