@@ -499,6 +499,20 @@ if(BUILD_TESTING)
         COMMAND kadoka_artifact_registry_tests
     )
 
+    add_executable(kadoka_legal_move_parity_tests
+        src/tests/legal_move_parity_tests.cpp
+    )
+
+    target_link_libraries(kadoka_legal_move_parity_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_legal_move_parity_tests
+        COMMAND kadoka_legal_move_parity_tests
+    )
+
     add_executable(kadoka_data_roles_tests
         src/tests/data_roles_tests.cpp
     )

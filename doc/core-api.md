@@ -135,3 +135,9 @@ legal-move recordは送らない。
 binary/compressed/tensor/feature-rich formatはalternate Core APIではない。
 
 AI Creator / Dataset Toolingがcanonical state + separate provenance/analysisから生成する。
+
+## 合法手の生成の一致（#390）
+
+- `rules::legal_moves` は、参照実装（8 方向を直接調べる単純な実装）と、6・8・10 の盤面の途中の全局面（パスを含む）で一致します。テストは `kadoka_legal_move_parity_tests` です。
+- パス（合法手が無い時）は、手番を変えて合法手が無ければ終局です。
+
