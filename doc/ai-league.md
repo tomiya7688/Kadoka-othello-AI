@@ -460,6 +460,11 @@ time profile・opening set・実行環境は、中身を解釈せず文字列と
 - `environment_mismatches` は、違う項目を固定の順で返します。ハードウェアの項目（`cpu_model`・`logical_cpus`）とソフトウェアの項目（`os`・`arch`・`compiler`・`build_type`）が、どれも結果の比べやすさに影響します。
 - `require_environment_match` は、fast profile の昇格のように一致が必要な場面で、違う項目があれば拒否します。一致を求めない場面では、違う項目を警告として扱えます。
 
+AI の指標は `MetricDescriptor`（名前空間・名前・単位・版・家族をまたぐ比較の可否）で登録します（#413）。
+
+- `builtin_metric_registry` は、リーグの診断の指標（時間・ノード数・シミュレーション数・深さ・探索量）を単位つきで持ちます。
+- `comparability_problem` は、2 つの指標の値を比べてよいかを判定します。名前・単位・版が違う時と、家族をまたぐ比較が許されない時は、理由を返します。report は、この理由を警告として出します。
+
 `parse_league_game_record` は v1 と v2 の両方を読みます。
 
 ## 再試行上限の扱い（#443）

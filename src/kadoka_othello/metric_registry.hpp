@@ -1,0 +1,78 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace kadoka::othello {
+
+/*
+{
+  "責務": { "MetricDescriptor": "AI の指標1つの名前空間・単位・版と、家族をまたいで比べてよいかを表す（#413）" },
+  "フィールド": {
+    "ns": "名前空間（例: ai.time・ai.search）。空は不可",
+    "name": "指標の名前（snake_case）。空は不可",
+    "unit": "単位（例: us・nodes・plies）。空は不可",
+    "version": "指標の定義の版。1 以上",
+    "comparable_across_families": "探索の家族（family）が違っても比べてよいか"
+  }
+}
+*/
+struct MetricDescriptor {
+    std::string ns;
+    std::string name;
+    std::string unit;
+    std::uint32_t version{1};
+    bool comparable_across_families{false};
+};
+
+/*
+{
+  "責務": { "metric_key": "指標の識別子（名前空間・名前・版）を canonical な文字列にする（#413）" },
+  "戻り値": { "string": "例: ai.time.total_ai_think_us@v1" }
+}
+*/
+[[nodiscard]] std::string metric_key(const MetricDescriptor& descriptor);
+
+/*
+{
+  "責務": { "validate_metric_descriptor": "指標の宣言が、名前・単位・版の規則を満たすかを確かめる（#413）" },
+  "処理": [
+    "名前空間と名前と単位が空でないこと。名前は英小文字・数字・アンダースコアだけであること",
+    "版が 1 以上であること"
+  ],
+  "引数": { "descriptor": "確かめる指標" },
+  "エラー": { "invalid_argument": "どれかの規則を満たさない時" }
+}
+*/
+void validate_metric_descriptor(const MetricDescriptor& descriptor);
+
+/*
+{
+  "責務": { "comparability_problem": "2 つの指標の値を比べてよいかを判定し、比べられない理由を返す（#413）" },
+  "処理": [
+    "識別子（名前空間・名前）が違えば、そもそも別の指標として理由を返す",
+    "単位が違えば理由を返す。版が違えば理由を返す",
+    "家族が違い、どちらかが家族をまたいで比べられない指標なら理由を返す"
+  ],
+  "引数": {
+    "lhs・rhs": "比べる 2 つの指標",
+    "same_family": "2 つの値が同じ探索の家族から来たか"
+  },
+  "戻り値": { "string": "比べられるなら空。比べられない時は理由（report の警告に使う）" }
+}
+*/
+[[nodiscard]] std::string comparability_problem(
+    const MetricDescriptor& lhs,
+    const MetricDescriptor& rhs,
+    bool same_family);
+
+/*
+{
+  "責務": { "builtin_metric_registry": "リーグの診断で使う指標の登録簿を返す（#413）" },
+  "戻り値": { "vector<MetricDescriptor>": "名前空間・名前・単位・版が一意な指標の一覧" }
+}
+*/
+[[nodiscard]] std::vector<MetricDescriptor> builtin_metric_registry();
+
+}  // namespace kadoka::othello

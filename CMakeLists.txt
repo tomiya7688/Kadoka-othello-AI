@@ -39,6 +39,7 @@ add_library(kadoka_othello_runtime
     src/artifact_adapters.cpp
     src/input_contract.cpp
     src/move_encoding.cpp
+    src/metric_registry.cpp
     src/core_state.cpp
     src/game_record.cpp
     src/ai.cpp
@@ -459,6 +460,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_capability_tests
         COMMAND kadoka_capability_tests
+    )
+
+    add_executable(kadoka_metric_registry_tests
+        src/tests/metric_registry_tests.cpp
+    )
+
+    target_link_libraries(kadoka_metric_registry_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_metric_registry_tests
+        COMMAND kadoka_metric_registry_tests
     )
 
     add_executable(kadoka_move_encoding_tests
