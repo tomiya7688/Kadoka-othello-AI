@@ -312,6 +312,27 @@ void require_lineage_types(
 
 /*
 {
+  "責務": { "retention_roots": "保持方針の根を決める。役割の指す先と、世代の鎖の新しい方から keep_last 個を根にする（#431）" },
+  "処理": [
+    "役割（alias）が指す fingerprint を根に入れる",
+    "世代の鎖（古い順）の末尾から keep_last 個を根に入れる。鎖より多く指定しても、鎖の全てまで",
+    "根は重複なく、入力の順に返す"
+  ],
+  "引数": {
+    "aliases": "役割が指す fingerprint",
+    "generations": "古い順に並べた世代の fingerprint",
+    "keep_last": "新しい方から残す世代の数"
+  },
+  "戻り値": { "vector<string>": "保持方針の根" }
+}
+*/
+[[nodiscard]] std::vector<std::string> retention_roots(
+    const std::vector<std::string>& aliases,
+    const std::vector<std::string>& generations,
+    std::size_t keep_last);
+
+/*
+{
   "責務": { "check_generation_chain": "学習・自己対局の世代の並びが、前の世代を親に持つ一本の鎖で、未来の世代を参照しないことを確かめる（#429）" },
   "処理": [
     "check_provenance_graph で集合を先に検査する",

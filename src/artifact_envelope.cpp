@@ -630,4 +630,20 @@ std::vector<std::string> provenance_report(
     return lines;
 }
 
+std::vector<std::string> retention_roots(
+    const std::vector<std::string>& aliases,
+    const std::vector<std::string>& generations,
+    std::size_t keep_last) {
+    std::vector<std::string> roots;
+    const auto add_once = [&roots](const std::string& fingerprint) {
+        if (std::find(roots.begin(), roots.end(), fingerprint) == roots.end()) roots.push_back(fingerprint);
+    };
+    for (const std::string& alias : aliases) add_once(alias);
+    const std::size_t count = std::min(keep_last, generations.size());
+    for (std::size_t i = generations.size() - count; i < generations.size(); ++i) {
+        add_once(generations[i]);
+    }
+    return roots;
+}
+
 }  // namespace kadoka::othello

@@ -455,6 +455,15 @@ void test_golden_envelope_and_migration_preserves_source() {
     KADOKA_REQUIRE(migrated.parents[0].fingerprint == source.fingerprint);
 }
 
+// 保持方針の根は、役割の先と、新しい方から keep_last 個の世代（重複なし）（#431）
+void test_retention_roots_keep_aliases_and_newest_generations() {
+    const std::vector<std::string> roots = retention_roots({"a", "c"}, {"a", "b", "c", "d"}, 2);
+    KADOKA_REQUIRE(roots == std::vector<std::string>({"a", "c", "d"}));
+    KADOKA_REQUIRE(retention_roots({}, {"x", "y"}, 5) == std::vector<std::string>({"x", "y"}));
+    KADOKA_REQUIRE(retention_roots({"x"}, {}, 3) == std::vector<std::string>({"x"}));
+    KADOKA_REQUIRE(retention_roots({}, {"x", "y"}, 0).empty());
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -477,6 +486,7 @@ int main() {
         test_generation_chain_is_linear_and_acyclic();
         test_provenance_report_lists_the_lineage();
         test_golden_envelope_and_migration_preserves_source();
+        test_retention_roots_keep_aliases_and_newest_generations();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
