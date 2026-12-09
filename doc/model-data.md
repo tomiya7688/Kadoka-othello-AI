@@ -117,6 +117,14 @@ internal representation を JSON に固定しません。
 
 同じ Dataset に入れる ModelRecord は、全て同じ規則（勝敗規則と版）でなければなりません。`check_records_share_ruleset` は、違う規則の記録が1つでもあれば拒否します。空の集合は拒否しません。
 
+## 学習の1例への変換（#389）
+
+`record_to_training_example` は、ModelRecord を simple_learning の学習の1例にします。
+
+- 記録の規則（variant と版）が、学習で期待する規則と一致しない記録は拒否します。Standard と Misère を1つの学習に混ぜないためです。結果の例は、規則を `ruleset` に保持します。
+- 盤面は 10x10 だけを扱います（simple_learning の入力の大きさに合わせる）。
+- Move は、その手が合法性マスクにある時だけ学習の正解にします。Pass は Pass の添字（100）にします。Error・Timeout・Cancelled は正解にしません。
+
 ## Pass の扱い
 
 `ply` は pass を含みます。判断が Pass のとき、記録は `decision` の `kind` だけで Pass を表します。`selected_move` は v2 にありません。読み直しても手は生成されません。

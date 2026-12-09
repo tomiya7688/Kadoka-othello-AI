@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "kadoka_othello/artifact_fingerprint.hpp"
+#include "kadoka_othello/board.hpp"
 
 namespace kadoka::othello {
 namespace {
@@ -431,6 +432,53 @@ void check_record_input_contract(const ModelRecord& record, const InputContract&
     if (record.board_size != runtime.board_size) {
         throw std::invalid_argument("model record board size differs from the runtime input contract");
     }
+}
+
+RecordTrainingExample record_to_training_example(
+    const ModelRecord& record,
+    const RulesetIdentity& expected_ruleset) {
+    if (record.ruleset.variant != expected_ruleset.variant ||
+        record.ruleset.rules_version != expected_ruleset.rules_version) {
+        throw std::invalid_argument("model record ruleset does not match the training ruleset");
+    }
+    if (record.board_size != simple_learning::kBoardSize10) {
+        throw std::invalid_argument("training examples support only 10x10 boards");
+    }
+    if (record.board.size() != record.board_size * record.board_size) {
+        throw std::invalid_argument("model record board size does not match the board");
+    }
+    if (!validate_ai_decision(record.decision)) {
+        throw std::invalid_argument("model record decision violates its contract");
+    }
+
+    Board board(record.board_size);
+    for (std::size_t row = 0; row < record.board_size; ++row) {
+        for (std::size_t col = 0; col < record.board_size; ++col) {
+            board.set(Position{row, col}, record.board[row * record.board_size + col]);
+        }
+    }
+
+    RecordTrainingExample example;
+    example.ruleset = record.ruleset;
+    example.encoded = simple_learning::encode_position(board, record.player);
+    switch (record.decision.kind) {
+        case AIDecisionKind::Move: {
+            const Position move = *record.decision.move;
+            const std::size_t index = move.row * simple_learning::kBoardSize10 + move.col;
+            if (index >= simple_learning::kPassIndex || !example.encoded.legal[index]) {
+                throw std::invalid_argument("model record move is not legal for the position");
+            }
+            example.selected_index = index;
+            break;
+        }
+        case AIDecisionKind::Pass:
+            example.selected_index = simple_learning::kPassIndex;
+            example.is_pass = true;
+            break;
+        default:
+            throw std::invalid_argument("model record decision cannot be a training target");
+    }
+    return example;
 }
 
 }  // namespace kadoka::othello

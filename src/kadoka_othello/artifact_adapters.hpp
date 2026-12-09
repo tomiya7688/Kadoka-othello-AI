@@ -7,6 +7,7 @@
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/dataset_pool.hpp"
 #include "kadoka_othello/input_contract.hpp"
+#include "simple_learning/mlp10.hpp"
 #include "kadoka_othello/model_data.hpp"
 #include "kadoka_othello/opening_book.hpp"
 #include "kadoka_othello/promotion.hpp"
@@ -175,6 +176,46 @@ void check_records_share_ruleset(const std::vector<ModelRecord>& records);
 }
 */
 void check_record_input_contract(const ModelRecord& record, const InputContract& runtime);
+
+/*
+{
+  "責務": { "RecordTrainingExample": "ModelRecord を学習の1例に変換した結果。規則（variant と版）を保持する（#389）" },
+  "フィールド": {
+    "ruleset": "記録の規則。変換の時に期待した規則と一致している",
+    "encoded": "盤面を手番側視点で符号化した入力と合法性マスク",
+    "selected_index": "選んだ手の policy 添字（0 以上 100 未満）。Pass の時は kPassIndex",
+    "is_pass": "判断が Pass かどうか"
+  }
+}
+*/
+struct RecordTrainingExample {
+    RulesetIdentity ruleset{};
+    simple_learning::EncodedPosition encoded{};
+    std::size_t selected_index{};
+    bool is_pass{false};
+};
+
+/*
+{
+  "責務": { "record_to_training_example": "ModelRecord を simple_learning の学習の1例に変換する。規則が違う記録は混ぜない（#389）" },
+  "処理": [
+    "記録の規則が expected_ruleset と一致しないなら拒否する（Standard と Misère を1つの学習に混ぜないため）",
+    "盤面の一辺は simple_learning の 10 のみ。他の大きさは拒否する",
+    "盤面と手番から encode_position で入力と合法性マスクを作る",
+    "Move の時は手の添字を選び、その手が合法性マスクに無ければ拒否する。Pass は kPassIndex にする",
+    "Error・Timeout・Cancelled は学習の正解にならないので拒否する"
+  ],
+  "引数": {
+    "record": "変換する ModelRecord",
+    "expected_ruleset": "学習の対象にする規則"
+  },
+  "戻り値": { "RecordTrainingExample": "変換された1例" },
+  "エラー": { "invalid_argument": "規則・盤面の大きさ・判断・合法性のどれかが合わない時" }
+}
+*/
+[[nodiscard]] RecordTrainingExample record_to_training_example(
+    const ModelRecord& record,
+    const RulesetIdentity& expected_ruleset);
 
 /*
 {

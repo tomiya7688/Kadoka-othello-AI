@@ -8,6 +8,9 @@
 #include "kadoka_othello/artifact_adapters.hpp"
 #include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/model_data.hpp"
+#include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/board.hpp"
+#include "simple_learning/mlp10.hpp"
 
 #include "test_support.hpp"
 
@@ -414,6 +417,50 @@ void test_record_input_contract_must_match_runtime() {
     expect_invalid_argument([&] { check_record_input_contract(record, broken); });
 }
 
+// 規則が一致する記録だけを学習の1例にし、規則の違う記録は混ぜない（#389）
+void test_record_to_training_example_keeps_ruleset() {
+    Board initial(simple_learning::kBoardSize10);
+    initial.reset();
+    ModelRecord record;
+    record.model_id = "training-model";
+    record.game_id = "game-train";
+    record.ply = 0;
+    record.board_size = simple_learning::kBoardSize10;
+    record.player = Player::Black;
+    record.ruleset = RulesetIdentity{GameVariant::Standard, 1};
+    record.board.clear();
+    for (std::size_t row = 0; row < record.board_size; ++row) {
+        for (std::size_t col = 0; col < record.board_size; ++col) {
+            record.board.push_back(initial.at(Position{row, col}));
+        }
+    }
+    const std::vector<Position> moves = rules::legal_moves(initial, Player::Black);
+    KADOKA_REQUIRE(!moves.empty());
+    record.decision = decision_from_move(moves.front());
+
+    const RecordTrainingExample example = record_to_training_example(record, record.ruleset);
+    KADOKA_REQUIRE(example.ruleset.variant == GameVariant::Standard);
+    KADOKA_REQUIRE(!example.is_pass);
+    KADOKA_REQUIRE(example.selected_index == moves.front().row * 10 + moves.front().col);
+    KADOKA_REQUIRE(example.encoded.legal[example.selected_index]);
+
+    // 期待と違う規則（Misère）の記録は拒否する
+    expect_invalid_argument([&] {
+        static_cast<void>(record_to_training_example(record, RulesetIdentity{GameVariant::Misere, 1}));
+    });
+    // 盤面が 10x10 でない記録は拒否する
+    ModelRecord small = sample_model_record();
+    expect_invalid_argument([&] {
+        static_cast<void>(record_to_training_example(small, small.ruleset));
+    });
+    // 学習の正解にならない判断は拒否する
+    ModelRecord timed_out = record;
+    timed_out.decision = decision_timeout();
+    expect_invalid_argument([&] {
+        static_cast<void>(record_to_training_example(timed_out, timed_out.ruleset));
+    });
+}
+
 }  // namespace
 
 int main() {
@@ -436,6 +483,7 @@ int main() {
         test_opening_book_envelope_follows_table_and_rules();
         test_training_run_envelope_follows_run_content();
         test_record_input_contract_must_match_runtime();
+        test_record_to_training_example_keeps_ruleset();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
