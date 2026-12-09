@@ -1,6 +1,7 @@
 #include "kadoka_othello/artifact_envelope.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -267,6 +268,86 @@ void check_rules_compatibility(const std::vector<ArtifactEnvelope>& envelopes) {
             }
         }
     }
+}
+
+
+namespace {
+
+// JSON の文字列にする（引用符・逆斜線・制御文字をエスケープする）
+std::string json_text(const std::string& value) {
+    std::string out = "\"";
+    for (const char raw : value) {
+        const auto ch = static_cast<unsigned char>(raw);
+        if (raw == '"') out += "\\\"";
+        else if (raw == '\\') out += "\\\\";
+        else if (ch < 0x20) {
+            static const char* hex = "0123456789abcdef";
+            out += "\\u00";
+            out += hex[ch >> 4];
+            out += hex[ch & 0x0f];
+        } else out += raw;
+    }
+    return out + "\"";
+}
+
+// 空の項目は null にする
+std::string json_optional_text(const std::string& value) {
+    return value.empty() ? std::string("null") : json_text(value);
+}
+
+bool is_digits(const std::string& text, std::size_t from, std::size_t count) {
+    for (std::size_t i = from; i < from + count; ++i) {
+        if (text[i] < '0' || text[i] > '9') return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+void validate_provenance(const ArtifactProvenance& provenance) {
+    const std::string& when = provenance.created_at;
+    if (!when.empty()) {
+        // YYYY-MM-DDTHH:MM:SSZ の 20 文字の形だけを受け付ける（時刻の範囲までは検査しない）
+        const bool shaped = when.size() == 20 && is_digits(when, 0, 4) && when[4] == '-' &&
+                            is_digits(when, 5, 2) && when[7] == '-' && is_digits(when, 8, 2) &&
+                            when[10] == 'T' && is_digits(when, 11, 2) && when[13] == ':' &&
+                            is_digits(when, 14, 2) && when[16] == ':' && is_digits(when, 17, 2) &&
+                            when[19] == 'Z';
+        if (!shaped) {
+            throw std::invalid_argument("provenance created_at must be YYYY-MM-DDTHH:MM:SSZ");
+        }
+    }
+    for (const std::string* text : {&provenance.license, &provenance.source}) {
+        if (text->size() > 256) {
+            throw std::invalid_argument("provenance text is too long");
+        }
+        for (const char raw : *text) {
+            if (static_cast<unsigned char>(raw) < 0x20) {
+                throw std::invalid_argument("provenance text must not contain control characters");
+            }
+        }
+    }
+}
+
+std::string artifact_metadata_json(
+    const ArtifactEnvelope& envelope,
+    const ArtifactProvenance& provenance) {
+    validate_provenance(provenance);
+    std::string out = "{\"schema_id\":" + json_text(envelope.schema_id) +
+                      ",\"schema_version\":" + std::to_string(envelope.schema_version) +
+                      ",\"type\":" + json_text(std::string(artifact_type_name(envelope.type))) +
+                      ",\"fingerprint\":" + json_text(envelope.fingerprint) + ",\"parents\":[";
+    for (std::size_t i = 0; i < envelope.parents.size(); ++i) {
+        const ArtifactRef& parent = envelope.parents[i];
+        if (i > 0) out += ",";
+        out += "{\"type\":" + json_text(std::string(artifact_type_name(parent.type))) +
+               ",\"fingerprint\":" + json_text(parent.fingerprint) + ",\"locator\":" +
+               (parent.locator ? json_text(*parent.locator) : std::string("null")) + "}";
+    }
+    out += "],\"provenance\":{\"created_at\":" + json_optional_text(provenance.created_at) +
+           ",\"license\":" + json_optional_text(provenance.license) +
+           ",\"source\":" + json_optional_text(provenance.source) + "}}";
+    return out;
 }
 
 }  // namespace kadoka::othello

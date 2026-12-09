@@ -56,6 +56,12 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 
 - `check_rules_compatibility`: 集合の中で親と子の `rules_identity`（`standard.v1` の形）が同じ文字列であることを確かめます。Standard と Misère の成果物の混在や、規則の版の違いを拒否します。規則は fingerprint の対象なので、規則が違う成果物は親子で結べません。
 
+## 出所の情報（license・source）の保持（#399）
+
+- `ArtifactProvenance` は、作成日時（UTC の RFC3339）・ライセンス・取得元を持ちます。fingerprint の対象ではありません。ライセンスや取得元を書き直しても、内容の同一性は変わりません。
+- `validate_provenance` は、日時の形（`YYYY-MM-DDTHH:MM:SSZ`）・長さ（256 文字以下）・制御文字の無さを確かめます。
+- `artifact_metadata_json` は、envelope の内容（schema・種類・fingerprint・親の参照）と出所の情報を、1行の JSON にします。空の項目は `null` です。
+
 ## 旧形式からの変換
 
 - 種類の名前（`model`・`book`・`tree` など、`artifact_type_name` が返す snake_case）は `artifact_type_from_name` で種類に戻す。知らない名前は空になり、呼び出し側が拒否する。

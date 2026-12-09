@@ -184,6 +184,56 @@ void check_provenance_graph(const std::vector<ArtifactEnvelope>& envelopes);
 
 /*
 {
+  "責務": { "ArtifactProvenance": "成果物の表示・出所の情報（作成日時・ライセンス・取得元）。fingerprint の対象にしない（#399）" },
+  "フィールド": {
+    "created_at": "作成日時（UTC の RFC3339。YYYY-MM-DDTHH:MM:SSZ）。空は未設定",
+    "license": "ライセンスの識別（例: CC0-1.0）。空は未設定",
+    "source": "取得元の説明（例: 公開棋譜の名前）。空は未設定"
+  },
+  "補足": ["内容の同一性は envelope の fingerprint で決まる。この情報を変えても fingerprint は変わらない"]
+}
+*/
+struct ArtifactProvenance {
+    std::string created_at;
+    std::string license;
+    std::string source;
+};
+
+/*
+{
+  "責務": { "validate_provenance": "出所の情報が書ける形かを確かめる（#399）" },
+  "処理": [
+    "created_at が空、または YYYY-MM-DDTHH:MM:SSZ の形であること",
+    "license と source が 256 文字以下で、制御文字を含まないこと"
+  ],
+  "引数": { "provenance": "確かめる出所の情報" },
+  "エラー": { "invalid_argument": "どれかの条件を満たさない時" }
+}
+*/
+void validate_provenance(const ArtifactProvenance& provenance);
+
+/*
+{
+  "責務": { "artifact_metadata_json": "envelope の内容と出所の情報を、1つの JSON オブジェクトの文字列にする（#399）" },
+  "処理": [
+    "envelope の schema・種類・fingerprint・親の参照（種類・fingerprint・locator）を書く",
+    "出所の情報は provenance の下に書く。空の項目は null にする",
+    "文字列は JSON の規則で必要な文字をエスケープする"
+  ],
+  "引数": {
+    "envelope": "書き出す envelope",
+    "provenance": "書き出す出所の情報（validate_provenance で確かめる）"
+  },
+  "戻り値": { "string": "1行の JSON オブジェクト" },
+  "エラー": { "invalid_argument": "出所の情報が不正な時" }
+}
+*/
+[[nodiscard]] std::string artifact_metadata_json(
+    const ArtifactEnvelope& envelope,
+    const ArtifactProvenance& provenance);
+
+/*
+{
   "責務": { "check_rules_compatibility": "親と子の規則の同一性が一致することを確かめる。Standard と Misère など、規則の違う成果物の混在を拒否する（#389）" },
   "処理": [
     "check_provenance_graph で集合を先に検査する",

@@ -233,6 +233,44 @@ void test_rules_compatibility_rejects_mixed_variants() {
     expect_invalid([&] { check_rules_compatibility({newer, dataset}); });
 }
 
+// 出所の情報は JSON に残るが、fingerprint は変えない（#399）
+void test_provenance_is_kept_outside_the_fingerprint() {
+    const ArtifactEnvelope dataset = named_envelope("dataset", ArtifactType::Dataset);
+    ArtifactProvenance provenance;
+    provenance.created_at = "2026-12-09T00:00:00Z";
+    provenance.license = "CC0-1.0";
+    provenance.source = "public \"records\" set";
+    validate_provenance(provenance);
+    const std::string json = artifact_metadata_json(dataset, provenance);
+    KADOKA_REQUIRE(json.find("\"license\":\"CC0-1.0\"") != std::string::npos);
+    KADOKA_REQUIRE(json.find("public \\\"records\\\" set") != std::string::npos);
+    KADOKA_REQUIRE(json.find("\"fingerprint\":\"" + dataset.fingerprint + "\"") != std::string::npos);
+
+    // 出所の情報を変えても envelope の fingerprint は変わらない
+    ArtifactProvenance other = provenance;
+    other.license = "CC-BY-4.0";
+    other.created_at.clear();
+    KADOKA_REQUIRE(artifact_metadata_json(dataset, other).find("\"license\":\"CC-BY-4.0\"") != std::string::npos);
+    KADOKA_REQUIRE(named_envelope("dataset", ArtifactType::Dataset).fingerprint == dataset.fingerprint);
+
+    // 空の項目は null と書く
+    const std::string bare = artifact_metadata_json(dataset, ArtifactProvenance{});
+    KADOKA_REQUIRE(bare.find("\"license\":null") != std::string::npos);
+}
+
+// 形の正しくない日時と、制御文字を含む文字列は拒否する（#399）
+void test_provenance_rejects_malformed_values() {
+    ArtifactProvenance bad_time;
+    bad_time.created_at = "2026-12-09 00:00:00";
+    expect_invalid([&] { validate_provenance(bad_time); });
+    ArtifactProvenance control;
+    control.source = "line\nbreak";
+    expect_invalid([&] { validate_provenance(control); });
+    ArtifactProvenance too_long;
+    too_long.license = std::string(257, 'x');
+    expect_invalid([&] { validate_provenance(too_long); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -245,6 +283,8 @@ int main() {
         test_lineage_types_cover_the_chain();
         test_lineage_rejects_missing_parent();
         test_rules_compatibility_rejects_mixed_variants();
+        test_provenance_is_kept_outside_the_fingerprint();
+        test_provenance_rejects_malformed_values();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
