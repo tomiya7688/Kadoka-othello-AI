@@ -144,4 +144,32 @@ void store_champion_atomically(const std::string& path, const std::string& champ
 */
 [[nodiscard]] std::string recover_champion_store(const std::string& path);
 
+/*
+{
+  "責務": { "ChampionLock": "チャンピオンの保存先に対する排他の鍵。保持している間、別の昇格は始められない（#398・複数プロセス）" },
+  "処理": [
+    "取得は <path>.lock を新規に作ることで行う（既にあれば取得できない）",
+    "破棄の時に鍵のファイルを消す。取得できなかった時は例外にする"
+  ],
+  "補足": ["鍵のファイルが残った時（プロセスが落ちた時）は、人が確認して消す。自動では奪わない"]
+}
+*/
+class ChampionLock {
+public:
+    /*
+    {
+      "責務": { "ChampionLock 取得": "保存先の鍵を取る" },
+      "引数": { "path": "チャンピオンの保存先（鍵は path.lock になる）" },
+      "エラー": { "runtime_error": "既に別の保持者が鍵を持つ時" }
+    }
+    */
+    explicit ChampionLock(const std::string& path);
+    ~ChampionLock();
+    ChampionLock(const ChampionLock&) = delete;
+    ChampionLock& operator=(const ChampionLock&) = delete;
+
+private:
+    std::string lock_path_;
+};
+
 }  // namespace kadoka::othello

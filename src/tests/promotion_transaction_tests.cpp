@@ -145,6 +145,21 @@ void test_champion_store_is_atomic_and_checked() {
     std::filesystem::remove_all(dir);
 }
 
+// 鍵を持っている間は、別の取得を拒否し、破棄で解放される（#398・複数プロセス）
+void test_champion_lock_is_exclusive() {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_lock_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "champion.json").string();
+    {
+        ChampionLock first(path);
+        expect_throw([&] { ChampionLock second(path); });
+    }
+    // 破棄の後は取り直せる
+    ChampionLock again(path);
+    std::filesystem::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -152,6 +167,7 @@ int main() {
         test_champion_changes_only_on_commit();
         test_out_of_order_steps_are_rejected();
         test_champion_store_is_atomic_and_checked();
+        test_champion_lock_is_exclusive();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -1,5 +1,8 @@
 #include "kadoka_othello/promotion_transaction.hpp"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <filesystem>
 #include <iterator>
 #include <system_error>
@@ -100,6 +103,20 @@ std::string recover_champion_store(const std::string& path) {
     std::error_code error;
     std::filesystem::remove(temporary, error);
     return champion;
+}
+
+ChampionLock::ChampionLock(const std::string& path) : lock_path_(path + ".lock") {
+    // 排他の新規作成（O_EXCL）に成功した時だけ鍵を得る。既にあれば別の昇格が保持している
+    const int fd = ::open(lock_path_.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0644);
+    if (fd < 0) {
+        throw std::runtime_error("champion is locked by another promotion");
+    }
+    ::close(fd);
+}
+
+ChampionLock::~ChampionLock() {
+    std::error_code error;
+    std::filesystem::remove(lock_path_, error);
 }
 
 }  // namespace kadoka::othello
