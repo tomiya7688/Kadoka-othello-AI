@@ -464,6 +464,18 @@ void test_retention_roots_keep_aliases_and_newest_generations() {
     KADOKA_REQUIRE(retention_roots({}, {"x", "y"}, 0).empty());
 }
 
+// 蒸留は、固定した教師の fingerprint を親に持つ時だけ通す（#429）
+void test_distillation_pins_its_teacher() {
+    const ArtifactEnvelope data = named_envelope("distill-data", ArtifactType::Dataset);
+    const ArtifactEnvelope teacher = named_envelope("distill-teacher", ArtifactType::Model, {ref_to(data)});
+    const ArtifactEnvelope pupil = named_envelope("distill-pupil", ArtifactType::Model, {ref_to(data), ref_to(teacher)});
+    require_teacher_pin(pupil, teacher.fingerprint);
+    // 教師が親に無い、または別の教師を固定しているなら拒否する
+    const ArtifactEnvelope other = named_envelope("distill-other", ArtifactType::Model, {ref_to(data)});
+    expect_invalid([&] { require_teacher_pin(pupil, other.fingerprint); });
+    expect_invalid([&] { require_teacher_pin(named_envelope("distill-bare", ArtifactType::Model, {ref_to(data)}), teacher.fingerprint); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -487,6 +499,7 @@ int main() {
         test_provenance_report_lists_the_lineage();
         test_golden_envelope_and_migration_preserves_source();
         test_retention_roots_keep_aliases_and_newest_generations();
+        test_distillation_pins_its_teacher();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

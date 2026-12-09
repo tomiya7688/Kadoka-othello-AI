@@ -646,4 +646,13 @@ std::vector<std::string> retention_roots(
     return roots;
 }
 
+void require_teacher_pin(const ArtifactEnvelope& distilled, const std::string& teacher_fingerprint) {
+    const bool pinned = std::any_of(distilled.parents.begin(), distilled.parents.end(), [&](const ArtifactRef& parent) {
+        return parent.type == ArtifactType::Model && parent.fingerprint == teacher_fingerprint;
+    });
+    if (!pinned) {
+        throw std::invalid_argument("distilled artifact does not pin the expected teacher model");
+    }
+}
+
 }  // namespace kadoka::othello

@@ -333,6 +333,22 @@ void require_lineage_types(
 
 /*
 {
+  "責務": { "require_teacher_pin": "蒸留の成果物が、教師モデルの fingerprint を親として固定していることを確かめる（#429・distillation teacher pin）" },
+  "処理": [
+    "親のうち、種類が Model で fingerprint が teacher_fingerprint と同じものがあること",
+    "教師が無い・別の版の教師を使った時は拒否する（教師を黙って差し替えない）"
+  ],
+  "引数": {
+    "distilled": "蒸留で作られた成果物の envelope",
+    "teacher_fingerprint": "固定する教師モデルの fingerprint"
+  },
+  "エラー": { "invalid_argument": "教師が親に無い時" }
+}
+*/
+void require_teacher_pin(const ArtifactEnvelope& distilled, const std::string& teacher_fingerprint);
+
+/*
+{
   "責務": { "check_generation_chain": "学習・自己対局の世代の並びが、前の世代を親に持つ一本の鎖で、未来の世代を参照しないことを確かめる（#429）" },
   "処理": [
     "check_provenance_graph で集合を先に検査する",
