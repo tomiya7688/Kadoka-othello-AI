@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 成果物（Dataset・Model・Book・学習 run・リーグ記録・判定・ベンチマークなど）の同一性・系譜・昇格・保持・実行環境の契約を、1つの地図にまとめる。個々の詳細は各設計書に置く。
-- 状態: 下の契約はすべて実装とテストがある。Engine の adapter と、モデル・Book・フルエンジンをまとめて昇格するテストは未完了。
+- 状態: 下の契約はすべて実装とテストがある。フルエンジンの adapter は同一性と envelope まで。エンジン本体の組み立てとの接続は未完了。
 - 最終確認日: 2026-12-09
 
 ## 原則
@@ -32,12 +32,12 @@
 | 設定の段 | 上書きの順序 | `resolve_config`・`resolve_config_strict` | `config_layers_tests` |
 | AI の実体の段階 | 対局ごとの状態 | `AIInstanceLifecycle` | `ai_instance_lifecycle_tests` |
 | 昇格の判定（統合） | 対象・系譜・隔離・環境を1つの報告にまとめる | `evaluate_promotion_gate` | `promotion_gate_tests` |
+| フルエンジン | 同一性とパッケージの親 | `full_engine.hpp` | `full_engine_tests` |
 | データの役割 | 学習・調整・ベンチマーク・最終検証の隔離 | `check_role_disjoint`・`inherited_role`・`check_final_holdout_isolated` | `data_roles_tests` |
 | 依存の向き | 基盤が上位に依存しない | `tools/check_layers.py` | ゲート |
 
 ## 残りの作業
 
-- Engine（フルエンジン）の adapter。対応する生成元の型が無いため、型を定めてから作る。
 - モデル・Book・フルエンジンを1つの昇格としてまとめるテスト。
 - Mine・Defense・Evaluate Learning への入力契約の適用（#406）。
 - 外部 AI の応答の再利用の扱い（#452）。
