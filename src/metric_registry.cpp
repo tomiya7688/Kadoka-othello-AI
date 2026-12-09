@@ -77,4 +77,11 @@ std::vector<std::string> comparison_warnings(
     return warnings;
 }
 
+std::optional<MetricDescriptor> league_metric_for_field(const std::string& field) {
+    for (const MetricDescriptor& metric : builtin_metric_registry()) {
+        if (metric.name == field) return metric;
+    }
+    return std::nullopt;
+}
+
 }  // namespace kadoka::othello

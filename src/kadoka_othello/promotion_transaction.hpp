@@ -129,4 +129,19 @@ void store_champion_atomically(const std::string& path, const std::string& champ
 */
 [[nodiscard]] std::string load_champion(const std::string& path);
 
+/*
+{
+  "責務": { "recover_champion_store": "保存が途中で止まった後の残りを片付け、確定しているチャンピオンを返す（#398）" },
+  "処理": [
+    "<path>.tmp が残っていれば、名前の変更（確定）が行われなかったと見て削除する。古い内容が有効のまま残る",
+    "<path> を load_champion で読み、その fingerprint を返す"
+  ],
+  "引数": { "path": "チャンピオンの保存先" },
+  "戻り値": { "string": "確定しているチャンピオンの fingerprint" },
+  "副作用": "残った一時ファイルを削除する",
+  "エラー": { "runtime_error": "保存先が無い・形式が違う時（一時ファイルは削除しない）" }
+}
+*/
+[[nodiscard]] std::string recover_champion_store(const std::string& path);
+
 }  // namespace kadoka::othello

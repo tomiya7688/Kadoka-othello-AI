@@ -133,6 +133,15 @@ void test_champion_store_is_atomic_and_checked() {
     }
     expect_throw([&] { static_cast<void>(load_champion(path)); });
     expect_throw([&] { static_cast<void>(load_champion((dir / "missing.json").string())); });
+
+    // 名前の変更の前に止まった残骸は片付け、確定していた内容を返す
+    store_champion_atomically(path, fingerprint_bytes("confirmed"));
+    {
+        std::ofstream leftover(path + ".tmp", std::ios::binary | std::ios::trunc);
+        leftover << "{\"format\":\"partial";
+    }
+    KADOKA_REQUIRE(recover_champion_store(path) == fingerprint_bytes("confirmed"));
+    KADOKA_REQUIRE(!std::filesystem::exists(path + ".tmp"));
     std::filesystem::remove_all(dir);
 }
 

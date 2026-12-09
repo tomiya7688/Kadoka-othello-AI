@@ -76,6 +76,17 @@ void test_cross_family_warnings_name_each_metric() {
     KADOKA_REQUIRE(warnings[0].find("ai.search.total_nodes@v1") != std::string::npos);
 }
 
+// リーグの記録の項目名は、登録簿の指標に対応する（既存の診断との対応・#413）
+void test_league_fields_map_to_registry() {
+    const auto think = league_metric_for_field("total_ai_think_us");
+    KADOKA_REQUIRE(think.has_value());
+    KADOKA_REQUIRE(think->unit == "us");
+    KADOKA_REQUIRE(!league_metric_for_field("not_a_metric").has_value());
+    for (const MetricDescriptor& metric : builtin_metric_registry()) {
+        KADOKA_REQUIRE(league_metric_for_field(metric.name).has_value());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -85,6 +96,7 @@ int main() {
         test_cross_family_comparison_is_limited();
         test_descriptor_rules_are_enforced();
         test_cross_family_warnings_name_each_metric();
+        test_league_fields_map_to_registry();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -92,5 +93,14 @@ void validate_metric_descriptor(const MetricDescriptor& descriptor);
 [[nodiscard]] std::vector<std::string> comparison_warnings(
     const std::vector<MetricDescriptor>& metrics,
     bool same_family);
+
+/*
+{
+  "責務": { "league_metric_for_field": "リーグの対局記録の項目名（JSON の名前）から、登録簿の指標を引く（#413・既存の診断との対応）" },
+  "引数": { "field": "リーグの対局記録の項目名（例: total_ai_think_us）" },
+  "戻り値": { "optional<MetricDescriptor>": "対応する指標。登録が無い項目は空" }
+}
+*/
+[[nodiscard]] std::optional<MetricDescriptor> league_metric_for_field(const std::string& field);
 
 }  // namespace kadoka::othello

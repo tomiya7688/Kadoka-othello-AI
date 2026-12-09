@@ -93,4 +93,13 @@ std::string load_champion(const std::string& path) {
     return champion->string;
 }
 
+std::string recover_champion_store(const std::string& path) {
+    // 一時ファイルが残るのは、名前の変更の前に止まった時だけ。確定した内容は <path> のままである
+    const std::string temporary = path + ".tmp";
+    const std::string champion = load_champion(path);
+    std::error_code error;
+    std::filesystem::remove(temporary, error);
+    return champion;
+}
+
 }  // namespace kadoka::othello
