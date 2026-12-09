@@ -1,6 +1,8 @@
 #include "kadoka_othello/ai_instance_lifecycle.hpp"
 
 #include <set>
+
+#include "kadoka_othello/seed_context.hpp"
 #include <stdexcept>
 #include <vector>
 #include <utility>
@@ -70,6 +72,20 @@ void check_batch_isolation(const std::vector<AIInstanceLifecycle>& instances) {
             throw std::invalid_argument("batch shares one AI instance between matches: " + instance.instance_id());
         }
     }
+}
+
+std::mt19937_64 match_rng(const AIInstanceLifecycle& lifecycle) {
+    if (!lifecycle.match_seed()) {
+        throw std::invalid_argument("match RNG is available only during a match");
+    }
+    // 対局の seed・実体の名前・epoch を文脈にして導く。同じ対局で同じ流れ、次の対局では別の流れになる
+    SeedContext context;
+    context.root_seed = *lifecycle.match_seed();
+    context.game_id = lifecycle.instance_id();
+    context.ply = lifecycle.epoch();
+    context.component_id = "ai_instance";
+    context.purpose = "match_rng";
+    return make_seed_rng(context);
 }
 
 }  // namespace kadoka::othello

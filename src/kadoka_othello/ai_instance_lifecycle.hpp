@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -121,5 +122,19 @@ private:
 }
 */
 void check_batch_isolation(const std::vector<AIInstanceLifecycle>& instances);
+
+/*
+{
+  "責務": { "match_rng": "対局の中で使う乱数の流れを、対局の seed と実体・epoch から作る。同じ対局は同じ流れ、別の対局は別の流れになる（#409・match-local RNG）" },
+  "処理": [
+    "lifecycle が対局中であることを確かめる（対局の外では作らない）",
+    "seed_context の導出（対局の seed・実体の識別名・epoch）から seed を作り、その seed で乱数を作る"
+  ],
+  "引数": { "lifecycle": "対局中の AI の実体" },
+  "戻り値": { "mt19937_64": "この対局の乱数の流れ" },
+  "エラー": { "invalid_argument": "対局中でない時" }
+}
+*/
+[[nodiscard]] std::mt19937_64 match_rng(const AIInstanceLifecycle& lifecycle);
 
 }  // namespace kadoka::othello

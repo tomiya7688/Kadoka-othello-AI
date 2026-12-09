@@ -1,4 +1,5 @@
 #include <iostream>
+#include <random>
 #include <vector>
 #include <stdexcept>
 
@@ -67,6 +68,21 @@ void test_batch_isolation_rejects_shared_instances() {
     expect_invalid([&] { check_batch_isolation(batch); });
 }
 
+// 対局の乱数の流れは、同じ対局で同じ、次の対局では別になる。対局の外では作れない（#409）
+void test_match_rng_is_per_match() {
+    AIInstanceLifecycle ai("ai-rng");
+    expect_invalid([&] { static_cast<void>(match_rng(ai)); });
+    ai.start_match(42);
+    const std::uint64_t first_draw = match_rng(ai)();
+    // 同じ対局の中では、何度作っても同じ流れ
+    KADOKA_REQUIRE(match_rng(ai)() == first_draw);
+    ai.end_match();
+    ai.start_match(42);
+    // 同じ seed でも epoch が違うので、次の対局の流れは前の対局と違う
+    KADOKA_REQUIRE(match_rng(ai)() != first_draw);
+    ai.end_match();
+}
+
 }  // namespace
 
 int main() {
@@ -74,6 +90,7 @@ int main() {
         test_state_tokens_do_not_leak_across_matches();
         test_lifecycle_order_and_isolation_are_enforced();
         test_batch_isolation_rejects_shared_instances();
+        test_match_rng_is_per_match();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
