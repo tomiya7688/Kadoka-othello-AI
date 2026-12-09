@@ -38,3 +38,10 @@
 ## 未対応（#458 の残り）
 
 - Book・Tree・Dataset の重複除去への接続。現在の Dataset の重複除去は game_id 単位で、局面単位の除去はまだ無い。
+
+## 重複の検出（dedup・#458）
+
+- `canonical_first_occurrence` は、対称変換で同じになる局面を重複とみなし、各局面の代表（最初に現れた位置）を返します。
+- 鍵は正準形の `serialize_position_identity` の文字列です。規則・盤面の大きさ・手番・盤面が同じ局面だけが同じ代表になります。
+- Dataset の重複除去は、この代表の位置を使います。Book と Tree の重複除去は後続です。
+

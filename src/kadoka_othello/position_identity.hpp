@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/core_state.hpp"
@@ -139,5 +140,20 @@ struct CanonicalPositionIdentity {
 */
 [[nodiscard]] CanonicalPositionIdentity canonicalize_position_identity(
     const PositionIdentity& identity);
+
+/*
+{
+  "責務": { "canonical_first_occurrence": "対称変換で同じになる局面を重複とみなし、各局面の代表（最初に現れた位置）を返す（#458・dedup adapter）" },
+  "処理": [
+    "各局面を canonicalize_position_identity で正準形にし、serialize_position_identity の文字列を鍵にする",
+    "同じ鍵の最初の位置を代表にする。各要素は、自分の代表の位置を返す（代表自身は自分の位置）"
+  ],
+  "引数": { "identities": "重複を調べる局面の並び" },
+  "戻り値": { "vector<size_t>": "各要素の代表の位置。同じ位置なら初めての局面（重複ではない）" },
+  "エラー": { "invalid_argument": "局面が正準化できない時（盤面の大きさや規則が不正）" }
+}
+*/
+[[nodiscard]] std::vector<std::size_t> canonical_first_occurrence(
+    const std::vector<PositionIdentity>& identities);
 
 }  // namespace kadoka::othello

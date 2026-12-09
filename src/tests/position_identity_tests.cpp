@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <vector>
 #include <exception>
 #include <iostream>
 #include <stdexcept>
@@ -99,6 +100,25 @@ void test_mismatched_board_is_rejected() {
 
 }  // namespace
 
+// 対称変換で同じになる局面は、最初の位置を代表にして重複として見つける（#458）
+void test_dedup_finds_symmetric_duplicates() {
+    Board board(4);
+    board.set(Position{0, 1}, Cell::Black);
+    board.set(Position{2, 3}, Cell::White);
+    board.set(Position{1, 1}, Cell::Black);
+    const PositionIdentity raw = make_position_identity(board, Player::Black, RulesetIdentity{});
+    const PositionIdentity rotated = apply_symmetry(raw, BoardSymmetry::Rotate90);
+    const PositionIdentity other_side = make_position_identity(board, Player::White, RulesetIdentity{});
+
+    const std::vector<std::size_t> representative = canonical_first_occurrence({raw, rotated, other_side});
+    KADOKA_REQUIRE(representative.size() == 3);
+    KADOKA_REQUIRE(representative[0] == 0);
+    KADOKA_REQUIRE(representative[1] == 0);  // 回転した局面は、最初の局面と同じ代表
+    KADOKA_REQUIRE(representative[2] == 2);  // 手番が違えば別の局面
+
+    KADOKA_REQUIRE(canonical_first_occurrence({}).empty());
+}
+
 int main() {
     try {
         test_golden_serialization_and_hash();
@@ -106,6 +126,7 @@ int main() {
         test_canonical_is_invariant_under_symmetry();
         test_rules_and_side_are_part_of_identity();
         test_mismatched_board_is_rejected();
+        test_dedup_finds_symmetric_duplicates();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

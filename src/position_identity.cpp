@@ -1,3 +1,4 @@
+#include <map>
 #include "kadoka_othello/position_identity.hpp"
 
 #include <array>
@@ -136,6 +137,19 @@ CanonicalPositionIdentity canonicalize_position_identity(
     }
     best.canonicalization_version = 1;
     return best;
+}
+
+
+std::vector<std::size_t> canonical_first_occurrence(const std::vector<PositionIdentity>& identities) {
+    std::vector<std::size_t> representative(identities.size());
+    std::map<std::string, std::size_t> first_at;
+    for (std::size_t index = 0; index < identities.size(); ++index) {
+        const CanonicalPositionIdentity canonical = canonicalize_position_identity(identities[index]);
+        const std::string key = serialize_position_identity(canonical.canonical);
+        const auto found = first_at.emplace(key, index);
+        representative[index] = found.first->second;
+    }
+    return representative;
 }
 
 }  // namespace kadoka::othello
