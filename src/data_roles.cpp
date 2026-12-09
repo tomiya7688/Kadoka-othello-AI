@@ -69,4 +69,28 @@ void check_final_holdout_isolated(
     }
 }
 
+std::string leakage_audit_json(const std::vector<RoleAssignment>& assignments, const std::string& at) {
+    std::string verdict = "passed";
+    std::string violation = "none";
+    try {
+        check_role_disjoint(assignments);
+    } catch (const std::invalid_argument& error) {
+        verdict = "failed";
+        violation = error.what();
+    }
+    std::string counts;
+    for (std::size_t index = 0; index < assignments.size(); ++index) {
+        if (index > 0) counts += ",";
+        counts += "{\"role\":\"" + std::string(role_name(assignments[index].role)) + "\",\"games\":" +
+                  std::to_string(assignments[index].game_ids.size()) + "}";
+    }
+    std::string escaped;
+    for (const char ch : violation) {
+        if (ch == '"' || ch == '\\') escaped.push_back('\\');
+        escaped.push_back(ch);
+    }
+    return "{\"format\":\"kadoka.leakage_audit.v1\",\"at\":\"" + at + "\",\"verdict\":\"" + verdict +
+           "\",\"violation\":\"" + escaped + "\",\"roles\":[" + counts + "]}";
+}
+
 }  // namespace kadoka::othello

@@ -68,4 +68,20 @@ void check_final_holdout_isolated(
     const std::set<std::string>& training_and_tuning,
     const std::set<std::string>& final_holdout);
 
+/*
+{
+  "責務": { "leakage_audit_json": "役割ごとの件数と、役割の重なりの検査の結果を、監査の記録（1 行の JSON）にする（#383・leakage audit artifact）" },
+  "処理": [
+    "check_role_disjoint を行い、結果（passed と違反の内容）を書く。違反があっても例外にせず、結果として記録する",
+    "役割ごとの対局の件数を、役割の名前と一緒に書く。時刻は呼び出し側が渡す（この関数は時計を読まない）"
+  ],
+  "引数": {
+    "assignments": "役割ごとの対局の集合",
+    "at": "監査の時刻（YYYY-MM-DDTHH:MM:SSZ）。形式は呼び出し側が確かめる"
+  },
+  "戻り値": { "string": "1 行の JSON オブジェクト" }
+}
+*/
+[[nodiscard]] std::string leakage_audit_json(const std::vector<RoleAssignment>& assignments, const std::string& at);
+
 }  // namespace kadoka::othello
