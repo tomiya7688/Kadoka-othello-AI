@@ -249,4 +249,24 @@ std::vector<ArtifactType> provenance_lineage_types(
     return types;
 }
 
+
+void check_rules_compatibility(const std::vector<ArtifactEnvelope>& envelopes) {
+    // 集合の形と親の存在は先に検査する
+    check_provenance_graph(envelopes);
+    std::map<std::string, std::size_t> index;
+    for (std::size_t i = 0; i < envelopes.size(); ++i) {
+        index.emplace(envelopes[i].fingerprint, i);
+    }
+    for (const ArtifactEnvelope& child : envelopes) {
+        for (const ArtifactRef& parent_ref : child.parents) {
+            const ArtifactEnvelope& parent = envelopes[index.at(parent_ref.fingerprint)];
+            if (parent.rules_identity != child.rules_identity) {
+                throw std::invalid_argument(
+                    "artifact parent and child use different rules: " + parent.rules_identity + " and " +
+                    child.rules_identity);
+            }
+        }
+    }
+}
+
 }  // namespace kadoka::othello

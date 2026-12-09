@@ -353,4 +353,16 @@ std::optional<ArtifactRef> model_artifact_ref(const ModelRecordIdentity& identit
     return ArtifactRef{ArtifactType::Model, identity.model_fingerprint, std::nullopt};
 }
 
+void check_records_share_ruleset(const std::vector<ModelRecord>& records) {
+    if (records.empty()) return;
+    const std::string expected = ruleset_identity_text(records.front().ruleset);
+    for (const ModelRecord& record : records) {
+        if (ruleset_identity_text(record.ruleset) != expected) {
+            throw std::invalid_argument(
+                "model records in one dataset must share a ruleset: " + expected + " and " +
+                ruleset_identity_text(record.ruleset));
+        }
+    }
+}
+
 }  // namespace kadoka::othello

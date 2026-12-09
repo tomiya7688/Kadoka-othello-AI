@@ -215,6 +215,24 @@ void test_lineage_rejects_missing_parent() {
     expect_invalid([&] { static_cast<void>(provenance_lineage_types({child}, child.fingerprint)); });
 }
 
+// 規則が同じ親子は通し、Standard と Misère の混在や版の違いは拒否する（#389）
+void test_rules_compatibility_rejects_mixed_variants() {
+    const ArtifactEnvelope dataset = named_envelope("dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope model = named_envelope("model", ArtifactType::Model, {ref_to(dataset)});
+    check_rules_compatibility({model, dataset});
+
+    ArtifactEnvelope misere = named_envelope("misere-model", ArtifactType::Model, {ref_to(dataset)});
+    misere.rules_identity = "misere.v1";
+    misere.fingerprint = compute_envelope_fingerprint(misere);
+    expect_invalid([&] { check_rules_compatibility({misere, dataset}); });
+
+    // 同じ勝敗規則でも、規則の版が違えば別の規則として拒否する
+    ArtifactEnvelope newer = named_envelope("model-v2", ArtifactType::Model, {ref_to(dataset)});
+    newer.rules_identity = "standard.v2";
+    newer.fingerprint = compute_envelope_fingerprint(newer);
+    expect_invalid([&] { check_rules_compatibility({newer, dataset}); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -226,6 +244,7 @@ int main() {
         test_lineage_is_parent_first_and_unique();
         test_lineage_types_cover_the_chain();
         test_lineage_rejects_missing_parent();
+        test_rules_compatibility_rejects_mixed_variants();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -140,4 +140,18 @@ namespace kadoka::othello {
     const ModelRecord& record,
     const std::vector<ArtifactRef>& parents);
 
+/*
+{
+  "責務": { "check_records_share_ruleset": "同じ Dataset に入れる ModelRecord が、全て同じ規則（勝敗規則と版）であることを確かめる（#389）" },
+  "処理": [
+    "先頭の記録の規則を基準にし、違う規則の記録が1つでもあれば拒否する",
+    "規則の比べ方は ruleset_identity_text と同じ（種類と版の両方）"
+  ],
+  "引数": { "records": "確かめる記録の集合" },
+  "エラー": { "invalid_argument": "規則の違う記録が混ざる時" },
+  "補足": ["空の集合は拒否しない。規則を決める記録が無いことは、呼び出し側が判断する"]
+}
+*/
+void check_records_share_ruleset(const std::vector<ModelRecord>& records);
+
 }  // namespace kadoka::othello

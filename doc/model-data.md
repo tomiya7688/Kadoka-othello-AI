@@ -113,6 +113,10 @@ internal representation を JSON に固定しません。
 - 候補の並びは、評価の順ではなく内容で比べるため、並べ替えてから含めます。
 - 未知のモデルを既知として扱わないため、親の参照は作りません。
 
+## Dataset 内の規則（#389）
+
+同じ Dataset に入れる ModelRecord は、全て同じ規則（勝敗規則と版）でなければなりません。`check_records_share_ruleset` は、違う規則の記録が1つでもあれば拒否します。空の集合は拒否しません。
+
 ## Pass の扱い
 
 `ply` は pass を含みます。判断が Pass のとき、記録は `decision` の `kind` だけで Pass を表します。`selected_move` は v2 にありません。読み直しても手は生成されません。

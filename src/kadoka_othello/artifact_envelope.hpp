@@ -184,6 +184,21 @@ void check_provenance_graph(const std::vector<ArtifactEnvelope>& envelopes);
 
 /*
 {
+  "責務": { "check_rules_compatibility": "親と子の規則の同一性が一致することを確かめる。Standard と Misère など、規則の違う成果物の混在を拒否する（#389）" },
+  "処理": [
+    "check_provenance_graph で集合を先に検査する",
+    "集合の中で親が見つかる参照について、子の rules_identity と親の rules_identity が同じ文字列であることを確かめる",
+    "規則の版（.v<版>）も含めて比べる。版が違う規則は別の規則として扱う"
+  ],
+  "引数": { "envelopes": "確かめる envelope の集合" },
+  "エラー": { "invalid_argument": "集合が不正、または親と子の規則が違う時" },
+  "補足": ["規則の同一性は fingerprint の対象なので、規則が違う成果物は親子で結べない"]
+}
+*/
+void check_rules_compatibility(const std::vector<ArtifactEnvelope>& envelopes);
+
+/*
+{
   "責務": { "migrate_envelope": "schema の版を上げた新しい envelope を作る。既存の envelope は書き換えない（#457）" },
   "処理": [
     "移行元を validate_envelope で確かめる",

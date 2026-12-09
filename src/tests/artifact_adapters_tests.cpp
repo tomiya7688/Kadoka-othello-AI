@@ -325,6 +325,20 @@ void test_model_record_envelope_rejects_duplicate_model_parent() {
     expect_invalid_argument([&] { validate_envelope(envelope); });
 }
 
+// 同じ規則の記録は通し、規則の違う記録が混ざると拒否する（#389）
+void test_records_in_a_dataset_share_one_ruleset() {
+    const ModelRecord standard = sample_model_record();
+    ModelRecord misere = sample_model_record();
+    misere.ruleset = RulesetIdentity{GameVariant::Misere, 1};
+    check_records_share_ruleset({});
+    check_records_share_ruleset({standard, standard});
+    expect_invalid_argument([&] { check_records_share_ruleset({standard, misere}); });
+    // 版だけが違う規則も拒否する
+    ModelRecord newer = sample_model_record();
+    newer.ruleset.rules_version = 2;
+    expect_invalid_argument([&] { check_records_share_ruleset({standard, newer}); });
+}
+
 }  // namespace
 
 int main() {
@@ -343,6 +357,7 @@ int main() {
         test_model_record_envelope_puts_model_parent_first();
         test_model_record_envelope_does_not_invent_unknown_model();
         test_model_record_envelope_rejects_duplicate_model_parent();
+        test_records_in_a_dataset_share_one_ruleset();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
