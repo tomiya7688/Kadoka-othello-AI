@@ -214,6 +214,43 @@ void validate_provenance(const ArtifactProvenance& provenance);
 
 /*
 {
+  "責務": { "missing_lineage_types": "根の系譜に含まれない、必要な種類を返す（promotion gate の完全性確認・#399）" },
+  "処理": [
+    "provenance_lineage_types で根と祖先の種類を集める",
+    "required のうち、系譜に無い種類を required の順に返す"
+  ],
+  "引数": {
+    "envelopes": "系譜をたどる集合",
+    "root_fingerprint": "判定の根（例: 昇格判定）の fingerprint",
+    "required": "系譜に必要な種類"
+  },
+  "戻り値": { "vector<ArtifactType>": "足りない種類。空なら完全" },
+  "エラー": { "invalid_argument": "provenance_lineage_types と同じ" }
+}
+*/
+[[nodiscard]] std::vector<ArtifactType> missing_lineage_types(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    std::string_view root_fingerprint,
+    const std::vector<ArtifactType>& required);
+
+/*
+{
+  "責務": { "require_lineage_types": "系譜に必要な種類が全て含まれることを確かめる（promotion gate・#399）" },
+  "引数": {
+    "envelopes": "系譜をたどる集合",
+    "root_fingerprint": "判定の根の fingerprint",
+    "required": "系譜に必要な種類"
+  },
+  "エラー": { "invalid_argument": "足りない種類がある時。種類の名前を含める" }
+}
+*/
+void require_lineage_types(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    std::string_view root_fingerprint,
+    const std::vector<ArtifactType>& required);
+
+/*
+{
   "責務": { "artifact_metadata_json": "envelope の内容と出所の情報を、1つの JSON オブジェクトの文字列にする（#399）" },
   "処理": [
     "envelope の schema・種類・fingerprint・親の参照（種類・fingerprint・locator）を書く",

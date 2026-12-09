@@ -271,6 +271,26 @@ void test_provenance_rejects_malformed_values() {
     expect_invalid([&] { validate_provenance(too_long); });
 }
 
+// 昇格判定の系譜に必要な種類が揃っているかを確かめる（promotion gate・#399）
+void test_promotion_gate_checks_lineage_completeness() {
+    const ArtifactEnvelope dataset = named_envelope("gate-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope model = named_envelope("gate-model", ArtifactType::Model, {ref_to(dataset)});
+    const ArtifactEnvelope decision =
+        named_envelope("gate-decision", ArtifactType::PromotionDecision, {ref_to(model)});
+    const std::vector<ArtifactEnvelope> all{decision, model, dataset};
+
+    const std::vector<ArtifactType> needed{ArtifactType::Dataset, ArtifactType::Model};
+    KADOKA_REQUIRE(missing_lineage_types(all, decision.fingerprint, needed).empty());
+    require_lineage_types(all, decision.fingerprint, needed);
+
+    // 系譜に無い種類（ここでは Benchmark）は、足りない一覧に入り、確認は拒否する
+    const std::vector<ArtifactType> with_benchmark{ArtifactType::Model, ArtifactType::Benchmark, ArtifactType::Benchmark};
+    const std::vector<ArtifactType> missing = missing_lineage_types(all, decision.fingerprint, with_benchmark);
+    KADOKA_REQUIRE(missing.size() == 1);
+    KADOKA_REQUIRE(missing[0] == ArtifactType::Benchmark);
+    expect_invalid([&] { require_lineage_types(all, decision.fingerprint, with_benchmark); });
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -285,6 +305,7 @@ int main() {
         test_rules_compatibility_rejects_mixed_variants();
         test_provenance_is_kept_outside_the_fingerprint();
         test_provenance_rejects_malformed_values();
+        test_promotion_gate_checks_lineage_completeness();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

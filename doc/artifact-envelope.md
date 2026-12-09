@@ -56,6 +56,11 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 
 - `check_rules_compatibility`: 集合の中で親と子の `rules_identity`（`standard.v1` の形）が同じ文字列であることを確かめます。Standard と Misère の成果物の混在や、規則の版の違いを拒否します。規則は fingerprint の対象なので、規則が違う成果物は親子で結べません。
 
+## promotion gate の系譜の完全性（#399）
+
+- `missing_lineage_types`: 判定の根の系譜に無い、必要な種類を required の順に返します。
+- `require_lineage_types`: 足りない種類が1つでもあれば、種類の名前を含めて拒否します。昇格判定の確認に使います。
+
 ## 出所の情報（license・source）の保持（#399）
 
 - `ArtifactProvenance` は、作成日時（UTC の RFC3339）・ライセンス・取得元を持ちます。fingerprint の対象ではありません。ライセンスや取得元を書き直しても、内容の同一性は変わりません。

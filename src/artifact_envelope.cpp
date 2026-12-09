@@ -350,4 +350,34 @@ std::string artifact_metadata_json(
     return out;
 }
 
+
+std::vector<ArtifactType> missing_lineage_types(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    std::string_view root_fingerprint,
+    const std::vector<ArtifactType>& required) {
+    const std::vector<ArtifactType> present = provenance_lineage_types(envelopes, root_fingerprint);
+    std::vector<ArtifactType> missing;
+    for (const ArtifactType type : required) {
+        const bool found = std::find(present.begin(), present.end(), type) != present.end();
+        if (!found && std::find(missing.begin(), missing.end(), type) == missing.end()) {
+            missing.push_back(type);
+        }
+    }
+    return missing;
+}
+
+void require_lineage_types(
+    const std::vector<ArtifactEnvelope>& envelopes,
+    std::string_view root_fingerprint,
+    const std::vector<ArtifactType>& required) {
+    const std::vector<ArtifactType> missing = missing_lineage_types(envelopes, root_fingerprint, required);
+    if (missing.empty()) return;
+    std::string names;
+    for (const ArtifactType type : missing) {
+        if (!names.empty()) names += ", ";
+        names += std::string(artifact_type_name(type));
+    }
+    throw std::invalid_argument("artifact lineage is missing required types: " + names);
+}
+
 }  // namespace kadoka::othello
