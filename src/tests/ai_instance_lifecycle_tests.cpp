@@ -1,0 +1,71 @@
+#include <iostream>
+#include <stdexcept>
+
+#include "kadoka_othello/ai_instance_lifecycle.hpp"
+#include "test_support.hpp"
+
+using namespace kadoka::othello;
+
+namespace {
+
+template <typename Callable>
+void expect_invalid(Callable&& callable) {
+    bool rejected = false;
+    try {
+        callable();
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
+// 対局の境界で状態を区切り、前の対局の token を次の対局で使えないようにする（#409）
+void test_state_tokens_do_not_leak_across_matches() {
+    AIInstanceLifecycle ai("ai-a");
+    KADOKA_REQUIRE(ai.phase() == AIInstancePhase::Created);
+    ai.start_match(11);
+    KADOKA_REQUIRE(ai.phase() == AIInstancePhase::InMatch);
+    KADOKA_REQUIRE(ai.match_seed() == std::optional<std::uint64_t>(11));
+    const AIStateToken first = ai.issue_token();
+    ai.require_current(first);
+    ai.end_match();
+    KADOKA_REQUIRE(ai.phase() == AIInstancePhase::Ready);
+    KADOKA_REQUIRE(!ai.match_seed().has_value());
+
+    ai.start_match(12);
+    expect_invalid([&] { ai.require_current(first); });
+    ai.require_current(ai.issue_token());
+}
+
+// 対局の外での token の発行と使用、別の実体の token、対局中の解放は拒否する（#409）
+void test_lifecycle_order_and_isolation_are_enforced() {
+    AIInstanceLifecycle ai("ai-b");
+    expect_invalid([&] { static_cast<void>(ai.issue_token()); });
+    expect_invalid([&] { ai.end_match(); });
+    ai.start_match(1);
+    expect_invalid([&] { ai.start_match(2); });
+    expect_invalid([&] { ai.release(); });
+    AIInstanceLifecycle other("ai-c");
+    other.start_match(1);
+    expect_invalid([&] { ai.require_current(other.issue_token()); });
+    ai.end_match();
+    ai.release();
+    KADOKA_REQUIRE(ai.phase() == AIInstancePhase::Released);
+    expect_invalid([&] { ai.start_match(3); });
+    expect_invalid([&] { ai.release(); });
+    expect_invalid([&] { AIInstanceLifecycle empty(""); });
+}
+
+}  // namespace
+
+int main() {
+    try {
+        test_state_tokens_do_not_leak_across_matches();
+        test_lifecycle_order_and_isolation_are_enforced();
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "ai instance lifecycle tests: OK\n";
+    return 0;
+}
