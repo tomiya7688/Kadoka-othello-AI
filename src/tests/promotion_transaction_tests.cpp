@@ -160,6 +160,22 @@ void test_champion_lock_is_exclusive() {
     std::filesystem::remove_all(dir);
 }
 
+// 読んだ時点と同じチャンピオンの時だけ置き換え、古い読み取りによる上書きは拒否する（#410）
+void test_compare_and_swap_refuses_stale_updates() {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_cas_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "champion.json").string();
+    store_champion_atomically(path, fingerprint_bytes("one"));
+
+    compare_and_swap_champion(path, fingerprint_bytes("one"), fingerprint_bytes("two"));
+    KADOKA_REQUIRE(load_champion(path) == fingerprint_bytes("two"));
+    // 古い読み取り（one）に基づく更新は、新しい値（two）を壊さずに拒否する
+    expect_throw([&] { compare_and_swap_champion(path, fingerprint_bytes("one"), fingerprint_bytes("three")); });
+    KADOKA_REQUIRE(load_champion(path) == fingerprint_bytes("two"));
+    std::filesystem::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -168,6 +184,7 @@ int main() {
         test_out_of_order_steps_are_rejected();
         test_champion_store_is_atomic_and_checked();
         test_champion_lock_is_exclusive();
+        test_compare_and_swap_refuses_stale_updates();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

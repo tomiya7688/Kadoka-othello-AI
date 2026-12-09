@@ -119,4 +119,12 @@ ChampionLock::~ChampionLock() {
     std::filesystem::remove(lock_path_, error);
 }
 
+void compare_and_swap_champion(const std::string& path, const std::string& expected, const std::string& next) {
+    const std::string current = load_champion(path);
+    if (current != expected) {
+        throw std::runtime_error("champion changed since it was read; the update is refused");
+    }
+    store_champion_atomically(path, next);
+}
+
 }  // namespace kadoka::othello

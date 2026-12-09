@@ -146,6 +146,25 @@ void store_champion_atomically(const std::string& path, const std::string& champ
 
 /*
 {
+  "責務": { "compare_and_swap_champion": "保存されているチャンピオンが expected と同じ時だけ、next へ置き換える（楽観的な排他・#410）" },
+  "処理": [
+    "保存されている値を load_champion で読む",
+    "expected と違えば、何も書かずに拒否する（古い読み取りに基づく上書きを防ぐ）",
+    "一致した時は store_champion_atomically で next を保存する"
+  ],
+  "引数": {
+    "path": "保存先",
+    "expected": "読んだ時点のチャンピオン",
+    "next": "置き換える新しいチャンピオン"
+  },
+  "副作用": "一致した時だけ保存先を置き換える",
+  "エラー": { "runtime_error": "保存されている値が expected と違う時（何も書かない）" }
+}
+*/
+void compare_and_swap_champion(const std::string& path, const std::string& expected, const std::string& next);
+
+/*
+{
   "責務": { "ChampionLock": "チャンピオンの保存先に対する排他の鍵。保持している間、別の昇格は始められない（#398・複数プロセス）" },
   "処理": [
     "取得は <path>.lock を新規に作ることで行う（既にあれば取得できない）",
