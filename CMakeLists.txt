@@ -44,6 +44,7 @@ add_library(kadoka_othello_runtime
     src/ai_instance_lifecycle.cpp
     src/config_layers.cpp
     src/artifact_registry.cpp
+    src/artifact_generation.cpp
     src/core_state.cpp
     src/game_record.cpp
     src/ai.cpp
@@ -464,6 +465,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_capability_tests
         COMMAND kadoka_capability_tests
+    )
+
+    add_executable(kadoka_artifact_generation_tests
+        src/tests/artifact_generation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_artifact_generation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_artifact_generation_tests
+        COMMAND kadoka_artifact_generation_tests
     )
 
     add_executable(kadoka_artifact_registry_tests
