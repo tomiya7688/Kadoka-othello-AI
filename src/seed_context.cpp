@@ -178,4 +178,10 @@ SeedContext parse_seed_replay_json(std::string_view text) {
     return context;
 }
 
+SeedContext worker_independent_context(const SeedContext& context) {
+    SeedContext normalized = context;
+    normalized.worker_index.reset();
+    return normalized;
+}
+
 }  // namespace kadoka::othello

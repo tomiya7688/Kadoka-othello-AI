@@ -111,3 +111,8 @@ kadoka.seed.v1|derivation=1|root=<root>|game=<len>:<game_id>|ply=<ply>|component
 - `parse_seed_replay_json` は、記録から文脈を読み、seed を導き直して記録と一致することを確かめます。文脈や seed が書き換えられていれば拒否します。
 - 成果物には、この記録を一緒に残します。後から同じ乱数の流れを再現できることを確かめるためです。
 
+## 決定的な実行（ワーカーに依らない seed・#455）
+
+- `worker_independent_context` は、文脈からワーカーの番号を外します。
+- 外した文脈から導いた seed は、どのワーカーで走らせても同じです。ワーカーの割り当てで結果が変わる実行を避けたい時に使います。
+

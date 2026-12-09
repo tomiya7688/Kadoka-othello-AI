@@ -136,6 +136,19 @@ std::mt19937_64 make_seed_rng(const SeedContext& context);
 
 /*
 {
+  "責務": { "worker_independent_context": "ワーカーの割り当てに依らない決定的な実行のため、文脈からワーカーの番号を外す（#455）" },
+  "処理": [
+    "worker_index を空にした文脈を返す。他の項目は変えない",
+    "同じ対局・構成要素・候補の文脈は、どのワーカーで走らせても同じ seed になる"
+  ],
+  "引数": { "context": "元の文脈" },
+  "戻り値": { "SeedContext": "ワーカーの番号を外した文脈" }
+}
+*/
+[[nodiscard]] SeedContext worker_independent_context(const SeedContext& context);
+
+/*
+{
   "責務": { "candidate_order_name": "候補順序の規約を書式用の名前へ変換する（#455）" },
   "引数": { "policy": "候補順序の規約" },
   "戻り値": "規約の名前（例: move_position_ascending:v1）",

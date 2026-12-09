@@ -202,6 +202,22 @@ void test_replay_record_rejects_tampering() {
     expect_throw_invalid([&] { static_cast<void>(parse_seed_replay_json("[]")); });
 }
 
+// 決定的な実行では、ワーカーの割り当てに依らず同じ seed になる（#455）
+void test_worker_independent_mode_ignores_worker_assignment() {
+    SeedContext on_first = replay_context();
+    on_first.worker_index = 0;
+    SeedContext on_second = replay_context();
+    on_second.worker_index = 3;
+    // 通常の導出はワーカーで変わる
+    KADOKA_REQUIRE(derive_seed(on_first) != derive_seed(on_second));
+    // 決定的な導出は、ワーカーを外すので同じ
+    KADOKA_REQUIRE(derive_seed(worker_independent_context(on_first)) ==
+                   derive_seed(worker_independent_context(on_second)));
+    // 外しても他の項目は変わらない
+    KADOKA_REQUIRE(worker_independent_context(on_first).purpose == on_first.purpose);
+    KADOKA_REQUIRE(!worker_independent_context(on_first).worker_index.has_value());
+}
+
 int main() {
     try {
         test_golden_vectors();
@@ -214,6 +230,7 @@ int main() {
         test_candidate_order_name();
         test_replay_record_round_trips();
         test_replay_record_rejects_tampering();
+        test_worker_independent_mode_ignores_worker_assignment();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

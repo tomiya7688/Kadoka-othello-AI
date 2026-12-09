@@ -1,0 +1,107 @@
+#include <algorithm>
+#include <iostream>
+#include <stdexcept>
+
+#include "kadoka_othello/artifact_fingerprint.hpp"
+#include "kadoka_othello/artifact_registry.hpp"
+#include "test_support.hpp"
+
+using namespace kadoka::othello;
+
+namespace {
+
+ArtifactEnvelope named(const std::string& name, ArtifactType type, std::vector<ArtifactRef> parents = {}) {
+    ArtifactEnvelope envelope;
+    envelope.schema_id = "kadoka.test_artifact";
+    envelope.schema_version = 1;
+    envelope.type = type;
+    envelope.parents = std::move(parents);
+    envelope.code_fingerprint = fingerprint_bytes("code");
+    envelope.config_fingerprint = fingerprint_bytes(name);
+    envelope.rules_identity = "standard.v1";
+    envelope.board_size = 8;
+    envelope.fingerprint = compute_envelope_fingerprint(envelope);
+    return envelope;
+}
+
+ArtifactRef ref(const ArtifactEnvelope& envelope) {
+    return ArtifactRef{envelope.type, envelope.fingerprint, std::nullopt};
+}
+
+template <typename Callable>
+void expect_invalid(Callable&& callable) {
+    bool rejected = false;
+    try {
+        callable();
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
+// 登録した成果物は変わらず、同じ内容の再登録は何もしない。未登録の親は拒否する（#397）
+void test_artifacts_are_immutable_and_need_registered_parents() {
+    ArtifactRegistry registry;
+    const ArtifactEnvelope dataset = named("reg-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope model = named("reg-model", ArtifactType::Model, {ref(dataset)});
+    expect_invalid([&] { registry.add(model); });  // 親が無い
+    registry.add(dataset);
+    registry.add(model);
+    registry.add(model);  // 再登録は何もしない
+    KADOKA_REQUIRE(registry.get(model.fingerprint).config_fingerprint == model.config_fingerprint);
+    KADOKA_REQUIRE(!registry.contains(fingerprint_bytes("unknown")));
+    expect_invalid([&] { static_cast<void>(registry.get(fingerprint_bytes("unknown"))); });
+}
+
+// 役割は fingerprint への切り替えで、履歴から戻せる。成果物自体は変わらない（#397）
+void test_alias_switch_and_rollback_leave_artifacts_unchanged() {
+    ArtifactRegistry registry;
+    const ArtifactEnvelope dataset = named("alias-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope first = named("alias-first", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope second = named("alias-second", ArtifactType::Model, {ref(dataset)});
+    registry.add(dataset);
+    registry.add(first);
+    registry.add(second);
+
+    registry.set_alias("champion", first.fingerprint);
+    registry.set_alias("champion", second.fingerprint);
+    KADOKA_REQUIRE(registry.alias("champion") == second.fingerprint);
+    // 切り替えの後も、昇格した候補の内容は変わらない
+    KADOKA_REQUIRE(registry.get(second.fingerprint).fingerprint == second.fingerprint);
+    registry.rollback_alias("champion");
+    KADOKA_REQUIRE(registry.alias("champion") == first.fingerprint);
+    expect_invalid([&] { registry.rollback_alias("champion"); });
+    expect_invalid([&] { registry.set_alias("champion", fingerprint_bytes("unregistered")); });
+    expect_invalid([&] { registry.set_alias("", first.fingerprint); });
+}
+
+// 保持すべき成果物は役割の指す先と、その系譜。それ以外は回収の候補になる（#431）
+void test_retained_set_follows_aliases() {
+    ArtifactRegistry registry;
+    const ArtifactEnvelope dataset = named("keep2-dataset", ArtifactType::Dataset);
+    const ArtifactEnvelope champion = named("keep2-champion", ArtifactType::Model, {ref(dataset)});
+    const ArtifactEnvelope old = named("keep2-old", ArtifactType::Model, {ref(dataset)});
+    registry.add(dataset);
+    registry.add(champion);
+    registry.add(old);
+    registry.set_alias("champion", champion.fingerprint);
+    const std::vector<std::string> retained = registry.retained_fingerprints();
+    KADOKA_REQUIRE(retained.size() == 2);
+    KADOKA_REQUIRE(std::find(retained.begin(), retained.end(), old.fingerprint) == retained.end());
+    KADOKA_REQUIRE(ArtifactRegistry{}.retained_fingerprints().empty());
+}
+
+}  // namespace
+
+int main() {
+    try {
+        test_artifacts_are_immutable_and_need_registered_parents();
+        test_alias_switch_and_rollback_leave_artifacts_unchanged();
+        test_retained_set_follows_aliases();
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "artifact registry tests: OK\n";
+    return 0;
+}
