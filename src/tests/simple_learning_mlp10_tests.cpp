@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/model_data.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/sha256.hpp"
@@ -822,9 +823,63 @@ void test_input_contract_fingerprint_is_checked_on_load() {
     expect_throw([&] { return load_artifact(dir.path.string()).metadata.model_id; });
 }
 
+/*
+{
+  "責務": {
+    "test_color_inversion_regression": "色を入れ替えた盤面を、手番も入れ替えて読むと同じ入力と合法性マスクになることを確かめる（#406）"
+  }
+}
+*/
+void test_color_inversion_regression() {
+    for (std::uint64_t seed = 1; seed <= 5; ++seed) {
+        Player side = Player::Black;
+        const Board board = sample_board(seed, 10 + seed, side);
+        Board inverted(kBoardSize10);
+        for (std::size_t row = 0; row < kBoardSize10; ++row) {
+            for (std::size_t col = 0; col < kBoardSize10; ++col) {
+                const Position at{row, col};
+                Cell cell = board.at(at);
+                if (cell == Cell::Black) cell = Cell::White;
+                else if (cell == Cell::White) cell = Cell::Black;
+                inverted.set(at, cell);
+            }
+        }
+        const EncodedPosition original = encode_position(board, side);
+        const EncodedPosition swapped = encode_position(inverted, opponent(side));
+        KADOKA_REQUIRE(original.input == swapped.input);
+        KADOKA_REQUIRE(original.legal == swapped.legal);
+    }
+}
+
+/*
+{
+  "責務": {
+    "test_golden_feature_fixture": "初期局面の符号化結果の fingerprint が固定値と一致することを確かめ、入力の並び・値の変化を検出する（#406）"
+  }
+}
+*/
+constexpr const char* kGoldenInitialFeatureFingerprint = "fnv1a64:b0850a0758cf89ee";
+
+void test_golden_feature_fixture() {
+    Board board(kBoardSize10);
+    board.reset();
+    const EncodedPosition encoded = encode_position(board, Player::Black);
+    std::string bytes;
+    bytes.reserve(encoded.input.size() * sizeof(float));
+    for (const float value : encoded.input) {
+        char raw[sizeof(float)];
+        std::memcpy(raw, &value, sizeof(float));
+        bytes.append(raw, sizeof(float));
+    }
+    // 固定値: 初期局面・黒番の入力（float の列）の fingerprint。入力契約の版を変えたら、この値も変わる
+    KADOKA_REQUIRE(fingerprint_bytes(bytes) == std::string(kGoldenInitialFeatureFingerprint));
+}
+
 int main() {
     try {
         test_architecture_constants();
+        test_color_inversion_regression();
+        test_golden_feature_fixture();
         test_input_contract_fingerprint_is_checked_on_load();
         test_seeded_initialization_is_reproducible();
         test_encoding_counts_and_phase();
