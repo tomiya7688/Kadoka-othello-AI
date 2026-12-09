@@ -1,6 +1,7 @@
 #include "kadoka_othello/artifact_adapters.hpp"
 
 #include <algorithm>
+#include <set>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -565,6 +566,56 @@ std::vector<std::string> check_fast_profile_promotion(
         return {};
     }
     return environment_warnings(expected, actual);
+}
+
+std::string execution_environment_json(const ExecutionEnvironment& env) {
+    const std::string fingerprint = execution_environment_fingerprint(env);  // 検査を兼ねる
+    return "{\"format\":\"kadoka.execution_environment.v1\",\"os\":" + json_quote(env.os) +
+           ",\"arch\":" + json_quote(env.arch) + ",\"compiler\":" + json_quote(env.compiler) +
+           ",\"build_type\":" + json_quote(env.build_type) + ",\"cpu_model\":" + json_quote(env.cpu_model) +
+           ",\"logical_cpus\":\"" + std::to_string(env.logical_cpus) + "\",\"fingerprint\":\"" + fingerprint +
+           "\"}";
+}
+
+ExecutionEnvironment parse_execution_environment_json(std::string_view text) {
+    const JsonValue root = parse_json_strict(text);
+    if (root.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("execution environment record must be a JSON object");
+    }
+    static const std::set<std::string> known{"format", "os", "arch", "compiler", "build_type", "cpu_model",
+                                             "logical_cpus", "fingerprint"};
+    for (const auto& [key, value] : root.object) {
+        static_cast<void>(value);
+        if (known.count(key) == 0) {
+            throw std::invalid_argument("execution environment record has an unknown key: " + key);
+        }
+    }
+    const auto text_of = [&root](const char* key) -> std::string {
+        const JsonValue* found = root.find(key);
+        if (found == nullptr || found->kind != JsonValue::Kind::String) {
+            throw std::invalid_argument(std::string("execution environment record needs a string ") + key);
+        }
+        return found->string;
+    };
+    if (text_of("format") != "kadoka.execution_environment.v1") {
+        throw std::invalid_argument("unsupported execution environment format");
+    }
+    ExecutionEnvironment env;
+    env.os = text_of("os");
+    env.arch = text_of("arch");
+    env.compiler = text_of("compiler");
+    env.build_type = text_of("build_type");
+    env.cpu_model = text_of("cpu_model");
+    const std::string cpus = text_of("logical_cpus");
+    if (cpus.empty() || cpus.find_first_not_of("0123456789") != std::string::npos) {
+        throw std::invalid_argument("execution environment logical_cpus must be a decimal number");
+    }
+    env.logical_cpus = static_cast<std::size_t>(std::stoull(cpus));
+    // 読んだ内容から fingerprint を導き直して照合する。書き換えられていれば拒否する
+    if (execution_environment_fingerprint(env) != text_of("fingerprint")) {
+        throw std::invalid_argument("execution environment fingerprint does not match its content");
+    }
+    return env;
 }
 
 }  // namespace kadoka::othello

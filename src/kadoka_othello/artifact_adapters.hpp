@@ -1,12 +1,14 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "kadoka_othello/artifact_envelope.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/dataset_pool.hpp"
 #include "kadoka_othello/input_contract.hpp"
+#include "kadoka_othello/json_reader.hpp"
 #include "simple_learning/mlp10.hpp"
 #include "kadoka_othello/model_data.hpp"
 #include "kadoka_othello/opening_book.hpp"
@@ -345,6 +347,34 @@ void require_environment_match(const ExecutionEnvironment& expected, const Execu
     const ExecutionEnvironment& expected,
     const ExecutionEnvironment& actual,
     bool fast_profile);
+
+/*
+{
+  "責務": { "execution_environment_json": "実行環境を、fingerprint つきの1行の JSON にする（#402・artifact schema）" },
+  "処理": [
+    "format は kadoka.execution_environment.v1、項目と fingerprint を書く",
+    "文字列は JSON の規則でエスケープする。数は文字列で書く（桁落ちを避ける）"
+  ],
+  "引数": { "env": "書き出す実行環境" },
+  "戻り値": { "string": "1行の JSON オブジェクト" },
+  "エラー": { "invalid_argument": "実行環境が検査を通らない時" }
+}
+*/
+[[nodiscard]] std::string execution_environment_json(const ExecutionEnvironment& env);
+
+/*
+{
+  "責務": { "parse_execution_environment_json": "execution_environment_json の記録を読み、fingerprint を導き直して照合する（#402）" },
+  "処理": [
+    "format が kadoka.execution_environment.v1 であることを確かめ、知らない項目は拒否する",
+    "読んだ内容から fingerprint を計算し直し、記録と一致しなければ拒否する（書き換えを拒否する）"
+  ],
+  "引数": { "text": "execution_environment_json が書いた JSON" },
+  "戻り値": { "ExecutionEnvironment": "検査を通った実行環境" },
+  "エラー": { "invalid_argument": "形式・項目・fingerprint の照合のどれかが合わない時" }
+}
+*/
+[[nodiscard]] ExecutionEnvironment parse_execution_environment_json(std::string_view text);
 
 /*
 {

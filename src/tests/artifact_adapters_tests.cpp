@@ -553,6 +553,38 @@ void test_fast_profile_requires_matching_environment() {
     KADOKA_REQUIRE(check_fast_profile_promotion(base, faster, false).size() == 1);
 }
 
+// 実行環境の記録は読み直すと同じになり、書き換えると fingerprint の照合で拒否する（#402）
+void test_execution_environment_record_round_trips() {
+    ExecutionEnvironment env;
+    env.os = "linux-6";
+    env.arch = "x86_64";
+    env.compiler = "gcc-13";
+    env.build_type = "Release";
+    env.cpu_model = "model \"a\"";
+    env.logical_cpus = 8;
+    const std::string text = execution_environment_json(env);
+    const ExecutionEnvironment back = parse_execution_environment_json(text);
+    KADOKA_REQUIRE(execution_environment_fingerprint(back) == execution_environment_fingerprint(env));
+    KADOKA_REQUIRE(back.cpu_model == env.cpu_model);
+    KADOKA_REQUIRE(back.logical_cpus == 8);
+
+    // 数だけを書き換える（JSON は正しいまま）。fingerprint の照合で拒否されることを確かめる
+    std::string forged = text;
+    const std::string literal = "\"logical_cpus\":\"8\"";
+    forged.replace(forged.find(literal), literal.size(), "\"logical_cpus\":\"16\"");
+    bool mismatch = false;
+    try {
+        static_cast<void>(parse_execution_environment_json(forged));
+    } catch (const std::invalid_argument& error) {
+        mismatch = std::string(error.what()).find("does not match") != std::string::npos;
+    }
+    KADOKA_REQUIRE(mismatch);
+    std::string extra = text;
+    extra.insert(1, "\"extra\":1,");
+    expect_invalid_argument([&] { static_cast<void>(parse_execution_environment_json(extra)); });
+    expect_invalid_argument([&] { static_cast<void>(parse_execution_environment_json("[]")); });
+}
+
 }  // namespace
 
 int main() {
@@ -576,6 +608,7 @@ int main() {
         test_promotion_publishes_only_the_evaluated_candidate();
         test_execution_environment_identity();
         test_hardware_differences_are_warnings();
+        test_execution_environment_record_round_trips();
         test_fast_profile_requires_matching_environment();
         test_training_run_envelope_follows_run_content();
         test_record_input_contract_must_match_runtime();
