@@ -119,6 +119,21 @@ void test_dedup_finds_symmetric_duplicates() {
     KADOKA_REQUIRE(canonical_first_occurrence({}).empty());
 }
 
+// 正準形をもう一度正準化しても変わらない（正準化は冪等）（#458）
+void test_canonicalization_is_idempotent() {
+    Board board(4);
+    board.set(Position{0, 1}, Cell::Black);
+    board.set(Position{2, 3}, Cell::White);
+    const PositionIdentity raw = make_position_identity(board, Player::White, RulesetIdentity{});
+    for (const BoardSymmetry symmetry : {BoardSymmetry::Identity, BoardSymmetry::Rotate90, BoardSymmetry::Transpose}) {
+        const PositionIdentity moved = apply_symmetry(raw, symmetry);
+        const CanonicalPositionIdentity once = canonicalize_position_identity(moved);
+        const CanonicalPositionIdentity twice = canonicalize_position_identity(once.canonical);
+        KADOKA_REQUIRE(serialize_position_identity(twice.canonical) == serialize_position_identity(once.canonical));
+        KADOKA_REQUIRE(twice.transform_from_raw == BoardSymmetry::Identity);
+    }
+}
+
 int main() {
     try {
         test_golden_serialization_and_hash();
@@ -127,6 +142,7 @@ int main() {
         test_rules_and_side_are_part_of_identity();
         test_mismatched_board_is_rejected();
         test_dedup_finds_symmetric_duplicates();
+        test_canonicalization_is_idempotent();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

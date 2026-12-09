@@ -5,6 +5,8 @@
 
 #include "kadoka_othello/move_encoding.hpp"
 #include "kadoka_othello/position_identity.hpp"
+#include "kadoka_othello/board.hpp"
+#include "kadoka_othello/rules.hpp"
 #include "simple_learning/mlp10.hpp"
 #include "test_support.hpp"
 
@@ -124,6 +126,29 @@ void test_simple_learning_policy_matches_move_encoding() {
     }
 }
 
+// 学習側の合法性マスクと、手の表現の契約の合法性マスクが、初期局面と途中の局面で一致する（#407）
+void test_legal_mask_agrees_with_learning_encoder() {
+    const MoveEncoding encoding = encoding_for(10);
+    Board board(10);
+    board.reset();
+    Player side = Player::Black;
+    for (int step = 0; step < 12; ++step) {
+        const std::vector<Position> moves = rules::legal_moves(board, side);
+        const simple_learning::EncodedPosition learned = simple_learning::encode_position(board, side);
+        const std::vector<bool> contract = legal_policy_mask(encoding, moves);
+        KADOKA_REQUIRE(contract.size() == learned.legal.size());
+        for (std::size_t index = 0; index < contract.size(); ++index) {
+            KADOKA_REQUIRE(contract[index] == learned.legal[index]);
+        }
+        if (moves.empty()) {
+            side = opponent(side);
+            continue;
+        }
+        rules::apply_move(board, moves.front(), side);
+        side = opponent(side);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -133,6 +158,7 @@ int main() {
         test_legal_mask_contract();
         test_symmetry_keeps_move_indices_bijective();
         test_simple_learning_policy_matches_move_encoding();
+        test_legal_mask_agrees_with_learning_encoder();
         test_wrong_board_size_and_bounds_are_rejected();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
