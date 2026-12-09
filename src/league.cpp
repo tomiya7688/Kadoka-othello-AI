@@ -1392,4 +1392,30 @@ ArtifactEnvelope make_league_game_envelope(
     return envelope;
 }
 
+void check_rating_pool_match(const RatingPoolKey& stored, const RatingPoolKey& current) {
+    if (stored.board_size != current.board_size) {
+        throw std::invalid_argument("rating pool differs in board_size");
+    }
+    if (stored.variant != current.variant) {
+        throw std::invalid_argument("rating pool differs in game variant (standard and misere are separate)");
+    }
+    if (stored.rules_version != current.rules_version) {
+        throw std::invalid_argument("rating pool differs in rules_version");
+    }
+    if (stored.role != current.role) {
+        throw std::invalid_argument("rating pool differs in role");
+    }
+    if (stored.time_profile != current.time_profile) {
+        throw std::invalid_argument("rating pool differs in time_profile");
+    }
+}
+
+void require_explicit_pool_migration(const RatingPoolKey& from, const RatingPoolKey& to, bool explicit_migration) {
+    if (rating_pool_key_text(from) == rating_pool_key_text(to)) return;
+    if (!explicit_migration) {
+        throw std::invalid_argument("rating pool migration must be explicit: " + rating_pool_key_text(from) +
+                                    " to " + rating_pool_key_text(to));
+    }
+}
+
 }  // namespace kadoka::othello

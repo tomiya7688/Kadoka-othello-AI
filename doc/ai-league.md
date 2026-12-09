@@ -460,6 +460,7 @@ time profile・opening set・実行環境は、中身を解釈せず文字列と
 - `environment_mismatches` は、違う項目を固定の順で返します。ハードウェアの項目（`cpu_model`・`logical_cpus`）とソフトウェアの項目（`os`・`arch`・`compiler`・`build_type`）が、どれも結果の比べやすさに影響します。
 - `require_environment_match` は、fast profile の昇格のように一致が必要な場面で、違う項目があれば拒否します。一致を求めない場面では、違う項目を警告として扱えます。
 - `environment_warnings` は、ハードウェア（CPU 型番・論理 CPU 数）の違いを、拒否せず警告として返します。ソフトウェアの違いは、一致を求める場面で拒否します。
+- Rating の pool は、盤面の大きさ・勝敗規則（standard と misere は別）・規則の版・役割・時間制御のどれが違っても混ぜません（`check_rating_pool_match`）。pool を移す時は、明示された時だけ許します（`require_explicit_pool_migration`）。既定では黙って移しません（#415）。
 - `execution_environment_json` は、実行環境を fingerprint つきの1行の JSON（`kadoka.execution_environment.v1`）にします。`parse_execution_environment_json` は、知らない項目を拒否し、読んだ内容から fingerprint を導き直して照合します。書き換えられた記録は拒否します（#402）。
 - `check_fast_profile_promotion` は、fast profile での昇格は実行環境の一致を要求し、違えば拒否します。それ以外の昇格は、違いを警告として返します。
 

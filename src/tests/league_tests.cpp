@@ -1940,6 +1940,28 @@ void test_time_profile_rating_pool(const std::string& manifest_path) {
     KADOKA_REQUIRE(text.str().find("participant_id\trole\trating") != std::string::npos);
 }
 
+// Rating の pool は、盤面・規則・版・役割・時間制御のどれが違っても混ぜず、移行は明示のみ（#415）
+void test_rating_pools_are_separated_and_migration_is_explicit() {
+    RatingPoolKey standard;
+    standard.board_size = 8;
+    standard.variant = GameVariant::Standard;
+    standard.rules_version = 1;
+    check_rating_pool_match(standard, standard);
+    RatingPoolKey misere = standard;
+    misere.variant = GameVariant::Misere;
+    RatingPoolKey small = standard;
+    small.board_size = 6;
+    RatingPoolKey timed = standard;
+    timed.time_profile = "5sec";
+    expect_invalid_argument([&] { check_rating_pool_match(standard, misere); });
+    expect_invalid_argument([&] { check_rating_pool_match(standard, small); });
+    expect_invalid_argument([&] { check_rating_pool_match(standard, timed); });
+    // 移行は明示された時だけ許す。同じ pool への「移行」は何もしない
+    expect_invalid_argument([&] { require_explicit_pool_migration(standard, misere, false); });
+    require_explicit_pool_migration(standard, misere, true);
+    require_explicit_pool_migration(standard, standard, false);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 2);
     const std::string manifest_path = argv[1];
@@ -1947,6 +1969,7 @@ int main(int argc, char** argv) {
     test_round_robin_compatibility(manifest_path);
     test_failure_reasons_are_independent_results();
     test_game_record_v2_and_legacy(manifest_path);
+    test_rating_pools_are_separated_and_migration_is_explicit();
     test_registry_schedulers_and_persistence(manifest_path);
     test_incompatible_capability_is_rejected_before_play(manifest_path);
     test_identity_registry_validation_and_round_trip(manifest_path);

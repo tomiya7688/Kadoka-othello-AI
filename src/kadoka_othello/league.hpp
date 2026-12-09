@@ -355,6 +355,39 @@ pool.v1:b8:standard:benchmark:r1:time-5sec）" }, "エラー": { "invalid_argume
 
 /*
 {
+  "責務": { "check_rating_pool_match": "保存された Rating の pool と、今の対局の pool が同じであることを確かめる（#415）" },
+  "処理": [
+    "盤面の大きさ・勝敗規則（standard と misere など）・規則の版・役割・時間制御のどれかが違えば、項目名を含めて拒否する",
+    "違う pool の Rating を黙って混ぜない（同じ数値でも別の対局として扱う）"
+  ],
+  "引数": {
+    "stored": "保存されている Rating の pool",
+    "current": "今の対局の pool"
+  },
+  "エラー": { "invalid_argument": "どれかの項目が違う時（項目名を含める）" }
+}
+*/
+void check_rating_pool_match(const RatingPoolKey& stored, const RatingPoolKey& current);
+
+/*
+{
+  "責務": { "require_explicit_pool_migration": "pool を別の pool へ移す時は、明示された時だけ許す（#415・pool migration 禁止/明示）" },
+  "処理": [
+    "移行元と移行先が同じなら何もしない",
+    "違えば、明示の指定（explicit）が true の時だけ通す。既定では拒否する（黙って Rating を移さない）"
+  ],
+  "引数": {
+    "from": "移行元の pool",
+    "to": "移行先の pool",
+    "explicit": "移行を明示したか"
+  },
+  "エラー": { "invalid_argument": "移行が明示されていないのに pool が違う時" }
+}
+*/
+void require_explicit_pool_migration(const RatingPoolKey& from, const RatingPoolKey& to, bool explicit_migration);
+
+/*
+{
   "責務": { "league_failure_reason_name": "失敗理由を JSON 用の文字列にする（#447）" },
   "引数": { "reason": "変換する失敗理由" },
   "戻り値": { "string_view": "none・retry_limit_forfeit・timeout・ai_error・ai_cancelled・unknown のいずれか" }
