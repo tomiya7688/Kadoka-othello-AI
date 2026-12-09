@@ -1,8 +1,14 @@
 #include "kadoka_othello/promotion_transaction.hpp"
 
+#include <filesystem>
+#include <iterator>
+#include <system_error>
+#include <fstream>
 #include <stdexcept>
 
 #include "kadoka_othello/artifact_adapters.hpp"
+#include "kadoka_othello/artifact_fingerprint.hpp"
+#include "kadoka_othello/json_reader.hpp"
 
 namespace kadoka::othello {
 
@@ -47,6 +53,44 @@ void PromotionTransaction::abort() {
         throw std::invalid_argument("promotion can be aborted only after prepare");
     }
     phase_ = PromotionPhase::Aborted;
+}
+
+
+void store_champion_atomically(const std::string& path, const std::string& champion) {
+    if (!is_valid_fingerprint(champion)) {
+        throw std::invalid_argument("champion fingerprint has an invalid form");
+    }
+    namespace fs = std::filesystem;
+    const fs::path target(path);
+    const fs::path temporary = fs::path(path + ".tmp");
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        if (!out) throw std::runtime_error("cannot write the champion file");
+        out << "{\"format\":\"kadoka.champion.v1\",\"champion\":" << json_quote(champion) << "}\n";
+        out.flush();
+        if (!out) throw std::runtime_error("cannot write the champion file");
+    }
+    std::error_code error;
+    fs::rename(temporary, target, error);
+    if (error) {
+        fs::remove(temporary, error);
+        throw std::runtime_error("cannot replace the champion file");
+    }
+}
+
+std::string load_champion(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("champion file is missing");
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const JsonValue root = parse_json_strict(text);
+    const JsonValue* format = root.find("format");
+    const JsonValue* champion = root.find("champion");
+    if (root.kind != JsonValue::Kind::Object || format == nullptr || champion == nullptr ||
+        format->kind != JsonValue::Kind::String || format->string != "kadoka.champion.v1" ||
+        champion->kind != JsonValue::Kind::String || !is_valid_fingerprint(champion->string)) {
+        throw std::runtime_error("champion file has an unknown format or an invalid fingerprint");
+    }
+    return champion->string;
 }
 
 }  // namespace kadoka::othello

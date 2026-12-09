@@ -1,3 +1,5 @@
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -28,6 +30,17 @@ ArtifactEnvelope named(const std::string& name, ArtifactType type, std::vector<A
 
 ArtifactRef ref(const ArtifactEnvelope& envelope) {
     return ArtifactRef{envelope.type, envelope.fingerprint, std::nullopt};
+}
+
+template <typename Callable>
+void expect_throw(Callable&& callable) {
+    bool thrown = false;
+    try {
+        callable();
+    } catch (const std::runtime_error&) {
+        thrown = true;
+    }
+    KADOKA_REQUIRE(thrown);
 }
 
 template <typename Callable>
@@ -97,12 +110,39 @@ void test_out_of_order_steps_are_rejected() {
     expect_invalid([&] { tx.prepare(all, decision.fingerprint, candidate.fingerprint, needed); });
 }
 
+// 保存したチャンピオンは読み直せ、置き換えでも古い内容は残らず、壊れた内容は拒否する（#398）
+void test_champion_store_is_atomic_and_checked() {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_champion_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "champion.json").string();
+
+    store_champion_atomically(path, fingerprint_bytes("first"));
+    KADOKA_REQUIRE(load_champion(path) == fingerprint_bytes("first"));
+    store_champion_atomically(path, fingerprint_bytes("second"));
+    KADOKA_REQUIRE(load_champion(path) == fingerprint_bytes("second"));
+    // 置き換えの後に一時ファイルは残らない
+    KADOKA_REQUIRE(!std::filesystem::exists(path + ".tmp"));
+
+    expect_invalid([&] { store_champion_atomically(path, "not-a-fingerprint"); });
+    KADOKA_REQUIRE(load_champion(path) == fingerprint_bytes("second"));
+
+    {
+        std::ofstream broken(path, std::ios::binary | std::ios::trunc);
+        broken << "{\"format\":\"kadoka.champion.v9\",\"champion\":\"" << fingerprint_bytes("x") << "\"}";
+    }
+    expect_throw([&] { static_cast<void>(load_champion(path)); });
+    expect_throw([&] { static_cast<void>(load_champion((dir / "missing.json").string())); });
+    std::filesystem::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
     try {
         test_champion_changes_only_on_commit();
         test_out_of_order_steps_are_rejected();
+        test_champion_store_is_atomic_and_checked();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

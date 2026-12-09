@@ -102,4 +102,31 @@ private:
     PromotionPhase phase_{PromotionPhase::Idle};
 };
 
+/*
+{
+  "責務": { "store_champion_atomically": "チャンピオンの fingerprint を、一時ファイルへ書いてから置き換える（#398）" },
+  "処理": [
+    "{format: kadoka.champion.v1, champion: ...} を <path>.tmp へ書き、閉じてから <path> へ名前を変える",
+    "途中で止まっても、<path> は古い内容か新しい内容のどちらかになる（書きかけの内容は見えない）"
+  ],
+  "引数": {
+    "path": "保存先のファイル",
+    "champion": "保存する fingerprint（fnv1a64:<16桁>）"
+  },
+  "副作用": "<path> を置き換える",
+  "エラー": { "invalid_argument": "fingerprint の形式が正しくない時（書き換えない）", "runtime_error": "書き込みや名前の変更に失敗した時" }
+}
+*/
+void store_champion_atomically(const std::string& path, const std::string& champion);
+
+/*
+{
+  "責務": { "load_champion": "store_champion_atomically が書いたチャンピオンを読み、形式を確かめる（#398）" },
+  "引数": { "path": "読み込むファイル" },
+  "戻り値": { "string": "チャンピオンの fingerprint" },
+  "エラー": { "runtime_error": "ファイルが無い・形式が違う・fingerprint が不正な時" }
+}
+*/
+[[nodiscard]] std::string load_champion(const std::string& path);
+
 }  // namespace kadoka::othello
