@@ -64,4 +64,29 @@ struct ResolvedConfigValue {
 [[nodiscard]] std::map<std::string, ResolvedConfigValue> resolve_config(
     const std::vector<ConfigLayer>& layers);
 
+/*
+{
+  "責務": { "dump_effective_config": "解決後の設定を、鍵の順に1行ずつの文字列にする（effective config dump・#432）" },
+  "処理": ["鍵の昇順に、'鍵 = 値 (段)' の形で書く"],
+  "引数": { "resolved": "resolve_config の結果" },
+  "戻り値": { "vector<string>": "1 行ずつの設定。空なら空の並び" }
+}
+*/
+[[nodiscard]] std::vector<std::string> dump_effective_config(
+    const std::map<std::string, ResolvedConfigValue>& resolved);
+
+/*
+{
+  "責務": { "effective_config_fingerprint": "解決後の設定の鍵と値から fingerprint を作る（#432・fingerprint integration）" },
+  "処理": [
+    "鍵と値だけを、鍵の昇順・長さ付きで並べる",
+    "値を決めた段（source）は含めない。挙動を変えるのは値であり、段の名前は出所の情報だから"
+  ],
+  "引数": { "resolved": "resolve_config の結果" },
+  "戻り値": { "string": "fnv1a64:<16桁>" }
+}
+*/
+[[nodiscard]] std::string effective_config_fingerprint(
+    const std::map<std::string, ResolvedConfigValue>& resolved);
+
 }  // namespace kadoka::othello

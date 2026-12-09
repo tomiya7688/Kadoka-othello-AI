@@ -3,6 +3,8 @@
 #include <set>
 #include <stdexcept>
 
+#include "kadoka_othello/artifact_fingerprint.hpp"
+
 namespace kadoka::othello {
 namespace {
 
@@ -34,6 +36,26 @@ std::map<std::string, ResolvedConfigValue> resolve_config(const std::vector<Conf
         }
     }
     return resolved;
+}
+
+
+std::vector<std::string> dump_effective_config(const std::map<std::string, ResolvedConfigValue>& resolved) {
+    // std::map は鍵の昇順なので、その順に書く
+    std::vector<std::string> lines;
+    for (const auto& [key, resolved_value] : resolved) {
+        lines.push_back(key + " = " + resolved_value.value + " (" + resolved_value.source + ")");
+    }
+    return lines;
+}
+
+std::string effective_config_fingerprint(const std::map<std::string, ResolvedConfigValue>& resolved) {
+    std::string text;
+    for (const auto& [key, resolved_value] : resolved) {
+        // 長さ付きで書き、鍵と値の区切りが曖昧にならないようにする
+        text += std::to_string(key.size()) + ":" + key + "=" + std::to_string(resolved_value.value.size()) + ":" +
+                resolved_value.value + "\n";
+    }
+    return fingerprint_bytes("kadoka.effective_config.v1\n" + text);
 }
 
 }  // namespace kadoka::othello
