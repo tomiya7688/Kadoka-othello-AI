@@ -57,10 +57,6 @@ void require_fingerprint(const std::string& value, const char* what) {
 
 }  // namespace
 
-std::string ruleset_identity_text(const RulesetIdentity& rules) {
-    return std::string(game_variant_name(rules.variant)) + ".v" + std::to_string(rules.rules_version);
-}
-
 std::string dataset_provenance_fingerprint(const DatasetProvenance& provenance) {
     std::string text;
     text += field("source_type", provenance.source_type);
@@ -89,7 +85,7 @@ ArtifactEnvelope make_dataset_envelope(
     envelope.parents = parents;
     envelope.code_fingerprint = code_fingerprint;
     envelope.config_fingerprint = dataset_provenance_fingerprint(provenance);
-    envelope.rules_identity = ruleset_identity_text(rules);
+    envelope.rules_identity = {rules};
     envelope.board_size = provenance.board_size;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;
@@ -157,7 +153,7 @@ ArtifactEnvelope make_promotion_decision_envelope(
     envelope.parents = parents;
     envelope.code_fingerprint = code_fingerprint;
     envelope.config_fingerprint = promotion_decision_fingerprint(decision);
-    envelope.rules_identity = ruleset_identity_text(rules);
+    envelope.rules_identity = {rules};
     // 判定は盤面ごとの指標を複数持つので、盤面の一辺は空にする
     envelope.board_size = std::nullopt;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
@@ -328,7 +324,7 @@ ArtifactEnvelope make_model_record_envelope(
     envelope.parents = std::move(all_parents);
     envelope.code_fingerprint = record.identity.code_fingerprint;
     envelope.config_fingerprint = content;
-    envelope.rules_identity = ruleset_identity_text(record.ruleset);
+    envelope.rules_identity = {record.ruleset};
     envelope.board_size = record.board_size;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;
@@ -380,7 +376,7 @@ ArtifactEnvelope make_opening_book_envelope(
     envelope.parents = parents;
     envelope.code_fingerprint = code_fingerprint;
     envelope.config_fingerprint = book.fingerprint();
-    envelope.rules_identity = ruleset_identity_text(book.rules());
+    envelope.rules_identity = {book.rules()};
     envelope.board_size = book.board_size();
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;
@@ -414,7 +410,7 @@ ArtifactEnvelope make_training_run_envelope(
     envelope.parents = parents;
     envelope.code_fingerprint = code_fingerprint;
     envelope.config_fingerprint = training_run_fingerprint(metadata);
-    envelope.rules_identity = ruleset_identity_text(RulesetIdentity{GameVariant::Standard, 1});
+    envelope.rules_identity = {RulesetIdentity{GameVariant::Standard, 1}};
     envelope.board_size = simple_learning::kBoardSize10;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;
@@ -639,7 +635,7 @@ ArtifactEnvelope make_benchmark_envelope(
     envelope.parents = parents;
     envelope.code_fingerprint = code_fingerprint;
     envelope.config_fingerprint = fingerprint_bytes("kadoka.benchmark.config.v1\n" + text);
-    envelope.rules_identity = ruleset_identity_text(rules);
+    envelope.rules_identity = {rules};
     envelope.board_size = std::nullopt;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;
@@ -679,7 +675,7 @@ ArtifactEnvelope make_relabel_recipe_envelope(
     envelope.parents = parents;
     envelope.code_fingerprint = code_fingerprint;
     envelope.config_fingerprint = fingerprint_bytes("kadoka.relabel_recipe.config.v1\n" + text);
-    envelope.rules_identity = ruleset_identity_text(rules);
+    envelope.rules_identity = {rules};
     envelope.board_size = board_size;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;
@@ -718,16 +714,9 @@ ArtifactEnvelope make_model_pack_envelope(
     validate_model_pack_manifest(manifest);
     require_fingerprint(code_fingerprint, "code_fingerprint");
     const std::string text = serialize_model_pack_manifest(manifest);
-    std::vector<std::string> variants;
+    std::vector<RulesetIdentity> rules;
     for (const GameVariant variant : manifest.capability.supported_variants) {
-        variants.push_back(std::string(game_variant_name(variant)) + ".v1");
-    }
-    std::sort(variants.begin(), variants.end());
-    variants.erase(std::unique(variants.begin(), variants.end()), variants.end());
-    std::string rules;
-    for (const std::string& name : variants) {
-        if (!rules.empty()) rules += "+";
-        rules += name;
+        rules.push_back(RulesetIdentity{variant, 1});
     }
     std::vector<std::size_t> sizes = manifest.capability.supported_board_sizes;
     std::sort(sizes.begin(), sizes.end());

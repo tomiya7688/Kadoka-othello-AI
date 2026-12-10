@@ -84,6 +84,53 @@ std::string_view artifact_type_name(ArtifactType type) noexcept {
     return "dataset";
 }
 
+/*
+{
+  "責務": { "ruleset_identity_text": "規則の同一性を canonical な文字列にする。envelope の rules_identity の1要素に使う（#457）" },
+  "処理": [
+    "<勝敗規則の名前>.v<規則の版> の形で書く（例: standard.v1）",
+    "規則の版が0の規則は、識別できないため拒否する"
+  ],
+  "引数": { "rules": "規則の同一性" },
+  "戻り値": { "string": "例: standard.v1" },
+  "エラー": { "invalid_argument": "規則の版が0の時" }
+}
+*/
+std::string ruleset_identity_text(const RulesetIdentity& rules) {
+    if (rules.rules_version == 0) {
+        throw std::invalid_argument("ruleset version must be 1 or later");
+    }
+    return std::string(game_variant_name(rules.variant)) + ".v" + std::to_string(rules.rules_version);
+}
+
+/*
+{
+  "責務": { "rules_identity_text": "規則の一覧を envelope の rules_identity の canonical な文字列にする（#457）" },
+  "処理": [
+    "各規則を ruleset_identity_text で書く",
+    "同じ規則は1つにまとめ、文字列として昇順に並べ、+ で連ねる（例: misere.v1+standard.v1）",
+    "一覧が空なら空文字列を返す。空は規則を持たないことを表し、fingerprint では空の値として扱う"
+  ],
+  "引数": { "rules": "規則の同一性の一覧（並びと重複は問わない）" },
+  "戻り値": { "string": "canonical な文字列。空の一覧なら空文字列" },
+  "エラー": { "invalid_argument": "規則の版が0の規則を含む時" },
+  "補足": ["単独の規則の文字列は ruleset_identity_text と同じになるため、既存の fingerprint は変わらない"]
+}
+*/
+std::string rules_identity_text(const std::vector<RulesetIdentity>& rules) {
+    std::vector<std::string> names;
+    names.reserve(rules.size());
+    for (const RulesetIdentity& item : rules) names.push_back(ruleset_identity_text(item));
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    std::string out;
+    for (const std::string& name : names) {
+        if (!out.empty()) out += '+';
+        out += name;
+    }
+    return out;
+}
+
 std::string canonical_envelope_text(const ArtifactEnvelope& envelope) {
     std::string text;
     put(text, "algorithm", kFingerprintAlgorithm);
@@ -93,7 +140,7 @@ std::string canonical_envelope_text(const ArtifactEnvelope& envelope) {
     put(text, "parents", canonical_parents(envelope.parents));
     put(text, "code_fingerprint", envelope.code_fingerprint);
     put(text, "config_fingerprint", envelope.config_fingerprint);
-    put(text, "rules_identity", envelope.rules_identity);
+    put(text, "rules_identity", rules_identity_text(envelope.rules_identity));
     put(text, "board_size",
         envelope.board_size ? std::to_string(*envelope.board_size) : std::string("-"));
     return text;
@@ -263,10 +310,11 @@ void check_rules_compatibility(const std::vector<ArtifactEnvelope>& envelopes) {
     for (const ArtifactEnvelope& child : envelopes) {
         for (const ArtifactRef& parent_ref : child.parents) {
             const ArtifactEnvelope& parent = envelopes[index.at(parent_ref.fingerprint)];
-            if (parent.rules_identity != child.rules_identity) {
+            const std::string parent_rules = rules_identity_text(parent.rules_identity);
+            const std::string child_rules = rules_identity_text(child.rules_identity);
+            if (parent_rules != child_rules) {
                 throw std::invalid_argument(
-                    "artifact parent and child use different rules: " + parent.rules_identity + " and " +
-                    child.rules_identity);
+                    "artifact parent and child use different rules: " + parent_rules + " and " + child_rules);
             }
         }
     }
@@ -342,7 +390,7 @@ std::string artifact_metadata_json(
                       ",\"fingerprint\":" + json_text(envelope.fingerprint) +
                       ",\"code_fingerprint\":" + json_optional_text(envelope.code_fingerprint) +
                       ",\"config_fingerprint\":" + json_optional_text(envelope.config_fingerprint) +
-                      ",\"rules_identity\":" + json_optional_text(envelope.rules_identity) +
+                      ",\"rules_identity\":" + json_optional_text(rules_identity_text(envelope.rules_identity)) +
                       ",\"board_size\":" +
                       (envelope.board_size ? std::to_string(*envelope.board_size) : std::string("null")) +
                       ",\"parents\":[";
@@ -442,6 +490,50 @@ void require_known_keys(const JsonValue& object, const std::set<std::string>& kn
     }
 }
 
+/*
+{
+  "責務": { "parse_rules_identity_text": "記録の rules_identity の文字列を規則の一覧に戻す（#457）" },
+  "処理": [
+    "空文字列は規則を持たない（空の一覧）",
+    "+ で区切った各要素を <勝敗規則の名前>.v<版> として読む。版は 1 以上の10進数（先頭の0は不可）",
+    "読んだ一覧を rules_identity_text で書き直し、元の文字列と一致しない時は拒否する（順序・重複の違いで fingerprint がずれるのを防ぐ）"
+  ],
+  "引数": { "text": "記録の rules_identity の値" },
+  "戻り値": { "vector<RulesetIdentity>": "読んだ規則の一覧" },
+  "エラー": { "invalid_argument": "形式が不正・未知の勝敗規則・正規の並びでない時" },
+  "補足": ["fail-closed にするため、知らない形式は推測せず拒否する"]
+}
+*/
+std::vector<RulesetIdentity> parse_rules_identity_text(const std::string& text) {
+    std::vector<RulesetIdentity> rules;
+    if (text.empty()) return rules;
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t end = text.find('+', start);
+        const std::string part = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const std::size_t dot = part.rfind(".v");
+        if (dot == std::string::npos || dot == 0) {
+            throw std::invalid_argument("artifact record rules_identity has an invalid form");
+        }
+        const std::string digits = part.substr(dot + 2);
+        const bool numeric = !digits.empty() && digits.size() <= 9 && digits.front() != '0' &&
+                             digits.find_first_not_of("0123456789") == std::string::npos;
+        if (!numeric) {
+            throw std::invalid_argument("artifact record rules_identity has an invalid version");
+        }
+        RulesetIdentity identity;
+        identity.variant = parse_game_variant(part.substr(0, dot));
+        identity.rules_version = static_cast<std::uint32_t>(std::stoul(digits));
+        rules.push_back(identity);
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    if (rules_identity_text(rules) != text) {
+        throw std::invalid_argument("artifact record rules_identity must be in canonical form");
+    }
+    return rules;
+}
+
 }  // namespace
 
 ArtifactRecord parse_artifact_record_json(std::string_view text) {
@@ -469,7 +561,7 @@ ArtifactRecord parse_artifact_record_json(std::string_view text) {
     envelope.fingerprint = text_member(root, "fingerprint");
     envelope.code_fingerprint = nullable_text_member(root, "code_fingerprint");
     envelope.config_fingerprint = nullable_text_member(root, "config_fingerprint");
-    envelope.rules_identity = nullable_text_member(root, "rules_identity");
+    envelope.rules_identity = parse_rules_identity_text(nullable_text_member(root, "rules_identity"));
     const JsonValue& board = required_member(root, "board_size");
     if (board.kind != JsonValue::Kind::Null) {
         envelope.board_size = unsigned_member(root, "board_size");
@@ -607,7 +699,8 @@ std::vector<std::string> provenance_report(
         [&](const ArtifactEnvelope& node, std::size_t depth) {
             std::string line(depth * 2, ' ');
             line += std::string(artifact_type_name(node.type)) + " " + node.fingerprint;
-            if (!node.rules_identity.empty()) line += " rules=" + node.rules_identity;
+            const std::string rules = rules_identity_text(node.rules_identity);
+            if (!rules.empty()) line += " rules=" + rules;
             if (node.board_size) line += " board=" + std::to_string(*node.board_size);
             if (!expanded.insert(node.fingerprint).second) {
                 lines.push_back(line + " (see above)");

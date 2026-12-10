@@ -80,11 +80,6 @@ ArtifactEnvelope make_full_engine_envelope(
         throw std::invalid_argument("full engine must name its AI package as a parent");
     }
     const std::vector<std::size_t> sizes = sorted_sizes(spec.board_sizes);
-    std::string rules;
-    for (const std::string& name : sorted_rulesets(spec.variants)) {
-        if (!rules.empty()) rules += "+";
-        rules += name;
-    }
     ArtifactEnvelope envelope;
     envelope.schema_id = "kadoka.full_engine";
     envelope.schema_version = 1;
@@ -92,7 +87,7 @@ ArtifactEnvelope make_full_engine_envelope(
     envelope.parents = parents;
     envelope.code_fingerprint = code_fingerprint;
     envelope.config_fingerprint = config;
-    envelope.rules_identity = rules;
+    envelope.rules_identity = spec.variants;
     // 盤面は 1 つの大きさの時だけ書く。複数の大きさを対応するエンジンは、盤面に依らない扱いにする
     envelope.board_size = sizes.size() == 1 ? std::optional<std::size_t>(sizes.front()) : std::nullopt;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);

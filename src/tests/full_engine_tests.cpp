@@ -57,7 +57,7 @@ void test_envelope_requires_its_package_parent() {
     validate_envelope(envelope);
     KADOKA_REQUIRE(envelope.type == ArtifactType::FullEngine);
     KADOKA_REQUIRE(!envelope.board_size.has_value());
-    KADOKA_REQUIRE(envelope.rules_identity == "misere.v1+standard.v1");
+    KADOKA_REQUIRE(rules_identity_text(envelope.rules_identity) == "misere.v1+standard.v1");
     expect_invalid([&] { static_cast<void>(make_full_engine_envelope(spec, fingerprint_bytes("code"), {})); });
     FullEngineSpec single = spec;
     single.board_sizes = {8};

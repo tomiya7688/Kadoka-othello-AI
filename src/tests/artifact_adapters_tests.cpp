@@ -94,7 +94,7 @@ void test_dataset_envelope_validates_and_changes_with_search_config() {
         {model_ref("m1")});
     validate_envelope(envelope);
     KADOKA_REQUIRE(envelope.type == ArtifactType::Dataset);
-    KADOKA_REQUIRE(envelope.rules_identity == "standard.v1");
+    KADOKA_REQUIRE(rules_identity_text(envelope.rules_identity) == "standard.v1");
     KADOKA_REQUIRE(envelope.board_size == std::optional<std::size_t>{8});
 
     DatasetProvenance changed = sample_dataset();
@@ -153,7 +153,7 @@ void test_decision_envelope_requires_model_parents() {
     validate_envelope(envelope);
     KADOKA_REQUIRE(envelope.type == ArtifactType::PromotionDecision);
     KADOKA_REQUIRE(!envelope.board_size.has_value());
-    KADOKA_REQUIRE(envelope.rules_identity == "misere.v1");
+    KADOKA_REQUIRE(rules_identity_text(envelope.rules_identity) == "misere.v1");
 
     ArtifactRef dataset_parent;
     dataset_parent.type = ArtifactType::Dataset;
@@ -297,7 +297,7 @@ void test_model_record_envelope_puts_model_parent_first() {
     const ArtifactEnvelope envelope = make_model_record_envelope(record, {dataset_parent});
     validate_envelope(envelope);
     KADOKA_REQUIRE(envelope.type == ArtifactType::Dataset);
-    KADOKA_REQUIRE(envelope.rules_identity == "standard.v1");
+    KADOKA_REQUIRE(rules_identity_text(envelope.rules_identity) == "standard.v1");
     KADOKA_REQUIRE(envelope.board_size.value_or(0) == 4);
     KADOKA_REQUIRE(envelope.config_fingerprint == model_record_fingerprint(record));
     KADOKA_REQUIRE(envelope.parents.size() == 2);
@@ -355,13 +355,13 @@ void test_opening_book_envelope_follows_table_and_rules() {
     validate_envelope(envelope);
     KADOKA_REQUIRE(envelope.type == ArtifactType::Book);
     KADOKA_REQUIRE(envelope.config_fingerprint == standard.fingerprint());
-    KADOKA_REQUIRE(envelope.rules_identity == "standard.v1");
+    KADOKA_REQUIRE(rules_identity_text(envelope.rules_identity) == "standard.v1");
     KADOKA_REQUIRE(envelope.board_size.value_or(0) == 8);
     // 規則が違う表は別の envelope になる
     const ArtifactEnvelope other =
         make_opening_book_envelope(misere, fingerprint_bytes("book-code"), {model_ref("source")});
     KADOKA_REQUIRE(other.fingerprint != envelope.fingerprint);
-    KADOKA_REQUIRE(other.rules_identity == "misere.v1");
+    KADOKA_REQUIRE(rules_identity_text(other.rules_identity) == "misere.v1");
     // 不正な code_fingerprint は拒否する
     expect_invalid_argument([&] { static_cast<void>(make_opening_book_envelope(standard, "bad", {})); });
 }
@@ -671,7 +671,7 @@ void test_model_pack_envelope_follows_declaration() {
     const ArtifactEnvelope envelope = make_model_pack_envelope(pack, fingerprint_bytes("pack-code"), {model_ref("member")});
     validate_envelope(envelope);
     KADOKA_REQUIRE(envelope.type == ArtifactType::ModelPack);
-    KADOKA_REQUIRE(envelope.rules_identity == "standard.v1");
+    KADOKA_REQUIRE(rules_identity_text(envelope.rules_identity) == "standard.v1");
     KADOKA_REQUIRE(!envelope.board_size.has_value());  // 2 つの大きさを対応するので盤面に依らない扱い
     // 同じ宣言は同じ envelope。版が違えば別の envelope
     KADOKA_REQUIRE(make_model_pack_envelope(parse_model_pack_manifest(pack_json("1.0.0")), fingerprint_bytes("pack-code"),

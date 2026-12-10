@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include "kadoka_othello/core_state.hpp"
+
 namespace kadoka::othello {
 
 // 成果物の種類。fingerprint の対象に含まれる（#457）
@@ -54,10 +56,10 @@ struct ArtifactRef {
     "parents": "親となる成果物の参照",
     "code_fingerprint": "成果物を作ったコードの fingerprint",
     "config_fingerprint": "成果物を作った有効な設定の fingerprint",
-    "rules_identity": "規則の同一性の文字列（RulesetIdentity の型化は後続）",
+    "rules_identity": "成果物が扱う規則の同一性の一覧（RulesetIdentity）。複数の規則を扱う成果物（FullEngine・ModelPack）は複数を持つ。空は規則を持たないことを表す",
     "board_size": "盤面の一辺。盤面に依らない成果物では空"
   },
-  "補足": ["created_at・name・version・license などは metadata / provenance extension に置き、fingerprint の対象にしない"]
+  "補足": ["created_at・name・version・license などは metadata / provenance extension に置き、fingerprint の対象にしない", "rules_identity の canonical な文字列は rules_identity_text で作る（例: standard.v1・misere.v1+standard.v1）"]
 }
 */
 struct ArtifactEnvelope {
@@ -68,7 +70,7 @@ struct ArtifactEnvelope {
     std::vector<ArtifactRef> parents;
     std::string code_fingerprint;
     std::string config_fingerprint;
-    std::string rules_identity;
+    std::vector<RulesetIdentity> rules_identity;
     std::optional<std::size_t> board_size;
 };
 
@@ -90,6 +92,36 @@ struct ArtifactEnvelope {
 }
 */
 [[nodiscard]] std::optional<ArtifactType> artifact_type_from_name(std::string_view name) noexcept;
+
+/*
+{
+  "責務": { "ruleset_identity_text": "規則の同一性を canonical な文字列にする。envelope の rules_identity の1要素に使う（#457）" },
+  "処理": [
+    "<勝敗規則の名前>.v<規則の版> の形で書く（例: standard.v1）",
+    "規則の版が0の規則は、識別できないため拒否する"
+  ],
+  "引数": { "rules": "規則の同一性" },
+  "戻り値": { "string": "例: standard.v1" },
+  "エラー": { "invalid_argument": "規則の版が0の時" }
+}
+*/
+[[nodiscard]] std::string ruleset_identity_text(const RulesetIdentity& rules);
+
+/*
+{
+  "責務": { "rules_identity_text": "規則の一覧を envelope の rules_identity の canonical な文字列にする（#457）" },
+  "処理": [
+    "各規則を ruleset_identity_text で書く",
+    "同じ規則は1つにまとめ、文字列として昇順に並べ、+ で連ねる（例: misere.v1+standard.v1）",
+    "一覧が空なら空文字列を返す。空は規則を持たないことを表し、fingerprint では空の値として扱う"
+  ],
+  "引数": { "rules": "規則の同一性の一覧（並びと重複は問わない）" },
+  "戻り値": { "string": "canonical な文字列。空の一覧なら空文字列" },
+  "エラー": { "invalid_argument": "規則の版が0の規則を含む時" },
+  "補足": ["単独の規則の文字列は ruleset_identity_text と同じになるため、既存の fingerprint は変わらない"]
+}
+*/
+[[nodiscard]] std::string rules_identity_text(const std::vector<RulesetIdentity>& rules);
 
 /*
 {

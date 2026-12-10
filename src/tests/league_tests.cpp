@@ -528,7 +528,7 @@ void test_game_record_v2_and_legacy(
     validate_envelope(envelope);
     KADOKA_REQUIRE(envelope.type == ArtifactType::LeagueEvaluation);
     KADOKA_REQUIRE(envelope.config_fingerprint == game_fp);
-    KADOKA_REQUIRE(envelope.rules_identity == "standard.v1");
+    KADOKA_REQUIRE(rules_identity_text(envelope.rules_identity) == "standard.v1");
     KADOKA_REQUIRE(envelope.parents.size() == 3);
     KADOKA_REQUIRE(envelope.parents[0].fingerprint == metrics_back.black_participant_fingerprint);
     KADOKA_REQUIRE(envelope.parents[2].type == ArtifactType::LeagueEvaluation);

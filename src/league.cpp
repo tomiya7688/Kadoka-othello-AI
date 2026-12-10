@@ -1385,8 +1385,7 @@ ArtifactEnvelope make_league_game_envelope(
     envelope.parents = std::move(parents);
     envelope.code_fingerprint = code_fingerprint;
     envelope.config_fingerprint = content;
-    envelope.rules_identity = ruleset_identity_text(
-        RulesetIdentity{record.rating_pool.variant, record.rating_pool.rules_version});
+    envelope.rules_identity = {RulesetIdentity{record.rating_pool.variant, record.rating_pool.rules_version}};
     envelope.board_size = record.board_size;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;
