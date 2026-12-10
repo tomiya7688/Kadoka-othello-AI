@@ -67,6 +67,7 @@ add_library(kadoka_othello_runtime
     src/package.cpp
     src/artifact_fingerprint.cpp
     src/artifact_envelope.cpp
+    src/diagnostic_envelope.cpp
     src/model_pack_manifest.cpp
     src/model_pack_catalog.cpp
     src/model_pack_verify.cpp
@@ -681,6 +682,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_artifact_envelope_tests
         COMMAND kadoka_artifact_envelope_tests
+    )
+
+    add_executable(kadoka_diagnostic_envelope_tests
+        src/tests/diagnostic_envelope_tests.cpp
+    )
+
+    target_link_libraries(kadoka_diagnostic_envelope_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_diagnostic_envelope_tests
+        COMMAND kadoka_diagnostic_envelope_tests
     )
 
     add_executable(kadoka_package_manifest_tests
