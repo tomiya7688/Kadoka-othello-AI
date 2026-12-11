@@ -202,7 +202,21 @@ unknown diagnosticは通常の `AIInspection::diagnostics` として保持でき
 - `think()` の結果には envelope を含めません。envelope は `inspect()` の側だけが作ります。`ModelRecord`・Dataset の本体にも混ぜません。
 - 検査は `validate_diagnostic_envelope` が行い、`find_diagnostic_section` で component の塊を探します。テストは `kadoka_diagnostic_envelope_tests`（正常・拒否・境界・未知の component の保持）です。
 
-未完了（#387 の残り）: feature・search・MC の各 component の例（典型の section の型）、`think()` の hot path の allocation の回帰検査、envelope を Dataset/Record から分離したままにする検査。
+### envelope の境界の検査（#387）
+
+`kadoka_diagnostic_envelope_tests` は、envelope を think() の結果と Record/Dataset から分けたままにすることを、コンパイル時の検査（`static_assert`）で確かめます。
+
+- think() の経路: `IAIEngine::think` と `ExternalAISession::think` の戻り値が `AIOutput` であることを確かめます。`AIOutput` と `DiagnosticEnvelope` の間に、暗黙の変換も生成も無いことを確かめます。
+- Record・Dataset の経路: `ModelRecord`・`DatasetEntry`・`ArtifactRecord`・`GameRecord` と `DiagnosticEnvelope` の間に、変換も生成も無いことを確かめます。
+
+測っていないこと（重要）:
+
+- think() の hot path の allocation は**測っていません**。リポジトリに allocation を数える仕組み（`operator new` の計数など）は無く、グローバルな `operator new` の差し替えも行っていません。上の構造の検査は「think() の戻り値の型に envelope が現れない」ことだけを保証します。実行時にどれだけ確保するかは保証しません。
+- `AIOutput` の中のメンバーを型の検査で列挙することはできません。「メンバーに envelope を含まない」ことは、型の検査ではなく設計上の約束です。`AIOutput` に envelope を足すと、この検査は変換の有無しか見ないため、検出できない場合があります。
+- Record の JSONL 出力に envelope の形式名が出ないことは、ここでは検査していません。JSONL の codec は creator 支援ライブラリにあり、このテストは runtime ライブラリだけにリンクするためです。
+- `AIInspection` は、まだ `DiagnosticEnvelope` を持ちません。envelope を `inspect()` の出力へ載せる作業は、次の component の作業で行います。
+
+未完了（#387 の残り）: feature・search・MC の各 component の例（典型の section の型）。`think()` の allocation を実行時に測る検査（計測の仕組みを作る必要があります）。envelope を `inspect()` の出力へ載せる経路と、その JSONL 出力の検査。
 
 ### ModelRecord v2 adapter
 

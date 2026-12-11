@@ -3,9 +3,17 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
+#include "kadoka_othello/ai.hpp"
+#include "kadoka_othello/artifact_envelope.hpp"
+#include "kadoka_othello/dataset_pool.hpp"
 #include "kadoka_othello/diagnostic_envelope.hpp"
+#include "kadoka_othello/external_ai_session.hpp"
+#include "kadoka_othello/game_record.hpp"
+#include "kadoka_othello/model_data.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -13,6 +21,42 @@ using namespace kadoka::othello;
 namespace {
 
 constexpr const char* kValidFingerprint = "fnv1a64:0123456789abcdef";
+
+// think() の戻り値の型を、コンパイル時に確かめる（#387 の allocation の境界）
+// 構造の検査だけで、実行時の allocation は測っていない
+static_assert(std::is_same_v<
+                  decltype(std::declval<IAIEngine&>().think(std::declval<const AIInput&>())),
+                  AIOutput>,
+              "IAIEngine::think() は AIOutput を返す（envelope を返さない）");
+static_assert(std::is_same_v<decltype(&ExternalAISession::think),
+                             AIOutput (ExternalAISession::*)(const AIInput&)>,
+              "ExternalAISession::think() は AIOutput を返す（envelope を返さない）");
+
+// think() の結果（AIOutput）と envelope の間に、変換の経路が無いことを確かめる
+static_assert(!std::is_convertible_v<AIOutput, DiagnosticEnvelope>,
+              "AIOutput から DiagnosticEnvelope へ暗黙に変換できてはならない");
+static_assert(!std::is_convertible_v<DiagnosticEnvelope, AIOutput>,
+              "DiagnosticEnvelope から AIOutput へ暗黙に変換できてはならない");
+static_assert(!std::is_constructible_v<AIOutput, DiagnosticEnvelope>,
+              "AIOutput は DiagnosticEnvelope から作れてはならない");
+
+// Dataset・Record の型と envelope の間に、変換の経路が無いことを確かめる
+static_assert(!std::is_convertible_v<ModelRecord, DiagnosticEnvelope>,
+              "ModelRecord は DiagnosticEnvelope へ変換できてはならない");
+static_assert(!std::is_convertible_v<DiagnosticEnvelope, ModelRecord>,
+              "DiagnosticEnvelope は ModelRecord へ変換できてはならない");
+static_assert(!std::is_convertible_v<DatasetEntry, DiagnosticEnvelope>,
+              "DatasetEntry は DiagnosticEnvelope へ変換できてはならない");
+static_assert(!std::is_convertible_v<DiagnosticEnvelope, DatasetEntry>,
+              "DiagnosticEnvelope は DatasetEntry へ変換できてはならない");
+static_assert(!std::is_convertible_v<ArtifactRecord, DiagnosticEnvelope>,
+              "ArtifactRecord は DiagnosticEnvelope へ変換できてはならない");
+static_assert(!std::is_convertible_v<GameRecord, DiagnosticEnvelope>,
+              "GameRecord は DiagnosticEnvelope へ変換できてはならない");
+static_assert(!std::is_constructible_v<ModelRecord, DiagnosticEnvelope>,
+              "ModelRecord は DiagnosticEnvelope から作れてはならない");
+static_assert(!std::is_constructible_v<DatasetEntry, DiagnosticEnvelope>,
+              "DatasetEntry は DiagnosticEnvelope から作れてはならない");
 
 // 盤面が空の 8x8 の局面の同一性を作る
 PositionIdentity empty_position() {
