@@ -213,10 +213,19 @@ unknown diagnosticは通常の `AIInspection::diagnostics` として保持でき
 
 - think() の hot path の allocation は**測っていません**。リポジトリに allocation を数える仕組み（`operator new` の計数など）は無く、グローバルな `operator new` の差し替えも行っていません。上の構造の検査は「think() の戻り値の型に envelope が現れない」ことだけを保証します。実行時にどれだけ確保するかは保証しません。
 - `AIOutput` の中のメンバーを型の検査で列挙することはできません。「メンバーに envelope を含まない」ことは、型の検査ではなく設計上の約束です。`AIOutput` に envelope を足すと、この検査は変換の有無しか見ないため、検出できない場合があります。
-- Record の JSONL 出力に envelope の形式名が出ないことは、ここでは検査していません。JSONL の codec は creator 支援ライブラリにあり、このテストは runtime ライブラリだけにリンクするためです。
-- `AIInspection` は、まだ `DiagnosticEnvelope` を持ちません。envelope を `inspect()` の出力へ載せる作業は、次の component の作業で行います。
+- Record の JSONL 出力に envelope が出ないことは、このテストでは検査しません。JSONL の codec は creator 支援ライブラリにあり、このテストは runtime ライブラリだけにリンクするためです。この検査は `kadoka_model_record_tests`（creator 支援ライブラリを使う側）で行います（次の節）。
 
-未完了（#387 の残り）: feature・search・MC の各 component の例（典型の section の型）。`think()` の allocation を実行時に測る検査（計測の仕組みを作る必要があります）。envelope を `inspect()` の出力へ載せる経路と、その JSONL 出力の検査。
+### envelope を inspect() の出力へ載せる（#387）
+
+- 追加の任意フィールド: `AIInspection::envelope`（`std::shared_ptr<const DiagnosticEnvelope>`、既定は空）を足しました。`output`・`candidates`・`diagnostics`・`schema_version` の名前も意味も変えていないので、既存の読み手はそのまま読めます。`DiagnosticEnvelope` は `ai.hpp` から不完全型で参照するため、`shared_ptr` で持ちます（循環 include を避けるためです）。
+- 付け方: `attach_diagnostic_envelope`（`diagnostic_envelope.hpp`）が、`diagnostics` を component 名 `inspect` の1つの section へ、欠落も並べ替えもなく写します。判断結果が Move なら `selected_move` も入れます。
+- 判断と理由: 既存の診断を1つの section へ無損失で写せるかは、診断の key の形式（小文字・数字・`_` を `.` で区切る）と一意性、value の改行の無さに依存します。外部 AI や script の key はこれを満たすとは限りません。そのため `AIDiagnostic` の一覧は置き換えず、envelope を追加の写しとして付けます。写せない時（形式違反・key の重複・不正な fingerprint）は envelope を付けず（`false` を返す）、`diagnostics` はそのまま残ります。診断を黙って捨てたり、書き換えたりはしません。
+- `think()` の経路は変えていません。`think()` は `AIOutput` のままで、envelope は `inspect()` の結果にだけ付きます。
+- JSONL の検査: `ModelRecord` の JSONL には envelope を書きません（Record 本体へ混ぜない）。`kadoka_model_record_tests` の `test_envelope_does_not_enter_record_jsonl` が、envelope の有無で記録の1行が1バイトも変わらないこと、形式名が出ないこと、診断の key/value が往復で保たれることを確かめます。この検査は creator 支援ライブラリ（`KADOKA_BUILD_AI_CREATOR=ON`）が有効なビルドで実行されます。無効なビルドでは `kadoka_model_record_tests` が作られないため実行されません。このリポジトリの標準のビルド（有効）では実行され、通っています。
+- 追加のテスト（`kadoka_diagnostic_envelope_tests`）: 正常（無損失の写し・元の診断の保持）、境界（診断が空・Pass で手を捏造しない・key の長さ 64 字と 65 字）、拒否（key の形式違反・重複・改行・空の key・不正な fingerprint、失敗時に既存の envelope を変えない）。
+- 測っていないこと: envelope を envelope 専用の JSONL として書く codec は作っていません。envelope を記録として保存する経路が要る時に、別の記録として設計します。
+
+未完了（#387 の残り）: feature・search・MC の各 component の例（典型の section の型）。`think()` の allocation を実行時に測る検査（計測の仕組みを作る必要があります）。
 
 ### ModelRecord v2 adapter
 

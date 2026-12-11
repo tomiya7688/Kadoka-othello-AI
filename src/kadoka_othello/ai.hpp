@@ -16,6 +16,9 @@
 
 namespace kadoka::othello {
 
+// 共通診断 envelope（diagnostic_envelope.hpp）。AIInspection が不完全型のまま参照する（#387）
+struct DiagnosticEnvelope;
+
 using AIInput = CoreStateView;
 
 /*
@@ -196,9 +199,13 @@ struct AIDiagnostic {
     "output": "判断結果と標準の計測値",
     "candidates": "候補一覧。think() では作らず、inspect() だけが作る",
     "diagnostics": "key と value の診断。未知の key もそのまま保持する",
+    "envelope": "共通 envelope（#387）。省略可で、既定は空（nullptr）。diagnostics の写しを1つの section に入れたもの",
     "schema_version": "この構造の形式の版。既定は kAIInspectionSchemaVersion"
   },
   "補足": [
+    "envelope は追加の任意フィールド。diagnostics は変えず、従来の読み手はそのまま読める",
+    "envelope は diagnostic_envelope.hpp の attach_diagnostic_envelope で付ける。不完全型のままで済むよう shared_ptr で持つ（読み取り専用で共有する）",
+    "ModelRecord の JSONL には envelope を書かない（Record 本体へ混ぜない）",
     "診断の標準の計測値は output.metrics へ変換して読む。変換できない値は受理しない",
     "schema_version を変えるのは、フィールドの意味が変わる時だけ"
   ]
@@ -209,6 +216,7 @@ struct AIInspection {
     AIOutput output{};
     std::vector<AICandidate> candidates;
     std::vector<AIDiagnostic> diagnostics;
+    std::shared_ptr<const DiagnosticEnvelope> envelope;
 };
 
 /*

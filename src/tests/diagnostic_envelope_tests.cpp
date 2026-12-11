@@ -258,6 +258,108 @@ void test_unknown_key_in_known_component_is_kept() {
     KADOKA_REQUIRE(envelope.sections[0].entries.size() == 3);
 }
 
+/*
+{
+  "責務": { "make_inspection_with": "テスト用に Move の判断結果と、与えた診断を持つ解析結果を作る" },
+  "引数": { "diagnostics": "解析結果へ入れる診断" },
+  "戻り値": { "AIInspection": "envelope は付いていない解析結果" }
+}
+*/
+AIInspection make_inspection_with(std::vector<AIDiagnostic> diagnostics) {
+    AIInspection inspection;
+    inspection.output = AIOutput(Position{2, 3});
+    inspection.diagnostics = std::move(diagnostics);
+    return inspection;
+}
+
+/*
+{
+  "責務": { "test_attach_envelope_maps_diagnostics_without_loss": "正常: 診断が欠落も並べ替えもなく1つの section へ写り、元の診断は変わらないことを確かめる（#387）" }
+}
+*/
+void test_attach_envelope_maps_diagnostics_without_loss() {
+    AIInspection inspection = make_inspection_with(
+        {AIDiagnostic{"nodes", "250000"}, AIDiagnostic{"unknown_key", "kept"}});
+    KADOKA_REQUIRE(inspection.envelope == nullptr);
+
+    KADOKA_REQUIRE(attach_diagnostic_envelope(inspection, kValidFingerprint, empty_position(), 7));
+    KADOKA_REQUIRE(inspection.envelope != nullptr);
+    KADOKA_REQUIRE(validate_diagnostic_envelope(*inspection.envelope));
+    KADOKA_REQUIRE(inspection.envelope->config_fingerprint == kValidFingerprint);
+    KADOKA_REQUIRE(inspection.envelope->selected_move.has_value());
+    KADOKA_REQUIRE(inspection.envelope->selected_move->row == 2 && inspection.envelope->selected_move->col == 3);
+    KADOKA_REQUIRE(inspection.envelope->elapsed_ms == 7);
+
+    const DiagnosticSection* section = find_diagnostic_section(*inspection.envelope, "inspect");
+    KADOKA_REQUIRE(section != nullptr);
+    KADOKA_REQUIRE(section->entries.size() == 2);
+    KADOKA_REQUIRE(section->entries[0].key == "nodes" && section->entries[0].value == "250000");
+    KADOKA_REQUIRE(section->entries[1].key == "unknown_key" && section->entries[1].value == "kept");
+
+    // 既存の diagnostics は変わらない
+    KADOKA_REQUIRE(inspection.diagnostics.size() == 2);
+    KADOKA_REQUIRE(inspection.diagnostics[0].key == "nodes");
+}
+
+/*
+{
+  "責務": { "test_attach_envelope_boundaries": "境界: 診断が空・Pass の判断・key が64字と65字の場合の扱いを確かめる" }
+}
+*/
+void test_attach_envelope_boundaries() {
+    // 診断が空でも付く（section は空）
+    AIInspection empty = make_inspection_with({});
+    KADOKA_REQUIRE(attach_diagnostic_envelope(empty, kValidFingerprint));
+    KADOKA_REQUIRE(find_diagnostic_section(*empty.envelope, "inspect")->entries.empty());
+    KADOKA_REQUIRE(!empty.envelope->position.has_value());
+    KADOKA_REQUIRE(!empty.envelope->elapsed_ms.has_value());
+
+    // Pass の判断では手を捏造しない
+    AIInspection pass = make_inspection_with({});
+    pass.output.decision = decision_pass();
+    KADOKA_REQUIRE(attach_diagnostic_envelope(pass, kValidFingerprint));
+    KADOKA_REQUIRE(!pass.envelope->selected_move.has_value());
+
+    // key の長さの境界（64字は付き、65字は付かない）
+    AIInspection at_limit = make_inspection_with({AIDiagnostic{name_of_length(kDiagnosticNameMaxLength), "v"}});
+    KADOKA_REQUIRE(attach_diagnostic_envelope(at_limit, kValidFingerprint));
+    AIInspection over_limit =
+        make_inspection_with({AIDiagnostic{name_of_length(kDiagnosticNameMaxLength + 1), "v"}});
+    KADOKA_REQUIRE(!attach_diagnostic_envelope(over_limit, kValidFingerprint));
+}
+
+/*
+{
+  "責務": { "test_attach_envelope_rejects_lossy_mapping": "拒否: 無損失で写せない診断・不正な fingerprint では envelope を付けず、既存の診断は残ることを確かめる" }
+}
+*/
+void test_attach_envelope_rejects_lossy_mapping() {
+    const std::vector<std::vector<AIDiagnostic>> bad_cases = {
+        {AIDiagnostic{"Upper", "v"}},                          // key の形式違反
+        {AIDiagnostic{"a", "1"}, AIDiagnostic{"a", "2"}},      // key の重複
+        {AIDiagnostic{"a", "line1\nline2"}},                   // value に改行
+        {AIDiagnostic{"", "v"}},                               // 空の key
+    };
+    for (const auto& diagnostics : bad_cases) {
+        AIInspection inspection = make_inspection_with(diagnostics);
+        KADOKA_REQUIRE(!attach_diagnostic_envelope(inspection, kValidFingerprint));
+        KADOKA_REQUIRE(inspection.envelope == nullptr);
+        KADOKA_REQUIRE(inspection.diagnostics.size() == diagnostics.size());
+    }
+
+    AIInspection bad_fingerprint = make_inspection_with({AIDiagnostic{"nodes", "1"}});
+    KADOKA_REQUIRE(!attach_diagnostic_envelope(bad_fingerprint, "not-a-fingerprint"));
+    KADOKA_REQUIRE(bad_fingerprint.envelope == nullptr);
+
+    // 失敗しても、すでに付いている envelope は変えない
+    AIInspection kept = make_inspection_with({AIDiagnostic{"nodes", "1"}});
+    KADOKA_REQUIRE(attach_diagnostic_envelope(kept, kValidFingerprint));
+    const auto before = kept.envelope;
+    kept.diagnostics.push_back(AIDiagnostic{"Bad", "v"});
+    KADOKA_REQUIRE(!attach_diagnostic_envelope(kept, kValidFingerprint));
+    KADOKA_REQUIRE(kept.envelope == before);
+}
+
 }  // namespace
 
 int main() {
@@ -275,6 +377,9 @@ int main() {
         test_same_key_in_different_sections_is_allowed();
         test_unknown_component_is_kept_and_accepted();
         test_unknown_key_in_known_component_is_kept();
+        test_attach_envelope_maps_diagnostics_without_loss();
+        test_attach_envelope_boundaries();
+        test_attach_envelope_rejects_lossy_mapping();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

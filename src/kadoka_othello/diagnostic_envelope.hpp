@@ -113,4 +113,32 @@ struct DiagnosticEnvelope {
     const DiagnosticEnvelope& envelope,
     const std::string& component) noexcept;
 
+/*
+{
+  "責務": { "attach_diagnostic_envelope": "inspect の結果の diagnostics を1つの section に写し、共通 envelope として結果へ付ける（#387）" },
+  "処理": [
+    "diagnostics を、欠落も並べ替えもなく component 名 inspect の1つの section へ写す",
+    "判断結果が Move なら selected_move に入れる",
+    "validate_diagnostic_envelope に通らない時（key の形式・重複・改行など、無損失で写せない時）は付けない"
+  ],
+  "引数": {
+    "inspection": "付け先。diagnostics・candidates・output は変えない",
+    "config_fingerprint": "参加者と設定の fingerprint（fnv1a64:<16桁>）",
+    "position": "判断の対象の局面。省略可",
+    "elapsed_ms": "Runtime が測った経過時間。省略可"
+  },
+  "戻り値": { "bool": "付けたら true。写せない時は false で inspection.envelope は変えない" },
+  "副作用": ["inspection.envelope を書き換える（成功時のみ）"],
+  "補足": [
+    "既存の diagnostics は読み手のために残す。envelope は追加の写しである",
+    "知らない key を持つ診断は、形式に合えばそのまま写し、合わなければ envelope だけ付けない"
+  ]
+}
+*/
+bool attach_diagnostic_envelope(
+    AIInspection& inspection,
+    const std::string& config_fingerprint,
+    const std::optional<PositionIdentity>& position = std::nullopt,
+    const std::optional<std::uint64_t>& elapsed_ms = std::nullopt);
+
 }  // namespace kadoka::othello

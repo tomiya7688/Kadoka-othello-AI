@@ -5,6 +5,7 @@
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/artifact_fingerprint.hpp"
+#include "kadoka_othello/diagnostic_envelope.hpp"
 #include "kadoka_othello/game.hpp"
 #include "kadoka_othello/model_data.hpp"
 
@@ -250,6 +251,36 @@ void test_v1_migrates_to_v2() {
     KADOKA_REQUIRE(write_line(passed).find("selected_move") == std::string::npos);
 }
 
+/*
+{
+  "責務": { "test_envelope_does_not_enter_record_jsonl": "inspect の envelope は ModelRecord の JSONL へ混ざらず、診断の key/value は往復で保たれることを確かめる（#387）" }
+}
+*/
+void test_envelope_does_not_enter_record_jsonl() {
+    Game game(8, RulesetIdentity{GameVariant::Misere, 1});
+    AIInspection plain = make_inspection(game);
+    AIInspection with_envelope = make_inspection(game);
+    KADOKA_REQUIRE(attach_diagnostic_envelope(with_envelope, fingerprint_bytes("config")));
+    KADOKA_REQUIRE(with_envelope.envelope != nullptr);
+
+    const std::string plain_line = write_line(make_model_record(game, "m1", "g1", plain, make_identity()));
+    const std::string line = write_line(make_model_record(game, "m1", "g1", with_envelope, make_identity()));
+
+    // envelope の有無で、記録の JSONL は1バイトも変わらない
+    KADOKA_REQUIRE(line == plain_line);
+    KADOKA_REQUIRE(line.find("kadoka.diagnostics") == std::string::npos);
+    KADOKA_REQUIRE(line.find("\"sections\"") == std::string::npos);
+
+    // 診断の key/value は、JSONL の往復で変わらない
+    const ModelRecord parsed = parse_model_record(line);
+    KADOKA_REQUIRE(parsed.diagnostics.size() == with_envelope.diagnostics.size());
+    for (std::size_t i = 0; i < parsed.diagnostics.size(); ++i) {
+        KADOKA_REQUIRE(parsed.diagnostics[i].key == with_envelope.diagnostics[i].key);
+        KADOKA_REQUIRE(parsed.diagnostics[i].value == with_envelope.diagnostics[i].value);
+    }
+    KADOKA_REQUIRE(write_line(parsed) == line);
+}
+
 }  // namespace
 
 int main() {
@@ -260,6 +291,7 @@ int main() {
         test_error_decision_round_trip();
         test_invalid_records_are_rejected();
         test_v1_migrates_to_v2();
+        test_envelope_does_not_enter_record_jsonl();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

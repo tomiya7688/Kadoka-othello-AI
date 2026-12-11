@@ -1,7 +1,9 @@
 #include "kadoka_othello/diagnostic_envelope.hpp"
 
+#include <memory>
 #include <set>
 #include <string_view>
+#include <utility>
 
 #include "kadoka_othello/artifact_fingerprint.hpp"
 
@@ -108,6 +110,23 @@ const DiagnosticSection* find_diagnostic_section(
         if (section.component == component) return &section;
     }
     return nullptr;
+}
+
+bool attach_diagnostic_envelope(
+    AIInspection& inspection,
+    const std::string& config_fingerprint,
+    const std::optional<PositionIdentity>& position,
+    const std::optional<std::uint64_t>& elapsed_ms) {
+    DiagnosticEnvelope envelope;
+    envelope.config_fingerprint = config_fingerprint;
+    envelope.position = position;
+    envelope.selected_move = ai_output_selected_move(inspection.output);
+    envelope.elapsed_ms = elapsed_ms;
+    envelope.sections.push_back(DiagnosticSection{"inspect", 1, inspection.diagnostics});
+    // 無損失で写せない時（形式違反・key の重複）は付けない
+    if (!validate_diagnostic_envelope(envelope)) return false;
+    inspection.envelope = std::make_shared<const DiagnosticEnvelope>(std::move(envelope));
+    return true;
 }
 
 }  // namespace kadoka::othello
