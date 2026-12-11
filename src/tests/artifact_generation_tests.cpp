@@ -62,7 +62,7 @@ ArtifactEnvelope generation_envelope() {
     envelope.type = ArtifactType::Model;
     envelope.code_fingerprint = fingerprint_bytes("gen-code");
     envelope.config_fingerprint = fingerprint_bytes("gen-config");
-    envelope.rules_identity = "standard.v1";
+    envelope.rules_identity = {RulesetIdentity{}};
     envelope.board_size = 8;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;

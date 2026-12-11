@@ -23,7 +23,7 @@ ArtifactEnvelope make_envelope(ArtifactType type, std::vector<ArtifactRef> paren
     envelope.parents = std::move(parents);
     envelope.code_fingerprint = "fnv1a64:0000000000000001";
     envelope.config_fingerprint = "fnv1a64:0000000000000002";
-    envelope.rules_identity = "standard";
+    envelope.rules_identity = {RulesetIdentity{}};
     envelope.board_size = 8;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;
@@ -80,7 +80,7 @@ void test_invalid_envelopes_are_rejected() {
     validate_envelope(root);
 
     ArtifactEnvelope tampered = root;
-    tampered.rules_identity = "misere";
+    tampered.rules_identity = {RulesetIdentity{GameVariant::Misere, 1}};
     expect_invalid([&] { validate_envelope(tampered); });
 
     ArtifactEnvelope no_schema = make_envelope(ArtifactType::Dataset);
@@ -159,7 +159,7 @@ ArtifactEnvelope named_envelope(const std::string& name, ArtifactType type, std:
     envelope.parents = std::move(parents);
     envelope.code_fingerprint = "fnv1a64:0000000000000001";
     envelope.config_fingerprint = fingerprint_bytes(name);
-    envelope.rules_identity = "standard.v1";
+    envelope.rules_identity = {RulesetIdentity{}};
     envelope.board_size = 8;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;
@@ -224,13 +224,13 @@ void test_rules_compatibility_rejects_mixed_variants() {
     check_rules_compatibility({model, dataset});
 
     ArtifactEnvelope misere = named_envelope("misere-model", ArtifactType::Model, {ref_to(dataset)});
-    misere.rules_identity = "misere.v1";
+    misere.rules_identity = {RulesetIdentity{GameVariant::Misere, 1}};
     misere.fingerprint = compute_envelope_fingerprint(misere);
     expect_invalid([&] { check_rules_compatibility({misere, dataset}); });
 
     // 同じ勝敗規則でも、規則の版が違えば別の規則として拒否する
     ArtifactEnvelope newer = named_envelope("model-v2", ArtifactType::Model, {ref_to(dataset)});
-    newer.rules_identity = "standard.v2";
+    newer.rules_identity = {RulesetIdentity{GameVariant::Standard, 2}};
     newer.fingerprint = compute_envelope_fingerprint(newer);
     expect_invalid([&] { check_rules_compatibility({newer, dataset}); });
 }
@@ -309,7 +309,7 @@ void test_artifact_record_round_trips() {
     KADOKA_REQUIRE(back.envelope.type == ArtifactType::Model);
     KADOKA_REQUIRE(back.envelope.code_fingerprint == model.code_fingerprint);
     KADOKA_REQUIRE(back.envelope.config_fingerprint == model.config_fingerprint);
-    KADOKA_REQUIRE(back.envelope.rules_identity == model.rules_identity);
+    KADOKA_REQUIRE(rules_identity_text(back.envelope.rules_identity) == rules_identity_text(model.rules_identity));
     KADOKA_REQUIRE(back.envelope.board_size == model.board_size);
     KADOKA_REQUIRE(back.envelope.parents.size() == 1);
     KADOKA_REQUIRE(back.envelope.parents[0].locator == parent.locator);
@@ -440,7 +440,7 @@ void test_golden_envelope_and_migration_preserves_source() {
     source.type = ArtifactType::Dataset;
     source.code_fingerprint = "fnv1a64:0000000000000011";
     source.config_fingerprint = "fnv1a64:0000000000000022";
-    source.rules_identity = "standard.v1";
+    source.rules_identity = {RulesetIdentity{}};
     source.board_size = 8;
     source.fingerprint = compute_envelope_fingerprint(source);
     // 固定値。schema の規則（対象の項目・並び・版）を変えたら、この値も変わるので更新が必要になる
@@ -527,6 +527,79 @@ void test_migration_plan_classifies_without_changing() {
     expect_invalid([&] { static_cast<void>(plan_schema_migrations({v1}, SchemaSupport{3, 2})); });
 }
 
+// 規則の一覧は canonical な文字列にまとめる。単独の規則は従来の文字列と同じ（#457）
+void test_rules_identity_text_is_canonical() {
+    KADOKA_REQUIRE(rules_identity_text({}).empty());
+    KADOKA_REQUIRE(rules_identity_text({RulesetIdentity{}}) == "standard.v1");
+    KADOKA_REQUIRE(rules_identity_text({RulesetIdentity{GameVariant::Standard, 2}}) == "standard.v2");
+    // 並びと重複に依らず、名前の昇順で1回ずつ書く
+    const std::vector<RulesetIdentity> mixed{
+        RulesetIdentity{GameVariant::Standard, 1},
+        RulesetIdentity{GameVariant::Misere, 1},
+        RulesetIdentity{GameVariant::Standard, 1},
+    };
+    KADOKA_REQUIRE(rules_identity_text(mixed) == "misere.v1+standard.v1");
+    // 境界: 規則の版0は識別できないため拒否する
+    expect_invalid([] { static_cast<void>(ruleset_identity_text(RulesetIdentity{GameVariant::Standard, 0})); });
+    expect_invalid([] { static_cast<void>(rules_identity_text({RulesetIdentity{GameVariant::Misere, 0}})); });
+}
+
+// 複数の規則を持つ envelope は記録と往復し、規則を持たない envelope は null と往復する（#457）
+void test_rules_identity_round_trips_through_records() {
+    const ArtifactEnvelope dataset = named_envelope("rules-dataset", ArtifactType::Dataset);
+    ArtifactEnvelope engine = named_envelope("rules-engine", ArtifactType::FullEngine, {ref_to(dataset)});
+    engine.rules_identity = {RulesetIdentity{GameVariant::Standard, 1}, RulesetIdentity{GameVariant::Misere, 1}};
+    engine.fingerprint = compute_envelope_fingerprint(engine);
+    validate_envelope(engine);
+
+    ArtifactProvenance provenance;
+    provenance.created_at = "2026-12-09T00:00:00Z";
+    const std::string text = artifact_metadata_json(engine, provenance);
+    KADOKA_REQUIRE(text.find("\"rules_identity\":\"misere.v1+standard.v1\"") != std::string::npos);
+    const ArtifactRecord back = parse_artifact_record_json(text);
+    KADOKA_REQUIRE(back.envelope.fingerprint == engine.fingerprint);
+    KADOKA_REQUIRE(rules_identity_text(back.envelope.rules_identity) == "misere.v1+standard.v1");
+
+    ArtifactEnvelope none = named_envelope("rules-none", ArtifactType::Dataset);
+    none.rules_identity.clear();
+    none.fingerprint = compute_envelope_fingerprint(none);
+    const ArtifactRecord none_back = parse_artifact_record_json(artifact_metadata_json(none, provenance));
+    KADOKA_REQUIRE(none_back.envelope.rules_identity.empty());
+    KADOKA_REQUIRE(none_back.envelope.fingerprint == none.fingerprint);
+}
+
+// 読み込みの境界では、正規でない規則の文字列を拒否する（並び・重複・未知の名前・版の形式）（#457）
+void test_rules_identity_reader_rejects_noncanonical_text() {
+    const ArtifactEnvelope dataset = named_envelope("reader-dataset", ArtifactType::Dataset);
+    ArtifactEnvelope engine = named_envelope("reader-engine", ArtifactType::FullEngine, {ref_to(dataset)});
+    engine.rules_identity = {RulesetIdentity{GameVariant::Standard, 1}, RulesetIdentity{GameVariant::Misere, 1}};
+    engine.fingerprint = compute_envelope_fingerprint(engine);
+    ArtifactProvenance provenance;
+    provenance.created_at = "2026-12-09T00:00:00Z";
+    const std::string text = artifact_metadata_json(engine, provenance);
+    const std::string field_text = "\"rules_identity\":\"misere.v1+standard.v1\"";
+    KADOKA_REQUIRE(text.find(field_text) != std::string::npos);
+
+    const std::vector<std::string> invalid{
+        "standard.v1+misere.v1",  // 正規の並びでない
+        "misere.v1+misere.v1",    // 重複
+        "misere.v1+",             // 空の要素
+        "+misere.v1",             // 空の要素
+        "misere.v0",              // 版0
+        "misere.v01",             // 先頭が0の版
+        "misere.v",               // 版がない
+        "misere",                 // 区切りがない
+        "Misere.v1",              // 名前の大文字小文字
+        "chess.v1",               // 未知の勝敗規則
+        "misere.v1x",             // 版に数字以外
+    };
+    for (const std::string& value : invalid) {
+        std::string tampered = text;
+        tampered.replace(tampered.find(field_text), field_text.size(), "\"rules_identity\":\"" + value + "\"");
+        expect_invalid([&] { parse_artifact_record_json(tampered); });
+    }
+}
+
 int main() {
     try {
         test_parent_order_and_locator_do_not_change_fingerprint();
@@ -554,6 +627,9 @@ int main() {
         test_artifact_type_names_are_pinned();
         test_next_generation_leaves_base_unchanged();
         test_migration_plan_classifies_without_changing();
+        test_rules_identity_text_is_canonical();
+        test_rules_identity_round_trips_through_records();
+        test_rules_identity_reader_rejects_noncanonical_text();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

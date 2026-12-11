@@ -267,6 +267,28 @@ int main(int argc, char** argv) {
         KADOKA_REQUIRE(rejected);
     }
 
+    // 時間切れで捨てた要求の遅れた応答は読み捨て、再利用する session は次の応答を正しく受け取る（#452）
+    {
+        Game game(8);
+        ExternalAISessionConfig config = make_config(helper, "late");
+        config.protocol = ExternalAIProtocolVersion::V2;
+        config.session_mode = ExternalAISessionMode::ReusableWithReset;
+        config.response_timeout = std::chrono::milliseconds(300);
+        ExternalAISession session(std::move(config));
+        session.start_game("match-late-1");
+        bool timed_out = false;
+        try {
+            (void)session.think(input_for(game));
+        } catch (const ExternalAITimeoutError&) {
+            timed_out = true;
+        }
+        KADOKA_REQUIRE(timed_out);
+        // 遅れた result 1 は捨てられ、次の要求（result 2）の応答が返る
+        KADOKA_REQUIRE(ai_output_selected_move(session.think(input_for(game))).has_value());
+        // 読み捨てた後も、同じ session で続けて応答を受け取れる
+        KADOKA_REQUIRE(ai_output_selected_move(session.think(input_for(game))).has_value());
+    }
+
     // 明示の close の後で範囲を抜けても、end_game は2回送られない（例外も出ない）
     {
         ExternalAISessionConfig config = make_config(helper);

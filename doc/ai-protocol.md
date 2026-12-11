@@ -184,6 +184,26 @@ diag search_effort=1.5
 
 unknown diagnosticは通常の `AIInspection::diagnostics` として保持できる。外部AIの未知の key は、意味を解釈せず key と value をそのまま保持する（外部プロトコルの仕様は `doc/external-ai-protocol.md`）。
 
+### 診断の共通 envelope（#387）
+
+診断の共通の外枠は `DiagnosticEnvelope`（`kadoka_othello/diagnostic_envelope.hpp`）です。形式名は `kadoka.diagnostics.v1`、版は 1 です。`AIInspection::diagnostics`（key/value の一覧）の上に、判断の同一性と component ごとの塊を載せる形にします。
+
+| 項目 | 内容 |
+| --- | --- |
+| `schema_version` | envelope の形式の版。1 以下だけを受理する（新しい版は意味が変わりうるため拒否する） |
+| `config_fingerprint` | 参加者と設定の fingerprint（`fnv1a64:<16桁>`）。必須 |
+| `position` | 判断の対象の局面（`PositionIdentity`）。省略可。盤面の大きさと石の文字（`.` `B` `W`）を検査する |
+| `selected_move` | 選んだ手。省略可。局面があれば盤面の内側かを検査する |
+| `elapsed_ms` | Runtime が外側で測った経過時間。省略可 |
+| `sections` | component ごとの `DiagnosticSection`。component 名は envelope の中で一意 |
+
+- `DiagnosticSection` は `component`・`schema_version`・`entries`（key/value）を持ちます。component 名と key は、小文字・数字・`_` を `.` で区切った形で、長さは 64 字以下です。key は section の中で一意にします。value は改行を含めません。
+- 前方互換: reader は知らない component の section を、中身を解釈せずに受理して保持します。既知の component の未知の key も拒否せず保持します。
+- `think()` の結果には envelope を含めません。envelope は `inspect()` の側だけが作ります。`ModelRecord`・Dataset の本体にも混ぜません。
+- 検査は `validate_diagnostic_envelope` が行い、`find_diagnostic_section` で component の塊を探します。テストは `kadoka_diagnostic_envelope_tests`（正常・拒否・境界・未知の component の保持）です。
+
+未完了（#387 の残り）: feature・search・MC の各 component の例（典型の section の型）、`think()` の hot path の allocation の回帰検査、envelope を Dataset/Record から分離したままにする検査。
+
 ### ModelRecord v2 adapter
 
 `make_model_record` は `AIInspection` を `kadoka.model_record.v2` の記録へ写す（#446）。判断結果（`AIOutput::decision`）はそのまま写し、候補の value と Q は `candidate_value_score`・`candidate_q_score` で型付きの `ScoreValue` にする。診断は key/value のまま、版（`schema_version`）を `diagnostics_schema_version` へ写す。Pass の判断では手を捏造しない。詳細は [doc/model-data.md](model-data.md) を参照。

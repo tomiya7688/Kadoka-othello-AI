@@ -20,7 +20,7 @@ ArtifactEnvelope named(const std::string& name, ArtifactType type, std::vector<A
     envelope.parents = std::move(parents);
     envelope.code_fingerprint = fingerprint_bytes("code");
     envelope.config_fingerprint = fingerprint_bytes(name);
-    envelope.rules_identity = "standard.v1";
+    envelope.rules_identity = {RulesetIdentity{}};
     envelope.board_size = 8;
     envelope.fingerprint = compute_envelope_fingerprint(envelope);
     return envelope;

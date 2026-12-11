@@ -57,6 +57,14 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 
 - `check_rules_compatibility`: 集合の中で親と子の `rules_identity`（`standard.v1` の形）が同じ文字列であることを確かめます。Standard と Misère の成果物の混在や、規則の版の違いを拒否します。規則は fingerprint の対象なので、規則が違う成果物は親子で結べません。
 
+## 規則の同一性（RulesetIdentity・#457）
+
+- `rules_identity` は `RulesetIdentity`（勝敗規則と規則の版）の一覧です。単独の成果物は1つ、複数の規則を扱う成果物（FullEngine・ModelPack）は複数を持ちます。
+- `ruleset_identity_text` は1つの規則を `<規則>.v<版>` の文字列にします（例: `standard.v1`）。版が0の規則は拒否します。
+- `rules_identity_text` は一覧を canonical な文字列にします。同じ規則は1つにまとめ、名前の昇順に並べて `+` で連ねます（例: `misere.v1+standard.v1`）。一覧が空なら空文字列で、記録では `null` になります。fingerprint にはこの文字列を入れるため、並びや重複の違いで fingerprint は変わりません。
+- 記録からの読み込みでは、文字列を規則の一覧に戻し、`rules_identity_text` で書き直して元の文字列と一致することを確かめます。版の先頭の0・未知の勝敗規則・正規でない並び・空の要素は拒否します。
+- 文字列の形は従来の値と同じです。そのため既存の成果物の fingerprint と記録は変わりません（golden と FullEngine のテストで確かめています）。
+
 ## promotion gate の系譜の完全性（#399）
 
 - `missing_lineage_types`: 判定の根の系譜に無い、必要な種類を required の順に返します。
@@ -176,7 +184,7 @@ FNV は改ざんに対する暗号学的な保証を持たない。参照の取�
 
 ## 完了の範囲（#457）
 
-- `RulesetIdentity` の型化（完了: `ruleset_identity_text` で `standard.v1` の形の文字列にする。envelope の `rules_identity` はこの形を使う）。
+- `RulesetIdentity` の型化（完了: envelope の `rules_identity` は `RulesetIdentity` の一覧にする。canonical な文字列は `rules_identity_text` で作る。詳しくは「規則の同一性」）。
 - `LeagueMetricsRef` の `ArtifactRef` への統合（完了）。
 - League の対局記録は `make_league_game_envelope` で envelope にする（#447）。
 - 上の表の adapter（Dataset・Relabel・Training・Model・Book・FullEngine・ModelPack・League・Decision）は、いずれも envelope を作り、テストで確かめている。

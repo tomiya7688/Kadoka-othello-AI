@@ -23,19 +23,6 @@ namespace kadoka::othello {
 
 /*
 {
-  "責務": { "ruleset_identity_text": "規則の同一性を型付きの値から canonical な文字列にする（#457）" },
-  "処理": [
-    "勝敗規則の名前と規則の版を、<規則>.v<版> の形で書く",
-    "envelope の rules_identity はこの文字列を使う"
-  ],
-  "引数": { "rules": "規則の同一性" },
-  "戻り値": { "string": "例: standard.v1" }
-}
-*/
-[[nodiscard]] std::string ruleset_identity_text(const RulesetIdentity& rules);
-
-/*
-{
   "責務": { "dataset_provenance_fingerprint": "Dataset の意味のある来歴から fingerprint を作る（#457）" },
   "処理": [
     "元データ・盤面・生成モデル・相手モデル・親データセット・検索設定・再ラベル履歴を含める",
@@ -133,7 +120,7 @@ namespace kadoka::othello {
   "処理": [
     "モデルの参照（identity の model_fingerprint が既知の時だけ、種類 Model）を先頭の親にする",
     "呼び出し側の親（記録を含む Dataset など）を続けて親に加える。重複した fingerprint は親の検査で拒否される",
-    "code_fingerprint は identity の値、rules_identity は ruleset_identity_text の値を使う",
+    "code_fingerprint は identity の値、rules_identity は規則の一覧（RulesetIdentity）の1要素を使う",
     "config_fingerprint は model_record_fingerprint の結果を使い、特徴量・入力契約・手の表現は model_record_fingerprint に含める",
     "board_size は記録の盤面の一辺を入れ、compute_envelope_fingerprint で fingerprint を計算する"
   ],

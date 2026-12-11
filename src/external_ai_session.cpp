@@ -154,6 +154,31 @@ std::string build_decision_frame(
 
 /*
 {
+  "責務": { "is_stale_header": "先頭の行が、時間切れで捨てた要求の遅れた応答（期待より小さい ID の result・ack）かを判定する" },
+  "処理": [
+    "行が result または ack で始まり、続く ID が期待する要求の ID より小さい時だけ真にする",
+    "ID が数として読めない行、同じ ID・より大きい ID の行は偽にする（不正な応答として呼び出し側で扱う）"
+  ],
+  "引数": {
+    "line": "応答の先頭の行",
+    "request_id": "期待する要求の ID"
+  },
+  "戻り値": { "bool": "遅れた応答なら真" },
+  "副作用": "なし"
+}
+*/
+bool is_stale_header(const std::string& line, std::size_t request_id) {
+    std::istringstream parser(line);
+    std::string kind;
+    std::size_t id = 0;
+    std::string extra;
+    if (!(parser >> kind >> id) || (parser >> extra)) return false;
+    if (kind != "result" && kind != "ack") return false;
+    return id < request_id;
+}
+
+/*
+{
   "責務": { "expect_ack": "ACK の応答が要求の ID と一致し、余計な行が無いかを検査する" },
   "処理": ["最初の行が ack と要求の ID であることを確かめる", "ACK は ack 行だけで、他の行を持たないことを確かめる"],
   "引数": {
@@ -339,23 +364,43 @@ public:
 
     /*
     {
-      "責務": { "read_response": "期待するヘッダの行で始まる応答を end まで読み切る" },
+      "責務": { "read_response": "期待するヘッダの行で始まる応答を end まで読み切る。時間切れで捨てた要求の遅れた応答は読み捨てる" },
       "処理": [
-        "最初の行がヘッダと一致しなければ protocol error にする",
+        "先頭の行が期待するヘッダと一致すれば、その応答を読む",
+        "先頭の行が、期待より小さい要求 ID の result・ack なら、時間切れで捨てた要求の遅れた応答とみなし、end まで読み捨てて先頭から読み直す",
+        "それ以外の先頭の行は protocol error にする",
         "end まで行を集める。行数が上限を超えたら protocol error にする"
       ],
-      "引数": { "expected_header": "期待するヘッダ行（例: result 3、ack 2）" },
+      "引数": {
+        "expected_header": "期待するヘッダ行（例: result 3、ack 2）",
+        "request_id": "期待する要求の ID。これより小さい ID の応答は遅れた応答として読み捨てる"
+      },
       "戻り値": { "vector<string>": "ヘッダを含む応答の行（end は含まない）" },
+      "副作用": "遅れた応答の行を読み捨てる。読み捨てた行は応答に含めない",
       "例外": {
         "ExternalAITimeoutError": "制限時間内に読み切れなかった場合",
         "ExternalAIProcessExitError": "読み切る前に子プロセスが終了した場合",
-        "ExternalAIProtocolError": "ヘッダが違う、または行数が上限を超えた場合"
-      }
+        "ExternalAIProtocolError": "ヘッダが違う（遅れた応答でもない）、または行数が上限を超えた場合"
+      },
+      "補足": [
+        "遅れた応答は、次の要求を送った後に届く。要求 ID で照合するので、捨てた応答が次の応答として誤って読まれない",
+        "読み捨てても行数の上限は同じく数える。際限なく遅れた応答を流されても上限で止まる"
+      ]
     }
     */
-    std::vector<std::string> read_response(const std::string& expected_header) {
+    std::vector<std::string> read_response(const std::string& expected_header, std::size_t request_id) {
         std::vector<std::string> lines;
-        const std::string first = read_line(config_.response_timeout);
+        std::size_t discarded_lines = 0;
+        std::string first = read_line(config_.response_timeout);
+        while (is_stale_header(first, request_id)) {
+            // 遅れた応答を end まで読み捨てる（行数は上限で数える）
+            while (read_line(config_.response_timeout) != "end") {
+                if (++discarded_lines > kMaxResponseLines) {
+                    throw ExternalAIProtocolError("external AI stale response has too many lines");
+                }
+            }
+            first = read_line(config_.response_timeout);
+        }
         if (first != expected_header) {
             throw ExternalAIProtocolError("external AI response does not begin with expected frame");
         }
@@ -686,7 +731,7 @@ void ExternalAISession::start_game(std::string_view game_id) {
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_lifecycle_frame("start_game", request_id, game_id));
     // 再利用する子プロセスでも、リセットの ACK を受けてから対局を始める
-    expect_ack(impl_->read_response("ack " + std::to_string(request_id)), request_id);
+    expect_ack(impl_->read_response("ack " + std::to_string(request_id), request_id), request_id);
 
     game_id_ = std::string(game_id);
     game_state_ = ExternalAIGameState::Active;
@@ -705,7 +750,7 @@ void ExternalAISession::end_game() {
 
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_lifecycle_frame("end_game", request_id, game_id_));
-    expect_ack(impl_->read_response("ack " + std::to_string(request_id)), request_id);
+    expect_ack(impl_->read_response("ack " + std::to_string(request_id), request_id), request_id);
     game_id_.clear();
     game_state_ = ExternalAIGameState::NotStarted;
 }
@@ -728,7 +773,7 @@ AIInspection ExternalAISession::inspect(const AIInput& input) {
 AIInspection ExternalAISession::exchange_v1(const AIInput& input) {
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_request(request_id, input));
-    return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id)));
+    return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id), request_id));
 }
 
 AIInspection ExternalAISession::exchange_v2(std::string_view command, const AIInput& input) {
@@ -738,7 +783,7 @@ AIInspection ExternalAISession::exchange_v2(std::string_view command, const AIIn
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_decision_frame(
         command, request_id, game_id_, impl_->response_timeout(), input));
-    return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id)));
+    return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id), request_id));
 }
 
 ExternalMatchScope::ExternalMatchScope(ExternalAISession& session, std::string_view game_id) : session_(session) {

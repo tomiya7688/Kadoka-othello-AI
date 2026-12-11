@@ -20,6 +20,7 @@ enum class Mode {
     BadPolicy,
     BadMetric,
     NoAck,
+    Late,
 };
 
 Mode parse_mode(int argc, char** argv) {
@@ -34,6 +35,7 @@ Mode parse_mode(int argc, char** argv) {
         if (arg == "--mode=badpolicy") return Mode::BadPolicy;
         if (arg == "--mode=badmetric") return Mode::BadMetric;
         if (arg == "--mode=noack") return Mode::NoAck;
+        if (arg == "--mode=late") return Mode::Late;
     }
     return Mode::Normal;
 }
@@ -85,6 +87,10 @@ int main(int argc, char** argv) {
         if (mode == Mode::Exit) return 17;
         if (mode == Mode::Timeout) {
             std::this_thread::sleep_for(std::chrono::seconds(2));
+        }
+        // Late は最初の判断だけ遅れて応答する（時間切れで捨てられる応答の再現）
+        if (mode == Mode::Late && request_count == 1) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
         }
 
         std::cout << "result " << request_id << '\n';
