@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <set>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -127,6 +128,34 @@ bool attach_diagnostic_envelope(
     if (!validate_diagnostic_envelope(envelope)) return false;
     inspection.envelope = std::make_shared<const DiagnosticEnvelope>(std::move(envelope));
     return true;
+}
+
+
+DiagnosticSection make_feature_diagnostic_section(
+    const std::string& feature_set,
+    std::uint64_t feature_count) {
+    return DiagnosticSection{
+        "feature", 1,
+        {AIDiagnostic{"feature_set", feature_set},
+         AIDiagnostic{"feature_count", std::to_string(feature_count)}}};
+}
+
+DiagnosticSection make_search_diagnostic_section(const SearchOutcome& outcome) {
+    return DiagnosticSection{
+        "search", 1,
+        {AIDiagnostic{"status", std::string(to_string(outcome.status))},
+         AIDiagnostic{"completed_depth", std::to_string(outcome.completed_depth)},
+         AIDiagnostic{"nodes", std::to_string(outcome.work.nodes)},
+         AIDiagnostic{"simulations", std::to_string(outcome.work.simulations)}}};
+}
+
+DiagnosticSection make_mc_diagnostic_section(
+    std::uint64_t simulations,
+    CompletionStatus status) {
+    return DiagnosticSection{
+        "mc", 1,
+        {AIDiagnostic{"simulations", std::to_string(simulations)},
+         AIDiagnostic{"status", std::string(to_string(status))}}};
 }
 
 }  // namespace kadoka::othello

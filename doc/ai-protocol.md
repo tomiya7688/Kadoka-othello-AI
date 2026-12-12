@@ -225,7 +225,21 @@ unknown diagnosticは通常の `AIInspection::diagnostics` として保持でき
 - 追加のテスト（`kadoka_diagnostic_envelope_tests`）: 正常（無損失の写し・元の診断の保持）、境界（診断が空・Pass で手を捏造しない・key の長さ 64 字と 65 字）、拒否（key の形式違反・重複・改行・空の key・不正な fingerprint、失敗時に既存の envelope を変えない）。
 - 測っていないこと: envelope を envelope 専用の JSONL として書く codec は作っていません。envelope を記録として保存する経路が要る時に、別の記録として設計します。
 
-未完了（#387 の残り）: feature・search・MC の各 component の例（典型の section の型）。`think()` の allocation を実行時に測る検査（計測の仕組みを作る必要があります）。
+### 型付きの component の例（#387）
+
+feature・search・MC の3つの component について、型付きの section の例を作る関数を `diagnostic_envelope.hpp` に置きました。いずれも `DiagnosticSection` を返し、`validate_diagnostic_envelope` に通ります。key の名前は `search_budget.hpp` のフィールド名に合わせています。
+
+| 関数 | component | key（順） |
+| --- | --- | --- |
+| `make_feature_diagnostic_section` | `feature` | `feature_set`・`feature_count` |
+| `make_search_diagnostic_section` | `search` | `status`（`CompletionStatus`）・`completed_depth`・`nodes`・`simulations`（`SearchOutcome` と `SearchWorkCounts`） |
+| `make_mc_diagnostic_section` | `mc` | `simulations`・`status`（`CompletionStatus`） |
+
+- `status` は `to_string(CompletionStatus)` の英字（例: `NodeLimit`）、数は10進数です。0 も受理します。
+- 関数は値を検査しません。不正な名前や改行は `validate_diagnostic_envelope` が拒否します。`think()` の経路は変えていません。実際の探索・MC の producer へ繋ぐ作業は、この例を使って別に行います。
+- テスト（`kadoka_diagnostic_envelope_tests`）: 正常（3つの section の key と値）、拒否（不正な key・component 名、重複した section と key、改行）、境界（作業量 0・全ての停止理由）。
+
+未完了（#387 の残り）: `think()` の allocation を実行時に測る検査（計測の仕組みを作る必要があります）。
 
 ### ModelRecord v2 adapter
 

@@ -8,6 +8,7 @@
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/position_identity.hpp"
+#include "kadoka_othello/search_budget.hpp"
 #include "kadoka_othello/types.hpp"
 
 namespace kadoka::othello {
@@ -140,5 +141,41 @@ bool attach_diagnostic_envelope(
     const std::string& config_fingerprint,
     const std::optional<PositionIdentity>& position = std::nullopt,
     const std::optional<std::uint64_t>& elapsed_ms = std::nullopt);
+
+/*
+{
+  "責務": { "make_feature_diagnostic_section": "feature component の型付きの例の section を作る（#387）" },
+  "処理": ["component 名 feature、版 1 の section に、feature_set（特徴量の組の名前）と feature_count（特徴量の数）を順に入れる"],
+  "引数": { "feature_set": "特徴量の組の名前。改行を含めない", "feature_count": "特徴量の数。0 も可" },
+  "戻り値": { "DiagnosticSection": "key は feature_set・feature_count" },
+  "補足": ["value に改行があれば validate_diagnostic_envelope が拒否する。この関数は検査しない"]
+}
+*/
+[[nodiscard]] DiagnosticSection make_feature_diagnostic_section(
+    const std::string& feature_set,
+    std::uint64_t feature_count);
+
+/*
+{
+  "責務": { "make_search_diagnostic_section": "search component の型付きの例の section を作る（#387）" },
+  "処理": ["component 名 search、版 1 の section に、SearchOutcome と同じ名前の status・completed_depth と、SearchWorkCounts と同じ名前の nodes・simulations を順に入れる"],
+  "引数": { "outcome": "探索の完了状態と作業量" },
+  "戻り値": { "DiagnosticSection": "status は to_string(CompletionStatus) の英字、他は10進数" },
+  "補足": ["key の名前は search_budget.hpp のフィールド名と一致させる"]
+}
+*/
+[[nodiscard]] DiagnosticSection make_search_diagnostic_section(const SearchOutcome& outcome);
+
+/*
+{
+  "責務": { "make_mc_diagnostic_section": "モンテカルロ component の型付きの例の section を作る（#387）" },
+  "処理": ["component 名 mc、版 1 の section に、simulations（SearchWorkCounts と同じ名前）と status（CompletionStatus）を順に入れる"],
+  "引数": { "simulations": "実行したシミュレーション数。0 も可", "status": "停止理由" },
+  "戻り値": { "DiagnosticSection": "key は simulations・status" }
+}
+*/
+[[nodiscard]] DiagnosticSection make_mc_diagnostic_section(
+    std::uint64_t simulations,
+    CompletionStatus status);
 
 }  // namespace kadoka::othello

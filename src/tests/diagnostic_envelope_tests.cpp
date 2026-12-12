@@ -362,6 +362,88 @@ void test_attach_envelope_rejects_lossy_mapping() {
 
 }  // namespace
 
+// 型付きの例の section（feature・search・MC）を1つずつ入れた envelope を作る
+DiagnosticEnvelope typed_examples_envelope() {
+    DiagnosticEnvelope envelope;
+    envelope.config_fingerprint = kValidFingerprint;
+    SearchOutcome outcome;
+    outcome.status = CompletionStatus::NodeLimit;
+    outcome.completed_depth = 6;
+    outcome.work.nodes = 1000;
+    outcome.work.simulations = 0;
+    envelope.sections.push_back(make_feature_diagnostic_section("pattern_v1", 12));
+    envelope.sections.push_back(make_search_diagnostic_section(outcome));
+    envelope.sections.push_back(make_mc_diagnostic_section(256, CompletionStatus::SimulationLimit));
+    return envelope;
+}
+
+// 正常: 3つの型付きの例が検査を通り、search_budget.hpp と同じ key 名・値を持つ
+void test_typed_example_sections_are_accepted() {
+    const DiagnosticEnvelope envelope = typed_examples_envelope();
+    KADOKA_REQUIRE(validate_diagnostic_envelope(envelope));
+
+    const DiagnosticSection* search = find_diagnostic_section(envelope, "search");
+    KADOKA_REQUIRE(search != nullptr);
+    KADOKA_REQUIRE(search->entries.size() == 4);
+    KADOKA_REQUIRE(search->entries[0].key == "status" && search->entries[0].value == "NodeLimit");
+    KADOKA_REQUIRE(search->entries[1].key == "completed_depth" && search->entries[1].value == "6");
+    KADOKA_REQUIRE(search->entries[2].key == "nodes" && search->entries[2].value == "1000");
+    KADOKA_REQUIRE(search->entries[3].key == "simulations");
+
+    const DiagnosticSection* mc = find_diagnostic_section(envelope, "mc");
+    KADOKA_REQUIRE(mc != nullptr);
+    KADOKA_REQUIRE(mc->entries[0].key == "simulations" && mc->entries[0].value == "256");
+    KADOKA_REQUIRE(mc->entries[1].value == "SimulationLimit");
+
+    const DiagnosticSection* feature = find_diagnostic_section(envelope, "feature");
+    KADOKA_REQUIRE(feature != nullptr);
+    KADOKA_REQUIRE(feature->entries[0].value == "pattern_v1");
+    KADOKA_REQUIRE(feature->entries[1].value == "12");
+}
+
+// 拒否: builder の出力に不正な key・重複した section・改行を足すと拒否される
+void test_typed_example_sections_reject_bad_names() {
+    DiagnosticEnvelope bad_key = typed_examples_envelope();
+    bad_key.sections[1].entries[0].key = "Status";
+    KADOKA_REQUIRE(!validate_diagnostic_envelope(bad_key));
+
+    DiagnosticEnvelope bad_component = typed_examples_envelope();
+    bad_component.sections[2].component = "MC";
+    KADOKA_REQUIRE(!validate_diagnostic_envelope(bad_component));
+
+    DiagnosticEnvelope duplicate_section = typed_examples_envelope();
+    duplicate_section.sections.push_back(make_mc_diagnostic_section(1, CompletionStatus::Complete));
+    KADOKA_REQUIRE(!validate_diagnostic_envelope(duplicate_section));
+
+    DiagnosticEnvelope duplicate_key = typed_examples_envelope();
+    duplicate_key.sections[2].entries.push_back(AIDiagnostic{"simulations", "1"});
+    KADOKA_REQUIRE(!validate_diagnostic_envelope(duplicate_key));
+
+    DiagnosticEnvelope multiline = typed_examples_envelope();
+    multiline.sections[0] = make_feature_diagnostic_section("a\nb", 1);
+    KADOKA_REQUIRE(!validate_diagnostic_envelope(multiline));
+}
+
+// 境界: 作業量が 0 でも、全ての停止理由でも受理される
+void test_typed_example_sections_accept_zero_counts() {
+    DiagnosticEnvelope envelope;
+    envelope.config_fingerprint = kValidFingerprint;
+    envelope.sections.push_back(make_feature_diagnostic_section("", 0));
+    envelope.sections.push_back(make_search_diagnostic_section(SearchOutcome{}));
+    envelope.sections.push_back(make_mc_diagnostic_section(0, CompletionStatus::Cancelled));
+    KADOKA_REQUIRE(validate_diagnostic_envelope(envelope));
+    KADOKA_REQUIRE(find_diagnostic_section(envelope, "mc")->entries[0].value == "0");
+
+    for (CompletionStatus status : {CompletionStatus::Complete, CompletionStatus::Deadline,
+                                    CompletionStatus::NodeLimit, CompletionStatus::SimulationLimit,
+                                    CompletionStatus::Cancelled, CompletionStatus::Error}) {
+        DiagnosticEnvelope each;
+        each.config_fingerprint = kValidFingerprint;
+        each.sections.push_back(make_mc_diagnostic_section(0, status));
+        KADOKA_REQUIRE(validate_diagnostic_envelope(each));
+    }
+}
+
 int main() {
     try {
         test_normal_envelope_is_accepted();
@@ -380,6 +462,9 @@ int main() {
         test_attach_envelope_maps_diagnostics_without_loss();
         test_attach_envelope_boundaries();
         test_attach_envelope_rejects_lossy_mapping();
+        test_typed_example_sections_are_accepted();
+        test_typed_example_sections_reject_bad_names();
+        test_typed_example_sections_accept_zero_counts();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
