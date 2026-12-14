@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/search_budget.hpp"
 
 namespace kadoka::othello::misere {
 
@@ -48,7 +49,8 @@ struct SearchOptions {
     "score": "最善手の点数（根の手番側視点）",
     "root_scores": "根の各合法手とその点数（並び順は合法手の順）",
     "nodes": "探索したノード数",
-    "timed_out": "打ち切り条件に達して途中で止まったか"
+    "timed_out": "打ち切り条件（時間またはノード数）に達して途中で止まったか。停止理由の区別は status を見る",
+    "status": "停止理由（SearchBudget の共有型）。上限に達せず完了した時は Complete、時間の期限は Deadline、ノード数の上限は NodeLimit。途中で止まった結果は exact として扱わない（#454）"
   }
 }
 */
@@ -58,6 +60,7 @@ struct SearchResult {
     std::vector<std::pair<Position, double>> root_scores;
     std::uint64_t nodes{0};
     bool timed_out{false};
+    CompletionStatus status{CompletionStatus::Complete};
 };
 
 /*

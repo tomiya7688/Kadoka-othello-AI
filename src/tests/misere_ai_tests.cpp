@@ -434,6 +434,18 @@ void test_node_budget_bounds_search() {
     KADOKA_REQUIRE(is_legal);
 }
 
+// #454: 停止理由を共有の CompletionStatus で報告する。上限なしの探索は Complete
+void test_completion_status_reports_stop_reason() {
+    const Board board(8);
+    const SearchResult limited = search_best_move(board, Player::Black, SearchOptions{4, 5, std::chrono::milliseconds(0)}, handcrafted_leaf);
+    KADOKA_REQUIRE(limited.status == CompletionStatus::NodeLimit);
+    KADOKA_REQUIRE(limited.timed_out);
+
+    const SearchResult unbounded = search_best_move(board, Player::Black, SearchOptions{2, 0, std::chrono::milliseconds(0)}, handcrafted_leaf);
+    KADOKA_REQUIRE(unbounded.status == CompletionStatus::Complete);
+    KADOKA_REQUIRE(!unbounded.timed_out);
+}
+
 // #325: 基準方策の石数基準は、自分の石を大きく増やす手を避ける
 void test_disc_only_baseline_avoids_large_flip() {
     // 黒 (3,0) と白 (3,1..4) の列で (3,5) に打つと 4 枚返る。黒 (5,5) と白 (6,6) で (7,7) に打つと 1 枚返る
@@ -509,6 +521,7 @@ int main() {
         test_search_depth_variants();
         test_alpha_beta_matches_naive_minimax();
         test_node_budget_bounds_search();
+        test_completion_status_reports_stop_reason();
         test_disc_only_baseline_avoids_large_flip();
         test_gate_match_color_swap_counts();
         test_strength_gate_requirements();

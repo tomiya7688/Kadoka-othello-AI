@@ -39,14 +39,32 @@ Evaluate 探索、Pure/Selective MC、Kadoka Best の台帳、外部バックエ
 | `deadline_from_remaining_ms` | 受信した残り時間を、受信時点の monotonic clock の期限へ変換する。桁あふれは最大値へクランプする |
 | `to_string(CompletionStatus)` | 停止理由を境界用の識別子へ変換する |
 
+## 適用状況
+
+### misère 探索（`src/misere/search.hpp` / `search.cpp`）
+
+- `SearchResult` に `status`（`CompletionStatus`）を追加し、停止理由を共有型で報告します。既定値は `Complete` です。
+- 既存の `timed_out` は「時間またはノード数の上限で途中で止まったか」の意味のまま残します。停止理由の区別は `status` で行います。
+- 停止した時だけ `decide_completion` で判定します。上限ちょうどで完了した探索は `Complete` のままです。
+- 上限の 0 の扱いは次のとおりです。
+  - `SearchOptions::node_budget = 0` は無制限です（従来どおり）。`SearchBudget::max_nodes` に渡さず `nullopt` にします。
+  - `SearchOptions::time_budget = 0` は無制限です。期限を作らず `nullopt` にします。即時停止にはしません。
+- 期限の判定間隔（256 ノードごと）は変えません。
+
+### 対象外（参照用の教師経路）
+
+- `src/kadoka_othello/strong_search.*` と `holdout_eval.*` は参照教師であり、今回は変更しません。これらの経路は引き続き対象外です。
+
 ## 未完了（#454 の完了条件）
 
 - [x] shared budget types
 - [x] fake clock（時刻を引数で渡す判定関数で代替）
-- [ ] Evaluate search
+- [ ] Evaluate search（misère 探索は `CompletionStatus` を報告済み。Evaluate 本体は未適用）
 - [ ] Pure/Selective MC
 - [ ] Kadoka Best ledger
 - [ ] external backend conversion
 - [x] boundary/zero budget tests
 
 Evaluate 探索・MC・Kadoka Best 台帳・外部バックエンドへの適用は、それぞれの Issue（#412, #419, #427, #452）で行う。
+
+教師経路（`strong_search` / `holdout_eval`）は参照用のため、この文書の完了条件には含めません。

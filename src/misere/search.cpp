@@ -4,6 +4,7 @@
 
 #include "kadoka_othello/game.hpp"
 #include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/search_budget.hpp"
 
 namespace kadoka::othello::misere {
 namespace {
@@ -29,6 +30,29 @@ struct SearchContext {
     std::uint64_t nodes{0};
     bool stopped{false};
 };
+
+/*
+{
+  "責務": { "completion_status": "探索が止まった時に、共有の判定関数で停止理由を決める（#454）" },
+  "処理": [
+    "打ち切りに達していなければ Complete を返す（上限ちょうどで完了した探索を途中扱いにしない）",
+    "打ち切りに達していれば、ノード上限と時間の期限を SearchBudget / SearchDeadline に渡して decide_completion で決める",
+    "0 の上限は無制限として扱う（ノード数の 0 と時間の 0 は nullopt にする）"
+  ],
+  "引数": { "ctx": "探索の共有状態（停止後の値を使う）" },
+  "戻り値": "停止理由。途中で止まっていなければ Complete",
+  "副作用": "なし"
+}
+*/
+CompletionStatus completion_status(const SearchContext& ctx) {
+    if (!ctx.stopped) return CompletionStatus::Complete;
+    SearchBudget budget;
+    if (ctx.options.node_budget != 0) budget.max_nodes = ctx.options.node_budget;
+    SearchDeadline deadline;
+    if (ctx.has_deadline) deadline.deadline = ctx.deadline;
+    return decide_completion(budget, deadline, SearchWorkCounts{ctx.nodes, 0},
+                             std::chrono::steady_clock::now());
+}
 
 /*
 {
@@ -189,6 +213,7 @@ SearchResult search_best_move(
         result.score = -negamax(board, other, options.depth, -inf, inf, 1, ctx);
         result.nodes = ctx.nodes;
         result.timed_out = ctx.stopped;
+        result.status = completion_status(ctx);
         return result;
     }
 
@@ -209,6 +234,7 @@ SearchResult search_best_move(
 
     result.nodes = ctx.nodes;
     result.timed_out = ctx.stopped;
+    result.status = completion_status(ctx);
     if (best.has_value()) {
         result.best_move = best;
         result.score = best_score;
