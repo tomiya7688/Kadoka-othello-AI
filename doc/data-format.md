@@ -95,7 +95,7 @@ confidence値そのものよりraw factorを優先して保存し、後からcal
 
 ## Relabel record
 
-再評価結果は `kadoka.relabel_record.v1` としてCore state/Game Recordから分離する。
+再評価結果は `kadoka.relabel_record.v2`（v1 は読み込みのみ）としてCore state/Game Recordから分離する。
 
 主な内容:
 

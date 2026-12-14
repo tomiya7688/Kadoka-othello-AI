@@ -266,12 +266,22 @@ std::optional<GameAuxAction> parse_action(std::string_view json) {
     return action;
 }
 
+// 任意のキーを読む。キーが無ければ空を返す（v1 の旧い記録には detail が無い）
+std::optional<std::string> read_optional_key_string(std::string_view json, std::string_view key) {
+    try {
+        return read_optional_string(json, key);
+    } catch (const std::invalid_argument&) {
+        return std::nullopt;
+    }
+}
+
 std::optional<GameAuxResult> parse_result(std::string_view json) {
     const auto object = read_optional_object(json, "result");
     if (!object) return std::nullopt;
     return GameAuxResult{
         read_string(*object, "status"),
         read_optional_string(*object, "reason"),
+        read_optional_key_string(*object, "detail"),
     };
 }
 
@@ -348,7 +358,26 @@ std::string generate_game_ulid() {
     return encoded;
 }
 
-std::string board_state_record_to_json(const BoardStateRecord& record) {
+// v2（規則の識別子を含む）BoardState のバージョン番号
+constexpr std::uint64_t kBoardStateRecordVersionV2 = 2;
+
+/*
+{
+  "責務": { "board_state_record_json_body": "BoardState を JSON にする。規則を含めるかどうかを指定する" },
+  "処理": [
+    "game_id と盤面サイズ、石の列の整合を確認する",
+    "with_rules が真なら v2 として規則の識別子を書き出す",
+    "with_rules が偽なら従来の v1 形式で書き出す（規則は書かない）"
+  ],
+  "引数": {
+    "record": "書き出す BoardState",
+    "with_rules": "v2 形式で規則を含めるか"
+  },
+  "戻り値": { "string": "BoardState の JSON 文字列" },
+  "エラー": { "invalid_argument": "game_id が空、または石の列の長さが盤面サイズと一致しない" }
+}
+*/
+std::string board_state_record_json_body(const BoardStateRecord& record, bool with_rules) {
     const CoreState& state = record.state;
     if (record.game_id.empty()) {
         throw std::invalid_argument("BoardState record requires game_id");
@@ -359,7 +388,7 @@ std::string board_state_record_to_json(const BoardStateRecord& record) {
 
     std::ostringstream out;
     out << "{\"schema\":\"" << kBoardStateRecordSchema << "\""
-        << ",\"version\":" << kGameRecordVersion
+        << ",\"version\":" << (with_rules ? kBoardStateRecordVersionV2 : static_cast<std::uint64_t>(kGameRecordVersion))
         << ",\"game_id\":\"" << escape_json(record.game_id) << "\""
         << ",\"ply\":" << record.ply
         << ",\"board_size\":" << state.board_size
@@ -369,10 +398,43 @@ std::string board_state_record_to_json(const BoardStateRecord& record) {
         out << static_cast<int>(state.cells[i]);
     }
     out << "],\"side_to_move\":\"" << player_name(state.side_to_move) << "\""
-        << ",\"time\":";
+        << "";
+    if (with_rules) {
+        out << ",\"rules\":{\"variant\":\"" << game_variant_name(state.rules.variant) << "\""
+            << ",\"rules_version\":" << state.rules.rules_version << '}';
+    }
+    out << ",\"time\":";
     write_time(out, state.time);
     out << '}';
     return out.str();
+}
+
+/*
+{
+  "責務": { "board_state_record_to_json": "標準規則の BoardState を Game Record v1 の JSON にする" },
+  "処理": ["規則が Standard 以外なら拒否する（v1 はミゼールを表せないため）", "v1 形式で書き出す"],
+  "引数": { "record": "書き出す BoardState" },
+  "戻り値": { "string": "kadoka.board_state v1 形式の JSON" },
+  "エラー": { "invalid_argument": "規則が Standard 以外（v1 では書き出せない）" }
+}
+*/
+std::string board_state_record_to_json(const BoardStateRecord& record) {
+    // Game Record v1 はミゼールを表せないため、標準規則以外の BoardState を書き出すことを禁止する（#442）
+    if (record.state.rules.variant != GameVariant::Standard) {
+        throw std::invalid_argument("misere BoardState cannot be written as Game Record v1");
+    }
+    return board_state_record_json_body(record, false);
+}
+
+/*
+{
+  "責務": { "board_state_record_v2_to_json": "規則の識別子を含む Game Record v2 の BoardState JSON にする" },
+  "引数": { "record": "書き出す BoardState" },
+  "戻り値": { "string": "kadoka.board_state v2 形式の JSON（rules を含む）" }
+}
+*/
+std::string board_state_record_v2_to_json(const BoardStateRecord& record) {
+    return board_state_record_json_body(record, true);
 }
 
 std::string game_aux_record_to_json(const GameAuxRecord& record) {
@@ -415,6 +477,12 @@ std::string game_aux_record_to_json(const GameAuxRecord& record) {
         } else {
             out << "null";
         }
+        out << ",\"detail\":";
+        if (record.result->detail) {
+            out << "\"" << escape_json(*record.result->detail) << "\"";
+        } else {
+            out << "null";
+        }
         out << '}';
     }
 
@@ -432,8 +500,10 @@ std::string game_aux_record_to_json(const GameAuxRecord& record) {
 }
 
 BoardStateRecord parse_board_state_record_json(const std::string& json) {
+    // v1 は標準規則、v2 は規則の識別子を持つ
+    const std::uint64_t version = read_uint(json, "version");
     if (read_string(json, "schema") != kBoardStateRecordSchema ||
-        read_uint(json, "version") != kGameRecordVersion) {
+        (version != kGameRecordVersion && version != kBoardStateRecordVersionV2)) {
         throw std::invalid_argument("unsupported BoardState record schema/version");
     }
 
@@ -446,6 +516,14 @@ BoardStateRecord parse_board_state_record_json(const std::string& json) {
     }
     record.state.cells = read_cells(json, record.state.board_size);
     record.state.side_to_move = parse_player(read_string(json, "side_to_move"));
+    if (version == kBoardStateRecordVersionV2) {
+        const std::string_view rules = read_object(json, "rules");
+        record.state.rules.variant = parse_game_variant(read_string(rules, "variant"));
+        record.state.rules.rules_version = static_cast<std::uint32_t>(read_uint(rules, "rules_version"));
+    } else {
+        // v1 は標準規則として読む
+        record.state.rules = RulesetIdentity{};
+    }
     record.state.time = parse_time(read_object(json, "time"));
     return record;
 }
@@ -468,10 +546,67 @@ GameAuxRecord parse_game_aux_record_json(const std::string& json) {
     return record;
 }
 
+bool is_known_game_aux_reason(std::string_view reason) noexcept {
+    return reason == kAuxReasonIllegalMove ||
+           reason == kAuxReasonInvalidAttemptLimit ||
+           reason == kAuxReasonAiTimeout ||
+           reason == kAuxReasonAiError ||
+           reason == kAuxReasonAiCancelled ||
+           reason == kAuxReasonPassNotAllowed;
+}
+
+bool is_move_event_type(std::string_view event_type) noexcept {
+    // Core の受理した指し手（accepted_move）と、外部取り込みの指し手（move）を同じ指し手として扱う
+    return event_type == "accepted_move" || event_type == "move";
+}
+
+bool validate_game_record(const GameRecord& record) {
+    if (record.game_id.empty()) return false;
+
+    std::size_t last_ply = 0;
+    for (const auto& state : record.board_states) {
+        if (state.game_id != record.game_id) return false;
+        if (state.ply < last_ply) return false;
+        last_ply = state.ply;
+    }
+
+    last_ply = 0;
+    std::size_t terminal_count = 0;
+    for (std::size_t index = 0; index < record.aux_events.size(); ++index) {
+        const GameAuxRecord& event = record.aux_events[index];
+        if (event.game_id != record.game_id) return false;
+        if (event.event_index != index) return false;
+        if (event.ply < last_ply) return false;
+        last_ply = event.ply;
+
+        if (event.result && event.result->reason &&
+            !is_known_game_aux_reason(*event.result->reason)) {
+            return false;
+        }
+        if (event.event_type == "ai_decision" && !event.result) return false;
+
+        if (event.event_type == "terminal") {
+            // 終局は高々1件で、最後の記録でなければならない
+            ++terminal_count;
+            if (terminal_count > 1) return false;
+            if (index + 1 != record.aux_events.size()) return false;
+        }
+        if (event.event_type == "forfeit") {
+            // 投了の直後には、必ず終局（terminal）が続く
+            if (index + 1 >= record.aux_events.size()) return false;
+            if (record.aux_events[index + 1].event_type != "terminal") return false;
+        }
+    }
+    return true;
+}
+
 void write_game_record_jsonl(
     const GameRecord& record,
     std::ostream& board_state_output,
     std::ostream& game_aux_output) {
+    if (!validate_game_record(record)) {
+        throw std::invalid_argument("Game Record violates ordering or identity invariants");
+    }
     for (const auto& state : record.board_states) {
         board_state_output << board_state_record_to_json(state) << '\n';
     }
@@ -588,6 +723,70 @@ void GameRecordRecorder::append_aux(
         std::move(result),
         terminal,
     });
+}
+
+void GameRecordRecorder::record_ai_decision(
+    std::size_t ply,
+    Player actor,
+    const AIDecision& decision) {
+    switch (decision.kind) {
+        case AIDecisionKind::Move:
+            // 手の受理と拒否は Core の出来事として既に記録される。二重に書かない
+            return;
+        case AIDecisionKind::Pass:
+            append_aux(
+                ply,
+                "ai_decision",
+                actor,
+                pass_action(),
+                status_result("rejected", kAuxReasonPassNotAllowed),
+                std::nullopt);
+            return;
+        case AIDecisionKind::Error: {
+            GameAuxResult result{"error", kAuxReasonAiError, std::nullopt};
+            if (decision.error) result.detail = decision.error->code;
+            append_aux(ply, "ai_decision", actor, std::nullopt, std::move(result), std::nullopt);
+            return;
+        }
+        case AIDecisionKind::Timeout:
+            append_aux(
+                ply,
+                "ai_decision",
+                actor,
+                std::nullopt,
+                status_result("timeout", kAuxReasonAiTimeout),
+                std::nullopt);
+            return;
+        case AIDecisionKind::Cancelled:
+            append_aux(
+                ply,
+                "ai_decision",
+                actor,
+                std::nullopt,
+                status_result("cancelled", kAuxReasonAiCancelled),
+                std::nullopt);
+            return;
+    }
+}
+
+void GameRecordRecorder::record_forfeit(std::size_t ply, Player loser, std::string reason) {
+    if (!is_known_game_aux_reason(reason)) {
+        throw std::invalid_argument("forfeit requires a known reason code");
+    }
+    append_aux(
+        ply,
+        "forfeit",
+        loser,
+        std::nullopt,
+        status_result("forfeited", std::move(reason)),
+        std::nullopt);
+
+    // 投了は相手の勝ちとする。石数は投了時点の盤面から記録する
+    GameResult result;
+    result.black_discs = game_->board().count(Cell::Black);
+    result.white_discs = game_->board().count(Cell::White);
+    result.winner = loser == Player::Black ? Winner::White : Winner::Black;
+    append_aux(ply, "terminal", std::nullopt, std::nullopt, std::nullopt, result);
 }
 
 void GameRecordRecorder::on_event(const GameEvent& event) {

@@ -1,10 +1,12 @@
 #include <cstddef>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/headless.hpp"
 #include "kadoka_othello/obake_kadoka.hpp"
 #include "kadoka_othello/rules.hpp"
@@ -31,8 +33,8 @@ public:
             rules::legal_moves(*input.board, input.side_to_move);
         KADOKA_REQUIRE(!legal.empty());
 
-        AIOutput output;
-        output.move = legal.front();
+        // 手から作る（判断結果も Move として設定される）
+        AIOutput output{legal.front()};
         output.metrics.nodes = 100;
         output.metrics.simulations = 25;
         output.metrics.depth = 4;
@@ -146,9 +148,11 @@ void test_random_ai_protocol() {
         AIPackage{&random_ai},
         AIInput{&game.board(), game.current_player(), {}});
 
+    const auto selected = ai_output_selected_move(output);
+    KADOKA_REQUIRE(selected.has_value());
     bool found = false;
     for (const Position move : legal_moves) {
-        if (move == output.move) {
+        if (move == *selected) {
             found = true;
             break;
         }
@@ -164,7 +168,14 @@ void test_obake_kadoka_protocol() {
         AIPackage{&kadoka},
         AIInput{&game.board(), game.current_player(), {}});
 
-    KADOKA_REQUIRE(game.board().at(inspection.output.move) == Cell::Empty);
+    const auto selected = ai_output_selected_move(inspection.output);
+    KADOKA_REQUIRE(selected.has_value());
+    KADOKA_REQUIRE(game.board().at(*selected) == Cell::Empty);
+    // Obake Kadoka の候補は、色対称の局所評価として符号の基準を持たない（#450）
+    for (const auto& candidate : inspection.candidates) {
+        KADOKA_REQUIRE(candidate.value_semantic == ScoreSemantic::Heuristic);
+        KADOKA_REQUIRE(candidate.value_perspective == ScorePerspective::None);
+    }
     KADOKA_REQUIRE(inspection.candidates.size() == 60);
 }
 
@@ -180,6 +191,208 @@ void test_headless_runner() {
     KADOKA_REQUIRE(summary.invalid_move_attempts == 0);
     KADOKA_REQUIRE(output.str().find("kadoka.core_state.v1") != std::string::npos);
     KADOKA_REQUIRE(output.str().find("\"legal_moves\"") == std::string::npos);
+}
+
+// 常に不正な手を返すAI
+class AlwaysIllegalAI final : public IAIEngine {
+public:
+    std::string id() const override { return "always_illegal"; }
+    AIOutput think(const AIInput&) override { return AIOutput{Position{0, 0}}; }
+};
+
+// 再試行の上限を超えた時、投了扱いで対局を終えて次へ進み、例外で止めないことを確認する（#443）
+// 標準の計測値は、数として完全に読めた時だけ受理することを確認する（#450）
+void test_standard_metric_parsing_is_strict() {
+    AIOutput output;
+    apply_standard_ai_metric(output, "nodes", "42");
+    KADOKA_REQUIRE(output.metrics.nodes == std::optional<std::uint64_t>(42));
+    apply_standard_ai_metric(output, "search_effort", "1.5");
+    KADOKA_REQUIRE(output.metrics.search_effort.has_value());
+
+    const char* bad_u64[] = {"-1", "+1", " 1", "12abc", "", "99999999999999999999999"};
+    for (const char* value : bad_u64) {
+        AIOutput rejected;
+        bool threw = false;
+        try {
+            apply_standard_ai_metric(rejected, "nodes", value);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        KADOKA_REQUIRE(threw);
+    }
+
+    const char* bad_double[] = {"nan", "inf", "1.5x", "", "-1"};
+    for (const char* value : bad_double) {
+        AIOutput rejected;
+        bool threw = false;
+        try {
+            apply_standard_ai_metric(rejected, "search_effort", value);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        KADOKA_REQUIRE(threw);
+    }
+}
+
+void test_headless_forfeit_policy() {
+    RandomAI random_ai(7);
+    AlwaysIllegalAI illegal_ai;
+
+    HeadlessConfig config;
+    config.games = 1;
+    config.max_invalid_attempts_per_turn = 3;
+    config.write_json_lines = false;
+    config.forfeit_on_retry_limit = true;
+
+    // 黒が不正な手を返し続けるので、黒の投了で白が勝つ
+    const HeadlessSummary forfeited = run_games(
+        config,
+        AIPackage{&illegal_ai},
+        AIPackage{&random_ai});
+    KADOKA_REQUIRE(forfeited.forfeits == 1);
+    KADOKA_REQUIRE(forfeited.white_wins == 1);
+    KADOKA_REQUIRE(forfeited.black_wins == 0);
+
+    // 投了の対局も Game Record として残り、不変条件を満たす（#448）
+    {
+        HeadlessConfig recorded = config;
+        recorded.write_json_lines = false;
+        recorded.forfeit_on_retry_limit = true;
+        std::ostringstream boards;
+        std::ostringstream aux;
+        static_cast<void>(run_games(
+            recorded,
+            AIPackage{&illegal_ai},
+            AIPackage{&random_ai},
+            nullptr,
+            &boards,
+            &aux));
+        std::istringstream board_in(boards.str());
+        std::istringstream aux_in(aux.str());
+        const auto records = read_game_records_jsonl(board_in, aux_in);
+        KADOKA_REQUIRE(records.size() == 1);
+        KADOKA_REQUIRE(validate_game_record(records.front()));
+        const auto& events = records.front().aux_events;
+        KADOKA_REQUIRE(events.size() >= 2);
+        KADOKA_REQUIRE(events[events.size() - 2].event_type == "forfeit");
+        KADOKA_REQUIRE(events.back().event_type == "terminal");
+        KADOKA_REQUIRE(events.back().terminal && events.back().terminal->winner == Winner::White);
+    }
+
+    // 方針を切っている時は、従来どおり例外で止める
+    config.forfeit_on_retry_limit = false;
+    bool threw = false;
+    try {
+        static_cast<void>(run_games(
+            config,
+            AIPackage{&illegal_ai},
+            AIPackage{&random_ai}));
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    KADOKA_REQUIRE(threw);
+}
+
+// 常に同じ判断結果（時間切れ・異常終了・中断など）を返すAI
+class FixedDecisionAI final : public IAIEngine {
+public:
+    explicit FixedDecisionAI(AIDecision decision) : decision_(std::move(decision)) {}
+    std::string id() const override { return "fixed_decision"; }
+    AIOutput think(const AIInput&) override {
+        AIOutput output;
+        output.decision = decision_;
+        return output;
+    }
+
+private:
+    AIDecision decision_;
+};
+
+// 最初の1手だけ不正な手を返し、以後は乱数で指すAI
+class IllegalOnceAI final : public IAIEngine {
+public:
+    std::string id() const override { return "illegal_once"; }
+    AIOutput think(const AIInput& input) override {
+        if (!used_) {
+            used_ = true;
+            return AIOutput{Position{0, 0}};
+        }
+        return random_.think(input);
+    }
+
+private:
+    bool used_{false};
+    RandomAI random_{7};
+};
+
+// 時間切れ・異常終了・中断は再試行せず、その手番の側の投了として終え、理由を残す（#194）
+void test_headless_ai_failures_are_not_retried() {
+    RandomAI random_ai(7);
+
+    HeadlessConfig config;
+    config.games = 1;
+    config.write_json_lines = false;
+    config.max_invalid_attempts_per_turn = 1024;
+
+    struct FailureCase {
+        AIDecisionKind kind;
+        const char* reason;
+    };
+    const FailureCase cases[] = {
+        {AIDecisionKind::Timeout, "ai_timeout"},
+        {AIDecisionKind::Error, "ai_error"},
+        {AIDecisionKind::Cancelled, "ai_cancelled"},
+    };
+    for (const FailureCase& failure : cases) {
+        AIDecision decision{failure.kind, std::nullopt, std::nullopt};
+        if (failure.kind == AIDecisionKind::Error) {
+            decision.error = AIError{"process_exit", "child process exited"};
+        }
+        FixedDecisionAI failing_ai(decision);
+
+        // 黒だけが失敗するので、白が勝ち、失敗の理由は Game Record の投了理由に残る
+        std::ostringstream boards;
+        std::ostringstream aux;
+        const HeadlessSummary summary = run_games(
+            config,
+            AIPackage{&failing_ai},
+            AIPackage{&random_ai},
+            nullptr,
+            &boards,
+            &aux);
+        KADOKA_REQUIRE(summary.forfeits == 1);
+        KADOKA_REQUIRE(summary.white_wins == 1);
+        KADOKA_REQUIRE(summary.black_wins == 0);
+        // 再試行していないので、不正な提案の数は 0 のまま
+        KADOKA_REQUIRE(summary.invalid_move_attempts == 0);
+        KADOKA_REQUIRE(aux.str().find(failure.reason) != std::string::npos);
+        if (failure.kind == AIDecisionKind::Timeout) {
+            KADOKA_REQUIRE(summary.timeouts == 1);
+            KADOKA_REQUIRE(summary.ai_errors == 0);
+            KADOKA_REQUIRE(summary.ai_cancellations == 0);
+        } else if (failure.kind == AIDecisionKind::Error) {
+            KADOKA_REQUIRE(summary.ai_errors == 1);
+            KADOKA_REQUIRE(summary.timeouts == 0);
+        } else {
+            KADOKA_REQUIRE(summary.ai_cancellations == 1);
+            KADOKA_REQUIRE(summary.timeouts == 0);
+        }
+    }
+
+    // 不正な手は再試行の対象のまま。上限の内で指せれば投了にならず、試行回数に残る（#194）
+    // 試行回数の histogram は collect_metrics の時だけ集計する
+    HeadlessConfig retry_config = config;
+    retry_config.collect_metrics = true;
+    IllegalOnceAI illegal_once;
+    const HeadlessSummary retried = run_games(
+        retry_config,
+        AIPackage{&illegal_once},
+        AIPackage{&random_ai});
+    KADOKA_REQUIRE(retried.forfeits == 0);
+    KADOKA_REQUIRE(retried.invalid_move_attempts == 1);
+    KADOKA_REQUIRE(retried.timeouts == 0);
+    KADOKA_REQUIRE(retried.invalid_attempt_histogram.size() >= 2);
+    KADOKA_REQUIRE(retried.invalid_attempt_histogram[1] == 1);
 }
 
 void test_headless_search_metrics() {
@@ -221,6 +434,9 @@ int main() {
     test_random_ai_protocol();
     test_obake_kadoka_protocol();
     test_headless_runner();
+    test_standard_metric_parsing_is_strict();
+    test_headless_forfeit_policy();
+    test_headless_ai_failures_are_not_retried();
     test_headless_search_metrics();
     return 0;
 }

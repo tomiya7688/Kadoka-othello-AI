@@ -40,6 +40,24 @@ cell:
 
 timeはmillisecond。`null` は現在のtime-control policyが値を提供しないことを示す。
 
+## v2: 規則の識別子（#442）
+
+`kadoka.core_state.v2` は、規則の識別子 `rules` を必ず持つ。
+
+```json
+{"format":"kadoka.core_state.v2","board_size":8,"cells":[...],"side_to_move":"black",
+ "rules":{"variant":"standard","rules_version":1},
+ "time":{"black_remaining_ms":null,"white_remaining_ms":null,"move_limit_ms":null}}
+```
+
+- `variant` は `standard` または `misere`。`rules_version` は規則の版で、既定は1。
+- v1 の入力は標準規則（Standard・版1）として読む。これは明示的な互換層で、`migrate_core_state_v1_to_v2` でも同じ結果になる。
+- ミゼールの状態は v1 として書き出せない（書き出しは拒否する）。
+- AI 入力（`AIInput`）は `rules` を持つ。Relabel は元の局面の規則をそのまま渡す。headless は `Game::ruleset()`、AI creator は `CreatorPosition::rules` から渡す。
+- `Game` は規則の識別子を持つ。既定は Standard。`GameConfig`（盤面サイズと規則）で作れる。`reset()` は盤面と手順を初期化するが、設定（盤面サイズと規則）は保つ（#449）。
+- 勝者は `decide_winner` で決める。標準規則は石数の多い側が勝ち、ミゼールは石数の少ない側が勝ち。同数は規則によらず引き分け。
+- 規則の識別子は、CoreState v2・Game Record v2（BoardState）・外部プロトコル（非標準の状態は v2）へ伝わる。
+
 ## Core stateに含めないもの
 
 - legal move list
@@ -117,3 +135,9 @@ legal-move recordは送らない。
 binary/compressed/tensor/feature-rich formatはalternate Core APIではない。
 
 AI Creator / Dataset Toolingがcanonical state + separate provenance/analysisから生成する。
+
+## 合法手の生成の一致（#390）
+
+- `rules::legal_moves` は、参照実装（8 方向を直接調べる単純な実装）と、6・8・10 の盤面の途中の全局面（パスを含む）で一致します。テストは `kadoka_legal_move_parity_tests` です。
+- パス（合法手が無い時）は、手番を変えて合法手が無ければ終局です。
+

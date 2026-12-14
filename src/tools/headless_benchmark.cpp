@@ -50,18 +50,18 @@ int main(int argc, char** argv) {
             throw std::invalid_argument("games must be greater than zero");
         }
 
-        LoadedAIPackage black = load_ai_package(
-            load_ai_manifest(argv[3]),
-            config.seed == 0 ? 1 : config.seed);
-        LoadedAIPackage white = load_ai_package(
-            load_ai_manifest(argv[4]),
-            config.seed == 0 ? 2 : config.seed + 1);
+        LoadedAIPackage black_package = load_ai_package(load_ai_manifest(argv[3]));
+        LoadedAIPackage white_package = load_ai_package(load_ai_manifest(argv[4]));
+        const auto black = black_package.create_match_instance(
+            MatchAIContext{"", black_package.manifest.id, config.seed == 0 ? 1 : config.seed});
+        const auto white = white_package.create_match_instance(
+            MatchAIContext{"", white_package.manifest.id, config.seed == 0 ? 2 : config.seed + 1});
 
         const auto start = std::chrono::steady_clock::now();
         const HeadlessSummary summary = run_games(
             config,
-            black.view(),
-            white.view(),
+            AIPackage{black.get()},
+            AIPackage{white.get()},
             nullptr);
         const auto end = std::chrono::steady_clock::now();
 
@@ -77,8 +77,8 @@ int main(int argc, char** argv) {
                   static_cast<double>(summary.turns)
             : 0.0;
 
-        std::cout << "black=" << black.manifest.id << '\n';
-        std::cout << "white=" << white.manifest.id << '\n';
+        std::cout << "black=" << black_package.manifest.id << '\n';
+        std::cout << "white=" << white_package.manifest.id << '\n';
         std::cout << "board_size=" << config.board_size << '\n';
         std::cout << "games=" << summary.games << '\n';
         std::cout << "elapsed_us=" << elapsed_us << '\n';

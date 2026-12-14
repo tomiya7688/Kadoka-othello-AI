@@ -261,6 +261,12 @@ sample:
 - `samples/dataset_pool/registry.jsonl`
 - `samples/dataset_pool/recipe.json`
 
+## 学習サンプルの family 分割（接続点）
+
+局面単位の学習サンプルを train/validation に分ける時は、D4 の8対称形を同じ側に入れるため family 単位で分ける。entry 単位の `usage` による既存の挙動は変えない。
+
+詳細と決めた内容は [teacher-label.md](teacher-label.md) の「Dataset Pool への接続点」を正本とする。書き出し経路は未実装。
+
 ## 設計原則
 
 **共通化するのはデータ生成・保管基盤。各AIが何を学ぶかはRecipeで分散させる。**

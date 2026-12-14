@@ -98,5 +98,6 @@ CI、検証、Context Routing、Runtime/Tooling境界など、ゲーム固有意
 - `doc/ai-league.md`: participant Registry / Glicko / scheduler / Game Record接続
 - `doc/confidence-uncertainty.md`: confidence / uncertainty / 再評価priority / audit
 - `doc/multi-engine-relabeling.md`: multi-engine再評価 / exact endgame / provenance
+- `doc/teacher-label.md`: 教師品質 T0〜T4 / regret・policy・rank / 昇格履歴
 
 C++ source/headerは `src/` 配下へ置く。

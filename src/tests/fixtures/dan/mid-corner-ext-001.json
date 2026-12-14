@@ -1,0 +1,36 @@
+{
+  "id": "mid-corner-ext-001",
+  "tier": "extended",
+  "fixture_version": 1,
+  "provenance": {
+    "source_kind": "artificial",
+    "created_by": "claude-agent (#332)",
+    "expected_theory": "角を取る手は corner_gain の特徴を持つ（f7 より角 a8 の方が角の特徴が立つ）。合成 score の最上位にはならない（解放度の寄与が大きい）。最上位の扱いは中盤の重みの調整（#333・#441）で決める"
+  },
+  "phase_profile": "dan_like_standard",
+  "selection_profile": "dan_like_standard",
+  "seed": 3,
+  "side": "B",
+  "board": [
+    ".......B",
+    "......B.",
+    ".BBBBB..",
+    "..BBBB..",
+    "WWBWBW..",
+    "..WBWB..",
+    ".WBBB...",
+    "...B...."
+  ],
+  "assertions": [
+    {
+      "type": "phase_is",
+      "value": "MIDGAME"
+    },
+    {
+      "type": "feature_gt",
+      "move": "a8",
+      "feature": "corner_gain",
+      "than_move": "f7"
+    }
+  ]
+}

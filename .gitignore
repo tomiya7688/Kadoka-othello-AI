@@ -1,5 +1,8 @@
 # Local build output
 build/
+build-runtime/
+build-safety/
+build-safety-clang/
 
 # Codex local task context
 .codex/
@@ -9,3 +12,5 @@ build/
 .idea/
 .DS_Store
 Thumbs.db
+.claude/handoff.md
+__pycache__/

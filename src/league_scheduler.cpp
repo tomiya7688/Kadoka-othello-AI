@@ -6,18 +6,54 @@
 #include <random>
 #include <stdexcept>
 #include <unordered_map>
+#include <string_view>
 #include <utility>
 
 namespace kadoka::othello {
 namespace {
 
+/*
+{
+  "責務": { "in_schedule_group": "参加者が、指定の盤面と時間制御プロファイルの schedule に入るかを判定する（#193）" },
+  "処理": [
+    "盤面サイズが一致し、時間制御プロファイルが一致する時だけ true にする",
+    "時間制御は文字列の完全一致で比べる。空文字は未指定を表す同じ値として扱う"
+  ],
+  "引数": {
+    "entry": "判定する Registry エントリ",
+    "board_size": "対象の盤面の一辺",
+    "time_profile": "対象の時間制御プロファイル。空は未指定"
+  },
+  "戻り値": "同じ schedule の組に入るなら true"
+}
+*/
+bool in_schedule_group(
+    const LeagueRegistryEntry& entry,
+    std::size_t board_size,
+    std::string_view time_profile) {
+    return entry.participant.config.board_size == board_size &&
+           entry.participant.config.time_profile == time_profile;
+}
+
+/*
+{
+  "責務": { "eligible_entries": "盤面と時間制御が一致する Registry の参加者の添字を、登録順に集める（#193）" },
+  "引数": {
+    "registry": "参加者の Registry",
+    "board_size": "対象の盤面の一辺",
+    "time_profile": "対象の時間制御プロファイル。空は未指定"
+  },
+  "戻り値": "対象の参加者の添字の一覧"
+}
+*/
 std::vector<std::size_t> eligible_entries(
     const LeagueRegistry& registry,
-    std::size_t board_size) {
+    std::size_t board_size,
+    std::string_view time_profile) {
     std::vector<std::size_t> indexes;
     const auto& entries = registry.entries();
     for (std::size_t i = 0; i < entries.size(); ++i) {
-        if (entries[i].participant.config.board_size == board_size) {
+        if (in_schedule_group(entries[i], board_size, time_profile)) {
             indexes.push_back(i);
         }
     }
@@ -69,10 +105,11 @@ void require_board_size(std::size_t board_size) {
 
 std::vector<LeagueRegistryPairing> schedule_round_robin(
     const LeagueRegistry& registry,
-    std::size_t board_size) {
+    std::size_t board_size,
+    std::string_view time_profile) {
     require_board_size(board_size);
     const std::vector<std::size_t> indexes =
-        eligible_entries(registry, board_size);
+        eligible_entries(registry, board_size, time_profile);
     if (indexes.size() < 2) {
         throw std::invalid_argument(
             "round-robin requires at least two participants");
@@ -84,10 +121,11 @@ std::vector<LeagueRegistryPairing> schedule_random_matches(
     const LeagueRegistry& registry,
     std::size_t board_size,
     std::size_t pair_count,
-    std::uint64_t seed) {
+    std::uint64_t seed,
+    std::string_view time_profile) {
     require_board_size(board_size);
     const std::vector<std::size_t> indexes =
-        eligible_entries(registry, board_size);
+        eligible_entries(registry, board_size, time_profile);
     if (indexes.size() < 2) {
         throw std::invalid_argument(
             "random scheduler requires at least two participants");
@@ -103,7 +141,8 @@ std::vector<LeagueRegistryPairing> schedule_rating_band(
     std::size_t board_size,
     std::size_t pair_count,
     double max_rating_gap,
-    std::uint64_t seed) {
+    std::uint64_t seed,
+    std::string_view time_profile) {
     require_board_size(board_size);
     if (!std::isfinite(max_rating_gap) || max_rating_gap < 0.0) {
         throw std::invalid_argument(
@@ -112,7 +151,7 @@ std::vector<LeagueRegistryPairing> schedule_rating_band(
 
     const auto& entries = registry.entries();
     const std::vector<std::size_t> indexes =
-        eligible_entries(registry, board_size);
+        eligible_entries(registry, board_size, time_profile);
     std::vector<LeagueRegistryPairing> pairs;
     for (std::size_t first = 0; first < indexes.size(); ++first) {
         for (std::size_t second = first + 1;
@@ -135,21 +174,22 @@ std::vector<LeagueRegistryPairing> schedule_rating_band(
 
 std::vector<LeagueRegistryPairing> schedule_candidate_champion(
     const LeagueRegistry& registry,
-    std::size_t board_size) {
+    std::size_t board_size,
+    std::string_view time_profile) {
     require_board_size(board_size);
     const auto& entries = registry.entries();
     std::vector<LeagueRegistryPairing> pairs;
     for (std::size_t candidate = 0;
          candidate < entries.size();
          ++candidate) {
-        if (entries[candidate].participant.config.board_size != board_size ||
+        if (!in_schedule_group(entries[candidate], board_size, time_profile) ||
             entries[candidate].role != LeagueParticipantRole::Candidate) {
             continue;
         }
         for (std::size_t champion = 0;
              champion < entries.size();
              ++champion) {
-            if (entries[champion].participant.config.board_size != board_size ||
+            if (!in_schedule_group(entries[champion], board_size, time_profile) ||
                 entries[champion].role != LeagueParticipantRole::Champion) {
                 continue;
             }
@@ -165,21 +205,22 @@ std::vector<LeagueRegistryPairing> schedule_candidate_champion(
 
 std::vector<LeagueRegistryPairing> schedule_candidate_hall_of_fame(
     const LeagueRegistry& registry,
-    std::size_t board_size) {
+    std::size_t board_size,
+    std::string_view time_profile) {
     require_board_size(board_size);
     const auto& entries = registry.entries();
     std::vector<LeagueRegistryPairing> pairs;
     for (std::size_t candidate = 0;
          candidate < entries.size();
          ++candidate) {
-        if (entries[candidate].participant.config.board_size != board_size ||
+        if (!in_schedule_group(entries[candidate], board_size, time_profile) ||
             entries[candidate].role != LeagueParticipantRole::Candidate) {
             continue;
         }
         for (std::size_t historical = 0;
              historical < entries.size();
              ++historical) {
-            if (entries[historical].participant.config.board_size != board_size ||
+            if (!in_schedule_group(entries[historical], board_size, time_profile) ||
                 entries[historical].role != LeagueParticipantRole::HallOfFame) {
                 continue;
             }
@@ -189,6 +230,43 @@ std::vector<LeagueRegistryPairing> schedule_candidate_hall_of_fame(
     if (pairs.empty()) {
         throw std::invalid_argument(
             "candidate/Hall-of-Fame scheduler found no eligible pair");
+    }
+    return pairs;
+}
+
+std::vector<LeagueRegistryPairing> schedule_champion_hall_of_fame(
+    const LeagueRegistry& registry,
+    std::size_t board_size,
+    std::string_view time_profile) {
+    require_board_size(board_size);
+    const auto& entries = registry.entries();
+    std::vector<LeagueRegistryPairing> pairs;
+    bool has_champion = false;
+    bool has_hall_of_fame = false;
+    for (std::size_t champion = 0; champion < entries.size(); ++champion) {
+        if (!in_schedule_group(entries[champion], board_size, time_profile) ||
+            entries[champion].role != LeagueParticipantRole::Champion) {
+            continue;
+        }
+        has_champion = true;
+        for (std::size_t historical = 0;
+             historical < entries.size();
+             ++historical) {
+            if (!in_schedule_group(entries[historical], board_size, time_profile) ||
+                entries[historical].role != LeagueParticipantRole::HallOfFame) {
+                continue;
+            }
+            has_hall_of_fame = true;
+            pairs.push_back({champion, historical});
+        }
+    }
+    if (!has_champion) {
+        throw std::invalid_argument(
+            "champion/Hall-of-Fame regression requires a champion");
+    }
+    if (!has_hall_of_fame) {
+        throw std::invalid_argument(
+            "champion/Hall-of-Fame regression requires a Hall-of-Fame participant");
     }
     return pairs;
 }
@@ -208,6 +286,9 @@ LeagueRunResult run_registry_schedule(
     const auto& entries = registry.entries();
     std::vector<std::size_t> registry_indexes;
     std::unordered_map<std::size_t, std::size_t> local_index;
+    // 1回の schedule は時間制御が一つだけ。最初に見た値と比べる（#193）
+    std::string schedule_time_profile;
+    bool has_schedule_time_profile = false;
 
     auto add_entry = [&](std::size_t registry_index) {
         if (registry_index >= entries.size()) {
@@ -218,6 +299,15 @@ LeagueRunResult run_registry_schedule(
             board_size) {
             throw std::invalid_argument(
                 "registry schedule mixes board sizes");
+        }
+        const std::string& profile =
+            entries[registry_index].participant.config.time_profile;
+        if (!has_schedule_time_profile) {
+            schedule_time_profile = profile;
+            has_schedule_time_profile = true;
+        } else if (profile != schedule_time_profile) {
+            throw std::invalid_argument(
+                "registry schedule mixes time profiles");
         }
         if (local_index.find(registry_index) != local_index.end()) return;
         const std::size_t local = registry_indexes.size();

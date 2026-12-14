@@ -1,0 +1,52 @@
+# SearchBudget / SearchDeadline
+
+> この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
+
+## 要約
+
+`SearchBudget` は探索・モンテカルロの作業量上限、`SearchDeadline` は停止期限とキャンセルの状態を表す共有型である。停止理由は `CompletionStatus` で表し、途中で止まった結果を exact（完全）として扱わないことを型と判定関数で保証する。実装は `src/kadoka_othello/search_budget.hpp` と `src/search_budget.cpp` にある（#454）。
+
+## 目的
+
+Evaluate 探索、Pure/Selective MC、Kadoka Best の台帳、外部バックエンドで停止の意味が食い違うと、同じ予算でも結果の扱いが変わる。停止条件を一か所の型と判定関数に集め、各探索はその判定結果だけに従う。
+
+## 型
+
+| 型 | 役割 |
+| --- | --- |
+| `SearchBudget` | 上限 `max_nodes` / `max_simulations` / `max_time_ms`（すべて任意） |
+| `SearchDeadline` | 停止時刻 `deadline`（任意）と協調的キャンセル `cancelled` |
+| `CompletionStatus` | `Complete` / `Deadline` / `NodeLimit` / `SimulationLimit` / `Cancelled` / `Error` |
+| `SearchWorkCounts` | 消費したノード数 `nodes` とシミュレーション数 `simulations` |
+| `SearchOutcome` | 停止理由 `status`、完了した反復の深さ `completed_depth`、作業量 `work` |
+
+## 規則
+
+- 時刻は `std::chrono::steady_clock`（monotonic clock）でのみ比較する。壁時計の時刻は Runtime へ保存・直列化しない。
+- 外部境界（external protocol）では時刻ではなく**残り時間**（ミリ秒）で伝える。受信側は `deadline_from_remaining_ms` で自分の monotonic clock の期限へ変換する。送信側の時刻は使わない。
+- 上限の `0` は「その作業を一切行わない」を表す。`max_nodes = 0` と `max_simulations = 0` は消費 0 の時点で到達扱いになる。`max_time_ms = 0` は予算の判定ではなく、期限として渡された時に効く。
+- 停止理由の優先順位は `Cancelled` > `Deadline` > `NodeLimit` > `SimulationLimit` > `Complete` とする。
+- `SearchOutcome::is_exact()` は `Complete` の時だけ真になる。部分結果（`Deadline` / `NodeLimit` / `SimulationLimit` / `Cancelled` / `Error`）は exact として扱わない。
+- 期限の判定は `now` を引数で受け取る純粋関数で行う。テストでは fake clock（任意の時刻を直接渡す）で境界を確認する。
+- 合法手の fallback を返す責務は探索側が持つ（上限 0 でも合法手が無いことにはしない）。
+
+## 操作
+
+| 関数 | 役割 |
+| --- | --- |
+| `decide_completion` | 上限・期限・キャンセルと消費量から停止理由を決める |
+| `remaining_time_ms` | 期限までの残り時間（ミリ秒、切り捨て）を返す。期限後は 0、期限なしは `nullopt` |
+| `deadline_from_remaining_ms` | 受信した残り時間を、受信時点の monotonic clock の期限へ変換する。桁あふれは最大値へクランプする |
+| `to_string(CompletionStatus)` | 停止理由を境界用の識別子へ変換する |
+
+## 未完了（#454 の完了条件）
+
+- [x] shared budget types
+- [x] fake clock（時刻を引数で渡す判定関数で代替）
+- [ ] Evaluate search
+- [ ] Pure/Selective MC
+- [ ] Kadoka Best ledger
+- [ ] external backend conversion
+- [x] boundary/zero budget tests
+
+Evaluate 探索・MC・Kadoka Best 台帳・外部バックエンドへの適用は、それぞれの Issue（#412, #419, #427, #452）で行う。

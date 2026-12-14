@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <string>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -84,23 +85,35 @@ AIInspection ObakeMaruAI::inspect(const AIInput& input) {
     for (std::size_t i = 0; i < count; ++i) total += candidates[i].weight;
 
     const Position move = choose(candidates, count);
+    // remember の前に、今回の reject 推定を退避する（remember は推定を次の手のために消す）
+    const bool rejected_this_turn = last_rejected_;
     remember(move, hash);
 
     AIInspection inspection;
     inspection.output = AIOutput{move};
     inspection.candidates.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
-        inspection.candidates.push_back(AICandidate{
+        AICandidate candidate{
             candidates[i].move,
             candidates[i].score,
             total > 0.0 ? candidates[i].weight / total : 0.0,
-        });
+        };
+        // 局所評価は占有と色の混在だけで決まり、手番に依存しない（色対称）。符号の基準は持たない（doc/ai-protocol.md の producer 表）
+        candidate.value_semantic = ScoreSemantic::Heuristic;
+        candidate.value_perspective = ScorePerspective::None;
+        inspection.candidates.push_back(candidate);
     }
     inspection.diagnostics.push_back({"engine", id()});
     inspection.diagnostics.push_back({"strategy", "simple_local_interest_plus_high_randomness"});
     inspection.diagnostics.push_back({"legal_moves_used", "false"});
     inspection.diagnostics.push_back({"memory_depth", "1"});
-    inspection.diagnostics.push_back({"last_rejected", last_rejected_ ? "true" : "false"});
+    inspection.diagnostics.push_back({"last_rejected", rejected_this_turn ? "true" : "false"});
+    inspection.diagnostics.push_back({"attempt_count", std::to_string(telemetry_.attempts)});
+    inspection.diagnostics.push_back({"rejected_count", std::to_string(telemetry_.rejected)});
+    inspection.diagnostics.push_back({"rejected_retry_count", std::to_string(telemetry_.rejected_retry_count)});
+    inspection.diagnostics.push_back({"distinct_squares", std::to_string(telemetry_.distinct_squares)});
+    inspection.diagnostics.push_back({"diversity", std::to_string(telemetry_.diversity)});
+    inspection.diagnostics.push_back({"role", "weak_character"});
     return inspection;
 }
 
@@ -191,7 +204,26 @@ Position ObakeMaruAI::choose(
     return candidates[count - 1].move;
 }
 
+ObakeMaruTelemetry ObakeMaruAI::telemetry() const noexcept {
+    return telemetry_;
+}
+
 void ObakeMaruAI::remember(Position move, std::uint64_t board_hash) noexcept {
+    // 計測は記録の前の reject 推定で数える（remember の後では推定が消えている）
+    ++telemetry_.attempts;
+    if (has_memory_ && last_rejected_) {
+        ++telemetry_.rejected;
+        if (last_move_ == move) ++telemetry_.rejected_retry_count;
+    }
+    const std::size_t index = move.row * 10 + move.col;
+    if (index < chosen_squares_.size() && !chosen_squares_[index]) {
+        chosen_squares_[index] = true;
+        ++telemetry_.distinct_squares;
+    }
+    telemetry_.diversity = telemetry_.attempts == 0
+        ? 0.0
+        : static_cast<double>(telemetry_.distinct_squares) / static_cast<double>(telemetry_.attempts);
+
     last_move_ = move;
     last_board_hash_ = board_hash;
     has_memory_ = true;

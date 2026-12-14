@@ -1,0 +1,38 @@
+{
+  "id": "phase-parity-ramp-001",
+  "tier": "fast",
+  "fixture_version": 1,
+  "provenance": {
+    "source_kind": "artificial",
+    "created_by": "claude-agent (#332)",
+    "expected_theory": "空きマス 16 は偶数理論の ramp の途中で、weight は 0 と 1 の間になる"
+  },
+  "phase_profile": "dan_like_standard",
+  "selection_profile": "dan_like_standard",
+  "seed": 1,
+  "side": "B",
+  "board": [
+    ".WWW....",
+    ".WWBW...",
+    ".WWWBWW.",
+    "BBBWWBWB",
+    "BBWWWWBB",
+    "BWBWBWWB",
+    "W.BBBBWB",
+    "..BW.W.W"
+  ],
+  "assertions": [
+    {
+      "type": "phase_weight_range",
+      "phase": "parity",
+      "min": 0.001,
+      "max": 0.999
+    },
+    {
+      "type": "phase_weight_range",
+      "phase": "midgame",
+      "min": 0.001,
+      "max": 0.999
+    }
+  ]
+}

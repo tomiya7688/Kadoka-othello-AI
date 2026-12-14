@@ -1,0 +1,34 @@
+{
+  "id": "mid-x-square-001",
+  "tier": "fast",
+  "fixture_version": 1,
+  "provenance": {
+    "source_kind": "artificial",
+    "created_by": "claude-agent (#332)",
+    "expected_theory": "角が空のまま X 打ち（b2）をすると角を取られやすい。X 打ちは最上位にしない"
+  },
+  "phase_profile": "dan_like_standard",
+  "selection_profile": "dan_like_standard",
+  "seed": 1,
+  "side": "B",
+  "board": [
+    "........",
+    "..W.....",
+    "..WW..W.",
+    "B.WBBBBB",
+    "BBWWBWB.",
+    "B..WWB..",
+    "..WW.W..",
+    "...W...."
+  ],
+  "assertions": [
+    {
+      "type": "phase_is",
+      "value": "MIDGAME"
+    },
+    {
+      "type": "forbidden_move",
+      "move": "b2"
+    }
+  ]
+}
