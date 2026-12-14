@@ -9,7 +9,7 @@ description: PRを作る前後のレビュー手順。組み込みの /code-revi
 
 1. **PR前（自己点検）**: 整形・関連テスト・`python3 tools/check_docs.py docs` と `python3 tools/check_links.py AGENTS.md docs/README.md`（存在するファイルだけ）を通す。通らない指摘は直す。
 2. **PR前（レビュー）**: 組み込みの `/code-review` を実行する。続けて agent `code-reviewer` に、差分（`git diff <base>...HEAD`）と直接の根拠だけを渡して1回レビューさせる。秘密・個人情報・ローカル絶対パスを渡さない。有効な指摘は直して再度テストする。同じ指摘への再レビューは1回まで。
-3. **PR後**: PRを作成・更新した後に CodeRabbit の結果（コメント・チェック）を確認する。未着なら10分を目安に打ち切り「未着」と記録する。有効な指摘は直す。GitHub Copilot へのレビュー依頼は停止方針のため行わない。
+3. **PR後**: PRを作成・更新するたびに、PRへ `@coderabbitai review` とコメントしてCodeRabbitのレビューを依頼する（常時依頼。自動レビューが走らないリポジトリでも依頼する）。依頼後、CodeRabbit の結果（コメント・チェック）を確認する。未着なら10分を目安に打ち切り「未着」と記録する。有効な指摘は直す。GitHub Copilot へのレビュー依頼は停止方針のため行わない。
 
 ## 証跡表（PRコメントに書く）
 
