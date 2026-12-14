@@ -435,6 +435,21 @@ if(BUILD_TESTING)
         COMMAND kadoka_advanced_candidate_tests
     )
 
+    # think() 経路の確保回数の計測（#387）。operator new の差し替えはこの実行ファイルだけに置く
+    add_executable(kadoka_think_allocation_tests
+        src/tests/think_allocation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_think_allocation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_think_allocation_tests
+        COMMAND kadoka_think_allocation_tests
+    )
+
     # Advanced model pack の release ツールの自己検査と、標準ソースに重みが無いことの検査（#342）
     add_test(
         NAME model_pack_release_selftest
