@@ -697,4 +697,18 @@ BitboardExactResult solve_root(const Board& board, Player side, std::uint64_t ma
     return result;
 }
 
+/*
+{
+  "責務": { "exact_completion_status": "ビットボード版の完全読みの結果を、探索の停止理由（CompletionStatus）へ写す" },
+  "処理": ["completed が真なら Complete、偽なら NodeLimit を返す"],
+  "引数": { "result": "solve_root が返した完全読みの結果" },
+  "戻り値": { "CompletionStatus": "Complete か NodeLimit" },
+  "副作用": "なし"
+}
+*/
+CompletionStatus exact_completion_status(const BitboardExactResult& result) {
+    // 完了していない結果は、打ち切りの理由がノード上限しか無いため NodeLimit とする
+    return result.completed ? CompletionStatus::Complete : CompletionStatus::NodeLimit;
+}
+
 }  // namespace kadoka::othello::bitboard_exact

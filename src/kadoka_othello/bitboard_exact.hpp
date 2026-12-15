@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/search_budget.hpp"
 #include "kadoka_othello/types.hpp"
 
 namespace kadoka::othello::bitboard_exact {
@@ -80,5 +81,23 @@ struct BitboardExactResult {
     const Board& board,
     Player side,
     std::uint64_t max_nodes);
+
+/*
+{
+  "責務": { "exact_completion_status": "ビットボード版の完全読みの結果を、探索の停止理由（CompletionStatus）へ写す" },
+  "処理": [
+    "completed が真なら Complete を返す（全ての合法手の厳密値が求まった）",
+    "completed が偽なら NodeLimit を返す（ノード上限などで途中で打ち切った。部分結果を exact として扱わない）"
+  ],
+  "引数": { "result": "solve_root が返した完全読みの結果" },
+  "戻り値": { "CompletionStatus": "Complete か NodeLimit のどちらか" },
+  "副作用": "なし",
+  "補足": [
+    "写像は停止理由を共有型で表すための対応だけで、教師や記録の値は変えない",
+    "budget_exhausted は見ない。completed だけで判定する"
+  ]
+}
+*/
+[[nodiscard]] CompletionStatus exact_completion_status(const BitboardExactResult& result);
 
 }  // namespace kadoka::othello::bitboard_exact

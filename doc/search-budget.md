@@ -54,6 +54,14 @@ Evaluate 探索、Pure/Selective MC、Kadoka Best の台帳、外部バックエ
 - 影響: misère は教師経路（`strong_search` / `holdout_eval`）にも記録経路にも属しません。このため既存の記録や教師データは変わりません。
 - 未配線（対象外として明示）: relabel の経過時間上限と、外部 AI の期限ループは、まだ `SearchDeadline` に配線していません。別の作業単位で扱います。
 
+### standard 完全読み（`src/kadoka_othello/bitboard_exact.*`）
+
+- `exact_completion_status(const BitboardExactResult&)` で、完全読みの結果を `CompletionStatus` に写します（#382 の最初の単位）。
+- 写像は次のとおりです。`completed` が真なら `Complete`、偽なら `NodeLimit` です。`budget_exhausted` は見ません。
+- 上限 0 の読みは `budget_exhausted` が真で `NodeLimit` になります。十分な上限の完了した読みは `Complete` になります。
+- 教師と記録の出力は変わりません。`ExactRootResult`（relabel と holdout_eval が使う）、`kExactSolverName` と `kExactSolverVersion` は変更していません。
+- 影響: 写像は停止理由を共有型で表すための対応だけです。`solve_root` と予算の処理は変えていません。
+
 ### 対象外（参照用の教師経路）
 
 - `src/kadoka_othello/strong_search.*` と `holdout_eval.*` は参照教師であり、今回は変更しません。これらの経路は引き続き対象外です。
@@ -72,5 +80,19 @@ Evaluate 探索、Pure/Selective MC、Kadoka Best の台帳、外部バックエ
 - [x] misère の期限判定を `SearchDeadline::is_expired`（>= 判定）へ配線（#385）
 
 Evaluate 探索・MC・Kadoka Best 台帳・外部バックエンドへの適用は、それぞれの Issue（#412, #419, #427, #452）で行う。
+
+### standard 完全読み（#382）の未完了
+
+#382 の次の項目は、まだ行っていません。`exact_completion_status` は最初の単位だけです。
+
+- standard ExactSolver の I/F
+- WDL / final disc diff の規約の固定
+- pass / double-pass の契約
+- solver の provenance と version の共通化
+- #185 / #207 / #274 / #163 による共通 contract の利用
+- misère utility の混入防止
+- known-result の cross-consumer テスト
+
+family 固有の threshold と order は adapter 側に残す方針です。
 
 教師経路（`strong_search` / `holdout_eval`）は参照用のため、この文書の完了条件には含めません。

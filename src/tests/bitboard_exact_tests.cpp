@@ -244,6 +244,24 @@ void test_budget_is_reported_by_bitboard() {
 
 /*
 {
+  "責務": { "test_exact_completion_status_maps_budget": "上限 0 の打ち切りが NodeLimit になり、完了した読みが Complete になることを確かめる" },
+  "処理": ["残り空き 6 の 6x6 局面で、上限 0 の結果は budget_exhausted が真で NodeLimit、十分な上限の結果は Complete になることを検査する"]
+}
+*/
+void test_exact_completion_status_maps_budget() {
+    Player side = Player::Black;
+    const Board board = random_position(6, 10, 401, side);
+    const bitboard::BitboardExactResult zero = bitboard::solve_root(board, side, 0);
+    KADOKA_REQUIRE(zero.budget_exhausted);
+    KADOKA_REQUIRE(bitboard::exact_completion_status(zero) == CompletionStatus::NodeLimit);
+
+    const bitboard::BitboardExactResult enough = bitboard::solve_root(board, side, kReferenceBudget);
+    KADOKA_REQUIRE(enough.completed);
+    KADOKA_REQUIRE(bitboard::exact_completion_status(enough) == CompletionStatus::Complete);
+}
+
+/*
+{
   "責務": { "test_rejects_boards_larger_than_8": "一辺が 8 を超える盤をビットボード版が拒否することを確かめる" },
   "処理": ["10x10 の盤で solve_root を呼び、invalid_argument になることを検査する"]
 }
@@ -285,6 +303,7 @@ int main() {
     test_bitboard_matches_naive_search_on_6x6();
     test_budget_is_reported_by_bitboard();
     test_rejects_boards_larger_than_8();
+    test_exact_completion_status_maps_budget();
     test_6x6_midgame_matches_reference();
     return 0;
 }
