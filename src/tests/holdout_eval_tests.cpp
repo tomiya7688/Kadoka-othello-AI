@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "kadoka_othello/bitboard_exact.hpp"
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/game.hpp"
@@ -519,6 +520,104 @@ void test_exact_6x6_matches_naive_search() {
     KADOKA_REQUIRE(checked >= 10);
 }
 
+/*
+{
+  "責務": { "legacy_solve_exact_root": "切替前（5333659）の solve_exact_root と同じ手順で、bitboard_exact::solve_root を直接呼んで ExactRootResult を作る。一致検査の基準" },
+  "引数": { "state": "根の局面", "max_nodes": "ノード上限" },
+  "戻り値": { "holdout::ExactRootResult": "切替前と同じ写し方の結果" }
+}
+*/
+holdout::ExactRootResult legacy_solve_exact_root(const CoreState& state, std::uint64_t max_nodes) {
+    const Board board = board_from_core_state(state);
+    const bitboard_exact::BitboardExactResult solved =
+        bitboard_exact::solve_root(board, state.side_to_move, max_nodes);
+    holdout::ExactRootResult result;
+    result.completed = solved.completed;
+    result.budget_exhausted = solved.budget_exhausted;
+    result.nodes = solved.nodes;
+    for (const bitboard_exact::BitboardExactMove& move : solved.moves) {
+        result.moves.push_back(holdout::ExactMoveValue{move.move, move.disc_difference});
+    }
+    return result;
+}
+
+/*
+{
+  "責務": { "require_same_exact_result": "2つの ExactRootResult が completed・budget_exhausted・nodes・moves まで同じことを検査する" },
+  "引数": { "actual": "切替後の結果", "expected": "切替前の結果" }
+}
+*/
+void require_same_exact_result(
+    const holdout::ExactRootResult& actual,
+    const holdout::ExactRootResult& expected) {
+    KADOKA_REQUIRE(actual.completed == expected.completed);
+    KADOKA_REQUIRE(actual.budget_exhausted == expected.budget_exhausted);
+    KADOKA_REQUIRE(actual.nodes == expected.nodes);
+    KADOKA_REQUIRE(actual.moves.size() == expected.moves.size());
+    for (std::size_t i = 0; i < actual.moves.size(); ++i) {
+        KADOKA_REQUIRE(actual.moves[i].move == expected.moves[i].move);
+        KADOKA_REQUIRE(actual.moves[i].disc_difference == expected.moves[i].disc_difference);
+    }
+}
+
+/*
+{
+  "責務": { "test_exact_adapter_matches_legacy_results": "アダプタ経由の solve_exact_root が切替前の直接呼び出しと同じ結果になることを確かめる" },
+  "処理": [
+    "固定 seed の乱択局面（終局間際を含む）を、十分な上限・小さい上限・0 で比べる",
+    "全マス同色の終局局面と、片側だけ打てる pass の根も比べる"
+  ]
+}
+*/
+void test_exact_adapter_matches_legacy_results() {
+    std::size_t truncated = 0;
+    std::mt19937 rng(20261215U);
+    for (int game = 0; game < 60; ++game) {
+        Board board(6);
+        board.reset();
+        Player side = Player::Black;
+        // 空きが 8〜12 になるまでランダムに進め、pass も自然に混ぜる
+        const std::size_t stop = 8 + static_cast<std::size_t>(game % 5);
+        while (holdout::count_empties(make_state(board, side)) > stop) {
+            const auto legal = rules::legal_moves(board, side);
+            if (legal.empty()) {
+                if (!rules::has_legal_move(board, opponent(side))) break;
+                side = opponent(side);
+                continue;
+            }
+            rules::apply_move(board, legal[rng() % legal.size()], side);
+            side = opponent(side);
+        }
+        for (const Player root_side : {side, opponent(side)}) {
+            const CoreState state = make_state(board, root_side);
+            for (const std::uint64_t budget : {std::uint64_t{0}, std::uint64_t{1}, std::uint64_t{50}, std::uint64_t{10000000}}) {
+                const holdout::ExactRootResult actual = holdout::solve_exact_root(state, budget);
+                require_same_exact_result(actual, legacy_solve_exact_root(state, budget));
+                if (actual.budget_exhausted && budget > 0) ++truncated;
+            }
+        }
+    }
+    // 打ち切りの局面が実際に含まれていること（pass・終局は下の固定局面で確かめる）
+    KADOKA_REQUIRE(truncated >= 1);
+
+    // 全マス黒（黒番は終局、白番も合法手なしの終局）
+    const Board full = fill_except(8, Cell::Black, {});
+    for (const Player root_side : {Player::Black, Player::White}) {
+        const CoreState state = make_state(full, root_side);
+        require_same_exact_result(holdout::solve_exact_root(state, 1000), legacy_solve_exact_root(state, 1000));
+    }
+
+    // 黒だけが打てる 1 マス空きの盤を白番で見る pass の根（白は盤の端の1石だけで打てない）
+    Board pass_board = fill_except(8, Cell::Black, {Position{0, 0}});
+    pass_board.set(Position{0, 1}, Cell::White);
+    const CoreState white_root = make_state(pass_board, Player::White);
+    KADOKA_REQUIRE(rules::legal_moves(pass_board, Player::White).empty());
+    KADOKA_REQUIRE(rules::has_legal_move(pass_board, Player::Black));
+    require_same_exact_result(
+        holdout::solve_exact_root(white_root, 1000), legacy_solve_exact_root(white_root, 1000));
+    KADOKA_REQUIRE(holdout::solve_exact_root(white_root, 1000).completed);
+}
+
 }  // namespace
 
 int main() {
@@ -534,6 +633,7 @@ int main() {
     test_exact_budget_is_reported();
     test_exact_6x6_matches_naive_search();
     test_exact_root_without_moves_is_complete_and_empty();
+    test_exact_adapter_matches_legacy_results();
     test_score_teacher_move_cases();
     test_summary_counts_and_rates();
     test_summary_is_zero_without_evaluations();

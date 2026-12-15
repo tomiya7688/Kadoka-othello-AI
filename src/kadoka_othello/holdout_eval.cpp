@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "kadoka_othello/bitboard_exact.hpp"
+#include "kadoka_othello/exact_solver.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/strong_search.hpp"
 
@@ -654,8 +655,9 @@ ExactRootResult solve_exact_root_reference(const CoreState& state, std::uint64_t
 {
   "責務": { "solve_exact_root": "手番側の全合法手について、終局までの厳密な石差を求める（ビットボード版）" },
   "処理": [
-    "一辺が 8 以下の盤はビットボードの完全読みで求める（bitboard_exact::solve_root）",
+    "一辺が 8 以下の盤は standard_exact::BitboardExactSolver の契約経由で求める（#382）",
     "それより大きい盤は配列版の参照実装（solve_exact_root_reference）で求める",
+    "根の手番側に合法手が無い局面（pass・終局）は、従来どおり探索せず完了扱い（nodes は 0）で返し、アダプタへ渡さない",
     "ノード数の合計が max_nodes に達したら、そこで打ち切って completed を偽にする"
   ],
   "引数": {
@@ -664,7 +666,10 @@ ExactRootResult solve_exact_root_reference(const CoreState& state, std::uint64_t
   },
   "戻り値": { "ExactRootResult": "厳密値の結果" },
   "エラー": { "std::logic_error": "生成した合法手が適用できない（実装の不整合）" },
-  "補足": ["値と上限の意味は配列版と同じ。配列版との一致はテスト（bitboard_exact_tests）で確かめる（#207）"]
+  "補足": [
+    "値と上限の意味は配列版と同じ。配列版との一致はテスト（bitboard_exact_tests）で確かめる（#207）",
+    "アダプタは pass の根を相手番で解いて nodes を使うため、根が pass の局面だけは挙動が違う。結果を変えないためこの関数側で先に処理する"
+  ]
 }
 */
 ExactRootResult solve_exact_root(const CoreState& state, std::uint64_t max_nodes) {
@@ -672,13 +677,30 @@ ExactRootResult solve_exact_root(const CoreState& state, std::uint64_t max_nodes
     if (!bitboard_exact::supports_board_size(board.size())) {
         return solve_exact_root_reference(state, max_nodes);
     }
-    const bitboard_exact::BitboardExactResult solved =
-        bitboard_exact::solve_root(board, state.side_to_move, max_nodes);
     ExactRootResult result;
-    result.completed = solved.completed;
-    result.budget_exhausted = solved.budget_exhausted;
+    if (max_nodes == 0) {
+        // 従来の solve_root と同じ。終局でも完了にしない
+        result.budget_exhausted = true;
+        return result;
+    }
+    if (!rules::has_legal_move(board, state.side_to_move)) {
+        // 合法手が無い根は求める対象が無いため完了扱いにする（アダプタの pass 処理とは違うので渡さない）
+        result.completed = true;
+        return result;
+    }
+
+    standard_exact::ExactSolveRequest request;
+    request.board = board;
+    request.side = state.side_to_move;
+    request.max_nodes = max_nodes;
+    request.want_best_moves = false;
+    request.want_move_values = true;
+    const standard_exact::ExactSolveResult solved =
+        standard_exact::BitboardExactSolver{}.solve(request);
     result.nodes = solved.nodes;
-    for (const bitboard_exact::BitboardExactMove& move : solved.moves) {
+    result.completed = solved.exact;
+    result.budget_exhausted = !solved.exact;
+    for (const standard_exact::ExactMoveValue& move : solved.move_values) {
         result.moves.push_back(ExactMoveValue{move.move, move.disc_difference});
     }
     return result;

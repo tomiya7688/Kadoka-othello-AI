@@ -478,7 +478,7 @@ family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;t
 - 手番側の全合法手について、その手を指した後の局面を全窓の alpha-beta で完全読みし、終局時の石数差（手番側の石数マイナス相手の石数）を求める。空きマスは石数に数えない（`relabel` の exact と同じ規約）。
 - 上限はノード数だけで決める（合法手の合計ノード数が `--max-nodes` に達したら打ち切り、`completed` を偽にする）。時間では決めないため、同じ入力なら結果は再現する。
 - 探索の改善（#207）: 置換表（局面を D4 対称の代表形にそろえた鍵。上限 2^22 件を超えたら全て消す）、相手の合法手が少ない順の並べ替え（置換表の最善手を先頭）、2 手目以降の null window 探索（PVS）を使う。値は、置換表と並べ替えの有無によらず変わらない（素朴な全探索との照合テスト `test_exact_6x6_matches_naive_search` と、既存の参照実装との照合で確かめる）。
-- 一辺 8 以下の盤（4・6・8）は、ビットボード版の完全読み（`src/kadoka_othello/bitboard_exact.cpp`、`bitboard_exact::solve_root`）で求める（#207）。`solve_exact_root()` の値・ノード上限の意味は配列版と同じで、配列版は `solve_exact_root_reference()` として参照実装に残す。ビットボード版は、合法手生成と反転をビット演算で行い、PVS・相手の合法手数による並べ替え（置換表の最善手を先頭）・D4 対称の代表形を鍵にした置換表（2^10〜2^22 件、上限はノード数から決まる）を使う。
+- 一辺 8 以下の盤（4・6・8）は、ビットボード版の完全読み（`src/kadoka_othello/bitboard_exact.cpp`、`bitboard_exact::solve_root`）で求める（#207）。`solve_exact_root()` の値・ノード上限の意味は配列版と同じで、配列版は `solve_exact_root_reference()` として参照実装に残す。一辺 8 以下の呼び出しは `standard_exact::BitboardExactSolver` 経由に切り替え済みで、根が pass・終局の局面だけは従来どおり探索せず完了扱いで返す（`doc/exact-solver.md`、#382）。ビットボード版は、合法手生成と反転をビット演算で行い、PVS・相手の合法手数による並べ替え（置換表の最善手を先頭）・D4 対称の代表形を鍵にした置換表（2^10〜2^22 件、上限はノード数から決まる）を使う。
 - 照合: 4x4・6x6・8x8 の固定 seed 局面（残り空き 4〜16）で、ビットボード版と配列版の全合法手の石差が一致する（`kadoka_bitboard_exact_tests`）。6x6 の残り 6 では素朴な全探索とも一致する。CTest は中盤（6x6、残り空き 16）の照合までとし、初期局面は含めない。
 - 6x6 初期局面（残り空き 32、先手番）の既知値（後手の勝ち、石差 -4）の照合は未達である。CTest の外で `kadoka_bitboard_exact_tool`（引数: 盤の一辺、ノード上限）により実測する。実測（Release、1 ノードあたり約 0.6 μs）:
 
