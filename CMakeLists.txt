@@ -105,6 +105,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/pgn_import.cpp
     src/kadoka_othello/holdout_eval.cpp
     src/kadoka_othello/bitboard_exact.cpp
+    src/kadoka_othello/exact_solver.cpp
     src/kadoka_othello/strong_search.cpp
     src/misere/features.cpp
     src/misere/selfplay.cpp
@@ -1128,6 +1129,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_bitboard_exact_tests
         COMMAND kadoka_bitboard_exact_tests
+    )
+
+    add_executable(kadoka_exact_solver_tests
+        src/tests/exact_solver_tests.cpp
+    )
+
+    target_link_libraries(kadoka_exact_solver_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_exact_solver_tests
+        COMMAND kadoka_exact_solver_tests
     )
 
     add_executable(kadoka_random_ai_tests
