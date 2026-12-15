@@ -50,6 +50,9 @@ Evaluate 探索、Pure/Selective MC、Kadoka Best の台帳、外部バックエ
   - `SearchOptions::node_budget = 0` は無制限です（従来どおり）。`SearchBudget::max_nodes` に渡さず `nullopt` にします。
   - `SearchOptions::time_budget = 0` は無制限です。期限を作らず `nullopt` にします。即時停止にはしません。
 - 期限の判定間隔（256 ノードごと）は変えません。
+- 期限の判定は `SearchDeadline::is_expired(now)` を使います（#385）。境界では `now >= deadline` で期限切れとします。従来の厳密な「より後」判定から変わり、ちょうど期限の時刻でも停止します。
+- 影響: misère は教師経路（`strong_search` / `holdout_eval`）にも記録経路にも属しません。このため既存の記録や教師データは変わりません。
+- 未配線（対象外として明示）: relabel の経過時間上限と、外部 AI の期限ループは、まだ `SearchDeadline` に配線していません。別の作業単位で扱います。
 
 ### 対象外（参照用の教師経路）
 
@@ -61,9 +64,12 @@ Evaluate 探索、Pure/Selective MC、Kadoka Best の台帳、外部バックエ
 - [x] fake clock（時刻を引数で渡す判定関数で代替）
 - [ ] Evaluate search（misère 探索は `CompletionStatus` を報告済み。Evaluate 本体は未適用）
 - [ ] Pure/Selective MC
+- [ ] relabel の経過時間上限を `SearchDeadline` に配線（未配線・対象外として明示）
+- [ ] 外部 AI の期限ループを `SearchDeadline` に配線（未配線・対象外として明示）
 - [ ] Kadoka Best ledger
 - [ ] external backend conversion
 - [x] boundary/zero budget tests
+- [x] misère の期限判定を `SearchDeadline::is_expired`（>= 判定）へ配線（#385）
 
 Evaluate 探索・MC・Kadoka Best 台帳・外部バックエンドへの適用は、それぞれの Issue（#412, #419, #427, #452）で行う。
 

@@ -446,6 +446,16 @@ void test_completion_status_reports_stop_reason() {
     KADOKA_REQUIRE(!unbounded.timed_out);
 }
 
+// 期限に到達した探索は Deadline で止まり、Complete として扱わない（SearchDeadline::is_expired を使う）
+// 1ms では深さ 8 の探索は完了しない想定で、256 ノードごとの判定で期限切れになる
+void test_deadline_reached_search_reports_deadline() {
+    const Board board(8);
+    const SearchResult timed = search_best_move(board, Player::Black, SearchOptions{8, 0, std::chrono::milliseconds(1)}, handcrafted_leaf);
+    KADOKA_REQUIRE(timed.status == CompletionStatus::Deadline);
+    KADOKA_REQUIRE(timed.timed_out);
+    KADOKA_REQUIRE(timed.best_move.has_value());
+}
+
 // #325: 基準方策の石数基準は、自分の石を大きく増やす手を避ける
 void test_disc_only_baseline_avoids_large_flip() {
     // 黒 (3,0) と白 (3,1..4) の列で (3,5) に打つと 4 枚返る。黒 (5,5) と白 (6,6) で (7,7) に打つと 1 枚返る
@@ -522,6 +532,7 @@ int main() {
         test_alpha_beta_matches_naive_minimax();
         test_node_budget_bounds_search();
         test_completion_status_reports_stop_reason();
+        test_deadline_reached_search_reports_deadline();
         test_disc_only_baseline_avoids_large_flip();
         test_gate_match_color_swap_counts();
         test_strength_gate_requirements();

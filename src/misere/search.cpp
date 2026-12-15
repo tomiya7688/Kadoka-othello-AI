@@ -72,7 +72,7 @@ bool count_node(SearchContext& ctx) {
     if (ctx.options.node_budget != 0 && ctx.nodes > ctx.options.node_budget) {
         ctx.stopped = true;
     } else if (ctx.has_deadline && (ctx.nodes & 255U) == 0 &&
-               std::chrono::steady_clock::now() > ctx.deadline) {
+               SearchDeadline{ctx.deadline, false}.is_expired(std::chrono::steady_clock::now())) {
         ctx.stopped = true;
     }
     return ctx.stopped;
