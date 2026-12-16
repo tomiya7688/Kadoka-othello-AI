@@ -183,6 +183,8 @@ CandidateとHall of Fameを組み合わせる。
 - `time_profile` は Registry の行に任意項目として保存する。未指定の行には項目を書かず、読み込み時は空として扱う。
 - 対局の `time_profile_fingerprint` は呼び出し側の `LeagueRunConfig.time_profile` から作るため、pairing の時間制御と実行時の設定が一致するかは呼び出し側の責任である。
 
+リーグでの時間制御の強制: リーグの対局は、各参加者のマニフェストの `time_control` を、その参加者だけに適用して実行します（[対局の時間制御](match-time-control.md)）。超過は `loss` なら時間切れの負け、`auto_move` なら自動の手になります。`time_control` が無い参加者は従来どおり無制限で、結果・記録・参加者 ID は変わりません。`time_profile` のラベルと pool の決め方は変えません。ラベルと強制される時間制御が一致するかの検査は未実装です。
+
 Rating の単位（#195 で実装）: `RatingPoolKey` に任意項目 `time_profile` を加えました。時間制御が違う参加者の Rating は、別の pool（key）に入ります。pool の決め方と文字列は [RatingPool](#ratingpool) を参照してください。参加者 ID は変えていないため、registry の既存の行と ID はそのまま使えます。CLI から `time_profile` を指定する口は未追加です。
 
 ## 色交換

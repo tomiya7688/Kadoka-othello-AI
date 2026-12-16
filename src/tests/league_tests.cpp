@@ -1,9 +1,12 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <memory>
+#include <optional>
 #include <exception>
 #include <set>
 #include <sstream>
@@ -20,6 +23,7 @@
 #include "kadoka_othello/league_regression.hpp"
 #include "kadoka_othello/league_registry.hpp"
 #include "kadoka_othello/league_scheduler.hpp"
+#include "kadoka_othello/time_control.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -1962,6 +1966,60 @@ void test_rating_pools_are_separated_and_migration_is_explicit() {
     require_explicit_pool_migration(standard, standard, false);
 }
 
+/*
+{
+  "責務": { "test_league_enforces_manifest_time_control": "リーグの対局で、マニフェストの time_control が対局者ごとに強制されることを確かめる" },
+  "処理": [
+    "読むたびに100ミリ秒進む fake clock を使い、一手時間制 50ms・超過で負けの time_control を片方の参加者だけに付ける",
+    "時間制御を付けた参加者は、黒でも白でも時間切れの負けになることを確かめる",
+    "時間制御を付けない参加者は超過せず、時間制御なしの対局は従来どおり結果が決まることを確かめる"
+  ],
+  "引数": { "manifest_path": "テスト用 manifest の場所" }
+}
+*/
+void test_league_enforces_manifest_time_control(const std::string& manifest_path) {
+    LeagueParticipantConfig first_config;
+    first_config.manifest_path = manifest_path;
+    first_config.board_size = 6;
+    first_config.seed = 8101;
+    first_config.config_hash = "timed";
+    LeagueParticipantConfig second_config = first_config;
+    second_config.seed = 8102;
+    second_config.config_hash = "untimed";
+    LeagueParticipant timed = load_league_participant(first_config);
+    const LeagueParticipant untimed = load_league_participant(second_config);
+    // マニフェストに time_control が無い間は、時計を注入しても結果は変わらない
+    const auto ticks = std::make_shared<std::int64_t>(0);
+    LeagueRunConfig run_config;
+    run_config.games_per_color = 1;
+    run_config.seed = 4321;
+    run_config.clock = [ticks]() {
+        *ticks += 100;
+        return SearchDeadline::Clock::time_point(std::chrono::milliseconds(*ticks));
+    };
+    const LeagueRunResult baseline = run_round_robin_league(
+        std::vector<LeagueParticipant>{timed, untimed}, run_config);
+    KADOKA_REQUIRE(baseline.games.size() == 2);
+    KADOKA_REQUIRE(*ticks == 0);
+    for (const LeagueGameRecord& game : baseline.games) {
+        KADOKA_REQUIRE(game.metrics.timeouts == 0);
+    }
+
+    timed.manifest.time_control = make_time_control(50, std::nullopt, TimeoutPolicy::Loss);
+    const LeagueRunResult result = run_round_robin_league(
+        std::vector<LeagueParticipant>{timed, untimed}, run_config);
+    KADOKA_REQUIRE(result.games.size() == 2);
+    KADOKA_REQUIRE(*ticks > 0);
+    for (const LeagueGameRecord& game : result.games) {
+        // 時間制御を付けた側だけが時間切れで負ける
+        KADOKA_REQUIRE(game.metrics.timeouts == 1);
+        const bool timed_is_black = game.black_participant_id == timed.participant_id;
+        KADOKA_REQUIRE(
+            game.outcome ==
+            (timed_is_black ? LeagueGameOutcome::WhiteWin : LeagueGameOutcome::BlackWin));
+    }
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 2);
     const std::string manifest_path = argv[1];
@@ -1984,5 +2042,6 @@ int main(int argc, char** argv) {
     test_league_metrics_detail();
     test_league_metrics_end_to_end(manifest_path);
     test_champion_hall_of_fame_regression(manifest_path);
+    test_league_enforces_manifest_time_control(manifest_path);
     return 0;
 }

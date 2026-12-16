@@ -501,7 +501,8 @@ void require_league_compatibility(
     "outputs": "出力先"
   },
   "戻り値": { "LeagueGameRecord": "対局の記録" },
-  "エラー": { "invalid_argument": "盤面、または時間制御が黒と白で違う時。対局の前に拒否する（#195）" }
+  "エラー": { "invalid_argument": "盤面、または時間制御が黒と白で違う時。対局の前に拒否する（#195）" },
+  "補足": ["各対局者のマニフェストの time_control をその対局者だけに適用する。無い参加者は従来どおり無制限"]
 }
 */
 LeagueGameRecord run_league_game(
@@ -542,6 +543,11 @@ LeagueGameRecord run_league_game(
     headless.collect_metrics = config.collect_metrics;
     // リーグでは、再試行の上限を超えた参加者は投了扱いにして、リーグ全体は続ける
     headless.forfeit_on_retry_limit = true;
+    // 各対局者のマニフェストの time_control を、その対局者だけに適用する。
+    // リーグには CLI の時間制御の指定が無いので、マニフェストだけを使う（time_profile のラベルとは別の仕組み）
+    apply_manifest_time_controls(
+        headless, false, black.manifest.time_control, white.manifest.time_control);
+    headless.clock = config.clock;
     const std::string game_id = generate_game_ulid();
     headless.record_game_id = game_id;
 
