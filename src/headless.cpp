@@ -162,6 +162,32 @@ bool try_apply_decision(Game& game, const AIDecision& decision) {
 
 /*
 {
+  "責務": { "apply_timeout_verdict": "時間の判定結果を対局に適用する。auto_move は盤のマス順で最小の合法手を打つ（#454）" },
+  "引数": { "game": "適用先の対局", "verdict": "judge_decision_time の結果" },
+  "戻り値": "適用結果",
+  "副作用": "auto_move の時だけ game を進める",
+  "エラー": "std::logic_error（auto_move で手もパスも適用できない時）"
+}
+*/
+TimeoutOutcome apply_timeout_verdict(Game& game, const TimeoutVerdict& verdict) {
+    if (!verdict.exceeded) return TimeoutOutcome::NotExceeded;
+    if (verdict.policy == TimeoutPolicy::Loss) return TimeoutOutcome::Forfeit;
+
+    const std::vector<Position> moves = game.legal_moves();
+    if (moves.empty()) {
+        if (game.can_pass() && game.pass()) return TimeoutOutcome::AutoPassed;
+        throw std::logic_error("auto_move could not pass");
+    }
+    // 盤のマス順（行、次に列）で最も小さい手。合法手の列挙順に依存しない
+    const Position chosen = *std::min_element(moves.begin(), moves.end(), [](Position a, Position b) {
+        return a.row != b.row ? a.row < b.row : a.col < b.col;
+    });
+    if (!game.play(chosen)) throw std::logic_error("auto_move could not play");
+    return TimeoutOutcome::AutoMoved;
+}
+
+/*
+{
   "責務": { "is_terminal_ai_failure": "判断種別が AI の失敗（時間切れ・異常終了・中断）かを調べる。失敗は再試行せず、その手番の側の投了にする（#194）" },
   "引数": { "kind": "AI の判断種別" },
   "戻り値": { "bool": "Timeout・Error・Cancelled の時は true。Move・Pass は false" }
@@ -255,6 +281,13 @@ HeadlessSummary run_games(
         const char* forfeit_reason = kAuxReasonInvalidAttemptLimit;
         // AI の失敗で終えた時に、その種別を集計へ数えるための判断種別
         std::optional<AIDecisionKind> ai_failure;
+        // 持ち時間制の対局者ごとの残り（ミリ秒）。無制限・一手時間制では使わない
+        std::uint64_t bank_black = config.time_control.bank_ms;
+        std::uint64_t bank_white = config.time_control.bank_ms;
+        const bool timed = config.time_control.mode != TimeControlMode::Unlimited;
+        const auto now_fn = [&config]() {
+            return config.clock ? config.clock() : SearchDeadline::Clock::now();
+        };
         while (game.status() == GameStatus::Playing) {
             if (game.can_pass()) {
                 if (!game.pass()) {
@@ -263,7 +296,15 @@ HeadlessSummary run_games(
                 continue;
             }
 
-            const AIInput input{&game.board(), game.current_player(), {}, game.ruleset()};
+            AIInput input{&game.board(), game.current_player(), {}, game.ruleset()};
+            const Player mover = game.current_player();
+            std::uint64_t& bank = mover == Player::Black ? bank_black : bank_white;
+            // 手番の開始時刻。無制限では時計を読まない（従来と同じ動作）
+            const std::uint64_t turn_bank = bank;  // 再試行でも手番開始時の残りから判定する
+            const auto turn_started = timed ? now_fn() : SearchDeadline::Clock::time_point{};
+            if (timed) {
+                input.time_control = make_time_snapshot(config.time_control, bank, turn_started);
+            }
             const AIPackage current = package_for_player(
                 game.current_player(),
                 black,
@@ -276,6 +317,26 @@ HeadlessSummary run_games(
                  ++attempt) {
                 const AIOutput output = invoke_with_optional_timing(config, summary, game.current_player(), current,
                                                                     input, count_discs(game.board()));
+                // 時間制御（#454）。決定にかかった時間が超過なら、判断結果は使わず方針で処理する
+                if (timed) {
+                    const TimeoutVerdict verdict =
+                        judge_decision_time(config.time_control, turn_bank, turn_started, now_fn());
+                    if (verdict.bank_remaining_ms) bank = *verdict.bank_remaining_ms;
+                    const TimeoutOutcome outcome = apply_timeout_verdict(game, verdict);
+                    if (outcome == TimeoutOutcome::Forfeit) {
+                        // 既存の時間切れの記録（ai_decision の Timeout）を使う
+                        const AIDecision timeout_decision = decision_timeout();
+                        if (recorder) {
+                            recorder->record_ai_decision(game.ply(), mover, timeout_decision);
+                        }
+                        ai_failure = AIDecisionKind::Timeout;
+                        break;
+                    }
+                    if (outcome != TimeoutOutcome::NotExceeded) {
+                        played = true;
+                        break;
+                    }
+                }
                 // 判断結果で適用する（Move は手、Pass は合法手が無い時のみ）
                 if (try_apply_decision(game, output.decision)) {
                     played = true;

@@ -12,7 +12,7 @@
 - **負け（loss）**: 超過した側を時間切れで負けにします。
 - **自動で進める（auto_move）**: 超過した手を Core が決めた合法手で打ち切り、対局を続けます。
 
-実装の状況: Core の `TimeControl`・判定関数・`AIInput` のスナップショット・外部 AI ラッパーの期限配線までを実装済みです。対局の進行への組み込み（`loss` / `auto_move` の処理）と記録の変更は次の単位です。
+実装の状況: Core の `TimeControl`・判定関数・`AIInput` のスナップショット・外部 AI ラッパーの期限配線までを実装済みです。対局の進行（Headless）への組み込み（`loss` / `auto_move` の処理と持ち時間の消費）も実装済みです。記録の形式の変更は未実施です。
 
 時間の計測は Runtime（実行プロセス）の monotonic clock で行います。超過の判定と結果の意味は Core が決めます。これは #443 の「timeout は Runtime 責務で Core の意味を変えない」という既存の方針を、時間の意味だけ Core へ広げる変更です。
 
@@ -61,8 +61,18 @@
 - `AIInput`（`CoreStateView`）に任意の `time_control`（`TimeControlSnapshot`: 方式、`remaining_ms`、`decision_deadline`、`on_timeout`）を追加しました。空は従来どおりです。monotonic clock の時刻を含むため JSON へは書きません。`make_time_snapshot` で作り、`search_deadline_from_snapshot` で `SearchDeadline` に変換します。
 - 外部 AI のラッパー（`ExternalAIEngine::think`）は、`AIInput` の期限を `think_with_deadline` へ渡します。`AIInput` に期限が無い時（無制限）は、期限なしの `SearchDeadline` を `think_with_deadline` へ渡します。従来の `think` ではなくこちらを選んだ理由は、V2 では期限なしの時に `response_timeout`（`timeout_ms`）がそのまま応答待ちの上限になり、V1 は従来の経路になるため、既存の挙動と既存テストが変わらないからです。これで案B（`timeout_ms` を今から数える暫定）は置き換え済みで、`timeout_ms` は通信上の上限としてだけ残ります。
 
+### 実装した形（対局の進行）
+
+- `HeadlessConfig` に `time_control`（既定は無制限）と注入できる `clock`（空なら steady_clock）を追加しました。無制限では時計を読まず `AIInput::time_control` も空のままで、従来と結果・記録は同じです。
+- 超過の適用は純粋関数 `apply_timeout_verdict(game, verdict)` です。`loss` は対局に触れず `Forfeit` を返し、`auto_move` は合法手のうち盤のマス順（行、次に列）で最小の手を打ちます。合法手が無ければパスします（ただし対局ループはパスの局面で AI を呼ばないので、実際には通常パスが先に処理されます）。
+- 判定は AI の1回の判断ごとに、手番開始時刻から `judge_decision_time` で行います。超過した判断結果は使いません。不正な手の再試行も同じ手番開始時刻と手番開始時の残りから判定するため、二重に引きません。
+- 持ち時間は対局者ごとに保持し、その手番の判定結果の残りで更新します。相手の手番では減りません。使い切った次の手番は経過 0 でも超過です。
+- `loss` の記録は、既存の `ai_decision` の `timeout`（`ai_timeout`）と投了（`forfeit`）です。集計では `timeouts` と `forfeits` に数えます。
+- `auto_move` で打った手は、記録上は通常の手と同じで区別できません（下の未決事項）。
+
 ## 未決事項
 
+- **自動の手の印**: 現在、`auto_move` の手は `game-record-v1` 上で通常の手と区別できません。区別するには任意の項目を足す必要があり、スキーマの版は上げずに別の単位で決めます。
 - **記録の形式**: 時間制御の設定と、自動で進めた手の印を、`game-record-v1` にどう足すか。安全側の既定は「既存のフィールドを変えず、任意の項目を足す」です。スキーマの版は上げません。実装の単位で決めます。
 - **リーグでの扱い**: 持ち時間制の対局を、リーグの時間合わせ（#385 の League 項目）にどう入れるか。
 - **内蔵 AI への適用**: 内蔵 AI の探索は `SearchDeadline` を既に持つ部分があります（`pessimistic_search`、`misere`）。どの AI から配線するかは、方式ごとに別の単位で決めます。
@@ -71,6 +81,6 @@
 
 1. （実装済み）Core: `TimeControl`（方式・上限・超過時の扱い）と、超過の判定関数（fake clock で試せる形）。
 2. （実装済み）`AIInput` に時間制御のスナップショットを追加し、`IAIEngine` が決定期限を受け取れるようにする。
-3. （次の単位）対局の進行側で、方式ごとに残り持ち時間を消費し、超過を `loss` か `auto_move` で処理する。
+3. （実装済み: Headless）対局の進行側で、方式ごとに残り持ち時間を消費し、超過を `loss` か `auto_move` で処理する。
 4. （実装済み）外部 AI のラッパーは、`AIInput` の決定期限を使う（案B の暫定を置き換える）。
-5. テスト（判定関数・スナップショットは `time_control_tests` で実装済み。進行側は次の単位）: 一手時間制と持ち時間制の境界、`loss` と `auto_move` の結果、自動の手が決定的であること、パスの局面、無制限。
+5. テスト（判定関数・スナップショットは `time_control_tests` で実装済み。進行側は `headless_time_control_tests`）: 一手時間制と持ち時間制の境界、`loss` と `auto_move` の結果、自動の手が決定的であること、パスの局面、無制限。

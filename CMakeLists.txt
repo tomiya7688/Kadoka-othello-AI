@@ -1367,6 +1367,20 @@ if(BUILD_TESTING)
         COMMAND kadoka_time_control_tests
     )
 
+    add_executable(kadoka_headless_time_control_tests
+        src/tests/headless_time_control_tests.cpp
+    )
+
+    target_link_libraries(kadoka_headless_time_control_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_headless_time_control_tests
+        COMMAND kadoka_headless_time_control_tests
+    )
+
     add_executable(kadoka_misere_variant_tests
         src/tests/misere_variant_tests.cpp
     )

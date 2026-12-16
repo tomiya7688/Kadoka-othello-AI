@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <string>
 #include <vector>
@@ -10,6 +11,7 @@
 #include "kadoka_othello/ai_decision.hpp"
 #include "kadoka_othello/game.hpp"
 #include "kadoka_othello/state.hpp"
+#include "kadoka_othello/time_control.hpp"
 
 namespace kadoka::othello {
 
@@ -31,6 +33,36 @@ namespace kadoka::othello {
 */
 bool try_apply_decision(Game& game, const AIDecision& decision);
 
+/*
+{
+  "責務": { "TimeoutOutcome": "超過の適用結果を表す" },
+  "処理": [
+    "NotExceeded は超過していないので何もしない",
+    "Forfeit は loss の扱いで、超過した側を時間切れ負けにする（対局には何も適用しない）",
+    "AutoMoved は auto_move で、盤のマス順で最も小さい合法手を打った",
+    "AutoPassed は auto_move だが合法手が無く、従来どおりパスした"
+  ]
+}
+*/
+enum class TimeoutOutcome : std::uint8_t { NotExceeded, Forfeit, AutoMoved, AutoPassed };
+
+/*
+{
+  "責務": { "apply_timeout_verdict": "時間の判定結果を対局に適用する。時計は使わない純粋な処理（#454）" },
+  "処理": [
+    "超過していなければ何もしない",
+    "loss は対局に触れず Forfeit を返す",
+    "auto_move は合法手のうち盤のマス順（行、次に列）で最も小さい手を打つ。乱数は使わない",
+    "合法手が無ければパスできる時にパスする"
+  ],
+  "引数": { "game": "適用先の対局", "verdict": "judge_decision_time の結果" },
+  "戻り値": "適用結果",
+  "副作用": "auto_move の時だけ game を進める",
+  "エラー": "std::logic_error（auto_move で手もパスも適用できない時）"
+}
+*/
+TimeoutOutcome apply_timeout_verdict(Game& game, const TimeoutVerdict& verdict);
+
 struct HeadlessConfig {
     std::size_t board_size{8};
     std::size_t games{1};
@@ -42,6 +74,12 @@ struct HeadlessConfig {
     // 再試行の上限を超えた時の扱い。false なら例外で止める。true なら、
     // その手番の側が負けた（投了扱い）として対局を終え、次の対局へ進む。
     bool forfeit_on_retry_limit{false};
+
+    // 対局の時間制御（#454）。既定は無制限で、従来と同じ結果・記録になる
+    TimeControl time_control{};
+
+    // 時間制御の時計。空なら monotonic clock（steady_clock）を使う。テストで fake clock を注入する
+    std::function<SearchDeadline::Clock::time_point()> clock;
 
     // Optional explicit ID for a single-game Game Record. Empty means the
     // recorder generates a ULID.
