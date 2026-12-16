@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
                 return 2;
             }
         } else {
-            const std::string default_random_manifest = "src/packages/random/manifest.json";
+            const std::string default_random_manifest = "official/packages/random/manifest.json";
             if (black_manifest_path.empty()) black_manifest_path = default_random_manifest;
             if (white_manifest_path.empty()) white_manifest_path = default_random_manifest;
 

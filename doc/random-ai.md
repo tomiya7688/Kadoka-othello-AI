@@ -68,7 +68,7 @@ Random AI は他の character AI の比較基準（control）なので、strateg
 
 ### 未完了（保留）
 
-- League の baseline 登録（完了）: 6 盤面・seed 9301 で `registry-add`（role `standard`、checkpoint `random-control-0.1.0`、manifest `src/packages/random/manifest.json`）を行い、participant `kadoka.random@0.1.0:b6:s9301:h7d30aacfffa87f59` を得た。
-  - 同じ registry に比較相手（`src/packages/obake_kadoka/manifest.json`）を登録し、`registry-run round_robin 6 2 9301` で自己対局 4 局を行った。`registry-check` は両方を利用可能と判定した。
+- League の baseline 登録（完了）: 6 盤面・seed 9301 で `registry-add`（role `standard`、checkpoint `random-control-0.1.0`、manifest `official/packages/random/manifest.json`）を行い、participant `kadoka.random@0.1.0:b6:s9301:h7d30aacfffa87f59` を得た。
+  - 同じ registry に比較相手（`official/packages/obake_kadoka/manifest.json`）を登録し、`registry-run round_robin 6 2 9301` で自己対局 4 局を行った。`registry-check` は両方を利用可能と判定した。
   - registry と対局記録は一時ディレクトリに残し、リポジトリへはコミットしない（データは置かない）。
-  - 手順: `kadoka_ai_league registry-add <registry.jsonl> standard 6 9301 - random-control-0.1.0 src/packages/random/manifest.json`。
+  - 手順: `kadoka_ai_league registry-add <registry.jsonl> standard 6 9301 - random-control-0.1.0 official/packages/random/manifest.json`。

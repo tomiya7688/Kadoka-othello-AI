@@ -247,7 +247,7 @@ nativeは同値な `CoreStateView` を使い、external/scriptはcanonical JSON�
 ## Obake Kadoka例
 
 ```text
-src/packages/obake_kadoka/
+official/packages/obake_kadoka/
   manifest.json
   metadata.json
   model.json

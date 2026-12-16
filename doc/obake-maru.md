@@ -3,7 +3,7 @@
 ## Package
 
 ```text
-src/packages/obake_maru/
+official/packages/obake_maru/
   manifest.json
   metadata.json
   model.json
@@ -89,7 +89,7 @@ seed 77 の 8x8 trace（40 手）、seed 2026 の 300 回の異なるマス数�
 
 `inspect` の診断にも `attempt_count`・`rejected_count`・`rejected_retry_count`・`distinct_squares`・`diversity` と `role`（`weak_character`）を出す。
 
-役割は `src/packages/obake_maru/metadata.json` の `character` に書く。role は `weak_character`、band gate は `random_neighborhood_below_kadoka`（[character-band-gate.md](character-band-gate.md)）、参照 AI は `kadoka.random` と `kadoka.obake_kadoka`、`legal_moves_used` は `false` とする。
+役割は `official/packages/obake_maru/metadata.json` の `character` に書く。role は `weak_character`、band gate は `random_neighborhood_below_kadoka`（[character-band-gate.md](character-band-gate.md)）、参照 AI は `kadoka.random` と `kadoka.obake_kadoka`、`legal_moves_used` は `false` とする。
 
 participant の同一性は League が manifest と metadata の内容から作る（[ai-league.md](ai-league.md) の participant identity）。テストは両ファイルの fingerprint が形式どおりに作れることだけを確かめる。
 
@@ -97,5 +97,5 @@ participant の同一性は League が manifest と metadata の内容から作�
 
 ### 未完了（保留）
 
-- League identity（完了）: 6 盤面・seed 9401 で `registry-add`（role `standard`、checkpoint `obake-maru-0`、manifest `src/packages/obake_maru/manifest.json`）を行い、participant `kadoka.obake_maru@0.1.0:b6:s9401:h1b4facf20f16b48b` を得た。同じ registry に `obake_kadoka`（seed 9402）と `random`（seed 9403）を登録し、`registry-run round_robin 6 2 9401` で自己対局 12 局を行った。`registry-check` は 3 件すべて利用可能と判定した。registry と対局記録はリポジトリへ入れない。
+- League identity（完了）: 6 盤面・seed 9401 で `registry-add`（role `standard`、checkpoint `obake-maru-0`、manifest `official/packages/obake_maru/manifest.json`）を行い、participant `kadoka.obake_maru@0.1.0:b6:s9401:h1b4facf20f16b48b` を得た。同じ registry に `obake_kadoka`（seed 9402）と `random`（seed 9403）を登録し、`registry-run round_robin 6 2 9401` で自己対局 12 局を行った。`registry-check` は 3 件すべて利用可能と判定した。registry と対局記録はリポジトリへ入れない。
 - League の対局記録へ telemetry を書き出すことは、この単位の範囲外（保留）。

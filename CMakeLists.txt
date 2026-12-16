@@ -1033,22 +1033,22 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_slime_league_add_random
         COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
-            standard 6 9201 - random-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+            standard 6 9201 - random-v1 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
     )
     add_test(
         NAME kadoka_slime_league_add_maru
         COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
-            standard 6 9202 - maru-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            standard 6 9202 - maru-v1 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_maru/manifest.json"
     )
     add_test(
         NAME kadoka_slime_league_add_kadoka
         COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
-            standard 6 9203 - kadoka-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+            standard 6 9203 - kadoka-v1 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/manifest.json"
     )
     add_test(
         NAME kadoka_slime_league_add_slime
         COMMAND kadoka_ai_league registry-add "${kadoka_slime_league_registry}"
-            standard 6 9204 - slime-v1 "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/slime/manifest.json"
+            standard 6 9204 - slime-v1 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/slime/manifest.json"
     )
     add_test(
         NAME kadoka_slime_league_run
@@ -1504,7 +1504,7 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_othello_league_tests
         COMMAND kadoka_othello_league_tests
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
     )
 
     add_test(
@@ -1515,8 +1515,8 @@ if(BUILD_TESTING)
             4242
             "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_games.jsonl"
             "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/league_positions.jsonl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/manifest.json"
     )
 
     # 集計の成果物（#196）は、同じ game log から同じバイト列になることを確かめる
@@ -1563,7 +1563,7 @@ if(BUILD_TESTING)
             9001
             champion-v1
             -
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
     )
 
     add_test(
@@ -1576,7 +1576,7 @@ if(BUILD_TESTING)
             9002
             candidate-v2
             -
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
     )
 
     add_test(
@@ -1638,7 +1638,7 @@ if(BUILD_TESTING)
             9301
             champion-r
             current-champion
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
     )
     add_test(
         NAME kadoka_league_regression_add_hall_of_fame
@@ -1650,7 +1650,7 @@ if(BUILD_TESTING)
             9302
             hof-r
             previous-champion
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/manifest.json"
     )
     add_test(
         NAME kadoka_league_regression_check
@@ -1705,7 +1705,7 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_league_regression_missing_stage
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka"
             "${kadoka_regression_missing_package}"
     )
     add_test(
@@ -1815,8 +1815,8 @@ if(BUILD_TESTING)
             6
             "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/obake_6x6.jsonl"
             6001
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
     )
 
     add_test(
@@ -1826,8 +1826,8 @@ if(BUILD_TESTING)
             8
             "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/obake_8x8.jsonl"
             8001
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_maru/manifest.json"
     )
 
     # 10x10 の内部用途（ベンチマーク）の対局。random は 10x10 のプレイヤーに選べないため、役割を benchmark にする（#311）
@@ -1838,8 +1838,8 @@ if(BUILD_TESTING)
             10
             "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/obake_10x10.jsonl"
             10001
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_maru/manifest.json"
             -
             -
             benchmark
@@ -1853,8 +1853,8 @@ if(BUILD_TESTING)
             10
             "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/obake_10x10_player.jsonl"
             10002
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_maru/manifest.json"
             -
             -
             player
@@ -1868,8 +1868,8 @@ if(BUILD_TESTING)
             10
             "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/random_10x10_player_reject.jsonl"
             10003
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_maru/manifest.json"
             -
             -
             player
@@ -1890,14 +1890,14 @@ if(BUILD_TESTING)
             NAME kadoka_obake_kadoka_creator_inspect_smoke
             COMMAND kadoka_othello_ai_creator
                 analyze
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/manifest.json"
         )
 
         add_test(
             NAME kadoka_obake_maru_creator_inspect_smoke
             COMMAND kadoka_othello_ai_creator
                 analyze
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_maru/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_maru/manifest.json"
         )
 
         add_executable(kadoka_dataset_pool_tests
@@ -2188,8 +2188,8 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_relabel_tests
             COMMAND kadoka_relabel_tests
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/manifest.json"
         )
 
         add_test(
@@ -2207,7 +2207,7 @@ if(BUILD_TESTING)
                 all
                 8
                 12345
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json,1700,60,777,smoke"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json,1700,60,777,smoke"
         )
 
         # 中断再開の E2E（#209）: 1回目で checkpoint を作り、2回目は同じ checkpoint で再開する。
@@ -2231,7 +2231,7 @@ if(BUILD_TESTING)
                 ${kadoka_relabel_ckpt_inputs}
                 "${kadoka_relabel_ckpt_dir}/first.jsonl"
                 sample-raw 1 1 1000 10000 all 8 12345
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json,1700,60,777,smoke"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json,1700,60,777,smoke"
                 --checkpoint=${kadoka_relabel_ckpt_dir}/checkpoint.json
         )
         add_test(
@@ -2240,7 +2240,7 @@ if(BUILD_TESTING)
                 ${kadoka_relabel_ckpt_inputs}
                 "${kadoka_relabel_ckpt_dir}/resumed.jsonl"
                 sample-raw 1 1 1000 10000 all 8 12345
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json,1700,60,777,smoke"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json,1700,60,777,smoke"
                 --checkpoint=${kadoka_relabel_ckpt_dir}/checkpoint.json
         )
         add_test(
@@ -2266,8 +2266,8 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/game_aux.jsonl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/confidence.jsonl"
                 "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_resume_engine_results"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/manifest.json"
         )
 
         # 計画（teacher_plan）つきの中断再開（#205）: 計画つきの run を途中で止め、同じ checkpoint で再開した記録が
@@ -2281,8 +2281,8 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/game_aux.jsonl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/samples/relabel/confidence.jsonl"
                 "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_teacher_plan_resume"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/manifest.json"
                 "--teacher-plan=T2"
         )
 
@@ -2292,7 +2292,7 @@ if(BUILD_TESTING)
             COMMAND ${Python3_EXECUTABLE} -I
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/relabel_bounded_memory_check.py"
                 $<TARGET_FILE:kadoka_relabel_tool>
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/random/manifest.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
                 "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_bounded_memory"
         )
 
@@ -2315,7 +2315,7 @@ if(BUILD_TESTING)
             NAME kadoka_dataset_tool_attach_recipe
             COMMAND kadoka_dataset_tool
                 attach-recipe
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/packages/obake_kadoka/metadata.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_kadoka/metadata.json"
                 "${CMAKE_CURRENT_SOURCE_DIR}/samples/dataset_pool/recipe.json"
                 "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/dataset_recipe_metadata.json"
         )

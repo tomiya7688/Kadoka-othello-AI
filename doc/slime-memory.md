@@ -25,7 +25,7 @@
 - 実装は `kadoka_othello_runtime`（Core）に置く。Creator 側からは依存しない（`doc/runtime-creator-boundary.md`）。
 - 対象ファイル: `src/kadoka_othello/slime_memory.{hpp,cpp}`（記憶表・配置・保存・検査・メトリクス）、`slime_recall.{hpp,cpp}`（想起時間・局面の想起・フォールバック）、`slime_experience.{hpp,cpp}`（棋譜の取り込み）、`slime_ai.{hpp,cpp}`（スライムAI の実体）。
 - テスト: `src/tests/slime_memory_tests.cpp`（CTest 名 `kadoka_slime_memory_tests`）。
-- 計測: `src/tools/slime_selfplay_main.cpp`（`kadoka_slime_selfplay`）。League の参加者: `src/packages/slime/manifest.json`（id `kadoka.slime`）。強さ帯の判定: `tools/check_slime_band.py`。
+- 計測: `src/tools/slime_selfplay_main.cpp`（`kadoka_slime_selfplay`）。League の参加者: `official/packages/slime/manifest.json`（id `kadoka.slime`）。強さ帯の判定: `tools/check_slime_band.py`。
 
 ### 用語
 
@@ -127,7 +127,7 @@
 
 #### League の強さ artifact
 
-- 参加者: `kadoka.slime`（`src/packages/slime/manifest.json`）。`SlimeAI` は対局ごとに記憶表（256 魔素）を作る。1手は、想起（当たれば想起時間の最も短い候補）→ 外れなら合法手から乱数で1手（弱いフォールバック）→ 選んだ手を Self の経験として記憶、の順で決める。記憶は対局の間で持ち越さない（#444: ClosureAIEngineFactory は読み取り専用の資源だけを捕捉する）。
+- 参加者: `kadoka.slime`（`official/packages/slime/manifest.json`）。`SlimeAI` は対局ごとに記憶表（256 魔素）を作る。1手は、想起（当たれば想起時間の最も短い候補）→ 外れなら合法手から乱数で1手（弱いフォールバック）→ 選んだ手を Self の経験として記憶、の順で決める。記憶は対局の間で持ち越さない（#444: ClosureAIEngineFactory は読み取り専用の資源だけを捕捉する）。
 - 実行（板 6x6、同じ seed）: `registry-add`（Random 9201、Obake Maru 9202、Obake Kadoka 9203、Slime 9204）→ `registry-run round_robin 6 100 9900`（1200 局）→ `summarize` → `tools/check_slime_band.py`。ctest（`kadoka_slime_league_*`、`kadoka_slime_band_*`）が同じ手順を行い、artifact を `src/tests/fixtures/slime/strength-band-artifact-001.json` と照合する。
 - 思考時間（`think_us`）を含む集計と、それを含むゲームログの指紋は実行ごとに変わるので、artifact には入れない。artifact は参加者ごとの勝敗・score・石差と、直接対決（pairs）、強さ帯の判定だけを持つ。
 - 結果（各参加者 600 局、直接対決は各 200 局）:

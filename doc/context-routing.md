@@ -75,7 +75,7 @@ model root descriptor、package manifest、asset resolution、compatibility。
 ### obake-kadoka
 
 - Source: `src/obake_kadoka.cpp`, evaluator/model実装、対応header
-- Assets: `src/packages/obake_kadoka/`
+- Assets: `official/packages/obake_kadoka/`
 - Tests: fixed seed + bounded Headless。必要時のみcandidate diagnostics。
 - Docs: `doc/obake-kadoka.md`
 - Invariant: 明示要求なしに通常のOthello戦略知識を追加しない。
@@ -83,7 +83,7 @@ model root descriptor、package manifest、asset resolution、compatibility。
 ### obake-maru
 
 - Source: `src/obake_maru.cpp`, model実装、対応header
-- Assets: `src/packages/obake_maru/`
+- Assets: `official/packages/obake_maru/`
 - Tests: fixed seed + bounded Headless
 - Docs: `doc/obake-maru.md`
 - Invariant: MaruはKadokaより弱く、記憶は極端に短く保つ。

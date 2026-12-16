@@ -535,7 +535,7 @@ manifest[,rating,rd,seed,search-config]
 例:
 
 ```text
-src/packages/random/manifest.json,1700,60,777,control
+official/packages/random/manifest.json,1700,60,777,control
 ```
 
 GameAuxを渡した場合、`accepted_move` at ply N+1をBoardState ply Nのoriginal labelとして復元する。

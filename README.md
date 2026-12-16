@@ -74,7 +74,8 @@ CI、検証、Context Routing、Runtime/Tooling境界など、ゲーム固有意
 
 ## ライセンス
 
-- software / build script / 通常文書: MIT License (`LICENSE`)
+- コア部分・AI作成ツール本体・build script・通常文書: Apache License 2.0 (`LICENSE`、著作表示は `NOTICE`)
+- 公式プリセット（random・slime）と公式AI（名前付き: obake_kadoka・obake_maru）: `official/` に隔離。個人利用は可、再配布は作者へ事前に相談（`official/LICENSE.md`）
 - Kadoka（かどか）/ Maru（まる）のキャラクター素材: Obake Character License v1.1 (`CHARACTER_LICENSE.md`)
 - その他の名前付きAIキャラクター、その設定・identity・専用asset: Kadoka AI Character License v1.0 (`AI_CHARACTER_LICENSE.md`)
 - model algorithm / trained weights / datasetは、明示されている場合に個別ライセンスを持てる

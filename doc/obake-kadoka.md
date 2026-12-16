@@ -5,7 +5,7 @@
 Obake KadokaはKadoka-native character modelのreference package。
 
 ```text
-src/packages/obake_kadoka/
+official/packages/obake_kadoka/
   manifest.json
   metadata.json
   model.json

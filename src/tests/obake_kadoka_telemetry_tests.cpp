@@ -199,7 +199,7 @@ void test_profile_and_telemetry_are_in_diagnostics() {
     KADOKA_REQUIRE(diagnostic_value(inspection, "invalid_attempt_count") == "0");
     KADOKA_REQUIRE(!diagnostic_value(inspection, "diversity").empty());
 
-    const std::string path = std::string(KADOKA_SOURCE_DIR) + "/src/packages/obake_kadoka/manifest.json";
+    const std::string path = std::string(KADOKA_SOURCE_DIR) + "/official/packages/obake_kadoka/manifest.json";
     std::ifstream input(path);
     KADOKA_REQUIRE(static_cast<bool>(input));
     std::ostringstream buffer;

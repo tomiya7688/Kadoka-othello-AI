@@ -25,7 +25,7 @@ std::string diagnostic_value(const AIInspection& inspection, const std::string& 
 
 // 指定の package ファイルを文字列として読む。CMake が渡すソースの場所を使う
 std::string read_package_file(const std::string& name) {
-    const std::string path = std::string(KADOKA_SOURCE_DIR) + "/src/packages/obake_maru/" + name;
+    const std::string path = std::string(KADOKA_SOURCE_DIR) + "/official/packages/obake_maru/" + name;
     std::ifstream input(path);
     KADOKA_REQUIRE(static_cast<bool>(input));
     std::ostringstream buffer;
@@ -98,9 +98,9 @@ void test_weak_character_metadata_and_identity_inputs() {
 
     // participant の fingerprint は内容から作る。ファイルごとに形式どおりの値になることを確かめる
     const std::string manifest_fingerprint =
-        fingerprint_file(std::string(KADOKA_SOURCE_DIR) + "/src/packages/obake_maru/manifest.json");
+        fingerprint_file(std::string(KADOKA_SOURCE_DIR) + "/official/packages/obake_maru/manifest.json");
     const std::string metadata_fingerprint =
-        fingerprint_file(std::string(KADOKA_SOURCE_DIR) + "/src/packages/obake_maru/metadata.json");
+        fingerprint_file(std::string(KADOKA_SOURCE_DIR) + "/official/packages/obake_maru/metadata.json");
     KADOKA_REQUIRE(is_valid_fingerprint(manifest_fingerprint));
     KADOKA_REQUIRE(is_valid_fingerprint(metadata_fingerprint));
 }
