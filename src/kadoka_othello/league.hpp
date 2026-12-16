@@ -110,6 +110,22 @@ struct LeagueParticipant {
 
 /*
 {
+  "責務": { "require_time_profile_matches_control": "time_profile のラベルと、マニフェストの time_control が強制する時間制御の整合を検査する" },
+  "処理": [
+    "time_control が無い、または無制限（0 だけの指定）なら何も強制しないので、ラベルが空でも空でなくても通す",
+    "強制される時間制御があるのにラベルが空なら std::invalid_argument で拒否する",
+    "同じ pool（time_profile のラベルが同じ組）に入る参加者は、強制される時間制御が全員同じでなければならない。違えば std::invalid_argument で拒否する"
+  ],
+  "引数": { "participant": "検査する参加者", "other": "同じ pool に入る比較相手。省略時はラベルだけを検査する" },
+  "エラー": ["ラベルが空で時間制御が強制される時、同じ pool で強制される時間制御が違う時に std::invalid_argument"],
+  "補足": ["pool の決め方（ラベルの文字列・pool の文字列・参加者 ID）は変えない。対局やスケジュール作成の前に呼ぶ"]
+}
+*/
+void require_time_profile_matches_control(
+    const LeagueParticipant& participant, const LeagueParticipant* other = nullptr);
+
+/*
+{
   "責務": { "LeagueRating": "Registry と対局記録で使う1参加者の Glicko-2 の値と W/D/L" },
   "フィールド": {
     "rating・deviation・volatility": "Glicko-2 の rating・RD・σ（#195）。旧 Registry の行には volatility が無く、既定 0.06 とする",

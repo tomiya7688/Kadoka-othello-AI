@@ -522,6 +522,9 @@ LeagueGameRecord run_league_game(
     if (black.config.time_profile != white.config.time_profile) {
         throw std::invalid_argument("league participants must use the same time profile");
     }
+    // ラベルと強制される時間制御の一致を、対局の前に検査する
+    require_time_profile_matches_control(black, &white);
+    require_time_profile_matches_control(white, &black);
 
     const std::uint64_t black_seed = game_seed(
         config.seed,
@@ -632,6 +635,45 @@ LeagueGameRecord run_league_game(
 }
 
 }  // namespace
+
+namespace {
+
+// 強制される時間制御として、マニフェストの time_control を読む。無い・無制限は同じ「無制限」として扱う
+TimeControl enforced_time_control(const LeagueParticipant& participant) {
+    if (!participant.manifest.time_control.has_value() ||
+        participant.manifest.time_control->mode == TimeControlMode::Unlimited) {
+        return TimeControl{};
+    }
+    return *participant.manifest.time_control;
+}
+
+}  // namespace
+
+/*
+{
+  "責務": { "require_time_profile_matches_control": "time_profile のラベルと強制される時間制御の整合を検査する" },
+  "処理": ["ラベルが空なのに時間制御が強制される参加者を拒否する", "同じ pool の二者で強制される時間制御が違えば拒否する"],
+  "引数": { "participant": "検査する参加者", "other": "同じ pool の比較相手。nullptr ならラベルだけ検査する" },
+  "エラー": ["違反時に std::invalid_argument"]
+}
+*/
+void require_time_profile_matches_control(
+    const LeagueParticipant& participant, const LeagueParticipant* other) {
+    const TimeControl mine = enforced_time_control(participant);
+    if (mine.mode != TimeControlMode::Unlimited && participant.config.time_profile.empty()) {
+        throw std::invalid_argument(
+            "league participant enforces a time control but has an empty time profile");
+    }
+    if (other == nullptr) return;
+    const TimeControl theirs = enforced_time_control(*other);
+    const bool same = mine.mode == theirs.mode && mine.move_limit_ms == theirs.move_limit_ms &&
+                      mine.bank_ms == theirs.bank_ms &&
+                      (mine.mode == TimeControlMode::Unlimited || mine.on_timeout == theirs.on_timeout);
+    if (!same) {
+        throw std::invalid_argument(
+            "league participants in the same pool must enforce the same time control");
+    }
+}
 
 const char* league_outcome_name(LeagueGameOutcome outcome) noexcept {
     switch (outcome) {

@@ -289,6 +289,8 @@ LeagueRunResult run_registry_schedule(
     // 1回の schedule は時間制御が一つだけ。最初に見た値と比べる（#193）
     std::string schedule_time_profile;
     bool has_schedule_time_profile = false;
+    // 同じ schedule（同じ pool）で強制される時間制御は全員同じ。最初の参加者と比べる
+    const LeagueParticipant* first_participant = nullptr;
 
     auto add_entry = [&](std::size_t registry_index) {
         if (registry_index >= entries.size()) {
@@ -309,6 +311,9 @@ LeagueRunResult run_registry_schedule(
             throw std::invalid_argument(
                 "registry schedule mixes time profiles");
         }
+        const LeagueParticipant& current = entries[registry_index].participant;
+        require_time_profile_matches_control(current, first_participant);
+        if (first_participant == nullptr) first_participant = &current;
         if (local_index.find(registry_index) != local_index.end()) return;
         const std::size_t local = registry_indexes.size();
         registry_indexes.push_back(registry_index);

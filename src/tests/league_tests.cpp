@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <functional>
 #include <optional>
 #include <exception>
 #include <set>
@@ -1983,6 +1984,8 @@ void test_league_enforces_manifest_time_control(const std::string& manifest_path
     first_config.board_size = 6;
     first_config.seed = 8101;
     first_config.config_hash = "timed";
+    // 強制される時間制御があるのでラベルが要る。同じ pool の二人は同じ時間制御にそろえる
+    first_config.time_profile = "50ms";
     LeagueParticipantConfig second_config = first_config;
     second_config.seed = 8102;
     second_config.config_hash = "untimed";
@@ -2005,19 +2008,106 @@ void test_league_enforces_manifest_time_control(const std::string& manifest_path
         KADOKA_REQUIRE(game.metrics.timeouts == 0);
     }
 
-    timed.manifest.time_control = make_time_control(50, std::nullopt, TimeoutPolicy::Loss);
+    // 同じ pool の二人は同じ時間制御を強制される。どちらの色でも、最初に指す黒が時間切れで負ける
+    const TimeControl control = make_time_control(50, std::nullopt, TimeoutPolicy::Loss);
+    timed.manifest.time_control = control;
+    LeagueParticipant also_timed = untimed;
+    also_timed.manifest.time_control = control;
     const LeagueRunResult result = run_round_robin_league(
-        std::vector<LeagueParticipant>{timed, untimed}, run_config);
+        std::vector<LeagueParticipant>{timed, also_timed}, run_config);
     KADOKA_REQUIRE(result.games.size() == 2);
     KADOKA_REQUIRE(*ticks > 0);
     for (const LeagueGameRecord& game : result.games) {
-        // 時間制御を付けた側だけが時間切れで負ける
         KADOKA_REQUIRE(game.metrics.timeouts == 1);
-        const bool timed_is_black = game.black_participant_id == timed.participant_id;
-        KADOKA_REQUIRE(
-            game.outcome ==
-            (timed_is_black ? LeagueGameOutcome::WhiteWin : LeagueGameOutcome::BlackWin));
+        KADOKA_REQUIRE(game.outcome == LeagueGameOutcome::WhiteWin);
     }
+}
+
+/*
+{
+  "責務": { "test_time_profile_matches_enforced_time_control": "time_profile のラベルと強制される時間制御の一致検査を確かめる" },
+  "処理": [
+    "時間制御が無い参加者だけ（ラベルが空）は従来どおり通ることを確かめる",
+    "同じラベルで時間制御が揃っていれば通ることを確かめる",
+    "同じ pool で時間制御が違う時、時間制御があるのにラベルが空の時は、対局とスケジュール作成の前に invalid_argument になることを確かめる"
+  ],
+  "引数": { "manifest_path": "テスト用 manifest の場所" }
+}
+*/
+void test_time_profile_matches_enforced_time_control(const std::string& manifest_path) {
+    auto make = [&](std::uint64_t seed, const std::string& label,
+                    std::optional<TimeControl> control) {
+        LeagueParticipantConfig config;
+        config.manifest_path = manifest_path;
+        config.board_size = 6;
+        config.seed = seed;
+        config.time_profile = label;
+        LeagueParticipant participant = load_league_participant(config);
+        participant.manifest.time_control = control;
+        return participant;
+    };
+    auto rejected = [](const std::function<void()>& action) {
+        try {
+            action();
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    LeagueRunConfig run_config;
+    run_config.games_per_color = 1;
+    run_config.seed = 99;
+    const TimeControl fifty = make_time_control(50, std::nullopt, TimeoutPolicy::Loss);
+    const TimeControl hundred = make_time_control(100, std::nullopt, TimeoutPolicy::Loss);
+
+    // 時間制御が無い参加者だけなら、ラベルは空のまま今までどおり動く
+    const LeagueParticipant plain_a = make(9101, "", std::nullopt);
+    const LeagueParticipant plain_b = make(9102, "", std::nullopt);
+    KADOKA_REQUIRE(
+        run_round_robin_league(std::vector<LeagueParticipant>{plain_a, plain_b}, run_config)
+            .games.size() == 2);
+
+    // 同じラベルで時間制御が揃っていれば通る
+    const LeagueParticipant same_a = make(9103, "50ms", fifty);
+    const LeagueParticipant same_b = make(9104, "50ms", fifty);
+    KADOKA_REQUIRE(
+        run_round_robin_league(std::vector<LeagueParticipant>{same_a, same_b}, run_config)
+            .games.size() == 2);
+
+    // 同じラベルで時間制御が違うと拒否する
+    const LeagueParticipant diff_b = make(9105, "50ms", hundred);
+    KADOKA_REQUIRE(rejected([&] {
+        static_cast<void>(run_round_robin_league(
+            std::vector<LeagueParticipant>{same_a, diff_b}, run_config));
+    }));
+    const LeagueParticipant unlimited_b = make(9106, "50ms", std::nullopt);
+    KADOKA_REQUIRE(rejected([&] {
+        static_cast<void>(run_round_robin_league(
+            std::vector<LeagueParticipant>{same_a, unlimited_b}, run_config));
+    }));
+
+    // 時間制御があるのにラベルが空なら拒否する
+    const LeagueParticipant unlabeled = make(9107, "", fifty);
+    KADOKA_REQUIRE(rejected([&] {
+        static_cast<void>(run_round_robin_league(
+            std::vector<LeagueParticipant>{unlabeled, plain_a}, run_config));
+    }));
+
+    // スケジュール作成の入口（registry）でも、対局の前に拒否する
+    LeagueRegistry registry;
+    for (const LeagueParticipant* p : {&same_a, &diff_b, &unlabeled, &same_b, &plain_a}) {
+        LeagueRegistryEntry entry;
+        entry.participant = *p;
+        registry.register_entry(std::move(entry));
+    }
+    KADOKA_REQUIRE(rejected([&] {
+        static_cast<void>(run_registry_schedule(registry, 6, {{0, 1}}, run_config));
+    }));
+    KADOKA_REQUIRE(rejected([&] {
+        static_cast<void>(run_registry_schedule(registry, 6, {{2, 4}}, run_config));
+    }));
+    KADOKA_REQUIRE(
+        run_registry_schedule(registry, 6, {{0, 3}}, run_config).games.size() == 2);
 }
 
 int main(int argc, char** argv) {
@@ -2043,5 +2133,6 @@ int main(int argc, char** argv) {
     test_league_metrics_end_to_end(manifest_path);
     test_champion_hall_of_fame_regression(manifest_path);
     test_league_enforces_manifest_time_control(manifest_path);
+    test_time_profile_matches_enforced_time_control(manifest_path);
     return 0;
 }
