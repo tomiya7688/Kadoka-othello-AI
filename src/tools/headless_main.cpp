@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@
 #include "kadoka_othello/headless.hpp"
 #include "kadoka_othello/package.hpp"
 #include "kadoka_othello/package_loader.hpp"
+#include "kadoka_othello/time_control.hpp"
 
 using namespace kadoka::othello;
 
@@ -82,6 +84,16 @@ int main(int argc, char** argv) {
     if (argc >= 9 && std::string(argv[8]) != "-") game_aux_path = argv[8];
     // 第 9 引数は対局の役割。省略時は通常の対局（player）。内部用途は benchmark などを明示する（#311）
     if (argc >= 10 && std::string(argv[9]) != "-") role_name = argv[9];
+
+    // 第 10 引数は時間制御（例: move=500,policy=auto_move）。'-' と省略は無制限。不正なら対局前に拒否する（#454）
+    if (argc >= 11 && std::string(argv[10]) != "-") {
+        try {
+            config.time_control = parse_time_control_spec(argv[10]);
+        } catch (const std::invalid_argument& error) {
+            std::cerr << "invalid time control: " << error.what() << '\n';
+            return 2;
+        }
+    }
 
     if (board_state_path.empty() != game_aux_path.empty()) {
         std::cerr << "BoardState and GameAux record paths must be supplied together\n";

@@ -1,6 +1,8 @@
 #include "kadoka_othello/time_control.hpp"
 
 #include <chrono>
+#include <limits>
+#include <string>
 #include <stdexcept>
 
 namespace kadoka::othello {
@@ -113,6 +115,80 @@ TimeoutVerdict judge_decision_time(
             : limit - verdict.elapsed_ms;
     }
     return verdict;
+}
+
+namespace {
+
+/*
+{
+  "責務": { "parse_spec_number": "時間制御の指定値を 0 以上の整数として読む" },
+  "引数": { "key": "エラー文に使うキー名", "text": "値の文字列" },
+  "戻り値": "読んだ値",
+  "エラー": "std::invalid_argument（空、数字以外を含む、符号付き、桁あふれ）"
+}
+*/
+std::uint64_t parse_spec_number(std::string_view key, std::string_view text) {
+    if (text.empty()) {
+        throw std::invalid_argument("time control: empty value for '" + std::string(key) + "'");
+    }
+    std::uint64_t value = 0;
+    for (const char c : text) {
+        if (c < '0' || c > '9') {
+            throw std::invalid_argument(
+                "time control: value for '" + std::string(key) + "' must be a non-negative integer: " +
+                std::string(text));
+        }
+        const std::uint64_t digit = static_cast<std::uint64_t>(c - '0');
+        if (value > (std::numeric_limits<std::uint64_t>::max() - digit) / 10) {
+            throw std::invalid_argument("time control: value for '" + std::string(key) + "' is too large");
+        }
+        value = value * 10 + digit;
+    }
+    return value;
+}
+
+}  // namespace
+
+TimeControl parse_time_control_spec(std::string_view spec) {
+    if (spec.empty()) throw std::invalid_argument("time control: empty spec");
+    std::optional<std::uint64_t> move_ms;
+    std::optional<std::uint64_t> bank_ms;
+    std::optional<TimeoutPolicy> policy;
+    std::size_t pos = 0;
+    while (pos <= spec.size()) {
+        std::size_t end = spec.find(',', pos);
+        if (end == std::string_view::npos) end = spec.size();
+        const std::string_view item = spec.substr(pos, end - pos);
+        pos = end + 1;
+        const std::size_t eq = item.find('=');
+        if (eq == std::string_view::npos) {
+            throw std::invalid_argument("time control: expected key=value: " + std::string(item));
+        }
+        const std::string_view key = item.substr(0, eq);
+        const std::string_view value = item.substr(eq + 1);
+        if (key.empty()) throw std::invalid_argument("time control: empty key");
+        if (key == "move" || key == "bank") {
+            auto& slot = key == "move" ? move_ms : bank_ms;
+            if (slot) throw std::invalid_argument("time control: duplicate key '" + std::string(key) + "'");
+            slot = parse_spec_number(key, value);
+        } else if (key == "policy") {
+            if (policy) throw std::invalid_argument("time control: duplicate key 'policy'");
+            if (value == "loss") {
+                policy = TimeoutPolicy::Loss;
+            } else if (value == "auto_move") {
+                policy = TimeoutPolicy::AutoMove;
+            } else {
+                throw std::invalid_argument(
+                    "time control: policy must be loss or auto_move: " + std::string(value));
+            }
+        } else {
+            throw std::invalid_argument("time control: unknown key '" + std::string(key) + "'");
+        }
+    }
+    if (move_ms && bank_ms) {
+        throw std::invalid_argument("time control: move and bank cannot be specified together");
+    }
+    return make_time_control(move_ms, bank_ms, policy.value_or(TimeoutPolicy::Loss));
 }
 
 std::string_view to_string(TimeControlMode mode) noexcept {

@@ -148,6 +148,51 @@ void test_strings() {
 
 }  // namespace
 
+// 指定文字列を拒否することを確認する補助。拒否されれば真
+bool spec_rejected(const std::string& spec) {
+    try {
+        (void)parse_time_control_spec(spec);
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+// 指定文字列の正常系（move のみ、bank のみ、policy、0 は無制限）を確認する
+void test_parse_spec_accepts() {
+    const auto per_move = parse_time_control_spec("move=500");
+    KADOKA_REQUIRE(per_move.mode == TimeControlMode::PerMove && per_move.move_limit_ms == 500);
+    KADOKA_REQUIRE(per_move.on_timeout == TimeoutPolicy::Loss);
+    const auto bank = parse_time_control_spec("bank=60000");
+    KADOKA_REQUIRE(bank.mode == TimeControlMode::Bank && bank.bank_ms == 60000);
+    const auto auto_move = parse_time_control_spec("bank=1000,policy=auto_move");
+    KADOKA_REQUIRE(auto_move.mode == TimeControlMode::Bank && auto_move.on_timeout == TimeoutPolicy::AutoMove);
+    const auto reordered = parse_time_control_spec("policy=loss,move=7");
+    KADOKA_REQUIRE(reordered.mode == TimeControlMode::PerMove && reordered.move_limit_ms == 7);
+    KADOKA_REQUIRE(parse_time_control_spec("move=0").mode == TimeControlMode::Unlimited);
+    KADOKA_REQUIRE(parse_time_control_spec("policy=auto_move").mode == TimeControlMode::Unlimited);
+}
+
+// 指定文字列の拒否系を確認する
+void test_parse_spec_rejects() {
+    KADOKA_REQUIRE(spec_rejected(""));
+    KADOKA_REQUIRE(spec_rejected("speed=5"));
+    KADOKA_REQUIRE(spec_rejected("move=abc"));
+    KADOKA_REQUIRE(spec_rejected("move=1.5"));
+    KADOKA_REQUIRE(spec_rejected("move="));
+    KADOKA_REQUIRE(spec_rejected("move=-5"));
+    KADOKA_REQUIRE(spec_rejected("move=+5"));
+    KADOKA_REQUIRE(spec_rejected("move=99999999999999999999"));
+    KADOKA_REQUIRE(spec_rejected("move=5,bank=5"));
+    KADOKA_REQUIRE(spec_rejected("move=0,bank=5"));
+    KADOKA_REQUIRE(spec_rejected("=5"));
+    KADOKA_REQUIRE(spec_rejected("move=5,,policy=loss"));
+    KADOKA_REQUIRE(spec_rejected("move=5,"));
+    KADOKA_REQUIRE(spec_rejected("move"));
+    KADOKA_REQUIRE(spec_rejected("move=5,move=6"));
+    KADOKA_REQUIRE(spec_rejected("move=5,policy=win"));
+}
+
 int main() {
     try {
         test_make_time_control();
@@ -160,6 +205,8 @@ int main() {
         test_huge_limit_is_safe();
         test_ai_input_default();
         test_strings();
+        test_parse_spec_accepts();
+        test_parse_spec_rejects();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

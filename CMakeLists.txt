@@ -1367,6 +1367,32 @@ if(BUILD_TESTING)
         COMMAND kadoka_time_control_tests
     )
 
+    # CLI の時間制御指定（argv[10]）の入口。正常系は対局まで走り、不正な指定は対局前に非 0 で終わる（#454）
+    add_test(
+        NAME kadoka_headless_cli_time_control_accepts
+        COMMAND kadoka_othello_headless 1 8 - 1 - - - - player move=60000,policy=auto_move
+    )
+    set_tests_properties(kadoka_headless_cli_time_control_accepts PROPERTIES
+        PASS_REGULAR_EXPRESSION "games=1")
+
+    add_test(
+        NAME kadoka_headless_cli_time_control_unlimited
+        COMMAND kadoka_othello_headless 1 8 - 1 - - - - player -
+    )
+    set_tests_properties(kadoka_headless_cli_time_control_unlimited PROPERTIES
+        PASS_REGULAR_EXPRESSION "games=1")
+
+    foreach(spec "speed=5" "move=abc" "move=-5" "move=5,bank=5" "=5" "")
+        string(MAKE_C_IDENTIFIER "${spec}" spec_id)
+        add_test(
+            NAME kadoka_headless_cli_time_control_rejects_${spec_id}
+            COMMAND kadoka_othello_headless 1 8 - 1 - - - - player "${spec}"
+        )
+        set_tests_properties(kadoka_headless_cli_time_control_rejects_${spec_id} PROPERTIES
+            PASS_REGULAR_EXPRESSION "invalid time control"
+            FAIL_REGULAR_EXPRESSION "games=")
+    endforeach()
+
     add_executable(kadoka_headless_time_control_tests
         src/tests/headless_time_control_tests.cpp
     )

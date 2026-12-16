@@ -95,6 +95,23 @@ TimeControl make_time_control(
 
 /*
 {
+  "責務": { "parse_time_control_spec": "CLI の時間制御の指定文字列（key=value のカンマ区切り）を TimeControl に変換する純粋関数" },
+  "処理": [
+    "キーは move（一手時間制の上限、ミリ秒）、bank（持ち時間、ミリ秒）、policy（loss か auto_move、既定は loss）",
+    "値は 0 以上の10進数字だけを受ける（符号・空白・小数を拒否）",
+    "make_time_control に渡すので、0 は『指定なし』として扱う",
+    "move と bank の同時指定は、値が 0 でも拒否する"
+  ],
+  "引数": { "spec": "指定文字列。例: move=500,policy=auto_move。無制限の表記 '-' や省略は呼び出し側（CLI）で扱う" },
+  "戻り値": "作った TimeControl",
+  "エラー": "std::invalid_argument（空文字、空キー、未知のキー、重複キー、数値でない値、負の値、桁あふれ、不明な policy、move と bank の同時指定）",
+  "副作用": "なし"
+}
+*/
+TimeControl parse_time_control_spec(std::string_view spec);
+
+/*
+{
   "責務": { "TimeControlSnapshot": "ある手番の時間制御の状態（AIInput に載せる）を保持する" },
   "フィールド": {
     "mode": "方式",
