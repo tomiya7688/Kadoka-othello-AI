@@ -108,6 +108,24 @@ void test_remaining_time() {
     KADOKA_REQUIRE(remaining_time_ms(deadline, at_ms(900)) == std::uint64_t{0});
 }
 
+// SearchDeadline 版の残り時間: 期限前・ちょうど・後、無制限、キャンセル済みを確認する
+void test_remaining_time_of_search_deadline() {
+    SearchDeadline unbounded;
+    KADOKA_REQUIRE(!remaining_time_for_deadline(unbounded, at_ms(0)).has_value());
+    SearchDeadline limited;
+    limited.deadline = at_ms(500);
+    KADOKA_REQUIRE(remaining_time_for_deadline(limited, at_ms(499)) == std::uint64_t{1});
+    KADOKA_REQUIRE(remaining_time_for_deadline(limited, at_ms(500)) == std::uint64_t{0});
+    KADOKA_REQUIRE(remaining_time_for_deadline(limited, at_ms(501)) == std::uint64_t{0});
+    // ミリ秒未満は切り捨てる
+    KADOKA_REQUIRE(remaining_time_for_deadline(limited, at_ms(499) + std::chrono::microseconds(500)) == std::uint64_t{0});
+    // is_expired と整合する（残り 0 の時だけ期限切れ）
+    KADOKA_REQUIRE(limited.is_expired(at_ms(500)) && !limited.is_expired(at_ms(499)));
+    // キャンセル済みは期限の有無にかかわらず 0
+    unbounded.cancelled = true;
+    KADOKA_REQUIRE(remaining_time_for_deadline(unbounded, at_ms(0)) == std::uint64_t{0});
+}
+
 // 残り時間で受け取った期限は受信側の clock 上で同じ残り時間になることを確認する
 void test_remaining_time_round_trip() {
     const auto receive_now = at_ms(1000);
@@ -163,6 +181,7 @@ int main() {
         test_cancel_has_highest_priority();
         test_deadline_precedes_work_limits();
         test_remaining_time();
+        test_remaining_time_of_search_deadline();
         test_remaining_time_round_trip();
         test_remaining_time_saturates();
         test_outcome_exactness();

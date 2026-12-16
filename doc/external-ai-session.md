@@ -148,7 +148,7 @@ illegal proposalではboard / side / ply不変 + invalid-move event。
 protocol v2（manifest の `protocol_version` 2 以上）では、request の前後に lifecycle を持つ。
 
 - `start_game <id> <game_id>` は ACK（`ack <id>`）を必須とする。
-- `think` / `inspect` は `deadline_ms` を載せ、状態は CoreState v2 で送る。`think` は判断と標準の計測値だけを受け取る。
+- `think` / `inspect` は `deadline_ms` を載せ、状態は CoreState v2 で送る。`think` は判断と標準の計測値だけを受け取る。`think_with_deadline` は `SearchDeadline` の残り時間を `deadline_ms` にし、期限切れなら送らずに `Timeout` を返す（#454）。
 - `end_game` は `process_per_match` では stdin を閉じて終了させ、`reusable_with_reset` では ACK を受けてプロセスを残す。
 
 子プロセスが応答の完了前に終了した場合は `ExternalAIProcessExitError` として区別する。詳細と framing は `doc/external-ai-protocol.md` の「protocol v2: lifecycle」を正とする。

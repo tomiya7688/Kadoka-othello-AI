@@ -3,14 +3,64 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "kadoka_othello/ai.hpp"
+#include "kadoka_othello/search_budget.hpp"
 
 namespace kadoka::othello {
+
+/*
+{
+  "責務": { "build_decision_frame": "V2 の think または inspect の frame を作る" },
+  "処理": [
+    "ヘッダに command・request ID・game ID を載せる",
+    "deadline_ms には残り時間（ミリ秒）を載せる。壁時計の時刻は載せない（#454）",
+    "状態は CoreState v2 で送る"
+  ],
+  "引数": {
+    "command": "think または inspect",
+    "request_id": "応答と照合する要求の ID",
+    "game_id": "対局の識別子",
+    "deadline": "この判断に許される残り時間",
+    "input": "送る盤面の状態"
+  },
+  "戻り値": { "string": "frame の全行" },
+  "例外": { "std::invalid_argument": "盤面が無い場合" }
+}
+*/
+std::string build_decision_frame(
+    std::string_view command,
+    std::size_t request_id,
+    std::string_view game_id,
+    std::chrono::milliseconds deadline,
+    const AIInput& input);
+
+/*
+{
+  "責務": { "external_decision_deadline_ms": "SearchDeadline から外部 AI へ送る deadline_ms（残り時間）を決める" },
+  "処理": [
+    "期限なし（無制限）なら response_timeout をそのまま返す",
+    "期限ありなら、残り時間（is_expired と同じ >= 判定で 0 以下は 0）と response_timeout の小さい方を返す",
+    "残り 0 またはキャンセル済みなら nullopt を返す（要求を送らない）"
+  ],
+  "引数": {
+    "response_timeout": "Runtime の応答待ちの上限",
+    "deadline": "期限とキャンセルの状態",
+    "now": "判定時点の monotonic clock の時刻（テストでは fake clock）"
+  },
+  "戻り値": { "optional<milliseconds>": "送る残り時間。送らない時は nullopt" },
+  "副作用": "なし"
+}
+*/
+std::optional<std::chrono::milliseconds> external_decision_deadline_ms(
+    std::chrono::milliseconds response_timeout,
+    const SearchDeadline& deadline,
+    SearchDeadline::Clock::time_point now) noexcept;
 
 /*
 {
@@ -192,6 +242,24 @@ public:
 
     /*
     {
+      "責務": { "think_with_deadline": "SearchDeadline の残り時間を deadline_ms にして think を求める。期限切れなら外部 AI へ送らない" },
+      "処理": [
+        "external_decision_deadline_ms で残り時間を決める",
+        "残り 0 なら要求を送らず、Timeout（キャンセル済みなら Cancelled）の判断結果を返す（例外にしない）",
+        "V1 の frame には deadline_ms が無いので、従来の think と同じ経路にする"
+      ],
+      "引数": { "input": "盤面の状態", "deadline": "期限とキャンセルの状態", "now": "判定時点の monotonic clock の時刻" },
+      "戻り値": { "AIOutput": "判断結果と標準の計測値" },
+      "例外": "think と同じ"
+    }
+    */
+    [[nodiscard]] AIOutput think_with_deadline(
+        const AIInput& input,
+        const SearchDeadline& deadline,
+        SearchDeadline::Clock::time_point now = SearchDeadline::Clock::now());
+
+    /*
+    {
       "責務": { "inspect": "判断・候補・診断をすべて求める（V1 は従来の request、V2 は inspect の frame）" },
       "引数": { "input": "CoreState v2 に相当する盤面・手番・時間・規則" },
       "戻り値": { "AIInspection": "判断結果、候補、診断" },
@@ -225,12 +293,13 @@ private:
       "処理": ["対局中でなければ logic_error にする", "request ID を発番し、deadline_ms と CoreState v2 を送る"],
       "引数": {
         "command": "think または inspect",
-        "input": "送る盤面の状態"
+        "input": "送る盤面の状態",
+        "deadline": "deadline_ms に載せる残り時間"
       },
       "戻り値": { "AIInspection": "応答の内容" }
     }
     */
-    AIInspection exchange_v2(std::string_view command, const AIInput& input);
+    AIInspection exchange_v2(std::string_view command, const AIInput& input, std::chrono::milliseconds deadline);
 };
 
 /*

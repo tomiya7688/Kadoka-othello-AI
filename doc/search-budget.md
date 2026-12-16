@@ -4,7 +4,7 @@
 
 ## 要約
 
-`SearchBudget` は探索・モンテカルロの作業量上限、`SearchDeadline` は停止期限とキャンセルの状態を表す共有型である。停止理由は `CompletionStatus` で表し、途中で止まった結果を exact（完全）として扱わないことを型と判定関数で保証する。実装は `src/kadoka_othello/search_budget.hpp` と `src/search_budget.cpp` にある（#454）。
+`SearchBudget` は探索・モンテカルロの作業量上限、`SearchDeadline` は停止期限とキャンセルの状態を表す共有型である。停止理由は `CompletionStatus` で表し、途中で止まった結果を exact（完全）として扱わないことを型と判定関数で保証する。実装は `src/kadoka_othello/search_budget.hpp` と `src/search_budget.cpp` にある（#454）。外部バックエンド（外部 AI プロセス）へは壁時計を送らず、`SearchDeadline` から求めた残り時間（ミリ秒）だけを `deadline_ms` として伝える。期限切れの時は外部へ要求を送らない。
 
 ## 目的
 
@@ -36,8 +36,18 @@ Evaluate 探索、Pure/Selective MC、Kadoka Best の台帳、外部バックエ
 | --- | --- |
 | `decide_completion` | 上限・期限・キャンセルと消費量から停止理由を決める |
 | `remaining_time_ms` | 期限までの残り時間（ミリ秒、切り捨て）を返す。期限後は 0、期限なしは `nullopt` |
+| `remaining_time_for_deadline` | `SearchDeadline` 版の残り時間。キャンセル済みは 0、それ以外は `remaining_time_ms` と同じ（期限ちょうど以降は 0、期限なしは `nullopt`） |
 | `deadline_from_remaining_ms` | 受信した残り時間を、受信時点の monotonic clock の期限へ変換する。桁あふれは最大値へクランプする |
 | `to_string(CompletionStatus)` | 停止理由を境界用の識別子へ変換する |
+
+## 外部バックエンドへの変換（#454）
+
+- 送信側は `remaining_time_for_deadline(deadline, now)` で残り時間（ミリ秒、切り捨て）を求め、`deadline_ms` として送る。壁時計の時刻・`steady_clock` の生の値は送らない。
+- 期限切れの判定は `is_expired` と同じ `>=` 判定です。期限ちょうどの残り時間は 0 になります。
+- 残り 0 またはキャンセル済みの時は、外部 AI へ要求を送りません。例外にはせず、手の無い判断結果（`Timeout`、キャンセル済みは `Cancelled`）を返します。
+- 期限なし（無制限）の時は、従来どおり `response_timeout` を `deadline_ms` に使います。残り時間が `response_timeout` より長い時は `response_timeout` に丸めます（Runtime の応答待ちを超えて伝えないため）。
+- 受信側（外部 AI）は `deadline_from_remaining_ms` で自分の monotonic clock の期限に変換します。
+- 実装は `external_decision_deadline_ms`（変換）と `ExternalAISession::think_with_deadline`（入口）です。詳細は `doc/external-ai-protocol.md` を参照してください。
 
 ## 適用状況
 
@@ -75,7 +85,7 @@ Evaluate 探索、Pure/Selective MC、Kadoka Best の台帳、外部バックエ
 - [ ] relabel の経過時間上限を `SearchDeadline` に配線（未配線・対象外として明示）
 - [ ] 外部 AI の期限ループを `SearchDeadline` に配線（未配線・対象外として明示）
 - [ ] Kadoka Best ledger
-- [ ] external backend conversion
+- [x] external backend conversion（変換と入口 `think_with_deadline`。既存の呼び出し元への配線は未実施で、外部 AI の期限ループの配線の項目に含める）
 - [x] boundary/zero budget tests
 - [x] misère の期限判定を `SearchDeadline::is_expired`（>= 判定）へ配線（#385）
 

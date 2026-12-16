@@ -56,6 +56,16 @@ std::optional<std::uint64_t> remaining_time_ms(
     return static_cast<std::uint64_t>(remaining.count());
 }
 
+std::optional<std::uint64_t> remaining_time_for_deadline(
+    const SearchDeadline& deadline,
+    SearchDeadline::Clock::time_point now) noexcept {
+    // キャンセル済みは残り 0。期限なしかつ未キャンセルは無制限
+    if (deadline.cancelled) {
+        return std::uint64_t{0};
+    }
+    return remaining_time_ms(deadline.deadline, now);
+}
+
 SearchDeadline::Clock::time_point deadline_from_remaining_ms(
     std::uint64_t remaining_ms,
     SearchDeadline::Clock::time_point now) noexcept {

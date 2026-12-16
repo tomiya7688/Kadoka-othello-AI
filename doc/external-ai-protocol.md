@@ -6,6 +6,7 @@
 - protocol v1（従来）は `request` / `result` で盤面（CoreState）を送り、`move` だけの AI も有効である。v1 の framing と判断の書式は変えない。
 - protocol v2 は `start_game`・`think`・`inspect`・`end_game` の lifecycle を持つ。対局の開始は ACK を必須にし、`think` は判断（DecisionResult）と標準の計測値だけを返す。`inspect` は候補と診断も返す。
 - 子プロセスの寿命は `process_per_match`（1対局1プロセス）と `reusable_with_reset`（終了後もプロセスを残し、ACK でリセットを確かめて再利用）から選ぶ。`reusable_with_reset` は v2 でだけ使える。
+- `deadline_ms` は壁時計の時刻ではなく残り時間（ミリ秒）である。各プロセスが自分の monotonic clock で判定する。期限切れ（残り 0）の判断は外部 AI へ送らない（#454、`doc/search-budget.md`）。
 - 失敗は、時間切れ（Timeout）、子プロセスの終了（Error の `process_exit`）、不正な応答（Error の `invalid_response`）に分けて Runtime へ返す。提案された手は Core へ渡し、Core が不正な手を `InvalidMove` として扱う。
 
 AI CreatorはPython scriptやexternal executableをKadoka AI packageとしてimportできる。
@@ -115,7 +116,9 @@ end
 ```
 
 - ヘッダは `think` または `inspect`、要求 ID、対局の識別子。
-- `deadline_ms` はこの判断に許される制限時間（ミリ秒）。AI が探索量を決めるための情報で、超過の判定は Runtime が行う。
+- `deadline_ms` はこの判断に許される**残り時間**（ミリ秒）。壁時計の時刻は送らない。AI が探索量を決めるための情報で、超過の判定は Runtime が行う。
+- 呼び出し側が `SearchDeadline` を持つ時（`think_with_deadline`）は、`min(残り時間, response_timeout)` を送る。期限なしは `response_timeout` を送る。従来の `think` / `inspect` は `response_timeout` を送る（変更なし）。
+- 残りが 0（期限ちょうどを含む）またはキャンセル済みの時は、要求を送らず、`Timeout`（キャンセル済みは `Cancelled`）の判断結果をその場で返す。例外にはしない。要求 ID も消費しない。
 - 状態は CoreState v2 で送る。
 
 応答は `result <request_id>` で始め、判断（`move` / `pass` / `error` のどれか1つ）と、`diag`・`candidate` を続けて `end` で閉じる。

@@ -50,6 +50,56 @@ int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc >= 2);
     const std::string helper = argv[1];
 
+    // 残り時間の決め方と frame の deadline_ms（fake clock）。壁時計は載らない（#454）
+    {
+        using Clock = SearchDeadline::Clock;
+        const Clock::time_point t0{};
+        const auto at = [&](int ms) { return t0 + std::chrono::milliseconds(ms); };
+        const std::chrono::milliseconds timeout(500);
+        SearchDeadline unbounded;
+        KADOKA_REQUIRE(external_decision_deadline_ms(timeout, unbounded, at(0)) == timeout);
+        SearchDeadline limited;
+        limited.deadline = at(300);
+        KADOKA_REQUIRE(external_decision_deadline_ms(timeout, limited, at(100)) == std::chrono::milliseconds(200));
+        KADOKA_REQUIRE(external_decision_deadline_ms(timeout, limited, at(299)) == std::chrono::milliseconds(1));
+        KADOKA_REQUIRE(!external_decision_deadline_ms(timeout, limited, at(300)).has_value());
+        KADOKA_REQUIRE(!external_decision_deadline_ms(timeout, limited, at(400)).has_value());
+        // response_timeout より長い残り時間は response_timeout に丸める
+        limited.deadline = at(10000);
+        KADOKA_REQUIRE(external_decision_deadline_ms(timeout, limited, at(0)) == timeout);
+        SearchDeadline cancelled;
+        cancelled.cancelled = true;
+        KADOKA_REQUIRE(!external_decision_deadline_ms(timeout, cancelled, at(0)).has_value());
+
+        Game game(8);
+        const std::string frame = build_decision_frame(
+            "think", 3, "match-x", std::chrono::milliseconds(200), input_for(game));
+        KADOKA_REQUIRE(frame.find("think 3 match-x\ndeadline_ms 200\nstate ") == 0);
+    }
+
+    // 期限切れの think は外部 AI へ送らず、Timeout / Cancelled を返す（子プロセスの要求数が増えない）
+    {
+        Game game(8);
+        ExternalAISessionConfig config = make_config(helper);
+        config.protocol = ExternalAIProtocolVersion::V2;
+        ExternalAISession session(std::move(config));
+        session.start_game("match-deadline");
+        SearchDeadline expired;
+        expired.deadline = SearchDeadline::Clock::time_point{} + std::chrono::milliseconds(10);
+        const AIOutput timed_out = session.think_with_deadline(
+            input_for(game), expired, SearchDeadline::Clock::time_point{} + std::chrono::milliseconds(10));
+        KADOKA_REQUIRE(timed_out.decision.kind == AIDecisionKind::Timeout);
+        SearchDeadline cancelled;
+        cancelled.cancelled = true;
+        KADOKA_REQUIRE(session.think_with_deadline(input_for(game), cancelled).decision.kind == AIDecisionKind::Cancelled);
+        // 期限が残っていれば送る。送られていなければ request_count は 1 のはず
+        SearchDeadline alive;
+        alive.deadline = SearchDeadline::Clock::now() + std::chrono::seconds(10);
+        KADOKA_REQUIRE(ai_output_selected_move(session.think_with_deadline(input_for(game), alive)).has_value());
+        const AIInspection after = session.inspect(input_for(game));
+        KADOKA_REQUIRE(diagnostic_value(after, "request_count") == "2");
+    }
+
     {
         Game game(8);
         const auto legal_moves = game.legal_moves();

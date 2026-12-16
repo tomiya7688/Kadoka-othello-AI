@@ -147,6 +147,19 @@ std::optional<std::uint64_t> remaining_time_ms(
 
 /*
 {
+  "責務": { "remaining_time_for_deadline": "SearchDeadline から外部境界へ渡す残り時間をミリ秒で返す" },
+  "処理": ["キャンセル済みは 0", "それ以外は期限つき版と同じ（期限ちょうど・期限後は 0、期限なしは nullopt）"],
+  "引数": { "deadline": "期限とキャンセルの状態", "now": "判定時点の時刻" },
+  "戻り値": "残り時間（ミリ秒）。無制限は nullopt",
+  "副作用": "なし"
+}
+*/
+std::optional<std::uint64_t> remaining_time_for_deadline(
+    const SearchDeadline& deadline,
+    SearchDeadline::Clock::time_point now) noexcept;
+
+/*
+{
   "責務": { "deadline_from_remaining_ms": "外部から受けた残り時間を、この過程の期限に変換する" },
   "引数": {
     "remaining_ms": "残り時間（ミリ秒）",

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -25,6 +26,44 @@
 #endif
 
 namespace kadoka::othello {
+
+/*
+{
+  "責務": { "build_decision_frame": "V2 の think または inspect の frame を作る" },
+  "処理": [
+    "ヘッダに command・request ID・game ID を載せる",
+    "deadline_ms に応答の制限時間を載せる（AI が時間を見積もるための情報）",
+    "状態は CoreState v2 で送る"
+  ],
+  "引数": {
+    "command": "think または inspect",
+    "request_id": "応答と照合する要求の ID",
+    "game_id": "対局の識別子",
+    "deadline": "この判断に許される制限時間",
+    "input": "送る盤面の状態"
+  },
+  "戻り値": { "string": "frame の全行" },
+  "例外": { "std::invalid_argument": "盤面が無い場合" }
+}
+*/
+std::string build_decision_frame(
+    std::string_view command,
+    std::size_t request_id,
+    std::string_view game_id,
+    std::chrono::milliseconds deadline,
+    const AIInput& input) {
+    if (input.board == nullptr) {
+        throw std::invalid_argument("external AI session requires board input");
+    }
+
+    std::ostringstream out;
+    out << command << ' ' << request_id << ' ' << game_id << '\n';
+    out << "deadline_ms " << deadline.count() << '\n';
+    out << "state " << core_state_v2_to_json(input) << '\n';
+    out << "end\n";
+    return out.str();
+}
+
 namespace {
 
 // 応答の大きさの上限。壊れた AI が無限に行を送っても読み続けないための安全装置
@@ -111,43 +150,6 @@ std::string build_request(std::size_t request_id, const AIInput& input) {
 std::string build_lifecycle_frame(std::string_view command, std::size_t request_id, std::string_view game_id) {
     std::ostringstream out;
     out << command << ' ' << request_id << ' ' << game_id << '\n';
-    out << "end\n";
-    return out.str();
-}
-
-/*
-{
-  "責務": { "build_decision_frame": "V2 の think または inspect の frame を作る" },
-  "処理": [
-    "ヘッダに command・request ID・game ID を載せる",
-    "deadline_ms に応答の制限時間を載せる（AI が時間を見積もるための情報）",
-    "状態は CoreState v2 で送る"
-  ],
-  "引数": {
-    "command": "think または inspect",
-    "request_id": "応答と照合する要求の ID",
-    "game_id": "対局の識別子",
-    "deadline": "この判断に許される制限時間",
-    "input": "送る盤面の状態"
-  },
-  "戻り値": { "string": "frame の全行" },
-  "例外": { "std::invalid_argument": "盤面が無い場合" }
-}
-*/
-std::string build_decision_frame(
-    std::string_view command,
-    std::size_t request_id,
-    std::string_view game_id,
-    std::chrono::milliseconds deadline,
-    const AIInput& input) {
-    if (input.board == nullptr) {
-        throw std::invalid_argument("external AI session requires board input");
-    }
-
-    std::ostringstream out;
-    out << command << ' ' << request_id << ' ' << game_id << '\n';
-    out << "deadline_ms " << deadline.count() << '\n';
-    out << "state " << core_state_v2_to_json(input) << '\n';
     out << "end\n";
     return out.str();
 }
@@ -760,14 +762,14 @@ AIOutput ExternalAISession::think(const AIInput& input) {
         return exchange_v1(input).output;
     }
     // 候補と診断は think では受け取らない（軽い応答）。標準の計測値と判断だけを返す
-    return exchange_v2("think", input).output;
+    return exchange_v2("think", input, impl_->response_timeout()).output;
 }
 
 AIInspection ExternalAISession::inspect(const AIInput& input) {
     if (protocol_ == ExternalAIProtocolVersion::V1) {
         return exchange_v1(input);
     }
-    return exchange_v2("inspect", input);
+    return exchange_v2("inspect", input, impl_->response_timeout());
 }
 
 AIInspection ExternalAISession::exchange_v1(const AIInput& input) {
@@ -776,14 +778,55 @@ AIInspection ExternalAISession::exchange_v1(const AIInput& input) {
     return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id), request_id));
 }
 
-AIInspection ExternalAISession::exchange_v2(std::string_view command, const AIInput& input) {
+AIInspection ExternalAISession::exchange_v2(
+    std::string_view command,
+    const AIInput& input,
+    std::chrono::milliseconds deadline) {
     if (game_state_ != ExternalAIGameState::Active) {
         throw std::logic_error("start_game must be called before think or inspect");
     }
     const std::size_t request_id = next_request_id_++;
-    impl_->write_request(build_decision_frame(
-        command, request_id, game_id_, impl_->response_timeout(), input));
+    impl_->write_request(build_decision_frame(command, request_id, game_id_, deadline, input));
     return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id), request_id));
+}
+
+std::optional<std::chrono::milliseconds> external_decision_deadline_ms(
+    std::chrono::milliseconds response_timeout,
+    const SearchDeadline& deadline,
+    SearchDeadline::Clock::time_point now) noexcept {
+    // キャンセル済みは残り 0 と同じく、要求を送らない
+    const auto remaining = remaining_time_for_deadline(deadline, now);
+    if (!remaining.has_value()) {
+        return response_timeout;
+    }
+    if (*remaining == 0) {
+        return std::nullopt;
+    }
+    // 残り時間は Runtime の応答待ち（response_timeout）を超えて伝えない
+    const auto cap = static_cast<std::uint64_t>(std::max<std::int64_t>(response_timeout.count(), 0));
+    return std::chrono::milliseconds(static_cast<std::int64_t>(std::min(*remaining, cap)));
+}
+
+AIOutput ExternalAISession::think_with_deadline(const AIInput& input, const SearchDeadline& deadline, SearchDeadline::Clock::time_point now) {
+    if (protocol_ == ExternalAIProtocolVersion::V1) {
+        // V1 の frame には deadline_ms が無いので、期限の有無にかかわらず従来の経路を使う
+        return think(input);
+    }
+    const auto ms = external_decision_deadline_ms(impl_->response_timeout(), deadline, now);
+    if (!ms.has_value()) {
+        // 期限切れ・キャンセル済みは外部 AI へ送らず、手の無い判断結果を返す
+        AIOutput output;
+        if (deadline.cancelled) {
+            output.decision.kind = AIDecisionKind::Cancelled;
+        } else {
+            output.decision = decision_timeout();
+        }
+        return output;
+    }
+    if (game_state_ != ExternalAIGameState::Active) {
+        throw std::logic_error("start_game must be called before think or inspect");
+    }
+    return exchange_v2("think", input, *ms).output;
 }
 
 ExternalMatchScope::ExternalMatchScope(ExternalAISession& session, std::string_view game_id) : session_(session) {
