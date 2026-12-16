@@ -30,6 +30,7 @@ add_library(kadoka_othello_runtime
     src/state.cpp
     src/score_value.cpp
     src/search_budget.cpp
+    src/time_control.cpp
     src/position_identity.cpp
     src/kadoka_othello/canonical_family.cpp
     src/kadoka_othello/family_split.cpp
@@ -1350,6 +1351,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_search_budget_tests
         COMMAND kadoka_search_budget_tests
+    )
+
+    add_executable(kadoka_time_control_tests
+        src/tests/time_control_tests.cpp
+    )
+
+    target_link_libraries(kadoka_time_control_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_time_control_tests
+        COMMAND kadoka_time_control_tests
     )
 
     add_executable(kadoka_misere_variant_tests

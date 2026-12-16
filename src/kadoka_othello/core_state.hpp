@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/time_control.hpp"
 
 namespace kadoka::othello {
 
@@ -44,11 +45,25 @@ struct CoreTimeState {
     std::optional<std::uint64_t> move_limit_ms;
 };
 
+/*
+{
+  "責務": { "CoreStateView": "盤面・手番・時間・規則への参照を持つ読み取り用の状態。AIInput の実体" },
+  "フィールド": {
+    "board": "盤面への参照",
+    "side_to_move": "手番",
+    "time": "従来の時間の値（直列化の対象）",
+    "rules": "規則の識別子",
+    "time_control": "この手番の時間制御のスナップショット。空は従来どおり（無制限と同じ）。直列化しない"
+  },
+  "補足": ["time_control は monotonic clock の時刻を含むため JSON へは書かない（#454）"]
+}
+*/
 struct CoreStateView {
     const Board* board{nullptr};
     Player side_to_move{Player::Black};
     CoreTimeState time;
     RulesetIdentity rules;
+    std::optional<TimeControlSnapshot> time_control;
 };
 
 struct CoreState {

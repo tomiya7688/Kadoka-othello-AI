@@ -12,6 +12,8 @@
 - **負け（loss）**: 超過した側を時間切れで負けにします。
 - **自動で進める（auto_move）**: 超過した手を Core が決めた合法手で打ち切り、対局を続けます。
 
+実装の状況: Core の `TimeControl`・判定関数・`AIInput` のスナップショット・外部 AI ラッパーの期限配線までを実装済みです。対局の進行への組み込み（`loss` / `auto_move` の処理）と記録の変更は次の単位です。
+
 時間の計測は Runtime（実行プロセス）の monotonic clock で行います。超過の判定と結果の意味は Core が決めます。これは #443 の「timeout は Runtime 責務で Core の意味を変えない」という既存の方針を、時間の意味だけ Core へ広げる変更です。
 
 ## 背景
@@ -51,6 +53,14 @@
 
 現在の暫定（`ExternalAIEngine::think` が `timeout_ms` を決定期限にする）は、この設計で `AIInput` の期限に置き換えます。その時、`timeout_ms` は通信上の上限としてだけ残します。
 
+## 実装した形（Core）
+
+- `TimeControl`（`time_control.hpp`）: `mode`（`Unlimited` / `PerMove` / `Bank`）、`move_limit_ms`、`bank_ms`、`on_timeout`（`Loss` / `AutoMove`）。`make_time_control` は 0 と未指定を同じ「指定なし」とし、両方指定は `std::invalid_argument` で拒否します。直接組み立てた値は `validate_time_control` で検査します。
+- 判定関数 `judge_decision_time(control, bank_remaining_ms, started, now)` は純粋関数で、時刻を引数で受けます（fake clock で試せます）。期限は `started + 上限` で、`SearchDeadline::is_expired` と同じ `>=`（期限ちょうどで超過）です。持ち時間の残りが 0 なら経過 0 でも超過です。無制限は超過しません。
+- 結果 `TimeoutVerdict` は `exceeded`、`policy`（`loss` か `auto_move`）、`elapsed_ms`、`bank_remaining_ms`（持ち時間制の消費後の残り。超過時は 0）を返します。この結果を対局の進行で使う処理は次の単位です。
+- `AIInput`（`CoreStateView`）に任意の `time_control`（`TimeControlSnapshot`: 方式、`remaining_ms`、`decision_deadline`、`on_timeout`）を追加しました。空は従来どおりです。monotonic clock の時刻を含むため JSON へは書きません。`make_time_snapshot` で作り、`search_deadline_from_snapshot` で `SearchDeadline` に変換します。
+- 外部 AI のラッパー（`ExternalAIEngine::think`）は、`AIInput` の期限を `think_with_deadline` へ渡します。`AIInput` に期限が無い時（無制限）は、期限なしの `SearchDeadline` を `think_with_deadline` へ渡します。従来の `think` ではなくこちらを選んだ理由は、V2 では期限なしの時に `response_timeout`（`timeout_ms`）がそのまま応答待ちの上限になり、V1 は従来の経路になるため、既存の挙動と既存テストが変わらないからです。これで案B（`timeout_ms` を今から数える暫定）は置き換え済みで、`timeout_ms` は通信上の上限としてだけ残ります。
+
 ## 未決事項
 
 - **記録の形式**: 時間制御の設定と、自動で進めた手の印を、`game-record-v1` にどう足すか。安全側の既定は「既存のフィールドを変えず、任意の項目を足す」です。スキーマの版は上げません。実装の単位で決めます。
@@ -59,8 +69,8 @@
 
 ## 実装の範囲（予定）
 
-1. Core: `TimeControl`（方式・上限・超過時の扱い）と、超過の判定関数（fake clock で試せる形）。
-2. `AIInput` に時間制御のスナップショットを追加し、`IAIEngine` が決定期限を受け取れるようにする。
-3. 対局の進行側で、方式ごとに残り持ち時間を消費し、超過を `loss` か `auto_move` で処理する。
-4. 外部 AI のラッパーは、`AIInput` の決定期限を使う（案B の暫定を置き換える）。
-5. テスト: 一手時間制と持ち時間制の境界、`loss` と `auto_move` の結果、自動の手が決定的であること、パスの局面、無制限。
+1. （実装済み）Core: `TimeControl`（方式・上限・超過時の扱い）と、超過の判定関数（fake clock で試せる形）。
+2. （実装済み）`AIInput` に時間制御のスナップショットを追加し、`IAIEngine` が決定期限を受け取れるようにする。
+3. （次の単位）対局の進行側で、方式ごとに残り持ち時間を消費し、超過を `loss` か `auto_move` で処理する。
+4. （実装済み）外部 AI のラッパーは、`AIInput` の決定期限を使う（案B の暫定を置き換える）。
+5. テスト（判定関数・スナップショットは `time_control_tests` で実装済み。進行側は次の単位）: 一手時間制と持ち時間制の境界、`loss` と `auto_move` の結果、自動の手が決定的であること、パスの局面、無制限。
