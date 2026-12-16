@@ -138,6 +138,54 @@ int main(int argc, char** argv) {
         KADOKA_REQUIRE(think_and_time(long_deadline, std::chrono::milliseconds(100)) < wait_limit);
     }
 
+    // 応答全体の合計時間の上限（#454）: fake の drip は1行ごとに 80ms 空けて 30 行を送る（合計 2.4 秒）。
+    // 1行の間隔は上限（400ms）より短いので、行ごとに数え直す方式では届いてしまう。
+    // 応答全体の締切で打ち切られ、経過時間は上限の 1.5 倍未満に収まる
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto response_limit = std::chrono::milliseconds(400);
+        const auto max_elapsed = response_limit + response_limit / 2;
+        Game game(8);
+
+        // think（判断の応答）
+        {
+            ExternalAISessionConfig config = make_config(helper, "drip");
+            config.protocol = ExternalAIProtocolVersion::V2;
+            config.response_timeout = response_limit;
+            ExternalAISession session(std::move(config));
+            session.start_game("match-drip-think");
+            const auto started = Clock::now();
+            bool typed_timeout = false;
+            try {
+                (void)session.think(input_for(game));
+            } catch (const ExternalAITimeoutError&) {
+                typed_timeout = true;
+            }
+            const auto elapsed = Clock::now() - started;
+            KADOKA_REQUIRE(typed_timeout);
+            KADOKA_REQUIRE(elapsed < max_elapsed);
+        }
+
+        // inspect（response_timeout を渡す経路も同じ上限）
+        {
+            ExternalAISessionConfig config = make_config(helper, "drip");
+            config.protocol = ExternalAIProtocolVersion::V2;
+            config.response_timeout = response_limit;
+            ExternalAISession session(std::move(config));
+            session.start_game("match-drip-inspect");
+            const auto started = Clock::now();
+            bool typed_timeout = false;
+            try {
+                (void)session.inspect(input_for(game));
+            } catch (const ExternalAITimeoutError&) {
+                typed_timeout = true;
+            }
+            const auto elapsed = Clock::now() - started;
+            KADOKA_REQUIRE(typed_timeout);
+            KADOKA_REQUIRE(elapsed < max_elapsed);
+        }
+    }
+
     {
         Game game(8);
         const auto legal_moves = game.legal_moves();

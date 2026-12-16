@@ -1,5 +1,13 @@
 # Persistent External AI Session
 
+## 要約
+
+external/script AI を、子プロセスの stdin/stdout で長く再利用する session として扱います。応答待ちの上限は応答全体（最初の行から `end` まで）の合計時間です。上限を超えたら `ExternalAITimeoutError` を送出します。行を少しずつ送り続けても、上限を超えて待ち続けません（#454）。
+
+- 状態: 実装済み（応答全体の合計時間の上限）。
+- 最終確認日: 2026-12-16
+- 関連文書: `doc/external-ai-protocol.md`、`doc/match-time-control.md`
+
 ## 目的
 
 external/script AIは既定でlong-lived stdin/stdout sessionを使用する。
@@ -149,7 +157,7 @@ protocol v2（manifest の `protocol_version` 2 以上）では、request の前
 
 - `start_game <id> <game_id>` は ACK（`ack <id>`）を必須とする。
 - `think` / `inspect` は `deadline_ms` を載せ、状態は CoreState v2 で送る。`think` は判断と標準の計測値だけを受け取る。`think_with_deadline` は `SearchDeadline` の残り時間を `deadline_ms` にし、期限切れなら送らずに `Timeout` を返す（#454）。
-- 応答待ちの上限（1行ごと）: `think_with_deadline` は、送る `deadline_ms` と同じ値（残り時間と `response_timeout` の小さい方）を応答待ちの上限にする。期限が無い（無制限）時は `response_timeout`。上限で読み切れなければ `ExternalAITimeoutError` を送出する（#454）。`think` と `inspect` は従来どおり `response_timeout` を使う。
+- 応答待ちの上限（応答全体の合計時間）: `think_with_deadline` は、送る `deadline_ms` と同じ値（残り時間と `response_timeout` の小さい方）を応答待ちの上限にする。期限が無い（無制限）時は `response_timeout`。上限は応答の冒頭で1つの締切にし、その締切を遅れた応答の読み捨てを含む全ての行で使う。締切の残りが 0 以下になったら、読まずに `ExternalAITimeoutError` を送出する（#454）。`think` と `inspect` も同じ仕組みで、合計が `response_timeout` を超えない。1行ごとに数え直さないため、子プロセスが行を少しずつ送り続けても上限を超えて待たない。
 - `end_game` は `process_per_match` では stdin を閉じて終了させ、`reusable_with_reset` では ACK を受けてプロセスを残す。
 
 子プロセスが応答の完了前に終了した場合は `ExternalAIProcessExitError` として区別する。詳細と framing は `doc/external-ai-protocol.md` の「protocol v2: lifecycle」を正とする。

@@ -376,19 +376,19 @@ public:
       "引数": {
         "expected_header": "期待するヘッダ行（例: result 3、ack 2）",
         "request_id": "期待する要求の ID。これより小さい ID の応答は遅れた応答として読み捨てる",
-        "wait": "1行ごとの応答待ちの上限。決定期限があれば残り時間と response_timeout の小さい方、無ければ response_timeout"
+        "wait": "応答全体（最初の行から end まで）の合計時間の上限。決定期限があれば残り時間と response_timeout の小さい方、無ければ response_timeout"
       },
       "戻り値": { "vector<string>": "ヘッダを含む応答の行（end は含まない）" },
       "副作用": "遅れた応答の行を読み捨てる。読み捨てた行は応答に含めない",
       "例外": {
-        "ExternalAITimeoutError": "wait の時間内に読み切れなかった場合",
+        "ExternalAITimeoutError": "wait の合計時間内に応答を読み切れなかった場合（残り時間が 0 以下になった時点で読まずに送出する）",
         "ExternalAIProcessExitError": "読み切る前に子プロセスが終了した場合",
         "ExternalAIProtocolError": "ヘッダが違う（遅れた応答でもない）、または行数が上限を超えた場合"
       },
       "補足": [
         "遅れた応答は、次の要求を送った後に届く。要求 ID で照合するので、捨てた応答が次の応答として誤って読まれない",
         "読み捨てても行数の上限は同じく数える。際限なく遅れた応答を流されても上限で止まる",
-        "wait は1行を読む時間の上限で、読み取りのたびに数え直す（応答全体の合計時間の上限ではない）"
+        "締切は応答の冒頭で1つ決め、遅れた応答の読み捨てを含めた全ての行で同じ締切を使う。1行ごとに数え直さないので、子プロセスが行を少しずつ送り続けても wait を超えない（#454）"
       ]
     }
     */
@@ -398,15 +398,17 @@ public:
         std::chrono::milliseconds wait) {
         std::vector<std::string> lines;
         std::size_t discarded_lines = 0;
-        std::string first = read_line(wait);
+        // 応答全体の締切（応答の冒頭で1回だけ決める。行ごとに数え直さない）
+        const auto deadline = std::chrono::steady_clock::now() + wait;
+        std::string first = read_line(deadline);
         while (is_stale_header(first, request_id)) {
             // 遅れた応答を end まで読み捨てる（行数は上限で数える）
-            while (read_line(wait) != "end") {
+            while (read_line(deadline) != "end") {
                 if (++discarded_lines > kMaxResponseLines) {
                     throw ExternalAIProtocolError("external AI stale response has too many lines");
                 }
             }
-            first = read_line(wait);
+            first = read_line(deadline);
         }
         if (first != expected_header) {
             throw ExternalAIProtocolError("external AI response does not begin with expected frame");
@@ -414,7 +416,7 @@ public:
         lines.push_back(first);
 
         while (true) {
-            const std::string line = read_line(wait);
+            const std::string line = read_line(deadline);
             if (line == "end") break;
             if (lines.size() >= kMaxResponseLines) {
                 throw ExternalAIProtocolError("external AI response has too many lines");
@@ -635,8 +637,36 @@ private:
 #endif
     }
 
-    std::string read_line(std::chrono::milliseconds timeout) {
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
+    /*
+    {
+      "責務": { "read_line": "stdout から1行読む。応答全体の締切までに行が揃わなければ時間切れにする" },
+      "処理": [
+        "締切の残り時間が 0 以下なら、読まずに ExternalAITimeoutError を送出する",
+        "バッファに改行があれば、その行を返す",
+        "締切を過ぎていれば ExternalAITimeoutError を送出する",
+        "締切までの残り時間を上限に poll で待ち、届いた分をバッファへ足して読み直す"
+      ],
+      "引数": {
+        "deadline": "この行を含む応答全体の締切（steady_clock の時刻）。行ごとに作り直さない"
+      },
+      "戻り値": { "string": "改行を除いた1行（CR があれば除く）" },
+      "副作用": "stdout から読んだ分を read_buffer_ に溜める。行を返すと、その行を read_buffer_ から取り除く",
+      "例外": {
+        "ExternalAITimeoutError": "締切までに改行が届かなかった場合、または締切の時点で既に残り時間が無い場合",
+        "ExternalAIProcessExitError": "読み切る前に子プロセスの stdout が閉じた場合",
+        "ExternalAIProtocolError": "改行の無い行が上限（kMaxLineBytes）を超えた場合"
+      },
+      "補足": [
+        "締切は呼び出し元（read_response）が応答の冒頭で決める。ここでは残り時間を計算するだけで、締切を延ばさない",
+        "残り時間が 0 以下のときは、バッファに行があっても読まずに時間切れとする（締切を過ぎた応答は受け付けない）"
+      ]
+    }
+    */
+    std::string read_line(std::chrono::steady_clock::time_point deadline) {
+        // 締切の時点で残り時間が無ければ、読まずに時間切れにする
+        if (std::chrono::steady_clock::now() >= deadline) {
+            throw ExternalAITimeoutError();
+        }
         while (true) {
             const std::size_t newline = read_buffer_.find('\n');
             if (newline != std::string::npos) {

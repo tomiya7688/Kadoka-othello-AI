@@ -21,6 +21,7 @@ enum class Mode {
     BadMetric,
     NoAck,
     Late,
+    Drip,
 };
 
 Mode parse_mode(int argc, char** argv) {
@@ -36,6 +37,7 @@ Mode parse_mode(int argc, char** argv) {
         if (arg == "--mode=badmetric") return Mode::BadMetric;
         if (arg == "--mode=noack") return Mode::NoAck;
         if (arg == "--mode=late") return Mode::Late;
+        if (arg == "--mode=drip") return Mode::Drip;
     }
     return Mode::Normal;
 }
@@ -93,6 +95,17 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(400));
         }
 
+        // Drip は判断の応答を1行ずつ少しずつ送る（応答全体の合計時間の上限の検査用）。
+        // 1行の間隔は上限より十分短いので、行ごとに数え直す方式では最後まで届いてしまう
+        if (mode == Mode::Drip) {
+            std::cout << "result " << request_id << '\n' << std::flush;
+            for (int i = 0; i < 30; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(80));
+                std::cout << "diag drip=" << i << '\n' << std::flush;
+            }
+            std::cout << "end\n" << std::flush;
+            continue;
+        }
         std::cout << "result " << request_id << '\n';
         if (mode == Mode::Pass) {
             std::cout << "pass\nend\n" << std::flush;
