@@ -75,6 +75,8 @@ Optional:
 - `capabilities`
 - external/script用 `transport`, `executable`, `timeout_ms`
 
+任意項目 `time_control` で、その AI に対局の時間制御を希望として書ける。形は `{"move_ms": <整数>, "bank_ms": <整数>, "on_timeout": "loss" | "auto_move"}`（単位はミリ秒、`move_ms` と `bank_ms` は同時に指定できず、`on_timeout` の既定は `loss`）。項目が無ければ無制限。ヘッドレスの CLI が時間制御を指定した時は CLI が優先され、指定が無い時だけ各対局者の値がその対局者に適用される。不正な値は読み込みで拒否する。版は上げない。詳細は [対局の時間制御](match-time-control.md) を参照。
+
 旧manifestの `adapter` keyはcompatibility上unknown fieldとして無視可能だが、現行manifest fieldではない。
 
 ## Manifest v2（#445）

@@ -12,7 +12,9 @@
 - **負け（loss）**: 超過した側を時間切れで負けにします。
 - **自動で進める（auto_move）**: 超過した手を Core が決めた合法手で打ち切り、対局を続けます。
 
-実装の状況: Core の `TimeControl`・判定関数・`AIInput` のスナップショット・外部 AI ラッパーの期限配線までを実装済みです。対局の進行（Headless）への組み込み（`loss` / `auto_move` の処理と持ち時間の消費）も実装済みです。CLI（ヘッドレス）からの指定口（第10引数）も実装済みです。自動で打った手の印（`game-record-v1` の任意項目 `auto_move: true`）も実装済みです。外部 AI の応答待ちは、決定期限があれば `min(残り時間, response_timeout)` で打ち切ります。期限が無い時は従来どおり `response_timeout` です。この上限は応答全体（最初の行から `end` まで）の合計時間です。1行ごとに数え直しません（#454）。
+実装の状況: Core の `TimeControl`・判定関数・`AIInput` のスナップショット・外部 AI ラッパーの期限配線までを実装済みです。対局の進行（Headless）への組み込み（`loss` / `auto_move` の処理と持ち時間の消費）も実装済みです。CLI（ヘッドレス）からの指定口（第10引数）と、マニフェストの任意項目 `time_control` からの指定も実装済みです。自動で打った手の印（`game-record-v1` の任意項目 `auto_move: true`）も実装済みです。外部 AI の応答待ちは、決定期限があれば `min(残り時間, response_timeout)` で打ち切ります。期限が無い時は従来どおり `response_timeout` です。この上限は応答全体（最初の行から `end` まで）の合計時間です。1行ごとに数え直しません（#454）。
+
+マニフェストの任意項目 `time_control` で、対局者ごとの時間制御を指定できます。CLI（第10引数）が `-` 以外なら CLI の値が両対局者に適用され（CLI が優先）、`-` または省略なら各対局者のマニフェストの値がその対局者だけに適用されます。持ち時間の残りも対局者ごとに持ちます。
 
 CLI の指定形式: ヘッドレスの第10引数に `key=value` をカンマ区切りで書きます。キーは `move`（一手時間制の上限、ミリ秒）、`bank`（持ち時間制の持ち時間、ミリ秒）、`policy`（`loss` か `auto_move`、既定は `loss`）です。`-` または省略は無制限です。不正な指定は、対局を始める前に標準エラーへ出して終了コード 2 で終わります。詳細は「実装した形（CLI）」を見てください。
 
@@ -98,10 +100,19 @@ CLI の指定形式: ヘッドレスの第10引数に `key=value` をカンマ�
 - 決めた判断: キー名は設計書の `move_limit_ms`・`bank_ms`・`on_timeout` を短くして `move`・`bank`・`policy` にしました。既定の `policy` は設計どおり `loss`（安全側）です。無制限の表記は、他の位置引数の「指定なし」と同じ `-` にしました。`policy` だけの指定は時間制限が無いので無制限です。
 - テスト: 解析関数は `time_control_tests`、CLI の入口は ctest の `kadoka_headless_cli_time_control_*`（正常系・無制限・拒否系）です。
 
+### 実装した形（マニフェスト）
+
+- マニフェストに任意の項目 `time_control` を足します。形は `{"move_ms": <整数>, "bank_ms": <整数>, "on_timeout": "loss" | "auto_move"}` で、キーの意味と単位（ミリ秒）は CLI の `move`・`bank`・`policy` と同じです。項目が無ければ無制限です。
+- `move_ms` と `bank_ms` は同時に指定できません（値が 0 でも拒否）。`on_timeout` の既定は `loss` です。0 は「指定なし」の規約に従います。
+- 不正な値（未知のキー、負の値や小数、同時指定、不明な `on_timeout`、オブジェクトでない値）は、マニフェストの読み込みで `std::invalid_argument` になります。対局を始める前に分かります。読み込みは `package.cpp` の `read_time_control` で、値の検証は `make_time_control` の規約を使います。v1 と v2 のどちらでも書けます。
+- 優先順位は `apply_manifest_time_controls`（`headless.hpp`）に集約しています。CLI の第10引数が `-` 以外なら、その値（`HeadlessConfig::time_control`）を両対局者に適用します。`move=0` のように 0 だけの指定も CLI の指定として扱い、無制限になります。CLI が `-` または省略なら、各対局者のマニフェストの `time_control` をその対局者だけに適用します（`HeadlessConfig::black_time_control` と `white_time_control`）。
+- 対局の進行（`run_games`）は、手番の側ごとに時間制御を選びます。対局者別の指定があればそれを、無ければ共通の `time_control` を使います。持ち時間の残りも対局者ごとに持つので、一方だけに時間制御を付けた時は、その側だけが超過の扱いを受けます。無制限の側は時計を読まず、`AIInput::time_control` も空のままです。
+- マニフェストの `time_control` は `effective_manifest_identity`（リーグの参加者 ID）に含めません。AI の実体ではなく対局の条件だからです。
+- テスト: 読み込みは `package_manifest_tests`、対局者ごとの扱いと優先順位は `headless_time_control_tests`、CLI の入口は ctest の `kadoka_headless_cli_manifest_time_control_*` です。
+
 ## 未決事項
 
 - **時間制御の設定の記録**: 時間制御の設定そのもの（方式・上限・超過時の扱い）を記録へ足すかは未決です。足す場合も、既存のフィールドを変えず任意の項目を足し、版は上げません。（自動の手の印と記録の形式は、上の「実装した形（記録）」で決定済みです。）
-- **マニフェストからの指定**: マニフェストに時間制御を書く口は別の単位で決めます（CLI の指定だけを実装済みです）。
 - **リーグでの扱い**: 持ち時間制の対局を、リーグの時間合わせ（#385 の League 項目）にどう入れるか。
 - **内蔵 AI への適用**: 内蔵 AI の探索は `SearchDeadline` を既に持つ部分があります（`pessimistic_search`、`misere`）。どの AI から配線するかは、方式ごとに別の単位で決めます。
 

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <iosfwd>
 #include <string>
 #include <vector>
@@ -78,6 +79,11 @@ struct HeadlessConfig {
     // 対局の時間制御（#454）。既定は無制限で、従来と同じ結果・記録になる
     TimeControl time_control{};
 
+    // 対局者ごとの時間制御（マニフェストの time_control から作る）。値があれば、その対局者だけに
+    // time_control の代わりとして適用する。CLI 指定がある時は呼び出し側が空にして time_control を使う
+    std::optional<TimeControl> black_time_control;
+    std::optional<TimeControl> white_time_control;
+
     // 時間制御の時計。空なら monotonic clock（steady_clock）を使う。テストで fake clock を注入する
     std::function<SearchDeadline::Clock::time_point()> clock;
 
@@ -85,6 +91,28 @@ struct HeadlessConfig {
     // recorder generates a ULID.
     std::string record_game_id;
 };
+
+/*
+{
+  "責務": { "apply_manifest_time_controls": "マニフェストの time_control を、CLI の指定との優先順位に従って HeadlessConfig へ反映する" },
+  "処理": [
+    "CLI が時間制御を指定していれば、対局者別の指定を空にする（config.time_control が両対局者に適用される。CLI が優先）",
+    "CLI が指定していなければ、各対局者のマニフェストの値をその対局者だけの指定にする（空の側は無制限）"
+  ],
+  "引数": {
+    "config": "反映先",
+    "cli_specified": "CLI の第10引数が '-' 以外で指定されたか",
+    "black": "黒のマニフェストの time_control",
+    "white": "白のマニフェストの time_control"
+  },
+  "副作用": "config の black_time_control と white_time_control を書き換える"
+}
+*/
+void apply_manifest_time_controls(
+    HeadlessConfig& config,
+    bool cli_specified,
+    const std::optional<TimeControl>& black,
+    const std::optional<TimeControl>& white);
 
 /*
 {

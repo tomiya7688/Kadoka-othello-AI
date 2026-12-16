@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -21,7 +22,7 @@ constexpr std::size_t kMaxManifestBoardSize = 64;
 const std::set<std::string> kV2TopLevelKeys{
     "schema_version", "id", "name", "version", "protocol_version",
     "interface", "entry", "model", "metadata", "capability",
-    "capabilities", "transport", "executable", "timeout_ms", "session_mode", "extensions",
+    "capabilities", "transport", "executable", "timeout_ms", "session_mode", "time_control", "extensions",
     "artifacts",
 };
 
@@ -205,6 +206,44 @@ void validate_player_allowlist(std::string_view ai_id, const CapabilityDescripto
     }
 }
 
+/*
+{
+  "責務": { "read_time_control": "マニフェストの任意項目 time_control（move_ms・bank_ms・on_timeout）を TimeControl に変換する" },
+  "処理": [
+    "キーは move_ms・bank_ms・on_timeout だけを受け付け、未知のキーは拒否する",
+    "move_ms と bank_ms は 0 以上の整数。0 は『指定なし』（make_time_control の規約）",
+    "両方のキーが書かれていれば、値が 0 でも拒否する",
+    "on_timeout は loss か auto_move。既定は loss"
+  ],
+  "引数": { "value": "time_control の JSON 値" },
+  "戻り値": { "TimeControl": "検証済みの時間制御（指定なしなら無制限）" },
+  "エラー": { "invalid_argument": "オブジェクトでない・未知のキー・負や非整数・同時指定・不明な on_timeout の時" }
+}
+*/
+TimeControl read_time_control(const JsonValue& value) {
+    require_object(value, "time_control");
+    reject_unknown_keys(value, {"move_ms", "bank_ms", "on_timeout"}, "time_control");
+    std::optional<std::uint64_t> move_ms;
+    std::optional<std::uint64_t> bank_ms;
+    if (const JsonValue* v = value.find("move_ms")) move_ms = read_size(*v, "time_control.move_ms");
+    if (const JsonValue* v = value.find("bank_ms")) bank_ms = read_size(*v, "time_control.bank_ms");
+    if (move_ms && bank_ms) {
+        throw std::invalid_argument("time_control must not specify both move_ms and bank_ms");
+    }
+    TimeoutPolicy policy = TimeoutPolicy::Loss;
+    if (const JsonValue* v = value.find("on_timeout")) {
+        const std::string name = read_string(*v, "time_control.on_timeout");
+        if (name == "loss") {
+            policy = TimeoutPolicy::Loss;
+        } else if (name == "auto_move") {
+            policy = TimeoutPolicy::AutoMove;
+        } else {
+            throw std::invalid_argument("unknown time_control.on_timeout: " + name);
+        }
+    }
+    return make_time_control(move_ms, bank_ms, policy);
+}
+
 void parse_common(const JsonValue& root, AIPackageManifest& manifest) {
     manifest.id = read_string(require_member(root, "id"), "id");
     manifest.name = read_string(require_member(root, "name"), "name");
@@ -242,6 +281,9 @@ void parse_common(const JsonValue& root, AIPackageManifest& manifest) {
         if (manifest.timeout_ms == 0) {
             throw std::invalid_argument("timeout_ms must be greater than zero");
         }
+    }
+    if (const JsonValue* value = root.find("time_control")) {
+        manifest.time_control = read_time_control(*value);
     }
     if (const JsonValue* value = root.find("session_mode")) {
         // 子プロセスの寿命（#452）。未知の値は拒否し、再利用は protocol v2 だけに許す

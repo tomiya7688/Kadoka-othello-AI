@@ -187,6 +187,45 @@ void test_unsupported_schema_transport_and_timeout_are_rejected() {
     expect_rejected([&] { (void)parse_ai_manifest(timeout, ""); });
 }
 
+// マニフェストの任意項目 time_control を、v2 の宣言へ差し込んで読む補助
+AIPackageManifest parse_with_time_control(const std::string& body) {
+    std::string text = kV2Sample;
+    text.insert(text.rfind('}'), ", \"time_control\": " + body);
+    return parse_ai_manifest(text, "");
+}
+
+// time_control の正常系: 項目なしは無制限、move_ms・bank_ms・on_timeout の既定と指定を読む
+void test_time_control_is_read() {
+    KADOKA_REQUIRE(!parse_ai_manifest(kV2Sample, "").time_control.has_value());
+    KADOKA_REQUIRE(!parse_ai_manifest(kV1Random, "").time_control.has_value());
+
+    const auto move = parse_with_time_control("{\"move_ms\": 500}").time_control;
+    KADOKA_REQUIRE(move && move->mode == TimeControlMode::PerMove && move->move_limit_ms == 500);
+    KADOKA_REQUIRE(move->on_timeout == TimeoutPolicy::Loss);
+
+    const auto bank = parse_with_time_control("{\"bank_ms\": 60000, \"on_timeout\": \"auto_move\"}").time_control;
+    KADOKA_REQUIRE(bank && bank->mode == TimeControlMode::Bank && bank->bank_ms == 60000);
+    KADOKA_REQUIRE(bank->on_timeout == TimeoutPolicy::AutoMove);
+
+    // 0 は指定なし（無制限）。v1 でも読める
+    const auto zero = parse_with_time_control("{\"move_ms\": 0}").time_control;
+    KADOKA_REQUIRE(zero && zero->mode == TimeControlMode::Unlimited);
+    std::string v1 = kV1Random;
+    v1.insert(v1.rfind('}'), ", \"time_control\": {\"move_ms\": 10}");
+    KADOKA_REQUIRE(parse_ai_manifest(v1, "").time_control->move_limit_ms == 10);
+}
+
+// time_control の拒否系: 同時指定・負・小数・未知のキー・不明な on_timeout・型の違い
+void test_time_control_is_validated() {
+    for (const char* body : {
+             "{\"move_ms\": 1, \"bank_ms\": 1}", "{\"move_ms\": 0, \"bank_ms\": 0}",
+             "{\"move_ms\": -1}", "{\"bank_ms\": -5}", "{\"move_ms\": 1.5}", "{\"move_ms\": \"5\"}",
+             "{\"speed\": 1}", "{\"move_ms\": 5, \"on_timeout\": \"win\"}",
+             "{\"move_ms\": 5, \"on_timeout\": 1}", "5", "[]"}) {
+        expect_rejected([&] { (void)parse_with_time_control(body); });
+    }
+}
+
 // v1 を v2 へ移行した JSON は、読み直すと同じ宣言になることを確認する
 void test_migration_round_trips_to_equal_declaration() {
     const std::string v2_text = migrate_ai_manifest_v1_to_v2(kV1Random);
@@ -424,6 +463,8 @@ int main() {
         test_artifact_refs_are_validated();
         test_effective_identity_follows_declared_behavior();
         test_session_mode_is_declared_and_checked();
+        test_time_control_is_read();
+        test_time_control_is_validated();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

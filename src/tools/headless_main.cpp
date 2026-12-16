@@ -86,7 +86,9 @@ int main(int argc, char** argv) {
     if (argc >= 10 && std::string(argv[9]) != "-") role_name = argv[9];
 
     // 第 10 引数は時間制御（例: move=500,policy=auto_move）。'-' と省略は無制限。不正なら対局前に拒否する（#454）
-    if (argc >= 11 && std::string(argv[10]) != "-") {
+    // 第 10 引数が有効なら CLI が優先で、両対局者に同じ値を適用する。無ければ各 manifest の time_control を使う
+    const bool cli_time_control = argc >= 11 && std::string(argv[10]) != "-";
+    if (cli_time_control) {
         try {
             config.time_control = parse_time_control_spec(argv[10]);
         } catch (const std::invalid_argument& error) {
@@ -185,6 +187,9 @@ int main(int argc, char** argv) {
             const auto white = white_package.create_match_instance(
                 MatchAIContext{"", white_package.manifest.id, config.seed == 0 ? 2 : config.seed + 1});
 
+            // CLI の指定が無い時だけ、各対局者の manifest の time_control をその対局者に適用する（優先順位は関数に集約）
+            apply_manifest_time_controls(
+                config, cli_time_control, black_manifest->time_control, white_manifest->time_control);
             summary = run_games(
                 config,
                 AIPackage{black.get()},

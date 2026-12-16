@@ -220,6 +220,93 @@ void test_unlimited() {
     KADOKA_REQUIRE(run(false) == run(true));
 }
 
+// 対局者ごとの時間制御: 黒だけにマニフェスト由来の一手時間制を付けると、黒だけが超過の扱いを受ける
+void test_per_player_black_only() {
+    FakeClock clock;
+    SlowAI black(clock, 100), white(clock, 100);
+    HeadlessConfig config;
+    config.clock = [&clock]() { return clock.read(); };
+    config.record_game_id = "test-game";
+    config.black_time_control = make_time_control(50, std::nullopt, TimeoutPolicy::Loss);
+    std::ostringstream board, aux;
+    const auto summary = run_games(config, {&black}, {&white}, nullptr, &board, &aux);
+    // 黒の最初の手で超過し、白は一度も呼ばれない
+    KADOKA_REQUIRE(summary.timeouts == 1 && summary.white_wins == 1);
+    KADOKA_REQUIRE(black.calls == 1 && white.calls == 0);
+
+    // 白だけに付けると、黒は制限なしで指し、白が超過する
+    FakeClock clock2;
+    SlowAI black2(clock2, 100), white2(clock2, 100);
+    HeadlessConfig config2;
+    config2.clock = [&clock2]() { return clock2.read(); };
+    config2.white_time_control = make_time_control(50, std::nullopt, TimeoutPolicy::Loss);
+    const auto summary2 = run_games(config2, {&black2}, {&white2}, nullptr, nullptr, nullptr);
+    KADOKA_REQUIRE(summary2.timeouts == 1 && summary2.black_wins == 1);
+    KADOKA_REQUIRE(black2.calls == 1 && white2.calls == 1);
+    // 無制限の黒には時間制御の入力を渡さない
+    KADOKA_REQUIRE(!black2.last_remaining.has_value());
+}
+
+// 対局者ごとの持ち時間は別々に持つ: 黒だけの持ち時間が減り、白の持ち時間は別に数える
+void test_per_player_bank_is_separate() {
+    FakeClock clock;
+    SlowAI black(clock, 30), white(clock, 10);
+    HeadlessConfig config;
+    config.clock = [&clock]() { return clock.read(); };
+    config.black_time_control = make_time_control(std::nullopt, 100, TimeoutPolicy::Loss);
+    config.white_time_control = make_time_control(std::nullopt, 100, TimeoutPolicy::Loss);
+    const auto summary = run_games(config, {&black}, {&white}, nullptr, nullptr, nullptr);
+    // 黒は 30ms ずつ使い 4 手目で使い切る。白は 10ms ずつなので超過しない
+    KADOKA_REQUIRE(summary.timeouts == 1 && summary.white_wins == 1);
+    KADOKA_REQUIRE(black.calls == 4 && white.calls == 3);
+}
+
+// 共通の time_control だけを指定した時（CLI 指定の形）は、両対局者に同じ値が適用される
+void test_shared_control_applies_to_both() {
+    FakeClock clock;
+    SlowAI black(clock, 1), white(clock, 100);
+    auto config = make_config(clock, make_time_control(50, std::nullopt, TimeoutPolicy::Loss));
+    const auto summary = run_games(config, {&black}, {&white}, nullptr, nullptr, nullptr);
+    KADOKA_REQUIRE(summary.timeouts == 1 && summary.black_wins == 1);
+    KADOKA_REQUIRE(white.calls == 1);
+}
+
+// 対局者別の指定が無く無制限なら、時計を読まず従来と同じ結果になる（両方未指定）
+void test_per_player_absent_is_unlimited() {
+    FakeClock clock;
+    SlowAI black(clock, 100000), white(clock, 100000);
+    HeadlessConfig config;
+    config.clock = [&clock]() { return clock.read(); };
+    const auto summary = run_games(config, {&black}, {&white}, nullptr, nullptr, nullptr);
+    KADOKA_REQUIRE(summary.timeouts == 0 && summary.forfeits == 0);
+}
+
+// 優先順位: CLI 指定があれば対局者別の指定は使わず両者に共通の値が適用され、無ければマニフェストの値が各自に付く
+void test_cli_overrides_manifest() {
+    const TimeControl strict = make_time_control(50, std::nullopt, TimeoutPolicy::Loss);
+    const TimeControl other = make_time_control(std::nullopt, 9999, TimeoutPolicy::AutoMove);
+    HeadlessConfig cli;
+    cli.time_control = strict;
+    apply_manifest_time_controls(cli, true, other, std::nullopt);
+    KADOKA_REQUIRE(!cli.black_time_control && !cli.white_time_control);
+    KADOKA_REQUIRE(cli.time_control.mode == TimeControlMode::PerMove);
+
+    HeadlessConfig manifest;
+    apply_manifest_time_controls(manifest, false, other, std::nullopt);
+    KADOKA_REQUIRE(manifest.black_time_control && manifest.black_time_control->mode == TimeControlMode::Bank);
+    KADOKA_REQUIRE(!manifest.white_time_control);
+
+    // CLI 指定が勝つ対局: 黒のマニフェストが無制限同然でも、CLI の一手 50ms が黒に適用される
+    FakeClock clock;
+    SlowAI black(clock, 100), white(clock, 1);
+    HeadlessConfig config;
+    config.clock = [&clock]() { return clock.read(); };
+    config.time_control = strict;
+    apply_manifest_time_controls(config, true, make_time_control(std::nullopt, 1000000), std::nullopt);
+    const auto summary = run_games(config, {&black}, {&white}, nullptr, nullptr, nullptr);
+    KADOKA_REQUIRE(summary.timeouts == 1 && summary.white_wins == 1 && black.calls == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -230,6 +317,11 @@ int main() {
         test_pass_and_loss_apply();
         test_bank();
         test_unlimited();
+        test_per_player_black_only();
+        test_per_player_bank_is_separate();
+        test_shared_control_applies_to_both();
+        test_per_player_absent_is_unlimited();
+        test_cli_overrides_manifest();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -1,12 +1,14 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "kadoka_othello/artifact_envelope.hpp"
 #include "kadoka_othello/capability.hpp"
+#include "kadoka_othello/time_control.hpp"
 
 namespace kadoka::othello {
 
@@ -55,6 +57,9 @@ struct AIPackageManifest {
     std::size_t timeout_ms{5000};
     // 子プロセスの寿命（#452）。process_per_match（既定）か reusable_with_reset（protocol v2 だけ）
     std::string session_mode{"process_per_match"};
+
+    // 対局の時間制御の希望（任意項目 time_control）。空なら無制限。CLI の指定があればそちらが優先される
+    std::optional<TimeControl> time_control;
 
     // v2 の成果物参照（#445・#457）。共有の ArtifactRef を使う。locator が manifest からの相対パス、読み込み時に内容を検証する
     std::vector<ArtifactRef> artifacts;

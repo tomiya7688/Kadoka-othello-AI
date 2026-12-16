@@ -219,6 +219,21 @@ const char* aux_reason_for_ai_failure(AIDecisionKind kind) {
     throw std::invalid_argument("decision kind is not an AI failure");
 }
 
+void apply_manifest_time_controls(
+    HeadlessConfig& config,
+    bool cli_specified,
+    const std::optional<TimeControl>& black,
+    const std::optional<TimeControl>& white) {
+    if (cli_specified) {
+        // CLI の指定が優先。両対局者に config.time_control を適用する
+        config.black_time_control.reset();
+        config.white_time_control.reset();
+        return;
+    }
+    config.black_time_control = black;
+    config.white_time_control = white;
+}
+
 HeadlessSummary run_games(
     const HeadlessConfig& config,
     AIPackage black,
@@ -282,9 +297,11 @@ HeadlessSummary run_games(
         // AI の失敗で終えた時に、その種別を集計へ数えるための判断種別
         std::optional<AIDecisionKind> ai_failure;
         // 持ち時間制の対局者ごとの残り（ミリ秒）。無制限・一手時間制では使わない
-        std::uint64_t bank_black = config.time_control.bank_ms;
-        std::uint64_t bank_white = config.time_control.bank_ms;
-        const bool timed = config.time_control.mode != TimeControlMode::Unlimited;
+        // 対局者ごとの時間制御。対局者別の指定があればそれを、無ければ共通の time_control を使う
+        const TimeControl control_black = config.black_time_control.value_or(config.time_control);
+        const TimeControl control_white = config.white_time_control.value_or(config.time_control);
+        std::uint64_t bank_black = control_black.bank_ms;
+        std::uint64_t bank_white = control_white.bank_ms;
         const auto now_fn = [&config]() {
             return config.clock ? config.clock() : SearchDeadline::Clock::now();
         };
@@ -299,11 +316,14 @@ HeadlessSummary run_games(
             AIInput input{&game.board(), game.current_player(), {}, game.ruleset()};
             const Player mover = game.current_player();
             std::uint64_t& bank = mover == Player::Black ? bank_black : bank_white;
+            // この手番の側の時間制御。無制限の側は時計を読まず、AIInput も空のまま
+            const TimeControl& control = mover == Player::Black ? control_black : control_white;
+            const bool timed = control.mode != TimeControlMode::Unlimited;
             // 手番の開始時刻。無制限では時計を読まない（従来と同じ動作）
             const std::uint64_t turn_bank = bank;  // 再試行でも手番開始時の残りから判定する
             const auto turn_started = timed ? now_fn() : SearchDeadline::Clock::time_point{};
             if (timed) {
-                input.time_control = make_time_snapshot(config.time_control, bank, turn_started);
+                input.time_control = make_time_snapshot(control, bank, turn_started);
             }
             const AIPackage current = package_for_player(
                 game.current_player(),
@@ -320,7 +340,7 @@ HeadlessSummary run_games(
                 // 時間制御（#454）。決定にかかった時間が超過なら、判断結果は使わず方針で処理する
                 if (timed) {
                     const TimeoutVerdict verdict =
-                        judge_decision_time(config.time_control, turn_bank, turn_started, now_fn());
+                        judge_decision_time(control, turn_bank, turn_started, now_fn());
                     if (verdict.bank_remaining_ms) bank = *verdict.bank_remaining_ms;
                     const TimeoutOutcome outcome = apply_timeout_verdict(game, verdict);
                     if (outcome == TimeoutOutcome::Forfeit) {
