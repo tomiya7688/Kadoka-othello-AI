@@ -229,7 +229,7 @@ std::string behavior_artifact_json() {
 // 振る舞いの要約が、リポジトリに置いた fixture と一致することを確かめる（回帰検出）
 void test_behavior_artifact_matches_fixture() {
     const std::string path = std::string(KADOKA_SOURCE_DIR) +
-        "/src/tests/fixtures/obake_maru/behavior-artifact-001.json";
+        "/official/tests/fixtures/obake_maru/behavior-artifact-001.json";
     std::ifstream input(path);
     KADOKA_REQUIRE(static_cast<bool>(input));
     std::ostringstream buffer;

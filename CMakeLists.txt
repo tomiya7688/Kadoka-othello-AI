@@ -60,11 +60,11 @@ add_library(kadoka_othello_runtime
     src/native_in_process_evaluator.cpp
     src/evaluator_ai.cpp
     src/external_ai_session.cpp
-    src/obake_kadoka_evaluator.cpp
-    src/obake_kadoka_model.cpp
-    src/obake_kadoka.cpp
-    src/obake_maru_model.cpp
-    src/obake_maru.cpp
+    official/src/obake_kadoka_evaluator.cpp
+    official/src/obake_kadoka_model.cpp
+    official/src/obake_kadoka.cpp
+    official/src/obake_maru_model.cpp
+    official/src/obake_maru.cpp
     src/package.cpp
     src/artifact_fingerprint.cpp
     src/artifact_envelope.cpp
@@ -126,6 +126,7 @@ add_dependencies(kadoka_othello_runtime kadoka_rule_check)
 target_include_directories(kadoka_othello_runtime
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/official/src
 )
 
 target_compile_features(kadoka_othello_runtime PUBLIC cxx_std_17)
@@ -1208,7 +1209,12 @@ if(BUILD_TESTING)
     )
 
     add_executable(kadoka_obake_maru_behavior_tests
-        src/tests/obake_maru_behavior_tests.cpp
+        official/tests/obake_maru_behavior_tests.cpp
+    )
+
+    target_include_directories(kadoka_obake_maru_behavior_tests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/tests
     )
 
     target_link_libraries(kadoka_obake_maru_behavior_tests
@@ -1227,7 +1233,12 @@ if(BUILD_TESTING)
     )
 
     add_executable(kadoka_obake_kadoka_behavior_tests
-        src/tests/obake_kadoka_behavior_tests.cpp
+        official/tests/obake_kadoka_behavior_tests.cpp
+    )
+
+    target_include_directories(kadoka_obake_kadoka_behavior_tests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/tests
     )
 
     target_link_libraries(kadoka_obake_kadoka_behavior_tests
@@ -1246,7 +1257,12 @@ if(BUILD_TESTING)
     )
 
     add_executable(kadoka_obake_maru_telemetry_tests
-        src/tests/obake_maru_telemetry_tests.cpp
+        official/tests/obake_maru_telemetry_tests.cpp
+    )
+
+    target_include_directories(kadoka_obake_maru_telemetry_tests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/tests
     )
 
     target_link_libraries(kadoka_obake_maru_telemetry_tests
@@ -1265,7 +1281,12 @@ if(BUILD_TESTING)
     )
 
     add_executable(kadoka_obake_kadoka_telemetry_tests
-        src/tests/obake_kadoka_telemetry_tests.cpp
+        official/tests/obake_kadoka_telemetry_tests.cpp
+    )
+
+    target_include_directories(kadoka_obake_kadoka_telemetry_tests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/tests
     )
 
     target_link_libraries(kadoka_obake_kadoka_telemetry_tests

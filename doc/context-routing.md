@@ -74,7 +74,7 @@ model root descriptor、package manifest、asset resolution、compatibility。
 
 ### obake-kadoka
 
-- Source: `src/obake_kadoka.cpp`, evaluator/model実装、対応header
+- Source: `official/src/obake_kadoka.cpp`, evaluator/model実装、対応header（`official/src/kadoka_othello/`）
 - Assets: `official/packages/obake_kadoka/`
 - Tests: fixed seed + bounded Headless。必要時のみcandidate diagnostics。
 - Docs: `doc/obake-kadoka.md`
@@ -82,7 +82,7 @@ model root descriptor、package manifest、asset resolution、compatibility。
 
 ### obake-maru
 
-- Source: `src/obake_maru.cpp`, model実装、対応header
+- Source: `official/src/obake_maru.cpp`, model実装、対応header（`official/src/kadoka_othello/`）
 - Assets: `official/packages/obake_maru/`
 - Tests: fixed seed + bounded Headless
 - Docs: `doc/obake-maru.md`

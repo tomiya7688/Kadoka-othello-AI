@@ -1,5 +1,9 @@
 # Obake Kadoka AI
 
+## 配置（official/ への隔離）
+
+名前付きの公式AI（かどか・まる）は AI作成ツールのAIで、コア側の内蔵AIではありません。実装は `official/src/obake_kadoka*.cpp` と `official/src/kadoka_othello/obake_kadoka*.hpp`、テストは `official/tests/`、パッケージ定義は `official/packages/obake_kadoka/` に置き、名前付きAIは official/ に隔離します（LICENSE は `official/LICENSE.md`）。インクルード名 `kadoka_othello/obake_*.hpp` は、`official/src` を include ディレクトリへ足して保ちます。コア（`src/kadoka_othello/`）のヘッダは名前付きAIを include せず、読み込み時の結線を行う `src/package_loader.cpp` だけが参照します。`tools/check_layers.py`（layers）は違反なしです。
+
 ## Package
 
 Obake KadokaはKadoka-native character modelのreference package。
@@ -29,7 +33,7 @@ official/packages/obake_kadoka/
 
 ## Behavior fixture（#294）
 
-`src/tests/obake_kadoka_behavior_tests.cpp`（`kadoka_obake_kadoka_behavior_tests`）で、Kadoka の振る舞いを 6・8・10 の盤面ごとに固定する。
+`official/tests/obake_kadoka_behavior_tests.cpp`（`kadoka_obake_kadoka_behavior_tests`）で、Kadoka の振る舞いを 6・8・10 の盤面ごとに固定する。
 
 | 項目 | 確かめること |
 | --- | --- |
@@ -37,11 +41,11 @@ official/packages/obake_kadoka/
 | 空マスだけを選ぶ | 試行はすべて空マスで、`legal_moves_used` は `false`（合法性は見ない） |
 | illegal-attempt の意味論 | 初回の推定 reject 数は 0。同じ盤面が続くと、2 回目以降の推定 reject 数は 1 以上になる |
 
-regression artifact は `src/tests/fixtures/obake_kadoka/behavior-artifact-001.json`（スキーマ `obake-kadoka-behavior-artifact-v1`）に置く。盤面ごとの trace（行・列）と推定 reject 数の列を書く。テストは生成結果を fixture と一字一句比べ、差があれば生成結果を標準エラーに出して失敗する。
+regression artifact は `official/tests/fixtures/obake_kadoka/behavior-artifact-001.json`（スキーマ `obake-kadoka-behavior-artifact-v1`）に置く。盤面ごとの trace（行・列）と推定 reject 数の列を書く。テストは生成結果を fixture と一字一句比べ、差があれば生成結果を標準エラーに出して失敗する。
 
 ## Telemetry と profile（#295）
 
-`inspect()` の診断に、試行の計測と profile を出す。計測は手の選択結果と reject 推定だけから作り、乱数や候補の評価値には影響しない。`think()` が選ぶ手は計測の有無で変わらない（`src/tests/obake_kadoka_telemetry_tests.cpp` で確かめる）。
+`inspect()` の診断に、試行の計測と profile を出す。計測は手の選択結果と reject 推定だけから作り、乱数や候補の評価値には影響しない。`think()` が選ぶ手は計測の有無で変わらない（`official/tests/obake_kadoka_telemetry_tests.cpp` で確かめる）。
 
 | 診断の key | 意味 |
 | --- | --- |

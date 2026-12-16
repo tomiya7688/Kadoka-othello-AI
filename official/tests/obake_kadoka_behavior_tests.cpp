@@ -222,7 +222,7 @@ std::string behavior_artifact_json() {
 */
 void test_behavior_artifact_matches_fixture() {
     const std::string path = std::string(KADOKA_SOURCE_DIR) +
-        "/src/tests/fixtures/obake_kadoka/behavior-artifact-001.json";
+        "/official/tests/fixtures/obake_kadoka/behavior-artifact-001.json";
     std::ifstream input(path);
     KADOKA_REQUIRE(static_cast<bool>(input));
     std::ostringstream buffer;

@@ -1,5 +1,9 @@
 # Obake Maru AI
 
+## 配置（official/ への隔離）
+
+名前付きの公式AI（かどか・まる）は AI作成ツールのAIで、コア側の内蔵AIではありません。実装は `official/src/obake_maru*.cpp` と `official/src/kadoka_othello/obake_maru*.hpp`、テストは `official/tests/`、パッケージ定義は `official/packages/obake_maru/` に置き、名前付きAIは official/ に隔離します（LICENSE は `official/LICENSE.md`）。インクルード名 `kadoka_othello/obake_*.hpp` は、`official/src` を include ディレクトリへ足して保ちます。コア（`src/kadoka_othello/`）のヘッダは名前付きAIを include せず、読み込み時の結線を行う `src/package_loader.cpp` だけが参照します。`tools/check_layers.py`（layers）は違反なしです。
+
 ## Package
 
 ```text
@@ -61,7 +65,7 @@ build\Release\kadoka_othello_ai_creator.exe analyze ^
 
 ## Behavior fixture（#297）
 
-`src/tests/obake_maru_behavior_tests.cpp`（`kadoka_obake_maru_behavior_tests`）で、Maru の性格を次の fixture として固定する。
+`official/tests/obake_maru_behavior_tests.cpp`（`kadoka_obake_maru_behavior_tests`）で、Maru の性格を次の fixture として固定する。
 
 | 項目 | 確かめること |
 | --- | --- |
@@ -72,7 +76,7 @@ build\Release\kadoka_othello_ai_creator.exe analyze ^
 | legal final output | 合法手を知らない Maru でも、Game が拒否した手は同じ盤面で選び直し、局は最後まで進む |
 
 `inspect` の `last_rejected` 診断は、判定を記録する前の値を使う（#297 で修正。以前は記録の後の値を出していた）。
-regression artifact は `src/tests/fixtures/obake_maru/behavior-artifact-001.json`（スキーマ `obake-maru-behavior-artifact-v1`）に置く。
+regression artifact は `official/tests/fixtures/obake_maru/behavior-artifact-001.json`（スキーマ `obake-maru-behavior-artifact-v1`）に置く。
 seed 77 の 8x8 trace（40 手）、seed 2026 の 300 回の異なるマス数、seed 1〜1500 の reject memory の一致数（直前の手と 2 回目の手が同じ回数と、初見 engine の基準）を書く。テストは生成結果を fixture と一字一句比べ、差があれば生成結果を標準エラーに出して失敗する。
 
 ## Telemetry と役割 metadata（#298）
@@ -93,7 +97,7 @@ seed 77 の 8x8 trace（40 手）、seed 2026 の 300 回の異なるマス数�
 
 participant の同一性は League が manifest と metadata の内容から作る（[ai-league.md](ai-league.md) の participant identity）。テストは両ファイルの fingerprint が形式どおりに作れることだけを確かめる。
 
-テストは `src/tests/obake_maru_telemetry_tests.cpp`（`kadoka_obake_maru_telemetry_tests`）。
+テストは `official/tests/obake_maru_telemetry_tests.cpp`（`kadoka_obake_maru_telemetry_tests`）。
 
 ### 未完了（保留）
 

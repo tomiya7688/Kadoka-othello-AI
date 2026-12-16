@@ -10,6 +10,10 @@ GUI、AI、学習、Dataset管理、画面認識などの責務はCoreから分�
 さらにAI系は **実行機(Runtime)** と **AI作成機(AI Creator)** を明確に分離する。
 これは整理上の都合ではなく、推論ホットパスのボトルネックを避けるための性能要件である。
 
+## 名前付きAIの配置
+
+かどか・まる（obake_kadoka・obake_maru）は AI作成ツールのAIで、コア側の内蔵AIではありません。実装・テスト・パッケージ定義は `official/`（`official/src`・`official/tests`・`official/packages`）に隔離し、LICENSE は `official/LICENSE.md` です。詳細は `doc/obake-kadoka.md` と `doc/obake-maru.md` にあります。
+
 ## Coreが持つ責務
 
 - 6x6 / 8x8 / 10x10を含む偶数サイズ盤面
