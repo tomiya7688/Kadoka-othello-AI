@@ -205,7 +205,12 @@ public:
     AIOutput think(const AIInput& input) override {
         try {
             ensure_game_started();
-            return session_.think(input);
+            // 決定の期限は、応答待ちの上限（manifest の timeout_ms）を今から数えたものにする。
+            // 対局の予算を AIInput で受け取るまでの暫定（#454）。期限切れなら外部 AI へ送らない
+            SearchDeadline deadline;
+            deadline.deadline = SearchDeadline::Clock::now() +
+                std::chrono::milliseconds(manifest_.timeout_ms);
+            return session_.think_with_deadline(input, deadline);
         } catch (...) {
             // 失敗は判断結果の Error・Timeout に変えて返す。想定外の例外はそのまま伝える
             AIOutput failed;

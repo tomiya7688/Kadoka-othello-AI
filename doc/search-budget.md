@@ -62,7 +62,10 @@ Evaluate 探索、Pure/Selective MC、Kadoka Best の台帳、外部バックエ
 - 期限の判定間隔（256 ノードごと）は変えません。
 - 期限の判定は `SearchDeadline::is_expired(now)` を使います（#385）。境界では `now >= deadline` で期限切れとします。従来の厳密な「より後」判定から変わり、ちょうど期限の時刻でも停止します。
 - 影響: misère は教師経路（`strong_search` / `holdout_eval`）にも記録経路にも属しません。このため既存の記録や教師データは変わりません。
-- 未配線（対象外として明示）: relabel の経過時間上限と、外部 AI の期限ループは、まだ `SearchDeadline` に配線していません。別の作業単位で扱います。
+- 未配線（対象外として明示）: relabel の経過時間上限は、まだ `SearchDeadline` に配線していません。別の作業単位で扱います。
+- 外部 AI の決定期限（#454、暫定）: 外部パッケージの `ExternalAIEngine::think` は、今から `timeout_ms` 後を期限とし、`ExternalAISession::think_with_deadline` を呼びます。送る `deadline_ms` は残り時間と `response_timeout` の小さい方です。`timeout_ms` が 0 の時は期限切れとして外部 AI へ送りません。
+- 決めた理由: 対局の予算は `AIInput` にまだ無いため、応答待ちの上限を決定期限として使います。対局ごとの予算を `AIInput` で受け取る形（案A）は、全エンジンに影響するため別の作業単位で扱います。
+- 既存の挙動との差: 送る `deadline_ms` は、直前の経過時間の分だけ（ミリ秒未満は切り捨て）小さくなることがあります。
 
 ### standard 完全読み（`src/kadoka_othello/bitboard_exact.*`）
 
