@@ -12,7 +12,7 @@
 - **負け（loss）**: 超過した側を時間切れで負けにします。
 - **自動で進める（auto_move）**: 超過した手を Core が決めた合法手で打ち切り、対局を続けます。
 
-実装の状況: Core の `TimeControl`・判定関数・`AIInput` のスナップショット・外部 AI ラッパーの期限配線までを実装済みです。対局の進行（Headless）への組み込み（`loss` / `auto_move` の処理と持ち時間の消費）も実装済みです。CLI（ヘッドレス）からの指定口（第10引数）も実装済みです。自動で打った手の印（`game-record-v1` の任意項目 `auto_move: true`）も実装済みです。
+実装の状況: Core の `TimeControl`・判定関数・`AIInput` のスナップショット・外部 AI ラッパーの期限配線までを実装済みです。対局の進行（Headless）への組み込み（`loss` / `auto_move` の処理と持ち時間の消費）も実装済みです。CLI（ヘッドレス）からの指定口（第10引数）も実装済みです。自動で打った手の印（`game-record-v1` の任意項目 `auto_move: true`）も実装済みです。外部 AI の応答待ちは、決定期限があれば `min(残り時間, response_timeout)` で打ち切ります。期限が無い時は従来どおり `response_timeout` です（#454）。
 
 CLI の指定形式: ヘッドレスの第10引数に `key=value` をカンマ区切りで書きます。キーは `move`（一手時間制の上限、ミリ秒）、`bank`（持ち時間制の持ち時間、ミリ秒）、`policy`（`loss` か `auto_move`、既定は `loss`）です。`-` または省略は無制限です。不正な指定は、対局を始める前に標準エラーへ出して終了コード 2 で終わります。詳細は「実装した形（CLI）」を見てください。
 
@@ -49,11 +49,11 @@ CLI の指定形式: ヘッドレスの第10引数に `key=value` をカンマ�
 - `AIInput` に、その手番の時間制御のスナップショットを入れます（方式、残り時間、決定期限）。
 - 決定期限は、Runtime の monotonic clock で作る `SearchDeadline` として `IAIEngine` へ渡します。wall-clock は直列化しません（#454 と同じ方針）。
 - 外部 AI へは、残り時間を `deadline_ms` として伝えます（既存の `think_with_deadline` の経路）。
-- 外部 AI の応答待ちの上限（`response_timeout`）は、決定期限と小さい方を使います。
+- 外部 AI の応答待ちの上限（`response_timeout`）は、決定期限と小さい方を使います。決定期限があれば、応答待ちの上限は `min(残り時間, response_timeout)` で、送る `deadline_ms` と同じ値です。期限が無い（無制限）時は `response_timeout` のままです。上限で応答を読み切れなければ `ExternalAITimeoutError`（Timeout）になります。この上限は1行ごとに数え直すため、応答全体の合計時間の上限ではありません（子プロセスが行を少しずつ送り続けると、残り時間を超えることがあります）。
 
 ### 既存の暫定（案B）との関係
 
-現在の暫定（`ExternalAIEngine::think` が `timeout_ms` を決定期限にする）は、この設計で `AIInput` の期限に置き換えます。その時、`timeout_ms` は通信上の上限としてだけ残します。
+現在の暫定（`ExternalAIEngine::think` が `timeout_ms` を決定期限にする）は、この設計で `AIInput` の期限に置き換えます。その時、`timeout_ms` は通信上の上限としてだけ残します。応答待ちの上限も、この設計どおり決定期限と `response_timeout` の小さい方にしました（#454。`exchange_v2` の引数 `response_wait`）。
 
 ## 実装した形（Core）
 
@@ -110,5 +110,5 @@ CLI の指定形式: ヘッドレスの第10引数に `key=value` をカンマ�
 1. （実装済み）Core: `TimeControl`（方式・上限・超過時の扱い）と、超過の判定関数（fake clock で試せる形）。
 2. （実装済み）`AIInput` に時間制御のスナップショットを追加し、`IAIEngine` が決定期限を受け取れるようにする。
 3. （実装済み: Headless）対局の進行側で、方式ごとに残り持ち時間を消費し、超過を `loss` か `auto_move` で処理する。
-4. （実装済み）外部 AI のラッパーは、`AIInput` の決定期限を使う（案B の暫定を置き換える）。
+4. （実装済み）外部 AI のラッパーは、`AIInput` の決定期限を使う（案B の暫定を置き換える）。応答待ちの上限も決定期限と `response_timeout` の小さい方にする（#454 で実装済み）。
 5. テスト（判定関数・スナップショットは `time_control_tests` で実装済み。進行側は `headless_time_control_tests`）: 一手時間制と持ち時間制の境界、`loss` と `auto_move` の結果、自動の手が決定的であること、パスの局面、無制限。

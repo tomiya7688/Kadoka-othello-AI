@@ -244,8 +244,9 @@ public:
     {
       "責務": { "think_with_deadline": "SearchDeadline の残り時間を deadline_ms にして think を求める。期限切れなら外部 AI へ送らない" },
       "処理": [
-        "external_decision_deadline_ms で残り時間を決める",
+        "external_decision_deadline_ms で残り時間を決める（残り時間と response_timeout の小さい方）",
         "残り 0 なら要求を送らず、Timeout（キャンセル済みなら Cancelled）の判断結果を返す（例外にしない）",
+        "送る deadline_ms と同じ値を応答待ちの上限にする。期限が無ければ response_timeout",
         "V1 の frame には deadline_ms が無いので、従来の think と同じ経路にする"
       ],
       "引数": { "input": "盤面の状態", "deadline": "期限とキャンセルの状態", "now": "判定時点の monotonic clock の時刻" },
@@ -290,16 +291,26 @@ private:
     /*
     {
       "責務": { "exchange_v2": "V2 の think または inspect の frame を送り、応答を受け取る" },
-      "処理": ["対局中でなければ logic_error にする", "request ID を発番し、deadline_ms と CoreState v2 を送る"],
+      "処理": [
+        "対局中でなければ logic_error にする",
+        "request ID を発番し、deadline_ms と CoreState v2 を送る",
+        "応答を response_wait の上限で読む"
+      ],
       "引数": {
         "command": "think または inspect",
         "input": "送る盤面の状態",
-        "deadline": "deadline_ms に載せる残り時間"
+        "deadline": "deadline_ms に載せる残り時間",
+        "response_wait": "応答待ちの上限（1行ごと）。決定期限があれば deadline と同じ値、無ければ response_timeout"
       },
-      "戻り値": { "AIInspection": "応答の内容" }
+      "戻り値": { "AIInspection": "応答の内容" },
+      "例外": "応答待ちの上限で読み切れなければ ExternalAITimeoutError（think と同じ）"
     }
     */
-    AIInspection exchange_v2(std::string_view command, const AIInput& input, std::chrono::milliseconds deadline);
+    AIInspection exchange_v2(
+        std::string_view command,
+        const AIInput& input,
+        std::chrono::milliseconds deadline,
+        std::chrono::milliseconds response_wait);
 };
 
 /*

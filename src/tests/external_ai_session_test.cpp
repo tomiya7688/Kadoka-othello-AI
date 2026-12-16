@@ -100,6 +100,44 @@ int main(int argc, char** argv) {
         KADOKA_REQUIRE(diagnostic_value(after, "request_count") == "2");
     }
 
+    // 応答待ちの上限（#454）: fake の timeout は判断ごとに 2 秒後に応答する。
+    // 上限で打ち切られれば 2 秒より十分に早く ExternalAITimeoutError になる
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto wait_limit = std::chrono::milliseconds(1500);
+        const auto think_and_time = [&](SearchDeadline deadline, std::chrono::milliseconds response_timeout) {
+            Game game(8);
+            ExternalAISessionConfig config = make_config(helper, "timeout");
+            config.protocol = ExternalAIProtocolVersion::V2;
+            config.response_timeout = response_timeout;
+            ExternalAISession session(std::move(config));
+            session.start_game("match-wait-limit");
+            const auto started = Clock::now();
+            bool typed_timeout = false;
+            try {
+                (void)session.think_with_deadline(input_for(game), deadline);
+            } catch (const ExternalAITimeoutError&) {
+                typed_timeout = true;
+            }
+            KADOKA_REQUIRE(typed_timeout);
+            return Clock::now() - started;
+        };
+
+        // 期限の残り（100ms）が response_timeout（5 秒）より短い時は、残り時間で打ち切る
+        SearchDeadline short_deadline;
+        short_deadline.deadline = SearchDeadline::Clock::now() + std::chrono::milliseconds(100);
+        KADOKA_REQUIRE(think_and_time(short_deadline, std::chrono::milliseconds(5000)) < wait_limit);
+
+        // 期限が無い時は response_timeout（100ms）で打ち切る（従来どおり）
+        SearchDeadline unbounded;
+        KADOKA_REQUIRE(think_and_time(unbounded, std::chrono::milliseconds(100)) < wait_limit);
+
+        // 期限の残り（10 秒）が response_timeout（100ms）より長い時は、response_timeout で打ち切る
+        SearchDeadline long_deadline;
+        long_deadline.deadline = SearchDeadline::Clock::now() + std::chrono::seconds(10);
+        KADOKA_REQUIRE(think_and_time(long_deadline, std::chrono::milliseconds(100)) < wait_limit);
+    }
+
     {
         Game game(8);
         const auto legal_moves = game.legal_moves();

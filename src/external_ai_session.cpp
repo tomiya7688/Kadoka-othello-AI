@@ -375,33 +375,38 @@ public:
       ],
       "引数": {
         "expected_header": "期待するヘッダ行（例: result 3、ack 2）",
-        "request_id": "期待する要求の ID。これより小さい ID の応答は遅れた応答として読み捨てる"
+        "request_id": "期待する要求の ID。これより小さい ID の応答は遅れた応答として読み捨てる",
+        "wait": "1行ごとの応答待ちの上限。決定期限があれば残り時間と response_timeout の小さい方、無ければ response_timeout"
       },
       "戻り値": { "vector<string>": "ヘッダを含む応答の行（end は含まない）" },
       "副作用": "遅れた応答の行を読み捨てる。読み捨てた行は応答に含めない",
       "例外": {
-        "ExternalAITimeoutError": "制限時間内に読み切れなかった場合",
+        "ExternalAITimeoutError": "wait の時間内に読み切れなかった場合",
         "ExternalAIProcessExitError": "読み切る前に子プロセスが終了した場合",
         "ExternalAIProtocolError": "ヘッダが違う（遅れた応答でもない）、または行数が上限を超えた場合"
       },
       "補足": [
         "遅れた応答は、次の要求を送った後に届く。要求 ID で照合するので、捨てた応答が次の応答として誤って読まれない",
-        "読み捨てても行数の上限は同じく数える。際限なく遅れた応答を流されても上限で止まる"
+        "読み捨てても行数の上限は同じく数える。際限なく遅れた応答を流されても上限で止まる",
+        "wait は1行を読む時間の上限で、読み取りのたびに数え直す（応答全体の合計時間の上限ではない）"
       ]
     }
     */
-    std::vector<std::string> read_response(const std::string& expected_header, std::size_t request_id) {
+    std::vector<std::string> read_response(
+        const std::string& expected_header,
+        std::size_t request_id,
+        std::chrono::milliseconds wait) {
         std::vector<std::string> lines;
         std::size_t discarded_lines = 0;
-        std::string first = read_line(config_.response_timeout);
+        std::string first = read_line(wait);
         while (is_stale_header(first, request_id)) {
             // 遅れた応答を end まで読み捨てる（行数は上限で数える）
-            while (read_line(config_.response_timeout) != "end") {
+            while (read_line(wait) != "end") {
                 if (++discarded_lines > kMaxResponseLines) {
                     throw ExternalAIProtocolError("external AI stale response has too many lines");
                 }
             }
-            first = read_line(config_.response_timeout);
+            first = read_line(wait);
         }
         if (first != expected_header) {
             throw ExternalAIProtocolError("external AI response does not begin with expected frame");
@@ -409,7 +414,7 @@ public:
         lines.push_back(first);
 
         while (true) {
-            const std::string line = read_line(config_.response_timeout);
+            const std::string line = read_line(wait);
             if (line == "end") break;
             if (lines.size() >= kMaxResponseLines) {
                 throw ExternalAIProtocolError("external AI response has too many lines");
@@ -733,7 +738,7 @@ void ExternalAISession::start_game(std::string_view game_id) {
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_lifecycle_frame("start_game", request_id, game_id));
     // 再利用する子プロセスでも、リセットの ACK を受けてから対局を始める
-    expect_ack(impl_->read_response("ack " + std::to_string(request_id), request_id), request_id);
+    expect_ack(impl_->read_response("ack " + std::to_string(request_id), request_id, impl_->response_timeout()), request_id);
 
     game_id_ = std::string(game_id);
     game_state_ = ExternalAIGameState::Active;
@@ -752,7 +757,7 @@ void ExternalAISession::end_game() {
 
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_lifecycle_frame("end_game", request_id, game_id_));
-    expect_ack(impl_->read_response("ack " + std::to_string(request_id), request_id), request_id);
+    expect_ack(impl_->read_response("ack " + std::to_string(request_id), request_id, impl_->response_timeout()), request_id);
     game_id_.clear();
     game_state_ = ExternalAIGameState::NotStarted;
 }
@@ -762,32 +767,37 @@ AIOutput ExternalAISession::think(const AIInput& input) {
         return exchange_v1(input).output;
     }
     // 候補と診断は think では受け取らない（軽い応答）。標準の計測値と判断だけを返す
-    return exchange_v2("think", input, impl_->response_timeout()).output;
+    return exchange_v2("think", input, impl_->response_timeout(), impl_->response_timeout()).output;
 }
 
 AIInspection ExternalAISession::inspect(const AIInput& input) {
     if (protocol_ == ExternalAIProtocolVersion::V1) {
         return exchange_v1(input);
     }
-    return exchange_v2("inspect", input, impl_->response_timeout());
+    return exchange_v2("inspect", input, impl_->response_timeout(), impl_->response_timeout());
 }
 
 AIInspection ExternalAISession::exchange_v1(const AIInput& input) {
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_request(request_id, input));
-    return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id), request_id));
+    return parse_response(
+        request_id,
+        impl_->read_response("result " + std::to_string(request_id), request_id, impl_->response_timeout()));
 }
 
 AIInspection ExternalAISession::exchange_v2(
     std::string_view command,
     const AIInput& input,
-    std::chrono::milliseconds deadline) {
+    std::chrono::milliseconds deadline,
+    std::chrono::milliseconds response_wait) {
     if (game_state_ != ExternalAIGameState::Active) {
         throw std::logic_error("start_game must be called before think or inspect");
     }
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_decision_frame(command, request_id, game_id_, deadline, input));
-    return parse_response(request_id, impl_->read_response("result " + std::to_string(request_id), request_id));
+    return parse_response(
+        request_id,
+        impl_->read_response("result " + std::to_string(request_id), request_id, response_wait));
 }
 
 std::optional<std::chrono::milliseconds> external_decision_deadline_ms(
@@ -826,7 +836,8 @@ AIOutput ExternalAISession::think_with_deadline(const AIInput& input, const Sear
     if (game_state_ != ExternalAIGameState::Active) {
         throw std::logic_error("start_game must be called before think or inspect");
     }
-    return exchange_v2("think", input, *ms).output;
+    // 応答待ちの上限も送った deadline_ms と同じ値にし、期限を過ぎても外部 AI の応答を待ち続けない（#454）
+    return exchange_v2("think", input, *ms, *ms).output;
 }
 
 ExternalMatchScope::ExternalMatchScope(ExternalAISession& session, std::string_view game_id) : session_(session) {

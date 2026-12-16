@@ -149,6 +149,7 @@ protocol v2（manifest の `protocol_version` 2 以上）では、request の前
 
 - `start_game <id> <game_id>` は ACK（`ack <id>`）を必須とする。
 - `think` / `inspect` は `deadline_ms` を載せ、状態は CoreState v2 で送る。`think` は判断と標準の計測値だけを受け取る。`think_with_deadline` は `SearchDeadline` の残り時間を `deadline_ms` にし、期限切れなら送らずに `Timeout` を返す（#454）。
+- 応答待ちの上限（1行ごと）: `think_with_deadline` は、送る `deadline_ms` と同じ値（残り時間と `response_timeout` の小さい方）を応答待ちの上限にする。期限が無い（無制限）時は `response_timeout`。上限で読み切れなければ `ExternalAITimeoutError` を送出する（#454）。`think` と `inspect` は従来どおり `response_timeout` を使う。
 - `end_game` は `process_per_match` では stdin を閉じて終了させ、`reusable_with_reset` では ACK を受けてプロセスを残す。
 
 子プロセスが応答の完了前に終了した場合は `ExternalAIProcessExitError` として区別する。詳細と framing は `doc/external-ai-protocol.md` の「protocol v2: lifecycle」を正とする。
