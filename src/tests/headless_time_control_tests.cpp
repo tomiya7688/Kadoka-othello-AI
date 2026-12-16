@@ -3,10 +3,13 @@
 #include <exception>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/game.hpp"
+#include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/headless.hpp"
 
 #include "test_support.hpp"
@@ -61,6 +64,8 @@ void test_loss() {
     KADOKA_REQUIRE(summary.timeouts == 1 && summary.forfeits == 1);
     KADOKA_REQUIRE(summary.white_wins == 1 && summary.black_wins == 0);
     KADOKA_REQUIRE(aux.str().find("ai_timeout") != std::string::npos);
+    // loss の記録にも auto_move の項目は増えない
+    KADOKA_REQUIRE(aux.str().find("auto_move") == std::string::npos);
     KADOKA_REQUIRE(black.calls == 1 && white.calls == 0);
 }
 
@@ -90,6 +95,61 @@ void test_auto_move() {
         return board.str();
     };
     KADOKA_REQUIRE(run() == run());
+
+    // 記録: 自動の手には auto_move が付き、読み込みでも保たれる。通常の手には付かない
+    {
+        FakeClock clock;
+        // 黒だけが遅く、白は制限内。黒の手は自動、白の手は通常
+        SlowAI black(clock, 100), white(clock, 1);
+        auto config = make_config(clock, make_time_control(50, std::nullopt, TimeoutPolicy::AutoMove));
+        std::ostringstream board, aux;
+        run_games(config, {&black}, {&white}, nullptr, &board, &aux);
+        std::istringstream board_in(board.str()), aux_in(aux.str());
+        const GameRecord record = read_game_record_jsonl(board_in, aux_in);
+        KADOKA_REQUIRE(validate_game_record(record));
+        std::size_t autos = 0, normals = 0;
+        for (const auto& event : record.aux_events) {
+            if (!is_move_event_type(event.event_type)) {
+                KADOKA_REQUIRE(!event.auto_move);
+                continue;
+            }
+            KADOKA_REQUIRE(event.auto_move == (event.actor == Player::Black));
+            (event.auto_move ? autos : normals)++;
+        }
+        KADOKA_REQUIRE(autos > 0 && normals > 0);
+        // 書き出しは自動の手の行にだけ項目を持つ
+        std::size_t lines_with_flag = 0;
+        std::istringstream lines(aux.str());
+        for (std::string line; std::getline(lines, line);) {
+            if (line.find("\"auto_move\"") != std::string::npos) ++lines_with_flag;
+        }
+        KADOKA_REQUIRE(lines_with_flag == autos);
+    }
+}
+
+// 読み込み: 項目なしの既存の記録も、auto_move 付きの記録も読める。不正な値は拒否する
+void test_auto_move_parse() {
+    const std::string base =
+        "{\"schema\":\"kadoka.game_aux\",\"version\":1,\"game_id\":\"g\",\"ply\":1,\"event_index\":0,"
+        "\"event_type\":\"accepted_move\",\"actor\":\"black\",\"action\":{\"type\":\"move\",\"row\":2,\"col\":3},"
+        "\"result\":{\"status\":\"accepted\",\"reason\":null},\"terminal\":null";
+    const auto old_record = parse_game_aux_record_json(base + "}");
+    KADOKA_REQUIRE(!old_record.auto_move);
+    KADOKA_REQUIRE(game_aux_record_to_json(old_record).find("auto_move") == std::string::npos);
+    const auto auto_record = parse_game_aux_record_json(base + ",\"auto_move\":true}");
+    KADOKA_REQUIRE(auto_record.auto_move);
+    const std::string written = game_aux_record_to_json(auto_record);
+    const std::string tail = ",\"auto_move\":true}";
+    KADOKA_REQUIRE(written.size() > tail.size() && written.compare(written.size() - tail.size(), tail.size(), tail) == 0);
+    KADOKA_REQUIRE(parse_game_aux_record_json(written).auto_move);
+    KADOKA_REQUIRE(!parse_game_aux_record_json(base + ",\"auto_move\":false}").auto_move);
+    bool rejected = false;
+    try {
+        parse_game_aux_record_json(base + ",\"auto_move\":1}");
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
 }
 
 // パスの局面: 合法手が無い時の auto_move はパスになり、loss は何も打たない
@@ -153,6 +213,8 @@ void test_unlimited() {
         const auto summary = run_games(config, {&black}, {&white}, nullptr, &board, &aux);
         KADOKA_REQUIRE(summary.forfeits == 0 && summary.timeouts == 0);
         KADOKA_REQUIRE(!black.last_remaining);
+        // 無制限の記録には auto_move の項目が1つも増えない
+        KADOKA_REQUIRE(aux.str().find("auto_move") == std::string::npos);
         return board.str() + aux.str();
     };
     KADOKA_REQUIRE(run(false) == run(true));
@@ -164,6 +226,7 @@ int main() {
     try {
         test_loss();
         test_auto_move();
+        test_auto_move_parse();
         test_pass_and_loss_apply();
         test_bank();
         test_unlimited();

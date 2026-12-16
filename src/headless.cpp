@@ -333,6 +333,8 @@ HeadlessSummary run_games(
                         break;
                     }
                     if (outcome != TimeoutOutcome::NotExceeded) {
+                        // 自動で打った手には、記録に auto_move の印を付ける（パスは手ではないので付けない）
+                        if (outcome == TimeoutOutcome::AutoMoved && recorder) recorder->mark_last_move_auto();
                         played = true;
                         break;
                     }

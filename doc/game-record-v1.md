@@ -7,6 +7,8 @@ Game Record v1は実際のOthello対局を2本のUTF-8 JSON Linesへ分離保存
 
 `game_id + ply` でjoinし、同一plyの複数eventは `event_index` で順序付けする。
 
+任意項目として、GameAux の指し手に `auto_move: true`（時間超過の auto_move で打たれた手の印、#454）を足せる。版は上げない。
+
 ## 規則の識別子（#442）
 
 Game Record v1 は標準規則（Standard）だけを表す。ミゼールの BoardState を v1 として書き出すことは禁止する（書き出しは拒否する）。規則の識別子を含む BoardState は v2 で書き出す（`version` が 2 で、`rules` を持つ）。v2 の BoardState は v1 と同じ `kadoka.board_state` スキーマを使い、読み込みは v1 と v2 の両方を受け付ける（v1 は標準規則として読む）。GameAux と Record 全体の v2 化、decision outcome の記録は後続（#448 の残り）。
@@ -126,6 +128,7 @@ Core の出来事（`accepted_move`・`illegal_move`・`pass`・`terminal`）と
 - Move の判断が失敗した時は、Core の `illegal_move` だけを書く。`ai_decision` は書かない。
 - `forfeit` の直後には必ず `terminal` が続く。勝者は相手側で、石数は投了時点の盤面から書く。
 - `result.detail` は AI が報告した失敗コードを入れる任意の追加キー。理由の分岐には使わない。v1 の旧い記録には無いので、読むときは無くてもよい。
+- `auto_move` は GameAux の最上位に置く任意項目で、時間制御の `auto_move` の超過処理で打たれた指し手（`accepted_move`）にだけ `true` で書く。通常の手と他の出来事には書かない（無いことが通常の手を意味する）。版は上げず、既存のフィールドも変えない。読む側は無くても読め、あれば `true` か `false` だけを受け付ける。指し手以外の出来事に付いた記録は検証で不正とする。
 
 ### 読む側の規約
 

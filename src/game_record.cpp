@@ -146,6 +146,26 @@ std::optional<std::uint64_t> read_optional_uint(
     return std::stoull(std::string(json.substr(begin, pos - begin)));
 }
 
+/*
+{
+  "責務": { "read_optional_true_flag": "任意の真偽値の項目を読む。項目が無ければ false（既存の記録との互換）" },
+  "引数": { "json": "1行の JSON", "key": "項目名" },
+  "戻り値": { "bool": "項目が true なら true。無い、または false なら false" },
+  "エラー": "std::invalid_argument（項目が true・false 以外の時）"
+}
+*/
+bool read_optional_true_flag(std::string_view json, std::string_view key) {
+    std::size_t pos = 0;
+    try {
+        pos = find_value_start(json, key);
+    } catch (const std::invalid_argument&) {
+        return false;  // 項目が無い記録は通常の手として読む
+    }
+    if (json.substr(pos, 4) == "true") return true;
+    if (json.substr(pos, 5) == "false") return false;
+    throw std::invalid_argument("record flag must be true or false: " + std::string(key));
+}
+
 std::string_view read_object(std::string_view json, std::string_view key) {
     const std::size_t start = find_value_start(json, key);
     if (start >= json.size() || json[start] != '{') {
@@ -495,6 +515,8 @@ std::string game_aux_record_to_json(const GameAuxRecord& record) {
             << ",\"white_discs\":" << record.terminal->white_discs
             << '}';
     }
+    // 自動の手にだけ印を書く。通常の手と他の出来事には項目を足さない
+    if (record.auto_move) out << ",\"auto_move\":true";
     out << '}';
     return out.str();
 }
@@ -543,6 +565,7 @@ GameAuxRecord parse_game_aux_record_json(const std::string& json) {
     record.action = parse_action(json);
     record.result = parse_result(json);
     record.terminal = parse_terminal(json);
+    record.auto_move = read_optional_true_flag(json, "auto_move");
     return record;
 }
 
@@ -584,6 +607,8 @@ bool validate_game_record(const GameRecord& record) {
             return false;
         }
         if (event.event_type == "ai_decision" && !event.result) return false;
+        // auto_move の印は指し手の出来事だけが持てる
+        if (event.auto_move && !is_move_event_type(event.event_type)) return false;
 
         if (event.event_type == "terminal") {
             // 終局は高々1件で、最後の記録でなければならない
@@ -723,6 +748,16 @@ void GameRecordRecorder::append_aux(
         std::move(result),
         terminal,
     });
+}
+
+void GameRecordRecorder::mark_last_move_auto() {
+    for (auto it = record_.aux_events.rbegin(); it != record_.aux_events.rend(); ++it) {
+        if (is_move_event_type(it->event_type)) {
+            it->auto_move = true;
+            return;
+        }
+    }
+    throw std::logic_error("no move event to mark as auto_move");
 }
 
 void GameRecordRecorder::record_ai_decision(

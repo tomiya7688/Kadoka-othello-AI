@@ -83,6 +83,14 @@ inline constexpr const char* kAuxReasonPassNotAllowed = "pass_not_allowed";
 */
 [[nodiscard]] bool is_move_event_type(std::string_view event_type) noexcept;
 
+/*
+{
+  "責務": { "GameAuxRecord": "GameAux JSONL の1行に当たる出来事の記録" },
+  "フィールド": {
+    "auto_move": "auto_move の超過処理で打たれた手の時だけ true。通常の手と他の出来事は false で、JSON には書かない（#454）"
+  }
+}
+*/
 struct GameAuxRecord {
     std::string game_id;
     std::size_t ply{};
@@ -92,6 +100,7 @@ struct GameAuxRecord {
     std::optional<GameAuxAction> action;
     std::optional<GameAuxResult> result;
     std::optional<GameResult> terminal;
+    bool auto_move{false};
 };
 
 struct GameRecord {
@@ -126,7 +135,8 @@ using CoreTimeProvider = std::function<CoreTimeState()>;
     "terminal は高々1件で、最後の記録である",
     "forfeit は直後に terminal が続く",
     "理由コードは既知の値だけを使う",
-    "ai_decision は結果を持つ"
+    "ai_decision は結果を持つ",
+    "auto_move の印は指し手の出来事だけが持つ"
   ],
   "引数": { "record": "検査する Game Record" },
   "戻り値": { "bool": "不変条件を満たせば true" }
@@ -195,6 +205,16 @@ public:
     }
     */
     void record_forfeit(std::size_t ply, Player loser, std::string reason);
+
+    /*
+    {
+      "責務": { "mark_last_move_auto": "直前に受理した手を、auto_move で打たれた手として印を付ける（#454）" },
+      "処理": ["後ろから探して最初の指し手の出来事に auto_move を立てる"],
+      "副作用": ["その出来事の auto_move を true にする"],
+      "エラー": "std::logic_error（指し手の出来事がまだ無い時）"
+    }
+    */
+    void mark_last_move_auto();
 
 private:
     [[nodiscard]] CoreTimeState current_time() const;
