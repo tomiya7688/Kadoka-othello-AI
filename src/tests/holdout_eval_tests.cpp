@@ -618,6 +618,52 @@ void test_exact_adapter_matches_legacy_results() {
     KADOKA_REQUIRE(holdout::solve_exact_root(white_root, 1000).completed);
 }
 
+/*
+{
+  "責務": { "test_exact_root_routes_large_board_to_reference": "一辺10の盤で solve_exact_root が配列版の参照実装と同じ結果になることを確かめる（#382）" },
+  "処理": [
+    "固定 seed の乱択で、空きが 6〜9 の一辺10の局面を作る",
+    "合法手がある根の手番ごとに、上限 0・50・100000 で solve_exact_root と solve_exact_root_reference を比べる"
+  ],
+  "補足": ["一辺10以上は standard 契約の対象外のため、配列版の参照実装へ振り分けられる"]
+}
+*/
+void test_exact_root_routes_large_board_to_reference() {
+    // 一辺10の盤は既定の初期配置から、固定 seed の乱択で進める
+    std::mt19937 rng(20261217U);
+    std::size_t compared = 0;
+    for (int game = 0; game < 12; ++game) {
+        Board board(10);
+        board.reset();
+        Player side = Player::Black;
+        // 空きが 6〜9 になるまで進め、pass も自然に混ぜる
+        const std::size_t stop = 6 + static_cast<std::size_t>(game % 4);
+        while (holdout::count_empties(make_state(board, side)) > stop) {
+            const auto legal = rules::legal_moves(board, side);
+            if (legal.empty()) {
+                if (!rules::has_legal_move(board, opponent(side))) break;
+                side = opponent(side);
+                continue;
+            }
+            rules::apply_move(board, legal[rng() % legal.size()], side);
+            side = opponent(side);
+        }
+        for (const Player root_side : {side, opponent(side)}) {
+            // 合法手が無い根は比べる対象が無いので飛ばす
+            if (!rules::has_legal_move(board, root_side)) continue;
+            const CoreState state = make_state(board, root_side);
+            for (const std::uint64_t budget : {std::uint64_t{0}, std::uint64_t{50}, std::uint64_t{100000}}) {
+                require_same_exact_result(
+                    holdout::solve_exact_root(state, budget),
+                    holdout::solve_exact_root_reference(state, budget));
+                ++compared;
+            }
+        }
+    }
+    // 比べた局面が実際に存在すること
+    KADOKA_REQUIRE(compared >= 1);
+}
+
 }  // namespace
 
 int main() {
@@ -634,6 +680,7 @@ int main() {
     test_exact_6x6_matches_naive_search();
     test_exact_root_without_moves_is_complete_and_empty();
     test_exact_adapter_matches_legacy_results();
+    test_exact_root_routes_large_board_to_reference();
     test_score_teacher_move_cases();
     test_summary_counts_and_rates();
     test_summary_is_zero_without_evaluations();
