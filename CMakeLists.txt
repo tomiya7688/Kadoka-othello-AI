@@ -80,6 +80,7 @@ add_library(kadoka_othello_runtime
     src/sha256.cpp
     src/control_profile.cpp
     src/character_band.cpp
+    src/presentation.cpp
     src/package_loader.cpp
     src/headless.cpp
     src/kadoka_othello/slime_memory.cpp
@@ -1250,6 +1251,21 @@ if(BUILD_TESTING)
         NAME kadoka_character_band_tests
         COMMAND kadoka_character_band_tests
     )
+
+    add_executable(kadoka_presentation_tests
+        src/tests/presentation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_presentation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_presentation_tests
+        COMMAND kadoka_presentation_tests
+    )
+
 
     add_executable(kadoka_obake_maru_behavior_tests
         official/tests/obake_maru_behavior_tests.cpp

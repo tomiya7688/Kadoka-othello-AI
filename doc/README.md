@@ -56,6 +56,7 @@
 | [Obake Kadoka AI](obake-kadoka.md) | （要約なし） |
 | [Obake Maru AI](obake-maru.md) | （要約なし） |
 | [AI family の一覧（親子 Issue・強さの profile）](ai-family-catalog.md) | 全 AI family の親子 Issue・状態・分かっている強さの位置（#126）。未確認の欄は未確認と書く |
+| [おばけモードの演出層（Presentation）](obake-presentation.md) | 着手の決定と Board 反映を分け、キャラクターを演出層で解決する I/F（#130）。描画は未対応 |
 | [定石 adapter（general opening book）](opening-book-adapter.md) | 8x8 の序盤で定石を引き、候補を選び、外れたら midgame へ渡す adapter の設計を定める（Issue #326）。定石の中身と contract（#440・#391）は未実装で保留。 |
 | [特定定石 book の schema と lookup](custom-opening-book.md) | source/runtime の 2 層、局面キーと checksum、6・8・10 の正準形の lookup と対称変換の戻し（Issue #284・#285）。定石データと対局中の再入場 policy は範囲外。 |
 | [特定定石 AI の relabel・提案・学習・bundle](specialized-opening-pipeline.md) | 候補スコア bundle（complete・partial・unresolved、exact の分離）と Book 提案（eligible・hold・reject、衝突、差分）を実装した範囲（Issue #286・#287）。fallback 学習の Recipe と分割（#288）、bundle の manifest・atomic 切替・rollback（#289）、段階実行と再開（#290）を実装。fallback model の学習器本体は未実装。 |
