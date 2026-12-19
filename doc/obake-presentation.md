@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: おばけモード（かどか・まるが石を置く演出）を、Core と AI に入れずに、着手の決定と Board への反映の間に差し込めるようにする（Parent #127・Issue #130）。
-- 状態: C++ 側の Presentation I/F（決定と反映の分離・キャラクター解決・OFF 時の既存経路・#130）、入力ロック・手番の state machine（#131）、盤面の移動の計画（#132）を実装した。描画・アニメーションは C++ に無いため未対応。
+- 状態: C++ 側の Presentation I/F（決定と反映の分離・キャラクター解決・OFF 時の既存経路・#130）、入力ロック・手番の state machine（#131）、盤面の移動の計画（#132）、反映と演出の同期・反転の時刻表（#133）を実装した。描画・アニメーションは C++ に無いため未対応。
 - 最終確認日: 2026-12-19
 
 ## 構成
@@ -20,6 +20,8 @@
 | 手番の state machine | `src/kadoka_othello/turn_state.hpp`・`src/turn_state.cpp` | 1 手の段階（Idle → 演出 → 反映 → 終了）を進める。入力ロック・skip・終局 |
 | 移動の計画 | `src/kadoka_othello/presentation_motion.hpp`・`src/presentation_motion.cpp` | 待機位置から対象マスへ移動し、石を置いて戻るキーフレームを、盤の大きさに依らず正規化して作る |
 | テスト | `src/tests/presentation_motion_tests.cpp`（`kadoka_presentation_motion_tests`） | 6・8・10 の盤での位置ずれなし・待機位置・時刻の順序・基本モーションの差し替え・不正な入力 |
+| 反転の時刻表 | `src/kadoka_othello/presentation_flip.hpp`・`src/presentation_flip.cpp` | 反映の前後の盤面から、裏返る石と時刻を作る。石を置いた後に裏返る |
+| テスト | `src/tests/presentation_flip_tests.cpp`（`kadoka_presentation_flip_tests`） | 1 枚・多方向・角・反転なし・不正な入力・演出の経路と通常の対局の一致 |
 | テスト | `src/tests/turn_state_tests.cpp`（`kadoka_turn_state_tests`） | 段階の順序・演出中の入力・パス・OFF の経路・skip・終局・全手の反映 |
 
 ## 決定と反映の分離
@@ -44,7 +46,7 @@
 ## 未対応
 
 - 描画・アニメーション（キャラクターの移動、石を置く演出）は C++ 側に UI が無いため作らない。`PresentationSink` の実装は GUI のある側が作る。
-- 反映と演出の同期の詳細（#133）・ON/OFF の設定保存と UI（#134）は未対応。描画側は、移動の計画（#132）のキーフレームを画面の大きさへ写す。
+- ON/OFF の設定保存と UI（#134）は未対応。描画側は、移動の計画（#132）と反転の時刻表（#133）のキーフレームを画面の大きさへ写す。
 
 ## テスト
 
@@ -97,3 +99,31 @@
 - 基本モーションは `MotionProfile` で差し替えられる。差し替えても置く位置は変わり、時刻だけが変わる。キャラクターごとに別の profile を渡せる。
 - 時刻は `0 < enter_end < placement < leave_start < 1` を満たす必要があり、満たさない時は拒否する。盤の外の対象マス・盤の大きさ 0 も拒否する。
 - 描画は含まない。描画側はキーフレームを画面の大きさへ写し、`ApplyingBoard` の同期点（`placement`）で反映する（#133）。
+
+## 反映と演出の同期（#133）
+
+### 同期点の定義
+
+- 「石を置く瞬間」は、手の段階の `ApplyingBoard` に入る時。この段階で `request_apply` が真を返した時だけ、Board に反映する。
+- 反映は 1 手に 1 回だけ。skip や cancel で演出を飛ばしても、反映の段階へ進んだ時に 1 回だけ行う（`TurnStateMachine` の規則）。
+- 反映の後に、反転の時刻表（`FlipSchedule`）を描く。
+
+### 反転の時刻
+
+- 裏返る石は、反映の前後の盤面を比べて求める（`changed_squares`）。石を置いた位置は含めない。
+- 時刻は `placement_time + step × 距離`。距離は石を置いた位置から、縦・横・斜めへの歩数。
+- 同じ方向の石は近い順に裏返り、方向どうしは同じ時刻から並行して進む（多方向の反転）。
+- 時刻は 1 以下でなければならない。直線上にない石・盤の大きさの違いは拒否する。
+
+### 対応する場合
+
+| 場合 | 扱い |
+| --- | --- |
+| 1 枚の反転 | 1 枚が `placement_time + step` で裏返る |
+| 多方向の反転 | 方向ごとに並行して裏返る。同じ時刻に複数枚が並ぶ |
+| 角への着手 | 角からの 3 方向（縦・横・斜め）まで同じ規則で裏返る |
+| 最終手 | 同じ規則で裏返り、その後 `finish_turn(true)` で終局へ進む |
+
+### 通常の対局との一致
+
+`src/tests/presentation_flip_tests.cpp` は、6・8・10 の盤で、決定・反映・skip を混ぜた演出の経路で対局し、通常の `Game::play` の対局と最終盤面・手の数・結果が一致することを確かめる（fixture の代わりに、同じ手順の対局を並べて比べる）。
