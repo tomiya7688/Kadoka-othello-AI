@@ -663,3 +663,10 @@ Game Record
 - `opening_set_fingerprint` は、名前・版・盤面・手順（並びに意味がある）から fingerprint を作ります。版や手順が違えば別の集合になります。
 - `paired_schedule` は、手順ごとに先手を入れ替えた2局を続けて並べます。同じ手順で色の偏りを打ち消すためです。
 
+
+## 10x10 の regression suite と開始手順（#317）
+
+- `LeagueRunConfig::opening_moves`（Headless は `HeadlessConfig::opening_moves`）は、全対局の先頭で打つ開始手順です。空なら従来どおり初期局面から始め、結果は変わりません。合法でない手や、終局してしまう手順は `invalid_argument` で拒否します。
+- 開始手順を使う時は `opening_set` に集合の fingerprint を入れる必要があります（`none` のままだと拒否します）。記録の `opening_set_fingerprint` で、どの集合で打ったかを照合できます。
+- 10x10 の 4 family の suite（`kadoka_regression_10x10`）は、この仕組みで開始局面 64 × 色の入れ替え × seed 集合を打ち、Glicko・勝敗・信頼区間・latency・失敗率を `kadoka.10x10_regression.v1` の artifact に残します。詳細は [10x10 の 4 family regression suite](regression-10x10.md) を参照してください。
+- League の参加者の同一性は model.json を共通のモデル記述（`model_id`・`model_kind`・`engine`）として読みます。Simple Learning の model.json にも `model_kind` と `engine` を足しました（重みは変えていません）。

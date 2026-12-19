@@ -290,6 +290,13 @@ HeadlessSummary run_games(
                 config.record_game_id);
         }
 
+        // 開始手順を打つ（#317）。AI は呼ばず、記録には通常の手として残る
+        for (const Position& opening_move : config.opening_moves) {
+            if (game.status() != GameStatus::Playing || !game.play(opening_move)) {
+                throw std::invalid_argument("headless opening move is illegal or ends the game");
+            }
+        }
+
         // 投了扱いになった手番の側。空なら通常どおり終局している
         std::optional<Player> forfeit_by;
         // 投了の理由の名前（Game Record の投了理由）。再試行の上限なら invalid_attempt_limit

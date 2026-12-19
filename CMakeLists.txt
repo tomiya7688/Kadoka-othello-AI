@@ -163,6 +163,7 @@ add_library(kadoka_othello_league_support
     src/league_scheduler.cpp
     src/league_metrics.cpp
     src/league_regression.cpp
+    src/regression_10x10.cpp
 )
 
 target_link_libraries(kadoka_othello_league_support
@@ -177,6 +178,16 @@ add_executable(kadoka_ai_league
 )
 
 target_link_libraries(kadoka_ai_league
+    PRIVATE
+        kadoka_othello_league_support
+)
+
+# 10x10 の 4 family の regression suite を実行し、結果 artifact を書く（#317）
+add_executable(kadoka_regression_10x10
+    src/tools/regression_10x10_main.cpp
+)
+
+target_link_libraries(kadoka_regression_10x10
     PRIVATE
         kadoka_othello_league_support
 )
@@ -1607,6 +1618,30 @@ if(BUILD_TESTING)
         NAME kadoka_othello_league_tests
         COMMAND kadoka_othello_league_tests
             "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+    )
+
+    add_executable(kadoka_regression_10x10_tests
+        src/tests/regression_10x10_tests.cpp
+    )
+
+    target_include_directories(kadoka_regression_10x10_tests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/tests
+    )
+
+    target_link_libraries(kadoka_regression_10x10_tests
+        PRIVATE
+            kadoka_othello_league_support
+    )
+
+    target_compile_definitions(kadoka_regression_10x10_tests
+        PRIVATE
+            KADOKA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
+    add_test(
+        NAME kadoka_regression_10x10_tests
+        COMMAND kadoka_regression_10x10_tests
     )
 
     add_test(

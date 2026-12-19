@@ -90,6 +90,9 @@ struct HeadlessConfig {
     // Optional explicit ID for a single-game Game Record. Empty means the
     // recorder generates a ULID.
     std::string record_game_id;
+    // 対局の開始手順（#317）。空なら初期局面から始める。黒から交互に打つ合法手の列で、各対局の
+    // 先頭で打ってから AI を呼ぶ。合法でない手や、手順の途中で終局する手順は std::invalid_argument
+    std::vector<Position> opening_moves;
 };
 
 /*

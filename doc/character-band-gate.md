@@ -51,6 +51,10 @@ character は「強いが特定の弱点を持つ」ように作るため、強�
 - 実際の League 測定値で帯を決めること（character fixture の実測）は保留する。
 - 「Random 近傍」の半径 50 rating は仮の値で、測定の後に見直す。
 
+## 10x10 の測定（#317）
+
+10x10 の suite（[regression-10x10.md](regression-10x10.md)）が、Random・Maru・Kadoka・Simple Learning の総当たり（6 組 × 256 対）から rating を作り、この gate の関数へ渡します。実測では Maru 1479.9・Kadoka 1501.4・Random 1560.9・Simple Learning 1689.8 で、Maru の帯と Kadoka の帯の判定は合格でした。一方、直接対戦では Kadoka が Maru を上回らず（Kadoka の score は 0.4375、上限 0.4741）、Maru < Kadoka の順序の検査は不合格です。Random 近傍の半径（±120）と、Kadoka の Random + 400 の上限は、この測定から決めた暫定値です。
+
 ## 複数の比較（#393）
 
 - 同時に複数の判定を行う時は、全体の有意水準を比較の回数で割った値を1回の比較に使います（Bonferroni）。`multiple_comparison_alpha` がその値を返します。

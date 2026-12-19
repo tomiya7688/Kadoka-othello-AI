@@ -1,6 +1,8 @@
 {
   "format": "kadoka.simple_learning.package_model.v1",
   "model_id": "kadoka.simple_learning.mlp10.seed315",
+  "model_kind": "policy_value_mlp",
+  "engine": "builtin:kadoka.simple_learning",
   "board_size": "10",
   "architecture": "kadoka.simple_learning.mlp10.v1",
   "input_contract_fingerprint": "fnv1a64:9ca97965a51028dc",

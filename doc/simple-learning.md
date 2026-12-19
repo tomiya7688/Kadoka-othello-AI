@@ -285,10 +285,10 @@ artifact のサイズは 1 MiB 未満（テストで検査）。推論は決定�
 
 ## 未対応と残り
 
-- package の重みは学習済みではない。`official/packages/simple_learning/model.json` は seed 315 から作る固定の重みを宣言する（学習済みの重みはリポジトリにコミットしない）。強さの評価は未対応。
+- package の重みは学習済みではない。`official/packages/simple_learning/model.json` は seed 315 から作る固定の重みを宣言する（学習済みの重みはリポジトリにコミットしない）。強さの評価は #317 の suite で行った（対 Obake Kadoka で score 0.6563・下側信頼限界 0.6237・Glicko +123.5。詳細は [regression-10x10.md](regression-10x10.md)）。
 - exact 最善手の教師データ（bitboard exact の結果から同値最善手を求める接続）と、大規模な学習は未対応。
 - Creator 側の学習 UI・データ変換への接続は未対応。
-- 強さの評価（対局・League 登録）は未対応。
+- 強さの評価（対局・League 登録）は #317 で実装した。学習済みの重みでの評価と、昇格（#5・#398）への引き継ぎは未対応。
 - 最適化は SGD だけで、AdamW とミニバッチの抽出（minibatch_sampling の stream の消費）は未対応です。
 - value の目標が無い例（policy だけで学習する例）と、sample confidence の重みは未対応です。
 - best checkpoint の選択と、その選択に使う validation（holdout とは分ける）は未対応です。

@@ -120,3 +120,7 @@ hot `think()` path:
 ## Target-band gate
 
 強さの帯の判定は [target-band gate](character-band-gate.md)（#296） に従う。
+
+## 10x10 の regression（#317）
+
+10x10 の suite（[regression-10x10.md](regression-10x10.md)）で、固定 seed（4242）の振る舞い（16 局面 × 12 回）を `src/tests/fixtures/regression_10x10/obake_behavior_kadoka.json` に固定した。実測（256 対）では、Kadoka は Maru に対して score 0.4375（上限 0.4741）で上回れず、Maru < Kadoka の順序は 10x10 で不合格。diversity 0.5625、1 呼び出しあたりの不正な試行 0.557、投了率 0.0039。

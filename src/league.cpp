@@ -551,6 +551,11 @@ LeagueGameRecord run_league_game(
     apply_manifest_time_controls(
         headless, false, black.manifest.time_control, white.manifest.time_control);
     headless.clock = config.clock;
+    // 開始手順を使う時は、どの集合かを記録に残すため opening_set が必要（#317）
+    if (!config.opening_moves.empty() && config.opening_set == "none") {
+        throw std::invalid_argument("league opening_moves require a named opening_set");
+    }
+    headless.opening_moves = config.opening_moves;
     const std::string game_id = generate_game_ulid();
     headless.record_game_id = game_id;
 

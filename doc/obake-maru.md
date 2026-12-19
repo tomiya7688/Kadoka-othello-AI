@@ -103,3 +103,7 @@ participant の同一性は League が manifest と metadata の内容から作�
 
 - League identity（完了）: 6 盤面・seed 9401 で `registry-add`（role `standard`、checkpoint `obake-maru-0`、manifest `official/packages/obake_maru/manifest.json`）を行い、participant `kadoka.obake_maru@0.1.0:b6:s9401:h1b4facf20f16b48b` を得た。同じ registry に `obake_kadoka`（seed 9402）と `random`（seed 9403）を登録し、`registry-run round_robin 6 2 9401` で自己対局 12 局を行った。`registry-check` は 3 件すべて利用可能と判定した。registry と対局記録はリポジトリへ入れない。
 - League の対局記録へ telemetry を書き出すことは、この単位の範囲外（保留）。
+
+## 10x10 の regression（#317）
+
+10x10 の suite（[regression-10x10.md](regression-10x10.md)）で、固定 seed（4242）の振る舞い（16 局面 × 12 回）を `src/tests/fixtures/regression_10x10/obake_behavior_maru.json` に固定した。実測（256 対 × 総当たり）では、Maru の rating は Random から 80.9 の距離で Random 近傍の範囲（±120、暫定）に入り、diversity 0.9167、1 呼び出しあたりの不正な試行 0.632、投了率 0。Kadoka との直接対戦では Maru の方が上回る（Maru < Kadoka の順序は不合格）。

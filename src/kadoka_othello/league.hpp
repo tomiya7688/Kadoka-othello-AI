@@ -263,7 +263,8 @@ struct LeagueGameRecord {
     "time_profile": "時間の設定を表す文字列。既定は unlimited（制限なし）",
     "opening_set": "開始局面の集合を表す文字列。既定は none（定石なし）",
     "execution_environment": "実行環境を表す文字列。既定は unspecified。実行する側が指定する",
-    "clock": "時間制御の時計。空なら monotonic clock。テストで fake clock を注入する。fingerprint には入れない"
+    "clock": "時間制御の時計。空なら monotonic clock。テストで fake clock を注入する。fingerprint には入れない",
+    "opening_moves": "全対局の先頭で打つ開始手順（#317）。空なら初期局面から。空でない時は opening_set に集合の fingerprint を入れなければならない"
   },
   "補足": [
     "time_profile・opening_set・execution_environment は、中身の解釈をせず文字列として fingerprint にする",
@@ -281,6 +282,7 @@ struct LeagueRunConfig {
     std::string opening_set{"none"};
     std::string execution_environment{"unspecified"};
     std::function<SearchDeadline::Clock::time_point()> clock;
+    std::vector<Position> opening_moves;
 };
 
 struct LeagueTableEntry {
