@@ -102,6 +102,8 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/dan_fixture.cpp
     src/kadoka_othello/dan_strength_gate.cpp
     src/kadoka_othello/slime_experience.cpp
+    src/kadoka_othello/slime_curriculum.cpp
+    src/kadoka_othello/slime_benchmark.cpp
     src/kadoka_othello/slime_ai.cpp
     src/kadoka_othello/pgn_import.cpp
     src/kadoka_othello/holdout_eval.cpp
@@ -1005,6 +1007,34 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_slime_memory_tests
         COMMAND kadoka_slime_memory_tests
+    )
+
+    add_executable(kadoka_slime_curriculum_tests
+        src/tests/slime_curriculum_tests.cpp
+    )
+
+    target_link_libraries(kadoka_slime_curriculum_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_slime_curriculum_tests
+        COMMAND kadoka_slime_curriculum_tests
+    )
+
+    add_executable(kadoka_slime_benchmark_tests
+        src/tests/slime_benchmark_tests.cpp
+    )
+
+    target_link_libraries(kadoka_slime_benchmark_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_slime_benchmark_tests
+        COMMAND kadoka_slime_benchmark_tests
     )
 
     # 自己対局の記憶分布（#309）。同じ入力から同じ集計になることを確かめる（2回の実行を比べる）

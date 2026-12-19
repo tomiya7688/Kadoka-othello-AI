@@ -155,6 +155,53 @@
   - 対局数で順位が入れ替わる。板 6x6 で 20 局ずつ（240 局）の実行では Slime が最下位（rating 1450）だった。1200 局では rating で首位、score では2位。rating の順位は、この規模の対局数では帯の判定に使えない。
   - 根本の理由: League の Slime は対局ごとに記憶を作るので、想起が起きず乱数方針と同じになる（上の計測の 0 件）。学習の効果が League に現れない設計のため、Kadoka を上回る根拠が無い。帯を判定するには、学習した記憶を対局の前に読み込む（読み取り専用の記憶として、対局ごとにコピーする）設計が要る。これは #309 の範囲外の設計判断として残す。
 
+## 教育側の設計（#141〜#146）
+
+- 要約: スライムの Runtime へ渡すのは通常の棋譜だけ。教師の選別・反復・対称 augmentation・混合は、学習側（`slime_curriculum`）が棋譜の並べ方を決める。Runtime は見たままの局面と指し手を記憶・想起するだけで、評価・対称性の推論・深い探索を持たない。
+- 対象ファイル: `src/kadoka_othello/slime_curriculum.{hpp,cpp}`（#141〜#144）、`src/kadoka_othello/slime_benchmark.{hpp,cpp}`（#146）。テスト: `src/tests/slime_curriculum_tests.cpp`（`kadoka_slime_curriculum_tests`）、`src/tests/slime_benchmark_tests.cpp`（`kadoka_slime_benchmark_tests`）。
+
+### #141 教師棋譜の選別と provenance
+
+- `TeacherCandidate` は棋譜・出所（source / model / version / game_id）・盤の一辺・重大悪手の有無を持つ。重大悪手の判定は外部の評価の結果を真偽値で受け取るだけ。
+- `select_teacher_games` は盤の寸法（6/8/10 を分離）と重大悪手で除外し、残りを `plain_records` で通常の棋譜だけにする。出所は Runtime へ渡らない。
+- `audit_same_position_moves` は全着手を再生し、同一局面の指し手の分布と、指し手が2種類以上ある局面の数を出す。
+- 未対応: Dataset Pool からの抽出は呼び出し側の責務（この関数は候補の一覧を受け取る）。
+
+### #142 反復カリキュラム
+
+- `CurriculumRecipe` の方式: `Once`（各棋譜1回、入力順。比較の基準）、`FrequencyReplay`（遭遇頻度に比例して反復）、`FrequencyWithFinalPolish`（頻出を最終フェーズで仕上げ直す）、`RareMixed`（頻度の低い棋譜を最終フェーズへ全体の 1/4 まで残す）。
+- 遭遇頻度は、棋譜の各着手が pool 全体で出た回数の平均。反復回数は平均に対する倍率を 1 以上 `max_replay` 以下に収めたもの。
+- 順序は seed から決まる Fisher-Yates（処理系に依存しない）で作る。同じ入力と seed なら同じ順序。`ReplaySchedule` を model metadata へ保存すれば完全に再現できる。
+- `feed_replay_schedule` は `import_game_record` を使うので、反復は既存の再経験（経路の張り直し）になる。
+
+### #143 対称 augmentation
+
+- 正方形盤の D4 対称群（8 種）。`symmetry_set` は倍率 1 / 2（恒等と水平反転）/ 4（恒等と回転3種）/ 8 を返す。
+- `transform_game_record` は全盤面のセルと指し手の座標を同じ写像で変換し、パスと終局はそのまま残す。`game_id` に変換名を付ける。
+- テスト: 全変換で棋譜が検証に通り、各着手と盤面が写像どおりになる（6x6 と 8x8）。
+- 未対応: 倍率ごとの記憶使用量と命中率の比較は、対局の計測（#146 の実行）で行う。
+
+### #144 教師と自己出力の混合
+
+- `MixRecipe`: 世代数・1世代の教師件数・自己出力件数・最後の教師仕上げの有無・seed。`build_mix_schedule` は各世代で教師と自己出力を seed 付き乱数で一様に選ぶ（重複あり）。
+- 自己出力件数を 0 にすると教師のみ（比較の基準）。`mix_teacher_share` で教師の割合を確かめられる。
+- 自己出力の重大悪手の除外は、外部の判定で候補一覧を作る時に行う（この層は一覧を受け取る）。
+
+### #145 同一局面の複数着手と first-arrival
+
+- 記憶の同一性は局面と指し手の組（`payload_key`）。同じ局面で異なる指し手は別の記憶として共存する。
+- 想起は既存の `lookup_position` を使う。合法手ガードで違法な記憶を飛ばし、想起時間（`base + 経路長 * signal`）が最短の候補を採り、同時刻は記憶の識別子が小さい方（決定的な tie-break）。期限切れは弱いフォールバック。value や石差は比べない。
+- テスト `test_first_arrival_prefers_shortest_path` は、結果が走査で求めた最短の到達時刻と一致することを 200 seed で確かめる。
+- 測定（200 seed、同一局面に自己の手 1 件と教師の手）: 教師の手が最初に届いた割合は、教師を1回入れた時 48/200、3回入れた時 50/200。反復で教師手の先着率はほぼ上がらない。理由: 再経験のたびに経路長は 2〜3 の乱数で張り直されるため、反復だけでは到達時刻の分布が変わらない。先着率を上げるには、経路長の決め方か、押し出しによる遅延の扱いを変える設計判断が要る（未解決）。
+
+### #146 記憶の benchmark と設定の gate
+
+- `summarize_memory_benchmark` は観測（`MemoryProbeSample`）と記憶表の検査（`inspect_slime_memory`）から、命中率・完全一致率・教師の先着率・想起時間の平均と中央値・95 パーセンタイル（最近傍順位）・期限切れ率・経路長分布・衝突・忘却・使用率を出す。同じ入力は同じ報告になる。
+- `evaluate_setting_gate` は設定保持の gate。深い探索・value/policy モデル・Runtime の対称性推論を禁じ、使用魔素が総魔素量を超えないこと、忘却が機能していること、未知局面の弱さ（弱いフォールバックの割合 0.5 以上）、可変と認めたパラメータ名だけを確かめる。
+- `is_allowed_tuning_parameter` が認める名前: usable_mana_ratio、initial_path_length、signal_delay、thinking_budget、replay_schedule、teacher_self_ratio、symmetry_multiplier。
+- `evaluate_against_baseline` は候補の勝敗の符号検定 z（(勝-負)/√決着数）と、教師の想起率の 2 比率 z を出し、閾値 2 以上で有意とする。Close 基準は「baseline より有意に改善し、かつ gate を通過」。
+- 未対応: 対局を回した強さの曲線、ablation 実行、#5 Champion/Candidate への接続は、対局の実行（学習済み記憶の読込など）が前提のため、この単位では行わない。
+
 ## 保存形式
 
 ```text
