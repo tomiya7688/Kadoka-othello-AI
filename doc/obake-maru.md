@@ -104,6 +104,24 @@ participant の同一性は League が manifest と metadata の内容から作�
 - League identity（完了）: 6 盤面・seed 9401 で `registry-add`（role `standard`、checkpoint `obake-maru-0`、manifest `official/packages/obake_maru/manifest.json`）を行い、participant `kadoka.obake_maru@0.1.0:b6:s9401:h1b4facf20f16b48b` を得た。同じ registry に `obake_kadoka`（seed 9402）と `random`（seed 9403）を登録し、`registry-run round_robin 6 2 9401` で自己対局 12 局を行った。`registry-check` は 3 件すべて利用可能と判定した。registry と対局記録はリポジトリへ入れない。
 - League の対局記録へ telemetry を書き出すことは、この単位の範囲外（保留）。
 
+## 強さの帯（#125）
+
+Maru は「Kadoka より弱い weak-character」です。帯の判定は [target-band gate](character-band-gate.md) の Random 近傍・Kadoka 未満の検査（`check_random_neighborhood_below_kadoka`）を使います。
+
+| 条件（10x10・`10x10.obake.character.v1`・256 対） | 下限・上限を超える側の検査 | 実測 | 判定 |
+| --- | --- | --- | --- |
+| Maru は Kadoka より下 | `order_maru_below_kadoka_rating`（rating の順序） | Maru 1459.2 < Kadoka 1551.7 | pass |
+| Maru は Random 近傍（半径 120 以内） | `maru_band_random_neighborhood`（`too_weak`・`outside_random_neighborhood` の両方向） | Random との距離 95.1 | pass |
+| Maru の振る舞い（diversity・不正な試行・reject の記憶・失敗率） | `maru_diversity_floor` ほか | diversity 0.9167・不正な試行 0.6106 | pass |
+| 固定 seed の fixture | `maru_fixed_seed_fixture` | 一致 | pass |
+
+- 弱すぎる（Random より下）と、Random 近傍から外れる（上）の両方を regression として扱います。どちらも gate の reason（`too_weak`・`outside_random_neighborhood`）で不合格になります。
+- Kadoka を校正（`randomizer_temperature` 0.65・#124）した後も、Maru の帯は変わりません。Maru の package と fixture は変えていません。
+- 直接対戦の score は Kadoka 対 Maru で 0.3955（Maru 側から見ると、Kadoka の 0.6045 の補数）です。Maru 対 Random は 0.4258 で、Random より少し弱い位置です。
+- target band metadata: 帯の数値（半径 120）は gate の設定（`regression_10x10.cpp`）と本文に書きます。`metadata.json` の `character` へは数値を足していません。足すと package の内容が変わり、League の participant fingerprint（ID）が変わるためです。
+
+6・8 盤面の rating は未測定です（suite は 10x10 専用）。
+
 ## 10x10 の regression（#317）
 
 10x10 の suite（[regression-10x10.md](regression-10x10.md)）で、固定 seed（4242）の振る舞い（16 局面 × 12 回）を `src/tests/fixtures/regression_10x10/obake_behavior_maru.json` に固定した。実測（256 対 × 総当たり）では、Maru の rating は Random から 80.9 の距離で Random 近傍の範囲（±120、暫定）に入り、diversity 0.9167、1 呼び出しあたりの不正な試行 0.632、投了率 0。Kadoka との直接対戦では Maru の方が上回る（Maru < Kadoka の順序は不合格）。
