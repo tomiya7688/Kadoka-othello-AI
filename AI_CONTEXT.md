@@ -22,6 +22,7 @@
 - 現在実装: `doc/current-state.md`
 - 兄弟プロジェクト方針: `doc/sibling-project-alignment.md`
 - Model/package: `doc/model-format.md`, `doc/ai-package.md`
+- AI family の一覧（親子 Issue・強さ）: `doc/ai-family-catalog.md`
 - AI protocol: `doc/ai-protocol.md`, `doc/external-ai-protocol.md`
 - 現在task: GitHub Issueまたは明示されたuser request
 - Source/tests: `src/`, `src/tests/`
