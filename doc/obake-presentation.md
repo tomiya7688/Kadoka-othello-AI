@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: おばけモード（かどか・まるが石を置く演出）を、Core と AI に入れずに、着手の決定と Board への反映の間に差し込めるようにする（Parent #127・Issue #130）。
-- 状態: C++ 側の Presentation I/F（決定と反映の分離・キャラクター解決・OFF 時の既存経路）を実装した。描画・アニメーションは C++ に無いため未対応。
+- 状態: C++ 側の Presentation I/F（決定と反映の分離・キャラクター解決・OFF 時の既存経路・#130）と、入力ロック・手番の state machine（#131）を実装した。描画・アニメーションは C++ に無いため未対応。
 - 最終確認日: 2026-12-19
 
 ## 構成
@@ -17,6 +17,8 @@
 | 送り先 | `PresentationSink` | 決定（`MoveDecided`）と反映（`BoardApplied`）のイベントを受ける。描画は実装側が持つ |
 | 実装 | `src/presentation.cpp` | 上の実装 |
 | テスト | `src/tests/presentation_tests.cpp`（`kadoka_presentation_tests`） | 解決・OFF 経路・順序・不正な着手・二重適用 |
+| 手番の state machine | `src/kadoka_othello/turn_state.hpp`・`src/turn_state.cpp` | 1 手の段階（Idle → 演出 → 反映 → 終了）を進める。入力ロック・skip・終局 |
+| テスト | `src/tests/turn_state_tests.cpp`（`kadoka_turn_state_tests`） | 段階の順序・演出中の入力・パス・OFF の経路・skip・終局・全手の反映 |
 
 ## 決定と反映の分離
 
@@ -40,7 +42,7 @@
 ## 未対応
 
 - 描画・アニメーション（キャラクターの移動、石を置く演出）は C++ 側に UI が無いため作らない。`PresentationSink` の実装は GUI のある側が作る。
-- 入力のロック・手番の state machine は #131、盤面の移動の計画は #132、反映の同期は #133、ON/OFF の設定保存と UI は #134 で扱う。
+- 盤面の移動の計画（#132）・反映と演出の同期（#133）・ON/OFF の設定保存と UI（#134）は未対応。
 
 ## テスト
 
@@ -52,3 +54,27 @@
 - 白の着手は白の名前で演出される。
 - 不正な着手は決定にならず、盤面もイベントも変わらない。
 - 同じ決定を 2 回反映しても 2 回目は何もしない。
+
+## 手番の state machine（#131）
+
+`TurnStateMachine` は、1 手の演出の段階を進めます。
+
+| 段階 | 意味 |
+| --- | --- |
+| `Idle` | 手番待ち。入力と次の着手を受け付ける |
+| `MoveSelected` | 着手が決まった。キャラクターを呼ぶ前 |
+| `CharacterEntering` | キャラクターが対象マスへ向かっている |
+| `PlacingStone` | 石を置く直前・直後。反映はまだ行わない |
+| `ApplyingBoard` | Board に反映する段階（1 手に 1 回） |
+| `CharacterLeaving` | キャラクターが待機位置へ戻っている |
+| `TurnComplete` | この手の演出と反映が終わった |
+| `GameFinished` | 最終手の後。次の手番を始めない |
+
+- 入力ロック: `Idle` 以外の `begin_move` は拒否し、拒否回数（`rejected_inputs`）を増やす。二重着手は起きない。
+- パス: 着手の演出を通さず、`ApplyingBoard` へ直接進む。
+- OFF（キャラクターなし）: `ApplyingBoard` から直接反映する（既存の経路）。
+- 反映の回数: `request_apply` は 1 手に 1 回だけ真を返す。反映の前に `advance` しても進めない（石を置く前に退場させない）。
+- skip / cancel: 反映の前の段階からは `ApplyingBoard` へ進め、反映は呼び出し側が 1 回だけ行う。反映の後（退場中）は `TurnComplete` へ進める。
+- 終局: 最終手の後は `finish_turn(true)` で `GameFinished` へ進み、次の手番を始めない。
+
+テストは、段階の順序・演出中の入力拒否・パス・OFF の経路・skip の 1 回反映・終局・順序違いの拒否を確かめます。全手番を対局で回す試験では、途中で skip を入れても、手番ごとに反映が 1 回だけ行われ、終局で `GameFinished` になることを確かめます。

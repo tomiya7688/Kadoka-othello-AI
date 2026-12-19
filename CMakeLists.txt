@@ -81,6 +81,7 @@ add_library(kadoka_othello_runtime
     src/control_profile.cpp
     src/character_band.cpp
     src/presentation.cpp
+    src/turn_state.cpp
     src/package_loader.cpp
     src/headless.cpp
     src/kadoka_othello/slime_memory.cpp
@@ -1264,6 +1265,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_presentation_tests
         COMMAND kadoka_presentation_tests
+    )
+
+    add_executable(kadoka_turn_state_tests
+        src/tests/turn_state_tests.cpp
+    )
+
+    target_link_libraries(kadoka_turn_state_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_turn_state_tests
+        COMMAND kadoka_turn_state_tests
     )
 
 
