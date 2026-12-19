@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: おばけモード（かどか・まるが石を置く演出）を、Core と AI に入れずに、着手の決定と Board への反映の間に差し込めるようにする（Parent #127・Issue #130）。
-- 状態: C++ 側の Presentation I/F（決定と反映の分離・キャラクター解決・OFF 時の既存経路・#130）と、入力ロック・手番の state machine（#131）を実装した。描画・アニメーションは C++ に無いため未対応。
+- 状態: C++ 側の Presentation I/F（決定と反映の分離・キャラクター解決・OFF 時の既存経路・#130）、入力ロック・手番の state machine（#131）、盤面の移動の計画（#132）を実装した。描画・アニメーションは C++ に無いため未対応。
 - 最終確認日: 2026-12-19
 
 ## 構成
@@ -18,6 +18,8 @@
 | 実装 | `src/presentation.cpp` | 上の実装 |
 | テスト | `src/tests/presentation_tests.cpp`（`kadoka_presentation_tests`） | 解決・OFF 経路・順序・不正な着手・二重適用 |
 | 手番の state machine | `src/kadoka_othello/turn_state.hpp`・`src/turn_state.cpp` | 1 手の段階（Idle → 演出 → 反映 → 終了）を進める。入力ロック・skip・終局 |
+| 移動の計画 | `src/kadoka_othello/presentation_motion.hpp`・`src/presentation_motion.cpp` | 待機位置から対象マスへ移動し、石を置いて戻るキーフレームを、盤の大きさに依らず正規化して作る |
+| テスト | `src/tests/presentation_motion_tests.cpp`（`kadoka_presentation_motion_tests`） | 6・8・10 の盤での位置ずれなし・待機位置・時刻の順序・基本モーションの差し替え・不正な入力 |
 | テスト | `src/tests/turn_state_tests.cpp`（`kadoka_turn_state_tests`） | 段階の順序・演出中の入力・パス・OFF の経路・skip・終局・全手の反映 |
 
 ## 決定と反映の分離
@@ -42,7 +44,7 @@
 ## 未対応
 
 - 描画・アニメーション（キャラクターの移動、石を置く演出）は C++ 側に UI が無いため作らない。`PresentationSink` の実装は GUI のある側が作る。
-- 盤面の移動の計画（#132）・反映と演出の同期（#133）・ON/OFF の設定保存と UI（#134）は未対応。
+- 反映と演出の同期の詳細（#133）・ON/OFF の設定保存と UI（#134）は未対応。描画側は、移動の計画（#132）のキーフレームを画面の大きさへ写す。
 
 ## テスト
 
@@ -78,3 +80,20 @@
 - 終局: 最終手の後は `finish_turn(true)` で `GameFinished` へ進み、次の手番を始めない。
 
 テストは、段階の順序・演出中の入力拒否・パス・OFF の経路・skip の 1 回反映・終局・順序違いの拒否を確かめます。全手番を対局で回す試験では、途中で skip を入れても、手番ごとに反映が 1 回だけ行われ、終局で `GameFinished` になることを確かめます。
+
+## 盤面の移動の計画（#132）
+
+`build_placement_motion` は、1 手の着手モーションのキーフレームを作ります。座標は盤の大きさに依らない正規化座標（左上が (0,0)、右下が (1,1)）です。
+
+| キーフレーム | 時刻 | 位置 |
+| --- | --- | --- |
+| 待機位置 | 0 | 黒は左の盤外、白は右の盤外（縦は中央） |
+| 対象マスの上 | `enter_end` | 対象マスの中心から `hover_height` だけ上 |
+| 石を置く | `placement` | 対象マスの中心（石を置く同期点） |
+| 対象マスの上（退場の開始） | `leave_start` | 対象マスの中心から `hover_height` だけ上 |
+| 待機位置 | 1 | 出発と同じ待機位置 |
+
+- 対象マスの中心は `(col + 0.5) / size`、`(row + 0.5) / size`。石を置くキーフレームは、6・8・10 の盤のどの角・中央でも中心と一致する（位置ずれなし）。
+- 基本モーションは `MotionProfile` で差し替えられる。差し替えても置く位置は変わり、時刻だけが変わる。キャラクターごとに別の profile を渡せる。
+- 時刻は `0 < enter_end < placement < leave_start < 1` を満たす必要があり、満たさない時は拒否する。盤の外の対象マス・盤の大きさ 0 も拒否する。
+- 描画は含まない。描画側はキーフレームを画面の大きさへ写し、`ApplyingBoard` の同期点（`placement`）で反映する（#133）。
