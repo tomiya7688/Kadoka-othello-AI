@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 10x10 の 4 family（Evaluate Learning・Simple Learning・Obake Kadoka・Obake Maru）の強さ・character・性能を、同じ開始局面・同じ seed 集合・色の入れ替えで測り、結果を不変の artifact `kadoka.10x10_regression.v1` に残す（Issue #317、Parent #157）。
-- 状態: suite の実装（開始局面 64 局面・信頼限界・Simple Learning と Obake の gate・結果 artifact・実行ツール）を追加し、この環境で実測した。Simple Learning の gate は合格。Obake の gate は Maru < Kadoka の順序で不合格（実測）。Evaluate Learning は 10x10 版の package が無く、未対応として記録する。
+- 状態: suite の実装（開始局面 64 局面・信頼限界・Simple Learning と Obake の gate・結果 artifact・実行ツール）を追加し、この環境で実測した。Simple Learning の gate は合格。Obake の gate は、Kadoka の校正（randomizer_temperature 1.65 → 0.65・#124）の後に合格（実測）。Evaluate Learning は 10x10 版の package が無く、未対応として記録する。
 - 最終確認日: 2026-12-19
 
 ## 構成
@@ -114,24 +114,33 @@ fingerprint は 2 つあります。
 
 注意: package の重みは学習済みではなく、seed 315 から作る固定の重みです。参照の Obake Kadoka は 10x10 で Random よりも弱く出ます（下記）。「Kadoka を上回る」ことは確かめられましたが、強い AI であることは意味しません。
 
-### Obake（`10x10.obake.character.v1`）: 不合格（順序）
+### Obake（`10x10.obake.character.v1`）: 合格（校正後・#124）
 
-6 組 × 256 対（計 3072 局）。
+6 組 × 256 対（計 3072 局）。Kadoka の `randomizer_temperature` を 1.65 から 0.65 に校正した後の測定です（`--fixtures` を付けて、固定 seed の fixture も検査）。
 
 | 組（先に書いた側から見た score） | 平均 | 区間 |
 | --- | --- | --- |
-| Kadoka 対 Maru | 0.4375 | 0.4009〜0.4741 |
-| Kadoka 対 Random | 0.4063 | 0.3711〜0.4414 |
+| Kadoka 対 Maru | 0.6045 | 0.5668〜0.6422 |
+| Kadoka 対 Random | 0.4893 | 0.4535〜0.5251 |
 | Maru 対 Random | 0.4258 | 0.3908〜0.4608 |
-| Simple Learning 対 Kadoka | 0.6396 | 0.6045〜0.6748 |
+| Simple Learning 対 Kadoka | 0.5781 | 0.5437〜0.6125 |
 | Simple Learning 対 Random | 0.5830 | 0.5498〜0.6162 |
 | Simple Learning 対 Maru | 0.6650 | 0.6316〜0.6985 |
 
-rating は Random 1560.9・Maru 1479.9・Kadoka 1501.4・Simple Learning 1689.8。
+rating は Maru 1459.2・Kadoka 1551.7・Simple Learning 1689.8。Kadoka 対 Maru は 303 勝・13 分・196 敗（512 局）。
 
-- 不合格の理由は 1 つだけです。**直接対戦で Kadoka が Maru を上回らない**（Kadoka の score の上限 0.4741 < 0.5。Maru < Kadoka の順序が 10x10 で成り立たない）。rating の並び（Maru < Kadoka）は成り立ちます。
-- それ以外の検査は合格です。Maru は Random から 80.9 以内、Kadoka は Maru と Simple Learning の間で Random + 400 を超えず、fixture は一致し、diversity は Kadoka 0.5625・Maru 0.9167、不正な試行は 1 呼び出しあたり Kadoka 0.557・Maru 0.632、投了率は Kadoka 0.0039・Maru 0。
-- 順序の不合格は、測定が示した事実として記録しました。Obake の character の調整（挙動の変更）は、この Issue の範囲外です。
+| 検査 | 結果 |
+| --- | --- |
+| Kadoka は Maru より強い（score の下限 0.5 超・rating の順序） | pass（下限 0.5668・1551.7 > 1459.2） |
+| Maru は Random 近傍（Random との距離 95.1、半径 120 以内） | pass |
+| Kadoka は Maru より上・Simple Learning 参照より下 | pass（参照 1689.8） |
+| Kadoka は Random + 400 を超えない（上限 400） | pass |
+| fixture（Kadoka・Maru の固定 seed の trace） | pass（`matches`） |
+| diversity・不正な試行・reject の記憶・投了率 | すべて pass |
+
+**残る注意**: Kadoka は Random に対して 0.4893（ほぼ互角）です。rating の上では Maru より強く、Simple Learning より弱いですが、直接対戦の強さは Random とほぼ同じです。帯の判定（rating）は満たしますが、「Maru より明確に強い」という直接対戦の印象は弱いです。
+
+校正の前（`randomizer_temperature` 1.65）の実測は、Kadoka 対 Maru 0.4375（0.4009〜0.4741）で、順序の検査は不合格でした。温度を下げると Kadoka の選択が決定的になり、Maru より強くなります。校正の手順と全候補の値は [obake-kadoka.md](obake-kadoka.md) の「強さの校正（#124）」を参照してください。
 
 ### Evaluate Learning（`10x10.evaluate.standard.v1`）: 未対応
 

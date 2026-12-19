@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: character AI（Obake Maru・Obake Kadoka）の強さが、狙った帯の中にあるかを rating で判定する gate を定める（Parent #84・#85）。
-- 状態: 判定関数（`check_maru_kadoka_evaluate_band`・`check_random_neighborhood_below_kadoka`）と固定の fixture テストを実装した。実際の League 測定値による判定は保留。
+- 状態: 判定関数（`check_maru_kadoka_evaluate_band`・`check_random_neighborhood_below_kadoka`）と固定の fixture テストを実装した。10x10 の測定では Obake Kadoka の校正（#124）後に帯が合格。6・8 盤面の測定は未了。
 - 最終確認日: 2026-12-05
 
 ## 目的
@@ -48,12 +48,20 @@ character は「強いが特定の弱点を持つ」ように作るため、強�
 
 ## 未完了（保留）
 
-- 実際の League 測定値で帯を決めること（character fixture の実測）は保留する。
-- 「Random 近傍」の半径 50 rating は仮の値で、測定の後に見直す。
+- 6・8 盤面の League 測定で帯を確かめること（未了。10x10 だけ校正した）。
+- 「Random 近傍」の半径と Kadoka の上限（Random + 400）は暫定値のままで、測定の後に見直す。
 
-## 10x10 の測定（#317）
+## 10x10 の測定（#317・校正 #124）
 
-10x10 の suite（[regression-10x10.md](regression-10x10.md)）が、Random・Maru・Kadoka・Simple Learning の総当たり（6 組 × 256 対）から rating を作り、この gate の関数へ渡します。実測では Maru 1479.9・Kadoka 1501.4・Random 1560.9・Simple Learning 1689.8 で、Maru の帯と Kadoka の帯の判定は合格でした。一方、直接対戦では Kadoka が Maru を上回らず（Kadoka の score は 0.4375、上限 0.4741）、Maru < Kadoka の順序の検査は不合格です。Random 近傍の半径（±120）と、Kadoka の Random + 400 の上限は、この測定から決めた暫定値です。
+10x10 の suite（[regression-10x10.md](regression-10x10.md)）が、Random・Maru・Kadoka・Simple Learning の総当たり（6 組 × 256 対）から rating を作り、この gate の関数へ渡します。
+
+- 校正の前（Kadoka の `randomizer_temperature` 1.65）は、直接対戦で Kadoka が Maru を上回らず（score 0.4375、上限 0.4741）、順序の検査が不合格でした。
+- Kadoka の `randomizer_temperature` を 0.65 にした後は、Kadoka 対 Maru の score が 0.6045（下限 0.5668）、rating は Kadoka 1551.7・Maru 1459.2 になり、Maru の帯・Kadoka の帯・順序・fixture の検査がすべて合格です（gate は pass）。
+- Random 近傍の半径（±120）と、Kadoka の Random + 400 の上限は、この測定から決めた暫定値のままです。
+
+## 6・8 盤面の rating（未了）
+
+6・8 盤面の rating は未測定です。現在の suite は 10x10 専用の開始局面（64 局面）を使うため、6・8 の gate は未対応です。校正の対象は 10x10 だけです。
 
 ## 複数の比較（#393）
 

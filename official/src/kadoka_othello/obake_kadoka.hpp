@@ -17,7 +17,7 @@ struct ObakeKadokaConfig {
     double recent_retry_penalty{0.08};
     double inferred_illegal_retry_penalty{0.005};
     double exploration_floor{0.025};
-    double randomizer_temperature{1.65};
+    double randomizer_temperature{0.65};
     std::size_t memory_depth{2};
 };
 

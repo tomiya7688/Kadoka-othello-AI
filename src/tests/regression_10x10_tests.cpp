@@ -536,8 +536,9 @@ void test_small_real_run() {
     KADOKA_REQUIRE(first.matchups.size() == 1);
     KADOKA_REQUIRE(first.matchups[0].pairs == 64 && first.matchups[0].games == 128);
     KADOKA_REQUIRE(first.matchups[0].first_wins + first.matchups[0].first_losses + first.matchups[0].draws == 128);
-    // 64 対は最小の証拠（256 対）に満たないので、未判定
-    KADOKA_REQUIRE(first.gate.verdict == GateVerdict::Undetermined);
+    // 64 対は最小の証拠（256 対）に満たないので、合格にはならない。
+    // Kadoka を校正（randomizer_temperature 0.65・#124）した後は Glicko の差が負になり、総合は Fail になりうる
+    KADOKA_REQUIRE(first.gate.verdict != GateVerdict::Pass);
     KADOKA_REQUIRE(verdict_of(first.gate, "score_lower_bound_vs_kadoka") == GateVerdict::Undetermined);
     KADOKA_REQUIRE(first.participants.size() == 2);
     KADOKA_REQUIRE(first.participants[0].invalid_attempts == 0);

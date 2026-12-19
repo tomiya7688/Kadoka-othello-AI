@@ -149,7 +149,7 @@
 | Maru vs Random | 97-93-10 | - | 参考 |
 
 - 判定の規則: 強さ帯の各境界（下位 < 上位）は、直接対決の勝数の差を √（決着局数）で割った z で判定する。z >= 2 なら met、z <= -2 なら not_met、その間は undetermined。帯全体は境界の最も弱い判定にする。閾値は `tools/check_slime_band.py` の `Z_THRESHOLD`。
-- 強さ帯の結果: 「Maru < Kadoka」は met（z 2.10）。「Kadoka < Slime」は undetermined（z -0.07）で、帯全体は undetermined。not_met ではないが、帯は達成していない。
+- 強さ帯の結果: 「Maru < Kadoka」は undetermined（z 0.65・Kadoka 100 勝・Maru 91 勝）。Kadoka の `randomizer_temperature` を 0.65 に校正した（#124）後の結果で、校正前は met（z 2.10）だった。この league は 1 組あたり 200 局の標本で、差が小さいため判定が揺れる。6 盤面の 800 局（400 対）の測定では Kadoka 対 Maru の score が 0.5625 で、Kadoka が Maru を上回る（[obake-kadoka.md](obake-kadoka.md) の校正）。「Kadoka < Slime」は undetermined（z -0.07）で、帯全体は undetermined。not_met ではないが、帯は達成していない。
 - 判定が足りない理由:
   - Kadoka と Slime の直接対決は 95-94 で、差が雑音の範囲。200 局で z >= 2 にするには、決着局 189 のうち Slime が約 108 勝（約 57%）以上が要る。
   - 対局数で順位が入れ替わる。板 6x6 で 20 局ずつ（240 局）の実行では Slime が最下位（rating 1450）だった。1200 局では rating で首位、score では2位。rating の順位は、この規模の対局数では帯の判定に使えない。
