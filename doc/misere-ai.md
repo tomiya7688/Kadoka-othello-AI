@@ -71,6 +71,13 @@ Game(Misere) ── 自己対戦（#320） ── 学習サンプル ── 統�
 - 未対応（本 Issue の範囲外）: 対局の由来として self-play と Game Record だけを扱う。league・relabel の由来は未実装。`LightweightSource` は self_play と game_record の 2 値だけで、それ以外は Recipe で宣言できない。
 - テスト: `kadoka_misere_dataset_recipe_tests` で、JSON と hash、10x10 以外の拒否、自己対戦の決定性（同じ seed は同じ fingerprint、違う seed は違う）、分割、宣言と実際の不一致、合成の局面の目的値、Game Record の再生と自己対戦の dataset の一致、棋譜の拒否を確認する。実データは使わない。
 
+### Dataset の由来の検査（#316）
+
+- `DatasetLineageNode`（dataset_id・board_size・parent_ids・raw_game_keys）で Dataset の派生を表す。派生 Dataset は親を辿り、祖先まで含めて検査する。
+- `validate_lineage_board_sizes` は、祖先のどれかが 8x8 など期待の盤面サイズと違えば `dataset.board_size_mismatch` で拒否する。親が無い・循環がある時は `dataset.lineage_missing`・`dataset.lineage_cycle` で拒否する。
+- `validate_split_ancestry_disjoint` は、train と validation の祖先を含めた raw Game Record の識別子に共通のものがあれば `dataset.split_ancestor_overlap` で拒否する（同じ対局の派生が両方に入ると評価が学習で汚れるため）。
+- 同じ検査は simple_learning の artifact 名前空間（盤面 10 のみ）と昇格の識別子にも適用する（`doc/simple-learning.md` の「識別子と名前空間」）。
+
 ## 学習（#321）
 
 - 段階ごとに二つのリッジ回帰を解く。一つは WDL、もう一つは石数目的である。値は `(1 − disc_mix) × WDL + disc_mix × 石数` で、既定の `disc_mix` は 0.5、正則化係数 λ は 1.0。

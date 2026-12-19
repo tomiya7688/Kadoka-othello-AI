@@ -163,6 +163,39 @@ SimpleLearningModel::SimpleLearningModel(
         throw std::runtime_error("simple_learning.corrupted_weights: 重みに NaN または Inf がある");
     }
     weights_fingerprint_ = weights_fingerprint.empty() ? weights_fingerprint_of(network_) : std::move(weights_fingerprint);
+    // 識別子は盤面サイズ・入力契約・MoveEncoding・architecture・重みから作る（#316）
+    identity_fingerprint_ = model_identity_fingerprint(
+        kBoardSize10,
+        input_contract_fingerprint(simple_learning_runtime_contract()),
+        kSimpleLearningMoveEncodingV1,
+        kArchitectureIdMlp10V1,
+        weights_fingerprint_);
+}
+
+InputContract simple_learning_runtime_contract() {
+    InputContract contract;
+    contract.name = std::string(kSimpleLearningInputContractV1);
+    contract.board_size = kBoardSize10;
+    contract.input_size = kInputSize;
+    contract.move_encoding = std::string(kSimpleLearningMoveEncodingV1);
+    contract.perspective = "side_to_move";
+    return contract;
+}
+
+std::string model_identity_fingerprint(
+    std::size_t board_size,
+    const std::string& input_contract_fingerprint,
+    std::string_view move_encoding,
+    std::string_view architecture_id,
+    const std::string& weights_fingerprint) {
+    // 行の順は固定。値が 1 つでも違えば別の識別子になる
+    std::string text = "kadoka.simple_learning.model_identity.v1\n";
+    text += "board_size=" + std::to_string(board_size) + "\n";
+    text += "input_contract=" + input_contract_fingerprint + "\n";
+    text += "move_encoding=" + std::string(move_encoding) + "\n";
+    text += "architecture=" + std::string(architecture_id) + "\n";
+    text += "weights=" + weights_fingerprint + "\n";
+    return std::string(kSha256Prefix) + sha256_hex(text);
 }
 
 std::string weights_fingerprint_of(const Network& network) {
@@ -187,15 +220,28 @@ SimpleLearningModel load_package_model(const std::string& path) {
         throw std::runtime_error("simple_learning.invalid_model: model.json の根はオブジェクトでなければならない");
     }
 
+    // 検査の順: 形式 → 盤面サイズ → architecture → 入力契約 → 重み（seed）→ 識別子（#316）
     if (require_string_member(root, "format") != kPackageModelFormatV1) {
         throw std::runtime_error("simple_learning.invalid_model: format が一致しない");
+    }
+    // 盤面サイズは 10 だけを許す。8x8 などの model は package の能力と合わないので拒否する
+    const std::uint64_t board_size = parse_decimal_u64(require_string_member(root, "board_size"), "board_size");
+    if (board_size != kBoardSize10) {
+        throw std::runtime_error(
+            "simple_learning.unsupported_board: model の盤面は 10 のみ対応（宣言は " + std::to_string(board_size) + "）");
     }
     if (require_string_member(root, "architecture") != kArchitectureIdMlp10V1) {
         throw std::runtime_error("simple_learning.contract_mismatch: architecture が一致しない");
     }
+    const std::string declared_contract = require_string_member(root, "input_contract_fingerprint");
+    const std::string runtime_contract = input_contract_fingerprint(simple_learning_runtime_contract());
+    if (declared_contract != runtime_contract) {
+        throw std::runtime_error("simple_learning.contract_mismatch: 入力契約の fingerprint が実行時の契約と一致しない");
+    }
     const std::string model_id = require_string_member(root, "model_id");
     const std::uint64_t seed = parse_decimal_u64(require_string_member(root, "init_seed"), "init_seed");
     const std::string declared = require_string_member(root, "weights_fingerprint");
+    const std::string declared_identity = require_string_member(root, "identity_fingerprint");
 
     // 固定の seed から重みを作り、宣言された fingerprint と一致する時だけ使う
     Network network = initialize_network(seed);
@@ -204,7 +250,12 @@ SimpleLearningModel load_package_model(const std::string& path) {
         throw std::runtime_error(
             "simple_learning.weights_fingerprint_mismatch: 宣言 " + declared + " と一致しない（seed から作った重みは " + actual + "）");
     }
-    return SimpleLearningModel(std::move(network), model_id, declared);
+    SimpleLearningModel model(std::move(network), model_id, declared);
+    if (model.identity_fingerprint() != declared_identity) {
+        throw std::runtime_error(
+            "simple_learning.identity_mismatch: 宣言の identity_fingerprint と盤面・契約・重みから作った値が一致しない");
+    }
+    return model;
 }
 
 SimpleLearningModel model_from_artifact(const LoadedArtifact& artifact) {

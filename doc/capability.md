@@ -60,6 +60,8 @@
 
 ## 10x10 の許可一覧（#153）
 
+- `kadoka.simple_learning` の package は、manifest の `board_sizes` に 10 以外があれば model を読む前に `simple_learning.unsupported_board` で拒否する（#316。`src/package_loader.cpp`）。model 側の盤面サイズの検査は `doc/simple-learning.md` の「識別子と名前空間」を参照。
+
 10x10 は Standard の `board_size=10` 対応として扱い、プレイヤーが選べる AI を許可一覧で限定する。判定は上の `check_compatibility` と同じ規則で行い、許可一覧は宣言の作り方（読み込み時）に効かせる。
 
 - 許可一覧（`src/capability.cpp` の内部）は AI の id で持つ。現在は `kadoka.obake_kadoka`・`kadoka.obake_maru`・`kadoka.simple_learning`（#315）。Evaluate Learning は package 化された時点で追加する。

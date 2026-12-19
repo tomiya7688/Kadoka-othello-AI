@@ -398,4 +398,111 @@ std::string dataset_fingerprint(const std::vector<LightweightSample>& samples) {
     return sha256_hex(text);
 }
 
+namespace {
+
+/*
+{
+  "責務": { "find_lineage_node": "由来の一覧から dataset_id の Dataset を引く（#316）" },
+  "引数": { "nodes": "由来の一覧", "dataset_id": "引く Dataset の識別子" },
+  "戻り値": { "DatasetLineageNode": "見つけた Dataset（参照）" },
+  "エラー": { "std::invalid_argument": "無い時（dataset.lineage_missing）" }
+}
+*/
+const DatasetLineageNode& find_lineage_node(
+    const std::vector<DatasetLineageNode>& nodes,
+    const std::string& dataset_id) {
+    for (const DatasetLineageNode& node : nodes) {
+        if (node.dataset_id == dataset_id) {
+            return node;
+        }
+    }
+    throw std::invalid_argument("dataset.lineage_missing: 由来が無い Dataset: " + dataset_id);
+}
+
+/*
+{
+  "責務": { "collect_ancestors": "Dataset とその祖先を深さ優先で訪れ、一覧に集める（#316）" },
+  "処理": [
+    "今の経路（path）に同じ識別子があれば循環として拒否する",
+    "訪れ済み（visited）の Dataset は再び訪れない",
+    "親を順に再帰して訪れる"
+  ],
+  "引数": {
+    "nodes": "由来の一覧",
+    "dataset_id": "起点の Dataset の識別子",
+    "path": "今の経路の識別子（循環の検出）",
+    "visited": "訪れ済みの識別子",
+    "out": "訪れた Dataset を追加する先"
+  },
+  "副作用": "path・visited・out を書き換える",
+  "エラー": { "std::invalid_argument": "循環・親の欠落の時" }
+}
+*/
+void collect_ancestors(
+    const std::vector<DatasetLineageNode>& nodes,
+    const std::string& dataset_id,
+    std::set<std::string>& path,
+    std::set<std::string>& visited,
+    std::vector<const DatasetLineageNode*>& out) {
+    if (path.count(dataset_id) != 0) {
+        throw std::invalid_argument("dataset.lineage_cycle: 由来が循環している: " + dataset_id);
+    }
+    if (visited.count(dataset_id) != 0) {
+        return;
+    }
+    const DatasetLineageNode& node = find_lineage_node(nodes, dataset_id);
+    visited.insert(dataset_id);
+    out.push_back(&node);
+    path.insert(dataset_id);
+    for (const std::string& parent : node.parent_ids) {
+        collect_ancestors(nodes, parent, path, visited, out);
+    }
+    path.erase(dataset_id);
+}
+
+}  // namespace
+
+void validate_lineage_board_sizes(
+    const std::vector<DatasetLineageNode>& nodes,
+    const std::string& dataset_id,
+    std::size_t expected_board_size) {
+    std::set<std::string> path;
+    std::set<std::string> visited;
+    std::vector<const DatasetLineageNode*> ancestors;
+    collect_ancestors(nodes, dataset_id, path, visited, ancestors);
+    for (const DatasetLineageNode* node : ancestors) {
+        if (node->board_size != expected_board_size) {
+            throw std::invalid_argument(
+                "dataset.board_size_mismatch: 祖先 " + node->dataset_id + " の盤面は " +
+                std::to_string(node->board_size) + "（期待は " + std::to_string(expected_board_size) + "）");
+        }
+    }
+}
+
+void validate_split_ancestry_disjoint(
+    const std::vector<DatasetLineageNode>& nodes,
+    const std::string& train_id,
+    const std::string& validation_id) {
+    // 両側の祖先を含めた raw Game Record の集合を作る
+    const auto raw_keys_of = [&nodes](const std::string& dataset_id) {
+        std::set<std::string> path;
+        std::set<std::string> visited;
+        std::vector<const DatasetLineageNode*> ancestors;
+        collect_ancestors(nodes, dataset_id, path, visited, ancestors);
+        std::set<std::string> keys;
+        for (const DatasetLineageNode* node : ancestors) {
+            keys.insert(node->raw_game_keys.begin(), node->raw_game_keys.end());
+        }
+        return keys;
+    };
+    const std::set<std::string> train_keys = raw_keys_of(train_id);
+    const std::set<std::string> validation_keys = raw_keys_of(validation_id);
+    for (const std::string& key : validation_keys) {
+        if (train_keys.count(key) != 0) {
+            throw std::invalid_argument(
+                "dataset.split_ancestor_overlap: train と validation が同じ raw Game Record を共有: " + key);
+        }
+    }
+}
+
 }  // namespace kadoka::othello::misere

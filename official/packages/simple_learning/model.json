@@ -1,7 +1,10 @@
 {
   "format": "kadoka.simple_learning.package_model.v1",
   "model_id": "kadoka.simple_learning.mlp10.seed315",
+  "board_size": "10",
   "architecture": "kadoka.simple_learning.mlp10.v1",
+  "input_contract_fingerprint": "fnv1a64:9ca97965a51028dc",
   "init_seed": "315",
-  "weights_fingerprint": "sha256:93923634ef789c0972d4ff95478e39e6b27c1640cc4fad2d1a2dba9406b64bf2"
+  "weights_fingerprint": "sha256:93923634ef789c0972d4ff95478e39e6b27c1640cc4fad2d1a2dba9406b64bf2",
+  "identity_fingerprint": "sha256:c94a9badf5330ffac46953ac992dc498df13a5dc7916b36e00465763dd7c84f9"
 }

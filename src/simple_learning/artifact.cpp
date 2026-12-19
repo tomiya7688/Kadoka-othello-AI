@@ -17,6 +17,7 @@
 #include "kadoka_othello/input_contract.hpp"
 #include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/sha256.hpp"
+#include "simple_learning/runtime.hpp"
 
 namespace kadoka::othello::simple_learning {
 
@@ -27,17 +28,6 @@ constexpr std::string_view kManifestFormatV1 = "kadoka.simple_learning.manifest.
 constexpr std::string_view kModelFormatV1 = "kadoka.simple_learning.model.v1";
 constexpr std::string_view kMetadataFormatV1 = "kadoka.simple_learning.metadata.v1";
 constexpr std::string_view kInputContractFormatV1 = "kadoka.simple_learning.input_contract.v1";
-
-// 実行時の入力契約（この実装が読む入力）。学習時の記録と照合する（#406）
-InputContract simple_learning_runtime_contract() {
-    InputContract contract;
-    contract.name = std::string(kSimpleLearningInputContractV1);
-    contract.board_size = kBoardSize10;
-    contract.input_size = kInputSize;
-    contract.move_encoding = std::string(kSimpleLearningMoveEncodingV1);
-    contract.perspective = "side_to_move";
-    return contract;
-}
 
 // 固定 architecture の tensor order（名前と形）。network.json に書き、読み込み時に照合する
 /*
@@ -373,6 +363,45 @@ JsonValue read_json(const std::map<std::string, std::string>& files, const std::
 }
 
 }  // namespace
+
+std::string artifact_namespace_dir(
+    const std::string& root,
+    std::size_t board_size,
+    const std::string& run_fingerprint) {
+    if (board_size != kBoardSize10) {
+        throw std::invalid_argument("simple_learning.unsupported_board: 名前空間は盤面 10 のみ（#316）");
+    }
+    // sha256:<64桁の小文字 16 進数> の形だけを受け付ける
+    const bool well_formed = run_fingerprint.size() == 7 + 64 &&
+                             run_fingerprint.compare(0, 7, "sha256:") == 0 &&
+                             run_fingerprint.find_first_not_of("0123456789abcdef", 7) == std::string::npos;
+    if (!well_formed) {
+        throw std::invalid_argument("run_fingerprint は sha256:<64桁> の形でなければならない");
+    }
+    // 人が読める名前（盤面サイズを含む）。run_id は fingerprint の先頭 16 桁
+    const std::string run_id = run_fingerprint.substr(7, 16);
+    return root + "/othello/standard/" + std::to_string(board_size) + "x" + std::to_string(board_size) +
+           "/simple_learning/" + run_id;
+}
+
+std::string promotion_identity_key(
+    std::string_view system,
+    std::size_t board_size,
+    const std::string& fingerprint) {
+    if (system.empty()) {
+        throw std::invalid_argument("昇格の系統の名前は空にできない（#316）");
+    }
+    if (board_size != kBoardSize10) {
+        throw std::invalid_argument("simple_learning.unsupported_board: 昇格の識別子は盤面 10 のみ（#316）");
+    }
+    const bool well_formed = fingerprint.size() == 7 + 64 && fingerprint.compare(0, 7, "sha256:") == 0 &&
+                             fingerprint.find_first_not_of("0123456789abcdef", 7) == std::string::npos;
+    if (!well_formed) {
+        throw std::invalid_argument("昇格の fingerprint は sha256:<64桁> の形でなければならない");
+    }
+    return std::string(system) + "/othello/standard/" + std::to_string(board_size) + "x" +
+           std::to_string(board_size) + "/" + fingerprint;
+}
 
 void save_artifact(
     const std::string& directory,

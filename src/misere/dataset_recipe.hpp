@@ -297,4 +297,72 @@ void validate_samples_against_recipe(
 */
 [[nodiscard]] std::string dataset_fingerprint(const std::vector<LightweightSample>& samples);
 
+/*
+{
+  "責務": { "DatasetLineageNode": "Dataset 1 つの由来（盤面サイズ・派生元・raw Game Record の識別子）を保持する（#316）" },
+  "フィールド": {
+    "dataset_id": "Dataset の識別子（空は不可・一覧の中で一意）",
+    "board_size": "Dataset の盤面の一辺",
+    "parent_ids": "派生元の dataset_id の一覧。raw の Game Record から作った時は空",
+    "raw_game_keys": "raw の Game Record の識別子の一覧（raw の Dataset だけが持つ）"
+  },
+  "補足": "派生 Dataset は親を辿って、祖先の盤面サイズと raw Game Record を確かめる"
+}
+*/
+struct DatasetLineageNode {
+    std::string dataset_id;
+    std::size_t board_size{0};
+    std::vector<std::string> parent_ids;
+    std::vector<std::string> raw_game_keys;
+};
+
+/*
+{
+  "責務": { "validate_lineage_board_sizes": "Dataset と、その祖先の全てが指定の盤面サイズかを確かめる（#316）" },
+  "処理": [
+    "dataset_id から親を深さ優先で辿り、全ての祖先を訪れる",
+    "祖先のどれかの盤面サイズが expected_board_size と違えば拒否する（8x8 由来の混入を防ぐ）",
+    "親が一覧に無い・循環がある時は拒否する"
+  ],
+  "引数": {
+    "nodes": "由来の一覧",
+    "dataset_id": "確かめる Dataset の識別子",
+    "expected_board_size": "許す盤面の一辺（10x10 の処理では 10）"
+  },
+  "戻り値": { "なし": "" },
+  "副作用": "なし",
+  "エラー": {
+    "std::invalid_argument": "祖先の盤面サイズが違う・親が無い・循環がある時。メッセージは dataset.<code> で始まる"
+  }
+}
+*/
+void validate_lineage_board_sizes(
+    const std::vector<DatasetLineageNode>& nodes,
+    const std::string& dataset_id,
+    std::size_t expected_board_size);
+
+/*
+{
+  "責務": { "validate_split_ancestry_disjoint": "train と validation が同じ raw Game Record の祖先を持たないことを確かめる（#316）" },
+  "処理": [
+    "train と validation のそれぞれについて、祖先を含めた raw_game_keys の集合を求める",
+    "両者の集合に共通の要素があれば拒否する（同じ対局の派生が両方に入ると、評価が学習データで汚れる）"
+  ],
+  "引数": {
+    "nodes": "由来の一覧",
+    "train_id": "学習の Dataset の識別子",
+    "validation_id": "検証の Dataset の識別子"
+  },
+  "戻り値": { "なし": "" },
+  "副作用": "なし",
+  "エラー": {
+    "std::invalid_argument": "共通の raw Game Record がある時、または由来が辿れない時。メッセージは dataset.split_ancestor_overlap で始まる"
+  }
+}
+*/
+void validate_split_ancestry_disjoint(
+    const std::vector<DatasetLineageNode>& nodes,
+    const std::string& train_id,
+    const std::string& validation_id);
+
 }  // namespace kadoka::othello::misere

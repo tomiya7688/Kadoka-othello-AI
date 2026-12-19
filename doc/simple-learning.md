@@ -6,6 +6,7 @@
 
 - 目的: 10x10 向けの軽量な値・方策モデル（固定 architecture `kadoka.simple_learning.mlp10.v1`）の推論・学習・artifact の保存と読み込みを、外部ライブラリ無しの C++ で作る（Parent #155、Root #153、Issue #313・#314）。
 - 状態: 推論・CPU 学習・artifact の save/load・互換性検査・対称性検査（#313）に加え、学習 run の再現情報・checkpoint と再開・局単位の holdout 評価・artifact への run の version と fingerprint（#314）を `src/simple_learning/` に実装した。Runtime の推論（合法手のみ・pass と 1 手の扱い・決定的な選択・エラーコード）と、10x10 の package（`official/packages/simple_learning/`）を追加した（#315、後述の「推論 Runtime」）。テストは `kadoka_simple_learning_mlp10_tests`・`kadoka_simple_learning_trainer_tests`・`kadoka_simple_learning_runtime_tests` を ctest に登録した。大規模学習、exact 最善手の教師、AdamW は未対応（後述）。
+- 識別（#316）: model の同一性は名前やパスではなく fingerprint で判定する。identity fingerprint は盤面サイズ・入力契約・MoveEncoding・architecture・重みから作り、package の読み込みは能力 → 盤面 → 契約 → 重み → 識別子の順に検査する。10x10 以外の盤面は拒否する。
 - 最終確認日: 2026-12-19
 
 ## 目的と範囲
@@ -163,6 +164,14 @@ epoch 数は fingerprint に入れません。目標を延ばして、途中の 
 
 v1 は best checkpoint の選択を行いません。holdout は選択にも使いません。exact 最善手との照合や phase 別の集計は未対応です。
 
+### 識別子と名前空間（#316）
+
+- `SimpleLearningModel::identity_fingerprint()` は `model_identity_fingerprint(board_size, 入力契約の fingerprint, MoveEncoding の版, architecture id, 重みの fingerprint)` の sha256 です（`sha256:<64桁>`）。行の順は固定で、どれか 1 つでも違えば別の識別子になります。名前は含めません。
+- package の読み込み（`load_package_model`）の検査の順は、形式 → `board_size`（10 のみ）→ architecture → `input_contract_fingerprint`（実行時の契約と一致）→ 重み（seed から作る fingerprint）→ `identity_fingerprint` です。どこで違っても拒否し、失敗は `simple_learning.<code>` で始まります。
+- package の manifest の `board_sizes` に 10 以外があれば、model を読む前に `simple_learning.unsupported_board` で拒否します（`src/package_loader.cpp`）。
+- artifact の保存先は人が読める名前にします。`artifact_namespace_dir` は `<root>/othello/standard/10x10/simple_learning/<run_id>` を作ります（run_id は run fingerprint の先頭 16 桁）。盤面が 10 以外、または fingerprint の形が不正なら拒否します。パスは読みやすさのためで、正しさは `load_artifact` の検査と fingerprint で判定します。
+- 昇格（Champion）の識別子は `promotion_identity_key(系統, 盤面, fingerprint)` で作ります（例: `simple_learning/othello/standard/10x10/sha256:...`）。同じ fingerprint でも系統が違えば別の識別子になります。名前の別名（alias）は比較に使いません。
+
 ### artifact の version
 
 `ArtifactMetadata` は `trainer_version`・`run_id`・`run_fingerprint` を持ちます。3 つは揃えて設定するか、3 つとも空にします。空の時は metadata.json に書かないので、#313 の artifact と形は同じです。読み込み時、これらは任意です。あれば fingerprint の書式と、run_id が先頭 16 桁であることを検査します。
@@ -211,12 +220,15 @@ Random への fallback はしない。失敗は例外ではなく、安定した
 | `simple_learning.invalid_model` | 書式が違う・必要な項目が無い・seed が 10 進でない |
 | `simple_learning.contract_mismatch` | architecture の識別名が一致しない |
 | `simple_learning.weights_fingerprint_mismatch` | seed から作った重みの fingerprint が宣言と一致しない |
+| `simple_learning.unsupported_board` | model の `board_size` が 10 でない（package の盤面一覧に 10 以外がある時も同じ） |
+| `simple_learning.identity_mismatch` | 宣言の `identity_fingerprint` が、盤面・契約・重みから作った値と一致しない |
 | `simple_learning.corrupted_weights` | 重みに NaN・Inf がある（形が違う重みは `invalid_argument` で拒否する） |
 
 ### package
 
 - 場所: `official/packages/simple_learning/`（`manifest.json` と `model.json`）。manifest の `board_sizes` は `[10]`、`entry` は `builtin:kadoka.simple_learning`。
 - `model.json`（形式 `kadoka.simple_learning.package_model.v1`）は、`init_seed`（文字列の 10 進数）から `initialize_network` で重みを作り、その fingerprint（`sha256:<64桁>`、canonical tensor order の little-endian f32 の sha256）が `weights_fingerprint` と一致する時だけ使う。学習済みの重みはコミットしない。
+- `model.json` には `board_size`（文字列 `"10"`）・`input_contract_fingerprint`・`identity_fingerprint` も書く（#316）。これらが無い、または一致しない model は読み込まない。
 - 10x10 の許可一覧（`src/capability.cpp`）に `kadoka.simple_learning` を入れた。プレイヤーとして 10x10 の対局に選べる。9x9 など他の盤面と misere は拒否される（`unsupported_board_size`・`unsupported_variant`）。
 - Headless では `kadoka_othello_headless <games> 10 - <seed> <black_manifest> <white_manifest>` で指定する。
 

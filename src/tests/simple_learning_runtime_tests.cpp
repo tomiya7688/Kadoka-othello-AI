@@ -15,6 +15,7 @@
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/input_contract.hpp"
 #include "kadoka_othello/capability.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/package.hpp"
@@ -305,34 +306,50 @@ void test_package_model_fingerprint_is_pinned() {
         out << text;
         return path;
     };
-    const std::string good = "{\"format\":\"kadoka.simple_learning.package_model.v1\","
-                             "\"model_id\":\"m\",\"architecture\":\"kadoka.simple_learning.mlp10.v1\","
-                             "\"init_seed\":\"315\",\"weights_fingerprint\":\"" + model.weights_fingerprint() + "\"}";
+    // package model.json の書式（盤面・契約・識別子を含む #316）を作る
+    const std::string contract_fp = input_contract_fingerprint(simple_learning_runtime_contract());
+    const auto model_text = [&](const std::string& board, const std::string& architecture,
+                                const std::string& contract, const std::string& seed,
+                                const std::string& weights, const std::string& identity) {
+        return std::string("{\"format\":\"kadoka.simple_learning.package_model.v1\",") +
+               "\"model_id\":\"m\",\"board_size\":\"" + board + "\"," +
+               "\"architecture\":\"" + architecture + "\"," +
+               "\"input_contract_fingerprint\":\"" + contract + "\"," +
+               "\"init_seed\":\"" + seed + "\",\"weights_fingerprint\":\"" + weights + "\"," +
+               "\"identity_fingerprint\":\"" + identity + "\"}";
+    };
+    const std::string kArch = "kadoka.simple_learning.mlp10.v1";
+    const std::string kIdentity = model.identity_fingerprint();
+    const std::string good = model_text("10", kArch, contract_fp, "315", model.weights_fingerprint(), kIdentity);
     KADOKA_REQUIRE(load_package_model(write_model(good)).model_id() == "m");
 
-    // 別の seed の fingerprint を宣言すると拒否する
-    const std::string other_seed = "{\"format\":\"kadoka.simple_learning.package_model.v1\","
-                                   "\"model_id\":\"m\",\"architecture\":\"kadoka.simple_learning.mlp10.v1\","
-                                   "\"init_seed\":\"316\",\"weights_fingerprint\":\"" + model.weights_fingerprint() + "\"}";
-    bool threw = false;
-    try {
-        (void)load_package_model(write_model(other_seed));
-    } catch (const std::runtime_error& error) {
-        threw = std::string(error.what()).find("simple_learning.weights_fingerprint_mismatch") != std::string::npos;
-    }
-    KADOKA_REQUIRE(threw);
+    // 失敗の文字列（先頭の安定したコード）が期待と一致することを確かめる
+    const auto expect_reject = [&](const std::string& text, const std::string& code) {
+        bool threw = false;
+        try {
+            (void)load_package_model(write_model(text));
+        } catch (const std::runtime_error& error) {
+            threw = std::string(error.what()).find(code) != std::string::npos;
+        }
+        KADOKA_REQUIRE(threw);
+    };
 
+    // 別の seed の fingerprint を宣言すると拒否する
+    expect_reject(model_text("10", kArch, contract_fp, "316", model.weights_fingerprint(), kIdentity),
+                  "simple_learning.weights_fingerprint_mismatch");
     // architecture が違えば contract_mismatch で拒否する
-    const std::string wrong_arch = "{\"format\":\"kadoka.simple_learning.package_model.v1\","
-                                   "\"model_id\":\"m\",\"architecture\":\"other\","
-                                   "\"init_seed\":\"315\",\"weights_fingerprint\":\"" + model.weights_fingerprint() + "\"}";
-    threw = false;
-    try {
-        (void)load_package_model(write_model(wrong_arch));
-    } catch (const std::runtime_error& error) {
-        threw = std::string(error.what()).find("simple_learning.contract_mismatch") != std::string::npos;
-    }
-    KADOKA_REQUIRE(threw);
+    expect_reject(model_text("10", "other", contract_fp, "315", model.weights_fingerprint(), kIdentity),
+                  "simple_learning.contract_mismatch");
+    // 盤面 8 の model は、10x10 の package に載せると unsupported_board で拒否する（#316）
+    expect_reject(model_text("8", kArch, contract_fp, "315", model.weights_fingerprint(), kIdentity),
+                  "simple_learning.unsupported_board");
+    // 入力契約の fingerprint が違えば contract_mismatch で拒否する
+    expect_reject(model_text("10", kArch, "fnv1a64:0000000000000000", "315", model.weights_fingerprint(), kIdentity),
+                  "simple_learning.contract_mismatch");
+    // 識別子が盤面・契約・重みから作った値と違えば identity_mismatch で拒否する
+    expect_reject(model_text("10", kArch, contract_fp, "315", model.weights_fingerprint(),
+                             "sha256:" + std::string(64, '0')),
+                  "simple_learning.identity_mismatch");
     std::filesystem::remove_all(dir);
 }
 
@@ -419,6 +436,48 @@ void test_latency_is_recorded_for_inference() {
 
 }  // namespace
 
+// 16. 名前空間と昇格の識別子は盤面サイズと fingerprint で分かれ、8x8 の値は拒否される（#316）
+void test_namespace_and_promotion_identity_are_separated() {
+    const std::string fp = "sha256:" + std::string(64, 'a');
+    const std::string other = "sha256:" + std::string(64, 'b');
+    const std::string dir = artifact_namespace_dir("/root", 10, fp);
+    KADOKA_REQUIRE(dir == "/root/othello/standard/10x10/simple_learning/" + std::string(16, 'a'));
+    KADOKA_REQUIRE(artifact_namespace_dir("/root", 10, other) != dir);
+    bool threw = false;
+    try {
+        (void)artifact_namespace_dir("/root", 8, fp);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    KADOKA_REQUIRE(threw);
+
+    // 同じ fingerprint でも系統が違えば別の昇格の識別子になる
+    const std::string simple = promotion_identity_key("simple_learning", 10, fp);
+    const std::string evaluate = promotion_identity_key("evaluate_learning", 10, fp);
+    KADOKA_REQUIRE(simple != evaluate);
+    KADOKA_REQUIRE(simple.rfind("simple_learning/", 0) == 0);
+    KADOKA_REQUIRE(promotion_identity_key("simple_learning", 10, other) != simple);
+    threw = false;
+    try {
+        (void)promotion_identity_key("simple_learning", 8, fp);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    KADOKA_REQUIRE(threw);
+}
+
+// 17. 固定の model の識別子は、盤面サイズ・契約・architecture・重みから決まる（名前では変わらない）
+void test_identity_fingerprint_depends_on_contract_fields() {
+    const std::string weights = weights_fingerprint_of(initialize_network(315));
+    const std::string contract = input_contract_fingerprint(simple_learning_runtime_contract());
+    const std::string base = model_identity_fingerprint(10, contract, "kadoka.move.row_col.v1", "kadoka.simple_learning.mlp10.v1", weights);
+    KADOKA_REQUIRE(base == SimpleLearningModel(initialize_network(315), "any-name").identity_fingerprint());
+    KADOKA_REQUIRE(model_identity_fingerprint(8, contract, "kadoka.move.row_col.v1", "kadoka.simple_learning.mlp10.v1", weights) != base);
+    KADOKA_REQUIRE(model_identity_fingerprint(10, contract, "other", "kadoka.simple_learning.mlp10.v1", weights) != base);
+    KADOKA_REQUIRE(model_identity_fingerprint(10, contract, "kadoka.move.row_col.v1", "other", weights) != base);
+    KADOKA_REQUIRE(model_identity_fingerprint(10, contract, "kadoka.move.row_col.v1", "kadoka.simple_learning.mlp10.v1", "sha256:" + std::string(64, '0')) != base);
+}
+
 int main() {
     try {
         test_legal_mask_matches_rules();
@@ -434,6 +493,8 @@ int main() {
         test_artifact_model_matches_package_model();
         test_think_hot_path_does_not_allocate();
         test_latency_is_recorded_for_inference();
+        test_namespace_and_promotion_identity_are_separated();
+        test_identity_fingerprint_depends_on_contract_fields();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

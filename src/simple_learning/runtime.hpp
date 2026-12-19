@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/input_contract.hpp"
 #include "kadoka_othello/types.hpp"
 #include "simple_learning/artifact.hpp"
 #include "simple_learning/mlp10.hpp"
@@ -95,16 +96,18 @@ struct SimpleLearningTelemetry {
   "フィールド": {
     "network": "検査済みの重み（読み取り専用）",
     "model_id": "モデルの識別名",
-    "weights_fingerprint": "重みの fingerprint（sha256:<64桁>。canonical tensor order の little-endian f32）"
+    "weights_fingerprint": "重みの fingerprint（sha256:<64桁>。canonical tensor order の little-endian f32）",
+    "identity_fingerprint": "盤面サイズ・入力契約・MoveEncoding・architecture・重みから作る model の識別子（sha256:<64桁>・#316）"
   },
-  "補足": ["入力契約（kadoka.core_state.v1・301 次元）は architecture に固定されている"]
+  "補足": ["入力契約（kadoka.core_state.v1・301 次元）は architecture に固定されている", "盤面は 10 のみ。識別子に盤面サイズを含めるので、8x8 の model と混ざらない（#316）"]
 }
 */
 class SimpleLearningModel {
 public:
     /*
     {
-      "責務": { "SimpleLearningModel": "重みと識別名から作り、形と有限性を検査する（#315）" },
+      "責務": { "SimpleLearningModel": "重みと識別名から作り、形と有限性を検査する（#315・#316）" },
+      "処理": ["重みの fingerprint と、盤面サイズ・入力契約・MoveEncoding・architecture を合わせた identity fingerprint を作る"],
       "引数": {
         "network": "重み",
         "model_id": "モデルの識別名（空は不可）",
@@ -121,12 +124,50 @@ public:
     [[nodiscard]] const Network& network() const noexcept { return network_; }
     [[nodiscard]] const std::string& model_id() const noexcept { return model_id_; }
     [[nodiscard]] const std::string& weights_fingerprint() const noexcept { return weights_fingerprint_; }
+    // 盤面サイズ等を含む model の識別子（#316）。名前ではなく、この値で同一性を判定する
+    [[nodiscard]] const std::string& identity_fingerprint() const noexcept { return identity_fingerprint_; }
 
 private:
     Network network_;
     std::string model_id_;
     std::string weights_fingerprint_;
+    std::string identity_fingerprint_;
 };
+
+/*
+{
+  "責務": { "simple_learning_runtime_contract": "この実装が読む入力契約（盤面 10・301 次元・row_col の版・side_to_move）を返す（#406・#316）" },
+  "戻り値": { "InputContract": "実行時の入力契約。学習時の記録と fingerprint で照合する" },
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] InputContract simple_learning_runtime_contract();
+
+/*
+{
+  "責務": { "model_identity_fingerprint": "model の識別子を盤面サイズ・入力契約・MoveEncoding・architecture・重みから作る（#316）" },
+  "処理": [
+    "盤面の一辺・入力契約の fingerprint・MoveEncoding の版・architecture id・重みの fingerprint を固定の順の行にする",
+    "行を連結して sha256 を求める（名前やパスは含めない）"
+  ],
+  "引数": {
+    "board_size": "盤面の一辺",
+    "input_contract_fingerprint": "入力契約の fingerprint",
+    "move_encoding": "MoveEncoding の版",
+    "architecture_id": "architecture id",
+    "weights_fingerprint": "重みの fingerprint（sha256:<64桁>）"
+  },
+  "戻り値": { "string": "sha256:<64桁>" },
+  "副作用": "なし",
+  "補足": "どれか 1 つでも違えば別の識別子になる"
+}
+*/
+[[nodiscard]] std::string model_identity_fingerprint(
+    std::size_t board_size,
+    const std::string& input_contract_fingerprint,
+    std::string_view move_encoding,
+    std::string_view architecture_id,
+    const std::string& weights_fingerprint);
 
 /*
 {
@@ -142,9 +183,12 @@ private:
 {
   "責務": { "load_package_model": "package の model.json（seed から作る固定の重み）を読み、fingerprint の一致を確かめて重みを作る（#315）" },
   "処理": [
-    "形式（kadoka.simple_learning.package_model.v1）・architecture id・model_id・init_seed・weights_fingerprint を検査する",
-    "init_seed から initialize_network で重みを作り、その fingerprint が宣言と一致するかを確かめる",
-    "一致しなければ拒否する（seed の計算や重みの作り方が変わったことを検出する）"
+    "形式（kadoka.simple_learning.package_model.v1）を確かめる",
+    "盤面サイズ（board_size）が 10 であることを確かめる。10 以外は unsupported_board で拒否する（#316）",
+    "architecture id と入力契約の fingerprint（input_contract_fingerprint）が実行時の契約と一致することを確かめる",
+    "init_seed から initialize_network で重みを作り、その fingerprint（weights_fingerprint）が宣言と一致するかを確かめる",
+    "盤面サイズ・契約・architecture・重みから作る identity_fingerprint が宣言と一致するかを確かめる（#316）",
+    "どこかで一致しなければ拒否する（名前やパスではなく fingerprint で判定する）"
   ],
   "引数": { "path": "model.json のパス" },
   "戻り値": { "SimpleLearningModel": "検査を通った固定の重み" },

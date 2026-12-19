@@ -286,9 +286,61 @@ void test_game_record_rejections() {
 
 }  // namespace
 
+// 由来の検査（#316）: 8x8 の祖先の混入、train/validation の祖先の重なり、循環・親の欠落を拒否する
+void test_lineage_rejects_contamination() {
+    using misere::DatasetLineageNode;
+    const auto expect_throw = [](const auto& fn, const char* code) {
+        bool threw = false;
+        try {
+            fn();
+        } catch (const std::invalid_argument& error) {
+            threw = std::string(error.what()).find(code) != std::string::npos;
+        }
+        KADOKA_REQUIRE(threw);
+    };
+
+    // 10x10 の raw → 派生 → 派生の連鎖は通る
+    const std::vector<DatasetLineageNode> clean = {
+        {"raw10", 10, {}, {"g1", "g2"}},
+        {"derived10", 10, {"raw10"}, {}},
+        {"derived10b", 10, {"derived10"}, {}},
+    };
+    misere::validate_lineage_board_sizes(clean, "derived10b", 10);
+
+    // 祖先に 8x8 が混じれば拒否する（派生 Dataset 自体は 10 でも）
+    const std::vector<DatasetLineageNode> mixed = {
+        {"raw8", 8, {}, {"g8"}},
+        {"raw10", 10, {}, {"g1"}},
+        {"relabel10", 10, {"raw8", "raw10"}, {}},
+    };
+    expect_throw([&] { misere::validate_lineage_board_sizes(mixed, "relabel10", 10); }, "dataset.board_size_mismatch");
+
+    // 親が無い・循環は拒否する
+    const std::vector<DatasetLineageNode> missing = {{"d", 10, {"nope"}, {}}};
+    expect_throw([&] { misere::validate_lineage_board_sizes(missing, "d", 10); }, "dataset.lineage_missing");
+    const std::vector<DatasetLineageNode> cyclic = {{"a", 10, {"b"}, {}}, {"b", 10, {"a"}, {}}};
+    expect_throw([&] { misere::validate_lineage_board_sizes(cyclic, "a", 10); }, "dataset.lineage_cycle");
+
+    // train と validation が同じ raw 対局の祖先を持てば拒否、別なら通る
+    const std::vector<DatasetLineageNode> overlap = {
+        {"raw", 10, {}, {"g1", "g2"}},
+        {"train", 10, {"raw"}, {}},
+        {"validation", 10, {}, {"g2"}},
+    };
+    expect_throw([&] { misere::validate_split_ancestry_disjoint(overlap, "train", "validation"); },
+                 "dataset.split_ancestor_overlap");
+    const std::vector<DatasetLineageNode> disjoint = {
+        {"raw", 10, {}, {"g1"}},
+        {"train", 10, {"raw"}, {}},
+        {"validation", 10, {}, {"g9"}},
+    };
+    misere::validate_split_ancestry_disjoint(disjoint, "train", "validation");
+}
+
 int main() {
     try {
         test_recipe_json_and_hash();
+        test_lineage_rejects_contamination();
         test_rejects_non_10x10_and_bad_declarations();
         test_self_play_dataset_is_deterministic();
         test_split_is_by_game();

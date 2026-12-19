@@ -111,6 +111,13 @@ std::shared_ptr<const IAIEngineFactory> make_native_factory(const AIPackageManif
             });
     }
     if (manifest.id == "kadoka.simple_learning") {
+        // package の能力を先に検査する。10x10 以外を宣言した package は model を読む前に拒否する（#316）
+        for (const std::size_t size : manifest.board_sizes) {
+            if (size != simple_learning::kBoardSize10) {
+                throw std::invalid_argument(
+                    "simple_learning.unsupported_board: package は盤面 10 のみ対応（宣言は " + std::to_string(size) + "）");
+            }
+        }
         // 固定の seed から作る重みを一度だけ読み、対局ごとの実体は共有モデルを参照する（#315）
         const auto model = std::make_shared<const simple_learning::SimpleLearningModel>(
             simple_learning::load_package_model(resolve_model_path(manifest)));

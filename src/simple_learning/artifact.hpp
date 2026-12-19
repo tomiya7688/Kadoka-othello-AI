@@ -108,4 +108,50 @@ void save_artifact(
 */
 [[nodiscard]] LoadedArtifact load_artifact(const std::string& directory);
 
+/*
+{
+  "責務": { "artifact_namespace_dir": "artifact の人が読める保存先を作る。盤面サイズと run の fingerprint を含む（#316）" },
+  "処理": [
+    "盤面サイズが 10 でなければ拒否する（8x8 などの artifact を 10x10 の名前空間に置かない）",
+    "run_fingerprint が sha256:<64桁> の形でなければ拒否する",
+    "<root>/othello/standard/<N>x<N>/simple_learning/<run_id> の形にする（run_id は fingerprint の先頭 16 桁）"
+  ],
+  "引数": {
+    "root": "保存先の根",
+    "board_size": "盤面の一辺",
+    "run_fingerprint": "学習 run の fingerprint（sha256:<64桁>）"
+  },
+  "戻り値": { "string": "保存先のディレクトリのパス" },
+  "エラー": { "invalid_argument": "盤面サイズが 10 でない時、または fingerprint の形が不正な時" },
+  "補足": "パスは人が読むための名前。同一性は load_artifact と fingerprint で判定し、パスだけでは判定しない（#316）"
+}
+*/
+[[nodiscard]] std::string artifact_namespace_dir(
+    const std::string& root,
+    std::size_t board_size,
+    const std::string& run_fingerprint);
+
+/*
+{
+  "責務": { "promotion_identity_key": "昇格（Champion）の識別子を、系統・盤面サイズ・fingerprint から作る。名前の別名では区別しない（#316）" },
+  "処理": [
+    "盤面サイズが 10 でなければ拒否する（10x10 の昇格に 8x8 の評価を混ぜない）",
+    "system（系統の名前。空は不可）・盤面・fingerprint を連結した固定の書式の文字列にする",
+    "fingerprint は sha256:<64桁> の形だけを受け付ける"
+  ],
+  "引数": {
+    "system": "系統の名前（例: simple_learning・evaluate_learning）",
+    "board_size": "盤面の一辺",
+    "fingerprint": "昇格する model の fingerprint"
+  },
+  "戻り値": { "string": "<system>/othello/standard/10x10/<fingerprint>" },
+  "エラー": { "invalid_argument": "系統が空、盤面が 10 でない、または fingerprint の形が不正な時" },
+  "補足": "同じ fingerprint でも系統が違えば別の識別子になる。別名（alias）の文字列は比較に使わない"
+}
+*/
+[[nodiscard]] std::string promotion_identity_key(
+    std::string_view system,
+    std::size_t board_size,
+    const std::string& fingerprint);
+
 }  // namespace kadoka::othello::simple_learning
