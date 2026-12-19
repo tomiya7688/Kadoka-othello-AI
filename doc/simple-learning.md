@@ -5,8 +5,8 @@
 ## 要約
 
 - 目的: 10x10 向けの軽量な値・方策モデル（固定 architecture `kadoka.simple_learning.mlp10.v1`）の推論・学習・artifact の保存と読み込みを、外部ライブラリ無しの C++ で作る（Parent #155、Root #153、Issue #313・#314）。
-- 状態: 推論・CPU 学習・artifact の save/load・互換性検査・対称性検査（#313）に加え、学習 run の再現情報・checkpoint と再開・局単位の holdout 評価・artifact への run の version と fingerprint（#314）を `src/simple_learning/` に実装した。テストは `kadoka_simple_learning_mlp10_tests` と `kadoka_simple_learning_trainer_tests` を ctest に登録した。大規模学習、exact 最善手の教師、AdamW、package への登録は未対応（後述）。
-- 最終確認日: 2026-12-07
+- 状態: 推論・CPU 学習・artifact の save/load・互換性検査・対称性検査（#313）に加え、学習 run の再現情報・checkpoint と再開・局単位の holdout 評価・artifact への run の version と fingerprint（#314）を `src/simple_learning/` に実装した。Runtime の推論（合法手のみ・pass と 1 手の扱い・決定的な選択・エラーコード）と、10x10 の package（`official/packages/simple_learning/`）を追加した（#315、後述の「推論 Runtime」）。テストは `kadoka_simple_learning_mlp10_tests`・`kadoka_simple_learning_trainer_tests`・`kadoka_simple_learning_runtime_tests` を ctest に登録した。大規模学習、exact 最善手の教師、AdamW は未対応（後述）。
+- 最終確認日: 2026-12-19
 
 ## 目的と範囲
 
@@ -169,6 +169,76 @@ v1 は best checkpoint の選択を行いません。holdout は選択にも使�
 
 `init_seed`・`training_seed` は 64bit の値で、10 進数で 20 桁になりえます。読み込みは桁数ではなく u64 の範囲で検査します。
 
+## 推論 Runtime（#315）
+
+推論は `src/simple_learning/runtime.*` と `src/simple_learning/simple_learning_ai.*` に実装する。package の AI 識別名は `kadoka.simple_learning`（`SimpleLearningAI`）。
+
+### 手の導出と手順
+
+`think` は次の順に行う。
+
+| 順 | 条件 | 結果 |
+| --- | --- | --- |
+| 1 | 盤面が無い | `Error`（`simple_learning.invalid_input`） |
+| 2 | 盤面の一辺が 10 でない | `Error`（`simple_learning.unsupported_board`） |
+| 3 | 規則が標準でない | `Error`（`simple_learning.unsupported_rules`） |
+| 4 | 合法手が 0 | `Pass`（推論しない） |
+| 5 | 合法手が 1 | その手を返す（推論しない） |
+| 6 | それ以外 | 301 入力を符号化し、ネットワークを通す。出力の有限性を検査し、合法マスクを掛けて argmax（同点は小さい添字）で手を選ぶ |
+
+- 合法手は `compute_legal_mask` が、動的な確保をせず 8 方向の走査で求める。`rules::legal_moves` と同じ結果になることをテストで固定する。
+- 符号化（`encode_into`）は `encode_position`（学習側）と同じ値を書く。テストで固定する。
+- 返す手は必ず合法手である。固定の重みと同じ盤面なら、必ず同じ手になる（乱数は使わない）。
+- value は手の選択に使わないため、`think` では計算しない。inspect も同じ経路で同じ手を返す。
+- 1 手の推論の経路は動的な確保をしない（符号化・推論・選択は固定サイズのバッファで行う。テストで確保の回数が 0 であることを確かめる）。
+
+### エラーの扱い
+
+Random への fallback はしない。失敗は例外ではなく、安定したコードの `Error` 判断で返す。
+
+| コード | 意味 |
+| --- | --- |
+| `simple_learning.invalid_input` | 盤面が無い |
+| `simple_learning.unsupported_board` | 盤面の一辺が 10 でない |
+| `simple_learning.unsupported_rules` | 規則が標準でない |
+| `simple_learning.non_finite_output` | 推論の出力（policy または value）が NaN・Inf |
+| `simple_learning.inference_failed` | 想定外の内部の失敗（pass が選ばれる等） |
+
+読み込み時の失敗は例外（`runtime_error`）で、メッセージは `simple_learning.<code>:` で始まる。
+
+| コード | 意味 |
+| --- | --- |
+| `simple_learning.invalid_model` | 書式が違う・必要な項目が無い・seed が 10 進でない |
+| `simple_learning.contract_mismatch` | architecture の識別名が一致しない |
+| `simple_learning.weights_fingerprint_mismatch` | seed から作った重みの fingerprint が宣言と一致しない |
+| `simple_learning.corrupted_weights` | 重みに NaN・Inf がある（形が違う重みは `invalid_argument` で拒否する） |
+
+### package
+
+- 場所: `official/packages/simple_learning/`（`manifest.json` と `model.json`）。manifest の `board_sizes` は `[10]`、`entry` は `builtin:kadoka.simple_learning`。
+- `model.json`（形式 `kadoka.simple_learning.package_model.v1`）は、`init_seed`（文字列の 10 進数）から `initialize_network` で重みを作り、その fingerprint（`sha256:<64桁>`、canonical tensor order の little-endian f32 の sha256）が `weights_fingerprint` と一致する時だけ使う。学習済みの重みはコミットしない。
+- 10x10 の許可一覧（`src/capability.cpp`）に `kadoka.simple_learning` を入れた。プレイヤーとして 10x10 の対局に選べる。9x9 など他の盤面と misere は拒否される（`unsupported_board_size`・`unsupported_variant`）。
+- Headless では `kadoka_othello_headless <games> 10 - <seed> <black_manifest> <white_manifest>` で指定する。
+
+### latency（この環境の実測）
+
+計測環境: Linux、Release 相当（`-O3 -DNDEBUG`）、CPU のみ。ランダムな自己対局の局面 2000 件（合法手が 2 つ以上の局面、推論を行うもの）で `think` を 1 回ずつ測った（計測プログラムは scratchpad に置き、リポジトリには含めない）。
+
+| 項目 | 値 |
+| --- | --- |
+| 件数 | 2000 |
+| 平均 | 約 26.9 µs |
+| 中央値（p50） | 約 26.3 µs |
+| p90 | 約 27.3 µs |
+| p99 | 約 43.6 µs |
+| 最大 | 約 65〜95 µs（2 回の実行） |
+
+推論の本体（forward）と符号化・合法手の導出の合計であり、ヘッダの `last_inference_ns`（Runtime が外側で測る値）と同じ範囲を測っている。
+
+### 計測（telemetry）
+
+`SimpleLearningAI::telemetry()` は、think の呼び出し回数・推論の回数・強制手（推論を省いた回数）・pass の回数・失敗の回数・直近の推論の経過時間（ナノ秒）を返す。経過時間は Runtime が測り、AI の報告は使わない。
+
 ## 測定（この環境の実測）
 
 計測環境: 本リポジトリのビルド（Release、`-O3`）、CPU のみ。`scratchpad` の計測プログラムで測った（リポジトリには含めない）。
@@ -203,7 +273,7 @@ artifact のサイズは 1 MiB 未満（テストで検査）。推論は決定�
 
 ## 未対応と残り
 
-- package（`src/package*.cpp`）と manifest への登録、`src/capability.cpp` の許可一覧への追加は未対応。artifact は独立したディレクトリとして読み書きできる状態まで。
+- package の重みは学習済みではない。`official/packages/simple_learning/model.json` は seed 315 から作る固定の重みを宣言する（学習済みの重みはリポジトリにコミットしない）。強さの評価は未対応。
 - exact 最善手の教師データ（bitboard exact の結果から同値最善手を求める接続）と、大規模な学習は未対応。
 - Creator 側の学習 UI・データ変換への接続は未対応。
 - 強さの評価（対局・League 登録）は未対応。
@@ -212,4 +282,4 @@ artifact のサイズは 1 MiB 未満（テストで検査）。推論は決定�
 - best checkpoint の選択と、その選択に使う validation（holdout とは分ける）は未対応です。
 - code fingerprint は trainer の版の文字列から作ります。git の commit は埋め込みません。
 - 学習データは合成の自己対局だけです。#312 の Recipe（misere の DatasetRecipe）からの読み込みは、教師データの接続とともに後続で行います。
-- 親 #155 の残りの作業（教師データと学習の実行、package 化）は後続の Issue で行う。
+- 親 #155 の残りの作業（教師データと学習の実行、学習済みの重みの package 化）は後続の Issue で行う。

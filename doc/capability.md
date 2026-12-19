@@ -62,7 +62,7 @@
 
 10x10 は Standard の `board_size=10` 対応として扱い、プレイヤーが選べる AI を許可一覧で限定する。判定は上の `check_compatibility` と同じ規則で行い、許可一覧は宣言の作り方（読み込み時）に効かせる。
 
-- 許可一覧（`src/capability.cpp` の内部）は AI の id で持つ。現在は `kadoka.obake_kadoka` と `kadoka.obake_maru`。Evaluate Learning と Simple Learning は package 化された時点で追加する。
+- 許可一覧（`src/capability.cpp` の内部）は AI の id で持つ。現在は `kadoka.obake_kadoka`・`kadoka.obake_maru`・`kadoka.simple_learning`（#315）。Evaluate Learning は package 化された時点で追加する。
 - v1 の移行（`migrate_v1_capability`）は、許可一覧に無い AI の選択可能盤面から 10 を外す。対応盤面（`supported_board_sizes`）からは外さないため、Benchmark・Teacher などの内部用途では 10x10 を使える。
 - v2 の宣言で、許可一覧に無い AI が 10 を選択可能にすると、読み込みで `invalid_argument` にして拒否する（安全側の既定値）。
 - プレイヤーの 10x10 は標準規則だけ。ミゼールの 10x10 プレイヤーは `not_player_selectable_variant` で拒否する。
@@ -71,6 +71,7 @@
 | AI | 10x10 のプレイヤー | 10x10 の内部用途 |
 | --- | --- | --- |
 | `kadoka.obake_kadoka`・`kadoka.obake_maru` | 許可（標準規則） | 許可 |
+| `kadoka.simple_learning`（#315） | 許可（標準規則） | 許可 |
 | `kadoka.random`（許可一覧に無い） | 拒否（`not_player_selectable`） | 宣言の対応盤面に従う |
 
 6x6・8x8 のプレイヤーは、許可一覧の影響を受けない（宣言の選択可能盤面に従う）。

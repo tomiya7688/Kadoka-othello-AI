@@ -1,0 +1,11 @@
+{
+  "id": "kadoka.simple_learning",
+  "name": "Kadoka Simple Learning AI",
+  "version": "0.1.0",
+  "protocol_version": 1,
+  "board_sizes": [10],
+  "interface": "native",
+  "entry": "builtin:kadoka.simple_learning",
+  "model": "model.json",
+  "capabilities": ["move", "inspection"]
+}

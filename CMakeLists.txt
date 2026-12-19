@@ -119,6 +119,8 @@ add_library(kadoka_othello_runtime
     src/simple_learning/artifact.cpp
     src/simple_learning/training.cpp
     src/simple_learning/trainer.cpp
+    src/simple_learning/runtime.cpp
+    src/simple_learning/simple_learning_ai.cpp
 )
 
 add_dependencies(kadoka_othello_runtime kadoka_rule_check)
@@ -1515,6 +1517,26 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_simple_learning_trainer_tests
         COMMAND kadoka_simple_learning_trainer_tests
+    )
+
+    # Simple Learning の推論 Runtime（#315）。package の manifest と model を読むため、ソースの場所を渡す
+    add_executable(kadoka_simple_learning_runtime_tests
+        src/tests/simple_learning_runtime_tests.cpp
+    )
+
+    target_link_libraries(kadoka_simple_learning_runtime_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    target_compile_definitions(kadoka_simple_learning_runtime_tests
+        PRIVATE
+            KADOKA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
+    add_test(
+        NAME kadoka_simple_learning_runtime_tests
+        COMMAND kadoka_simple_learning_runtime_tests
     )
 
     add_executable(kadoka_core_state_v2_tests

@@ -14,10 +14,11 @@ bool contains(const std::vector<T>& values, const T& value) {
 }
 
 // 10x10 でプレイヤーが選べる AI の id（#153）。ここに無い AI は 10x10 のプレイヤーに出さない
-// Evaluate Learning・Simple Learning は package 化された時点で追加する
-constexpr std::array<std::string_view, 2> kTenByTenPlayerAllowlist{
+// Simple Learning は package 化（#315）で追加した。Evaluate Learning は package 化された時点で追加する
+constexpr std::array<std::string_view, 3> kTenByTenPlayerAllowlist{
     "kadoka.obake_kadoka",
     "kadoka.obake_maru",
+    "kadoka.simple_learning",
 };
 
 }  // namespace

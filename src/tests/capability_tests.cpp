@@ -72,6 +72,7 @@ void test_ten_by_ten_player_is_standard_only() {
 void test_ten_by_ten_allowlist_by_id() {
     KADOKA_REQUIRE(is_ten_by_ten_player_allowed("kadoka.obake_kadoka"));
     KADOKA_REQUIRE(is_ten_by_ten_player_allowed("kadoka.obake_maru"));
+    KADOKA_REQUIRE(is_ten_by_ten_player_allowed("kadoka.simple_learning"));
     KADOKA_REQUIRE(!is_ten_by_ten_player_allowed("kadoka.random"));
     KADOKA_REQUIRE(!is_ten_by_ten_player_allowed(""));
 }

@@ -146,7 +146,7 @@ inline constexpr std::size_t kTenByTenBoardSize = 10;
 {
   "責務": { "is_ten_by_ten_player_allowed": "10x10 をプレイヤーに選ばせてよい AI かを、AI の id で判定する（#153）" },
   "処理": [
-    "10x10 の許可一覧（Obake Kadoka・Obake Maru）に id が入っているかを調べる",
+    "10x10 の許可一覧（Obake Kadoka・Obake Maru・Simple Learning）に id が入っているかを調べる",
     "一覧に無い AI は、宣言で 10x10 を選択可能にしても拒否する（安全側の既定値）"
   ],
   "引数": { "ai_id": "AI package の id（manifest の id）" },

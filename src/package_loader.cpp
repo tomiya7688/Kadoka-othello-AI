@@ -16,6 +16,7 @@
 #include "kadoka_othello/obake_kadoka.hpp"
 #include "kadoka_othello/obake_maru.hpp"
 #include "kadoka_othello/slime_ai.hpp"
+#include "simple_learning/simple_learning_ai.hpp"
 
 namespace kadoka::othello {
 namespace {
@@ -107,6 +108,15 @@ std::shared_ptr<const IAIEngineFactory> make_native_factory(const AIPackageManif
         return std::make_shared<ClosureAIEngineFactory>(
             [](const MatchAIContext& context) -> std::unique_ptr<IAIEngine> {
                 return std::make_unique<SlimeAI>(kSlimeAIDefaultNodeCount, context.seed);
+            });
+    }
+    if (manifest.id == "kadoka.simple_learning") {
+        // 固定の seed から作る重みを一度だけ読み、対局ごとの実体は共有モデルを参照する（#315）
+        const auto model = std::make_shared<const simple_learning::SimpleLearningModel>(
+            simple_learning::load_package_model(resolve_model_path(manifest)));
+        return std::make_shared<ClosureAIEngineFactory>(
+            [model](const MatchAIContext&) -> std::unique_ptr<IAIEngine> {
+                return std::make_unique<simple_learning::SimpleLearningAI>(model);
             });
     }
     if (manifest.id == "kadoka.obake_maru") {
