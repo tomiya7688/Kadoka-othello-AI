@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: おばけモード（かどか・まるが石を置く演出）を、Core と AI に入れずに、着手の決定と Board への反映の間に差し込めるようにする（Parent #127・Issue #130）。
-- 状態: C++ 側の Presentation I/F（決定と反映の分離・キャラクター解決・OFF 時の既存経路・#130）、入力ロック・手番の state machine（#131）、盤面の移動の計画（#132）、反映と演出の同期・反転の時刻表（#133）を実装した。描画・アニメーションは C++ に無いため未対応。
+- 状態: C++ 側の Presentation I/F（決定と反映の分離・キャラクター解決・OFF 時の既存経路・#130）、入力ロック・手番の state machine（#131）、盤面の移動の計画（#132）、反映と演出の同期・反転の時刻表（#133）、ON/OFF の設定の保存・読み込みと反映タイミング（#134）を実装した。描画・UI・アニメーションは C++ に無いため未対応。
 - 最終確認日: 2026-12-19
 
 ## 構成
@@ -22,6 +22,8 @@
 | テスト | `src/tests/presentation_motion_tests.cpp`（`kadoka_presentation_motion_tests`） | 6・8・10 の盤での位置ずれなし・待機位置・時刻の順序・基本モーションの差し替え・不正な入力 |
 | 反転の時刻表 | `src/kadoka_othello/presentation_flip.hpp`・`src/presentation_flip.cpp` | 反映の前後の盤面から、裏返る石と時刻を作る。石を置いた後に裏返る |
 | テスト | `src/tests/presentation_flip_tests.cpp`（`kadoka_presentation_flip_tests`） | 1 枚・多方向・角・反転なし・不正な入力・演出の経路と通常の対局の一致 |
+| 設定の保存と反映 | `src/kadoka_othello/presentation_settings.hpp`・`src/presentation_settings.cpp` | JSON での保存と読み込み（欠けた値は OFF と既定の名前）・対局中の変更は手番の境界で反映 |
+| テスト | `src/tests/presentation_settings_tests.cpp`（`kadoka_presentation_settings_tests`） | 往復・壊れた JSON・形式違い・欠けた値の既定・型違い・境界での反映 |
 | テスト | `src/tests/turn_state_tests.cpp`（`kadoka_turn_state_tests`） | 段階の順序・演出中の入力・パス・OFF の経路・skip・終局・全手の反映 |
 
 ## 決定と反映の分離
@@ -46,7 +48,7 @@
 ## 未対応
 
 - 描画・アニメーション（キャラクターの移動、石を置く演出）は C++ 側に UI が無いため作らない。`PresentationSink` の実装は GUI のある側が作る。
-- ON/OFF の設定保存と UI（#134）は未対応。描画側は、移動の計画（#132）と反転の時刻表（#133）のキーフレームを画面の大きさへ写す。
+- 対局画面の ON/OFF の切り替え・ラベル・アクセシビリティ（#134 の UI 部分）は未対応（C++ に UI が無い）。描画側は、移動の計画（#132）と反転の時刻表（#133）のキーフレームを画面の大きさへ写す。設定の保存と読み込み（JSON）は C++ 側で行う。
 
 ## テスト
 
@@ -127,3 +129,23 @@
 ### 通常の対局との一致
 
 `src/tests/presentation_flip_tests.cpp` は、6・8・10 の盤で、決定・反映・skip を混ぜた演出の経路で対局し、通常の `Game::play` の対局と最終盤面・手の数・結果が一致することを確かめる（fixture の代わりに、同じ手順の対局を並べて比べる）。
+
+## ON/OFF の設定と反映タイミング（#134）
+
+### 保存と読み込み
+
+- 保存の形式は `kadoka.presentation_settings.v1`。`format`・`obake_mode`・`black_character`・`white_character` を持つ 1 行の JSON。
+- 読み込みは壊れていても例外を投げず、既定値で返す（`presentation_settings_from_json`）。
+- 既定値: おばけモード OFF（標準の挙動を壊さない安全側）、黒は `kadoka`、白は `maru`。
+- 欠けた値・型の違う値は、その鍵だけ既定値で補う。どの鍵を補ったかは `reason` に、カンマ区切りで残す（例: `obake_mode_default,black_character_default`）。
+- `format` が違う・JSON として読めない時は、全体を既定値にする。
+
+### 対局中の変更の反映タイミング
+
+- 変更は `SettingsHolder::request` で保留する。対局中でも、今の手の設定はすぐには変わらない。
+- 保留は、手の段階が `Idle`（次の手番の境界）になった時だけ有効になる（`commit_at_turn_boundary`）。
+- 演出の途中（石を置く前後）で変えると、動きと盤面がずれるため、次の手番まで待つ。
+
+### 未対応
+
+- 対局開始前の ON/OFF の画面・切り替えのボタン・ラベル文言・アクセシビリティの確認は、C++ 側に UI が無いため未対応。
