@@ -1,0 +1,115 @@
+# Pure Monte Carlo AI
+
+> この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
+
+## 要約
+
+- 目的: 評価関数・定石・通常探索を使わず、一様ランダム playout の勝率だけで着手を決める純粋モンテカルロ AI（`kadoka.pure_monte_carlo`）を実装する。後続の選択的 Monte Carlo・MCTS 系 AI の比較基準であり、共通 playout 基盤の reference user でもある（#139）。
+- 状態: `PureMonteCarloAI`（`src/pure_monte_carlo.cpp`）と共通基盤 `playout`（`src/playout.cpp`）を実装した。時間制限は設定（profile の識別子）だけで変え、コードは複製しない。
+- 最終確認日: 2026-12-20
+
+## 目的と位置付け
+
+「最強の AI」を目指すのではなく、評価関数なしの Monte Carlo だけでどこまで強くなるかを測る基準になる。そのため次の性質を変えないことを目的とする。
+
+- 着手の評価に使うのは、一様ランダム playout の終局結果（勝敗・石差）だけ。
+- 合法手の生成、着手、パス、終局判定は `rules` の共通実装を使う（ルール処理は評価ではない）。
+- 同じ seed と同じ playout 上限なら、同じ手になる。
+
+## 要素の分担
+
+| 要素 | 所在 | 責務 |
+| --- | --- | --- |
+| 共通 playout 基盤 | `src/kadoka_othello/playout.hpp`、`src/playout.cpp` | 一様ランダム playout（`run_random_playout`）、成績の集計（`PlayoutStats`、`record_playout`） |
+| Pure Monte Carlo 本体 | `src/kadoka_othello/pure_monte_carlo.hpp`、`src/pure_monte_carlo.cpp` | 候補への round-robin 配分、期限・上限の管理、最良手の選択、`IAIEngine` の実装 |
+| 時間制限 profile | `pure_monte_carlo_profile_id`、`parse_pure_monte_carlo_profile_id` | `kadoka.pure_monte_carlo.<ms>ms` の識別子と制限時間の相互変換 |
+| League 登録 | `src/package_loader.cpp` の `make_native_factory` | profile の識別子から対局ごとの AI 実体を作る |
+
+後続の選択的 Monte Carlo（#75）や MCTS 系は、`playout` 基盤を再利用し、候補の配分（bandit / UCT）だけを差し替える。Pure 版の一様 playout と配分は残す。
+
+## Playout
+
+| 項目 | 内容 |
+| --- | --- |
+| 手の選び方 | 合法手から一様ランダムに1手（`std::uniform_int_distribution`） |
+| パス | 合法手が無い手番はパスし、相手番へ移る |
+| 終局 | 両者が続けてパスした時、または盤が埋まった時 |
+| 対応盤面 | 6・8・10（共通 I/F。盤面サイズは `Board` の規則に従う） |
+| 乱数 | 呼び出し側の `std::mt19937_64` を使う。同じ状態から同じ seed なら同じ終局 |
+| 盤面 | 出発局面は複製して使い、呼び出し側の盤面は変えない |
+
+## 候補手の評価と選択
+
+- 合法手の全てを候補にする。候補ごとに `PlayoutStats`（試行数・勝ち・負け・引き分け・視点側の石差の総和）を持つ。
+- 勝率は `(勝ち + 引き分け / 2) / 試行数` とする。引き分けは 0.5 勝として数える。
+- 最良候補は次の順で決める（`select_best_candidate`）。
+  1. 勝率が最も高い候補
+  2. 勝率が同じなら、平均終局石差（視点側から見た符号）が大きい候補
+  3. それも同じなら、試行数が多い候補
+  4. それも同じなら、合法手の順序（添字）が小さい候補
+- 試行数が 0 の候補は選ばない。石差は主評価に混ぜず、同点時の tie-break にだけ使う（主評価へ混ぜる設定は持たない）。
+
+## 候補への試行配分
+
+round-robin とする。候補を順に1回ずつ playout し、期限か上限に達するまで round を繰り返す。これにより候補間の試行数の偏りを作らない。
+
+- 上限が候補数より少ない時は、先頭側の候補ほど試行が多くなる（上限を候補数以上に置くのが前提）。
+- bandit / UCT 方式は使わない（選択的 Monte Carlo 側の責務）。
+
+## 時間管理
+
+| 項目 | 決め方 |
+| --- | --- |
+| 制限時間 | `time_limit_ms`（壁時計、`std::chrono::steady_clock`）。手ごとに開始時刻から数える |
+| 対局側の期限 | `input.time_control.decision_deadline` があれば、制限時間と早い方を使う |
+| 期限の判定 | 新しい playout を始める前に行う。始めた playout は最後まで実行し、その結果を集計する（1 playout は盤面の残り手数で有限） |
+| 試行上限 | `max_simulations` を指定した時は、その数で止める（テストと再現実験用） |
+| 単一の合法手 | playout を省略して、その手を返す（`total_playouts` は 0） |
+| パス局面 | 合法手が無ければ `Pass` を返す |
+| fallback | 期限切れで1回も playout できなかった時は、先頭の合法手を返す（`fallback` を true にする） |
+
+`elapsed_ms` と `simulations_per_sec` は診断用の計測であり、判断には使わない。
+
+## Profile（時間制限の設定）
+
+AI 実装は1本で、時間制限だけを設定で変える。
+
+| 識別子 | 制限時間 |
+| --- | --- |
+| `kadoka.pure_monte_carlo.100ms` | 100 ms |
+| `kadoka.pure_monte_carlo.500ms` | 500 ms |
+| `kadoka.pure_monte_carlo.1000ms` | 1 秒 |
+| `kadoka.pure_monte_carlo.5000ms` | 5 秒 |
+| `kadoka.pure_monte_carlo.30000ms` | 30 秒 |
+
+識別子は `kadoka.pure_monte_carlo.<ms>ms` の形式だけを受理する。ms は 1 以上 60000 以下の 10 進数で、先頭の 0・符号・空白は拒否する。標準の時間は `kPureMonteCarloStandardTimeLimitsMs` にある。
+
+## 診断と League
+
+- `inspect()` は候補ごとに `value`（勝率、尺度は `WinDrawLoss`、視点は手番）と `policy`（試行割合）を返す。試行数が 0 の候補の `value` は 0.5（中立）、`policy` は 0。
+- 診断 `candidate` に、候補ごとの試行数・勝ち・負け・引き分け・平均石差を文字列で入れる。`simulations` に総試行数を入れる。
+- AI League へは `kadoka.pure_monte_carlo.<ms>ms` の package id で登録する（対局ごとに実体を作る）。League の記録項目（candidate 別の試行数・勝率・平均石差、総試行数、simulations/sec）は診断から読める。
+
+## テスト
+
+`src/tests/pure_monte_carlo_tests.cpp`（`kadoka_pure_monte_carlo_tests`）で次を固定する。すべて合成の局面と固定 seed を使う。
+
+- playout の終局は、勝ち・負け・引き分けの合計が試行数と一致し、出発局面を変えない。
+- 同じ seed の playout は同じ終局になる。
+- 勝率は引き分けを 0.5 勝として数え、平均石差は視点側の符号になる。
+- 同点時の tie-break（勝率 → 石差 → 試行数 → 添字）が固定の順序で働き、試行数 0 の候補は選ばれない。
+- 合法手が無い局面は `Pass` を返す。合法手が1つの局面は playout を省略する。
+- 同じ seed と上限なら、手と候補別の成績が一致する。
+- 候補別の試行数の合計が `total_playouts` と一致し、上限ちょうどで止まる。
+- 選んだ手は、候補の成績から `select_best_candidate` で決めた手と一致する。
+- 6・8・10 の盤面で合法手を返す。
+- 制限時間 1 ms でも合法手を返す（fallback を含む）。
+- `inspect` は全合法手を候補にし、policy の和は 1 になる。
+- profile の識別子は形式を厳密に検査し、標準の時間制限は設定だけで作れる。
+- 制限時間 0 と試行上限 0 は拒否する。
+
+## 未対応
+
+- 石差を主評価に混ぜる設定は持たない。
+- biased playout は追加しない（Pure 版は一様ランダムのまま）。
+- 実測の simulations/sec を比較する benchmark 本体と、時間増加に対する強さの比較ランは、League の実行で行う（このコミットでは計測値の出力まで）。

@@ -1,4 +1,5 @@
 #include "kadoka_othello/package_loader.hpp"
+#include "kadoka_othello/pure_monte_carlo.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -165,6 +166,14 @@ std::shared_ptr<const IAIEngineFactory> make_native_factory(const AIPackageManif
         return std::make_shared<ClosureAIEngineFactory>(
             [](const MatchAIContext& context) -> std::unique_ptr<IAIEngine> {
                 return std::make_unique<RandomAI>(context.seed);
+            });
+    }
+    // 純粋モンテカルロ AI は profile の識別子から制限時間を決める（#139）。解析できない id は拒否する
+    if (parse_pure_monte_carlo_profile_id(manifest.id)) {
+        return std::make_shared<ClosureAIEngineFactory>(
+            [id = manifest.id](const MatchAIContext& context) -> std::unique_ptr<IAIEngine> {
+                const auto config = make_pure_monte_carlo_config(id, context.seed);
+                return std::make_unique<PureMonteCarloAI>(*config);
             });
     }
     if (manifest.id == "kadoka.obake_kadoka") {

@@ -55,6 +55,8 @@ add_library(kadoka_othello_runtime
     src/core_state.cpp
     src/game_record.cpp
     src/ai.cpp
+    src/playout.cpp
+    src/pure_monte_carlo.cpp
     src/model_descriptor.cpp
     src/script_evaluator.cpp
     src/native_in_process_evaluator.cpp
@@ -1208,6 +1210,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_random_ai_tests
         COMMAND kadoka_random_ai_tests
+    )
+
+    add_executable(kadoka_pure_monte_carlo_tests
+        src/tests/pure_monte_carlo_tests.cpp
+    )
+
+    target_link_libraries(kadoka_pure_monte_carlo_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_pure_monte_carlo_tests
+        COMMAND kadoka_pure_monte_carlo_tests
     )
 
     add_executable(kadoka_random_uniformity_tests
