@@ -2142,6 +2142,20 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_maru/manifest.json"
         )
 
+        add_executable(kadoka_creator_position_tests
+            src/tests/creator_position_tests.cpp
+        )
+
+        target_link_libraries(kadoka_creator_position_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_creator_position_tests
+            COMMAND kadoka_creator_position_tests
+        )
+
         add_executable(kadoka_dataset_pool_tests
             src/tests/dataset_pool_tests.cpp
         )

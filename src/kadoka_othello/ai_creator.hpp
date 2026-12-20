@@ -3,19 +3,35 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "kadoka_othello/ai.hpp"
+#include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/package_loader.hpp"
 
 namespace kadoka::othello {
 
+/*
+{
+  "責務": { "CreatorPosition": "AI Creator が解析する1局面。入力は canonical な CoreState（kadoka.core_state.v1）から作る（#150）" },
+  "フィールド": {
+    "board": "盤面",
+    "player": "手番",
+    "ply": "手数。canonical JSON には無いので 0。legacy text の header と BoardState の ply から入れる",
+    "rules": "規則の識別子",
+    "time": "時間情報。canonical JSON の time を保持する"
+  }
+}
+*/
 struct CreatorPosition {
     Board board;
     Player player{Player::Black};
     std::size_t ply{};
     RulesetIdentity rules;
+    CoreTimeState time;
 
     explicit CreatorPosition(std::size_t board_size = 8)
         : board(board_size) {}
@@ -50,7 +66,84 @@ struct BatchAnalysisItem {
           result(std::move(run_result)) {}
 };
 
+/*
+{
+  "責務": { "load_creator_position": "局面ファイルを読んで CreatorPosition を作る。canonical JSON を正本とし、legacy text は import adapter で受ける（#150）" },
+  "処理": [
+    "ファイル全体を読み、先頭の空白を除いた最初の文字で形式を判定する（'{' なら canonical JSON）",
+    "canonical JSON は parse_creator_position_text へ、それ以外は legacy の import adapter へ渡す"
+  ],
+  "引数": { "path": "局面ファイルのパス" },
+  "戻り値": { "CreatorPosition": "読み込んだ局面" },
+  "例外": "ファイルが開けない・形式が不正な時は runtime_error または invalid_argument",
+  "副作用": "ファイルを読む"
+}
+*/
 [[nodiscard]] CreatorPosition load_creator_position(const std::string& path);
+
+/*
+{
+  "責務": { "parse_creator_position_text": "局面の文字列を CreatorPosition にする。canonical な CoreState JSON を正本とする（#150）" },
+  "処理": [
+    "先頭の空白を除いた最初の文字が '{' なら kadoka.core_state.v1 として parse_core_state_json で読む",
+    "それ以外は import_legacy_position_text で読む（legacy 互換）"
+  ],
+  "引数": { "text": "局面の文字列" },
+  "戻り値": { "CreatorPosition": "読み込んだ局面" },
+  "例外": "形式が不正な時は invalid_argument"
+}
+*/
+[[nodiscard]] CreatorPosition parse_creator_position_text(std::string_view text);
+
+/*
+{
+  "責務": { "import_legacy_position_text": "旧い text 形式（size player ply と盤面の行）を import adapter として CoreState に正規化し、局面にする（#150）" },
+  "処理": [
+    "header の size・player・ply を読み、盤面の行を canonical な CoreState の cells に変換する",
+    "作った CoreState を creator_position_from_core_state へ渡し、正規の経路（CoreState）を通す"
+  ],
+  "引数": { "text": "legacy text の局面（1行目が header、続けて size 行の盤面）" },
+  "戻り値": { "CreatorPosition": "読み込んだ局面。ply は header の値" },
+  "例外": "header・盤面の行の長さ・セルの文字が不正な時は invalid_argument",
+  "補足": "text 形式は第2の canonical API にしない。新しい入力は canonical JSON で書く"
+}
+*/
+[[nodiscard]] CreatorPosition import_legacy_position_text(std::string_view text);
+
+/*
+{
+  "責務": { "creator_position_from_core_state": "CoreState から CreatorPosition を作る。Core state の唯一の解析経路（#150）" },
+  "処理": ["盤面・手番・規則・時間を CoreState から写す。ply は引数の値"],
+  "引数": {
+    "state": "正規化済みの CoreState",
+    "ply": "手数（canonical JSON では 0、BoardState では record の ply）"
+  },
+  "戻り値": { "CreatorPosition": "解析用の局面" },
+  "例外": "CoreState の盤面が不正な時は board_from_core_state と同じ例外",
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] CreatorPosition creator_position_from_core_state(const CoreState& state, std::size_t ply = 0);
+
+/*
+{
+  "責務": { "creator_position_from_board_state": "Game Record の BoardState から CreatorPosition を作る。CoreState と同じ経路を使う（#150）" },
+  "引数": { "record": "Game Record v1 の BoardState" },
+  "戻り値": { "CreatorPosition": "局面。ply は record の ply" },
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] CreatorPosition creator_position_from_board_state(const BoardStateRecord& record);
+
+/*
+{
+  "責務": { "core_state_from_creator_position": "CreatorPosition を canonical な CoreState にする（書き出し・検査用）" },
+  "引数": { "position": "変換する局面" },
+  "戻り値": { "CoreState": "盤面・手番・時間・規則を持つ CoreState" },
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] CoreState core_state_from_creator_position(const CreatorPosition& position);
 [[nodiscard]] std::vector<std::string> load_position_list(const std::string& path);
 
 /*

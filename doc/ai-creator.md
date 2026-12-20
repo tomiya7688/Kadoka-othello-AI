@@ -8,6 +8,20 @@ Game Runtimeは通常 `think()` のmove proposalだけを使う。
 
 AI Creatorは `inspect()` を利用し、candidate evaluation、policy/value、timing、diagnostics等の開発情報を取得できる。
 
+## 局面入力（#150）
+
+AI Creator の正規の局面入力は canonical な `kadoka.core_state.v1` JSON（`core-api.md` の CoreState）である。
+
+- `analyze` / `compare` / `benchmark` / batch は同じ経路で読む（`parse_creator_position_text`）。
+- JSON は `parse_core_state_json` で読み、盤面・手番・規則・時間（`time`）を `CreatorPosition` に保つ。
+- JSON には手数が無いので、`CreatorPosition::ply` は 0 になる。Game Record の BoardState から作る時は（`creator_position_from_board_state`）その record の ply を入れる。
+- 旧い text 形式（`size player ply` と盤面の行）は legacy の import adapter（`import_legacy_position_text`）として残す。text は一度 CoreState に正規化してから局面にし、第2の正規形式にはしない。
+
+```text
+samples/position_8x8.core.json   canonical（正規）
+samples/position_8x8.txt         legacy（import adapter で読む）
+```
+
 ## Commands
 
 ### 1 AIの解析
@@ -19,7 +33,7 @@ build\Release\kadoka_othello_ai_creator.exe analyze src\packages\random\manifest
 position指定:
 
 ```bat
-build\Release\kadoka_othello_ai_creator.exe analyze src\packages\random\manifest.json samples\position_8x8.txt
+build\Release\kadoka_othello_ai_creator.exe analyze src\packages\random\manifest.json samples\position_8x8.core.json
 ```
 
 出力:
