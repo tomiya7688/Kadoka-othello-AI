@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 評価関数・定石・通常探索を使わず、一様ランダム playout の勝率だけで着手を決める純粋モンテカルロ AI（`kadoka.pure_monte_carlo`）を実装する。後続の選択的 Monte Carlo・MCTS 系 AI の比較基準であり、共通 playout 基盤の reference user でもある（#139）。
-- 状態: `PureMonteCarloAI`（`src/pure_monte_carlo.cpp`）と共通基盤 `playout`（`src/playout.cpp`）を実装した。時間制限は設定（profile の識別子）だけで変え、コードは複製しない。
+- 状態: `PureMonteCarloAI`（`src/pure_monte_carlo.cpp`）と共通基盤 `playout`（`src/playout.cpp`）を実装した。時間制限は設定（profile の識別子）だけで変え、コードは複製しない。候補への配分は既定の round-robin に加えて、Gumbel Top-k と Sequential Halving の配分（`GumbelSequentialHalving`、#166）を選べる。既定は無効で、既定の挙動は変えない。
 - 最終確認日: 2026-12-20
 
 ## 目的と位置付け
@@ -51,10 +51,28 @@
 
 ## 候補への試行配分
 
-round-robin とする。候補を順に1回ずつ playout し、期限か上限に達するまで round を繰り返す。これにより候補間の試行数の偏りを作らない。
+配分方式は `PureMonteCarloConfig::allocation` で選ぶ。既定は `RoundRobin`。
+
+### RoundRobin（既定）
+
+候補を順に1回ずつ playout し、期限か上限に達するまで round を繰り返す。これにより候補間の試行数の偏りを作らない。
 
 - 上限が候補数より少ない時は、先頭側の候補ほど試行が多くなる（上限を候補数以上に置くのが前提）。
 - bandit / UCT 方式は使わない（選択的 Monte Carlo 側の責務）。
+
+### GumbelSequentialHalving（#166、既定では無効）
+
+少ない試行数でも最善手を比べやすくするため、Gumbel AlphaZero の root 配分を純粋モンテカルロへ移す。Gumbel の雑音は探索資源の配分にだけ使い、最終的な手の決め方（`select_best_candidate` と同じ規則）は変えない。
+
+1. **Gumbel Top-k**: 候補ごとに Gumbel(0) の標本 `g = -log(-log(U))` を1つずつ引き、`g` の大きい順に `m = min(gumbel_top_k, 合法手数, 試行上限)` 個を選ぶ（`gumbel_top_k` 既定 16）。事前分布は一様とする（純粋モンテカルロに policy が無いため）。
+2. **Sequential Halving**: 段階数は `ceil(log2 m)`。各段階で残り候補ごとに `試行上限 / (段階数 × 残り候補数)`（最低 1）回 playout し、成績の順（勝率 → 平均石差 → 試行数 → 添字）で上位の半分（切り上げ）を残す。試行上限が無い時は、1段階あたり候補ごとに 8 回とする。
+3. **選択**: 最後まで残った候補の中から `select_best_candidate` と同じ規則で選ぶ。期限切れで途中で止まった時は、その時点で残っている候補から選ぶ。
+
+永久除外の条件: Top-k に選ばれなかった候補は一度も playout を受けず、その手は選ばれない。`gumbel_top_k` を合法手数より小さくした時だけ起きる。診断の `gumbel_candidates` で考慮数を、`halving_rounds` で半減の回数を確認できる。
+
+低予算の fallback: 試行上限が 2 未満（考慮できる候補が 2 未満）の時は round-robin に戻す。`gumbel_candidates` は 0 になる。
+
+固定 seed の再現性: 同じ seed と試行上限なら、Gumbel の雑音も playout も同じ順に引かれ、同じ手になる。
 
 ## 時間管理
 
@@ -69,6 +87,19 @@ round-robin とする。候補を順に1回ずつ playout し、期限か上限�
 | fallback | 期限切れで1回も playout できなかった時は、先頭の合法手を返す（`fallback` を true にする） |
 
 `elapsed_ms` と `simulations_per_sec` は診断用の計測であり、判断には使わない。
+
+### 実測（参考、テストではない）
+
+合成局面（上の8x8・黒番）で、seed 1〜200 の最善手発見率（参照手 (0,0) を選んだ回数）を測った。参照手は 30000 試行の round-robin で求めた。参照の勝率差は 0.08 しかなく、参照自体にも誤差がある。
+
+| 試行上限 | round-robin | Gumbel 配分 |
+| --- | --- | --- |
+| 32 | 29 / 200 | 42 / 200 |
+| 64 | 43 / 200 | 41 / 200 |
+| 128 | 46 / 200 | 59 / 200 |
+| 256 | 54 / 200 | 81 / 200 |
+
+試行上限 64 では差が無く、他の上限では Gumbel 配分の方が高い。この結果は1局面だけの測定であり、一般の強さの改善を示すものではない。強さの比較は League で行う。
 
 ## Profile（時間制限の設定）
 
@@ -88,6 +119,7 @@ AI 実装は1本で、時間制限だけを設定で変える。
 
 - `inspect()` は候補ごとに `value`（勝率、尺度は `WinDrawLoss`、視点は手番）と `policy`（試行割合）を返す。試行数が 0 の候補の `value` は 0.5（中立）、`policy` は 0。
 - 診断 `candidate` に、候補ごとの試行数・勝ち・負け・引き分け・平均石差を文字列で入れる。`simulations` に総試行数を入れる。
+- `GumbelSequentialHalving` の時だけ、診断 `allocation`（`gumbel_sequential_halving` または `round_robin_fallback`）・`gumbel_top_k`・`gumbel_candidates`・`halving_rounds` を追加する。既定の診断項目は変えない。
 - AI League へは `kadoka.pure_monte_carlo.<ms>ms` の package id で登録する（対局ごとに実体を作る）。League の記録項目（candidate 別の試行数・勝率・平均石差、総試行数、simulations/sec）は診断から読める。
 
 ## テスト
@@ -107,9 +139,20 @@ AI 実装は1本で、時間制限だけを設定で変える。
 - `inspect` は全合法手を候補にし、policy の和は 1 になる。
 - profile の識別子は形式を厳密に検査し、標準の時間制限は設定だけで作れる。
 - 制限時間 0 と試行上限 0 は拒否する。
+- Gumbel 配分: Sequential Halving の段階数・1段階の試行数・半減の規則（切り上げ）が仕様どおりになる。
+- Gumbel Top-k は固定 seed で同じ部分集合を返し、k が候補数以上なら全候補を返す。
+- Gumbel 配分の試行数は、4 候補・上限 64 で 8 → 16 回の二段になり、上限ちょうどで止まる（24・24・8・8 回）。
+- Top-k に選ばれなかった候補は一度も playout されない（永久除外）。
+- 試行上限 1 の低予算は round-robin へ戻る（`gumbel_candidates` は 0）。
+- Gumbel 配分も同じ seed と上限なら同じ手・同じ成績になる。既定の配分は `RoundRobin`。
+- Gumbel の k が 2 未満は拒否する。
+- 合成局面（8x8、黒番、合法手 12）で、試行上限 256・seed 1 なら、round-robin は (0,0) を選び、Gumbel 配分は別の手を選ぶ（同じ試行数でも選ぶ手が変わることの確認）。
 
 ## 未対応
 
 - 石差を主評価に混ぜる設定は持たない。
 - biased playout は追加しない（Pure 版は一様ランダムのまま）。
+- Gumbel 配分の事前分布は一様のみ。policy prior 付きの Sequential Halving と、fused-score prior 付きの variant は #166 の後続で扱う。
+- 時間制限だけで動く Gumbel 配分（試行上限なし）は、段階の試行数を固定値（候補ごと 8 回）にし、全段階が終わった時点で手を決める。残り時間は使い切らない。
+- 強さの比較（same simulation / same time ablation、seed 分散、#112 への promotion）は League の実行で行う。
 - 実測の simulations/sec を比較する benchmark 本体と、時間増加に対する強さの比較ランは、League の実行で行う（このコミットでは計測値の出力まで）。

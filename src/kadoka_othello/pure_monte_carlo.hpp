@@ -23,15 +23,32 @@ inline constexpr std::uint64_t kPureMonteCarloStandardTimeLimitsMs[] = {100, 500
 
 /*
 {
-  "責務": { "PureMonteCarloConfig": "純粋モンテカルロ AI の設定（時間制限・試行上限・seed）を保持する（#139）" },
+  "責務": { "PureMonteCarloAllocation": "候補手への playout の配分方式を表す（#166）" },
+  "値": {
+    "RoundRobin": "全合法手へ順に1回ずつ playout する既定の方式（#139 の挙動そのもの）",
+    "GumbelSequentialHalving": "Gumbel Top-k で候補の部分集合を選び、Sequential Halving で成績の悪い半分ずつ捨てる（#166）。既定では無効"
+  }
+}
+*/
+enum class PureMonteCarloAllocation {
+    RoundRobin,
+    GumbelSequentialHalving,
+};
+
+/*
+{
+  "責務": { "PureMonteCarloConfig": "純粋モンテカルロ AI の設定（時間制限・試行上限・seed・配分方式）を保持する（#139, #166）" },
   "フィールド": {
     "time_limit_ms": "1手あたりの壁時計の制限時間（ミリ秒）。1 以上",
     "max_simulations": "playout 数の上限。未指定は時間だけで止める。テストと再現実験のための決定的な上限",
-    "seed": "playout 用の乱数 seed。0 は OS の乱数を使う既存規約"
+    "seed": "playout 用の乱数 seed。0 は OS の乱数を使う既存規約",
+    "allocation": "候補への配分方式。既定は RoundRobin（既存の挙動を変えない）",
+    "gumbel_top_k": "GumbelSequentialHalving の時に考慮する候補数の上限（Gumbel Top-k の k）。2 以上。既定 16"
   },
   "補足": [
     "AI 実装は1本化し、時間制限だけを設定で変える（Profile ごとにコードを複製しない）",
-    "max_simulations を指定すると、同じ seed で同じ結果になる（時間制限は影響しない）"
+    "max_simulations を指定すると、同じ seed で同じ結果になる（時間制限は影響しない）",
+    "GumbelSequentialHalving は max_simulations を予算として使う。試行上限が 2 未満の時は round-robin に戻る（低予算の fallback）"
   ]
 }
 */
@@ -39,6 +56,8 @@ struct PureMonteCarloConfig {
     std::uint64_t time_limit_ms{1000};
     std::optional<std::uint64_t> max_simulations;
     std::uint64_t seed{0};
+    PureMonteCarloAllocation allocation{PureMonteCarloAllocation::RoundRobin};
+    std::size_t gumbel_top_k{16};
 };
 
 /*
@@ -64,7 +83,9 @@ struct PureMonteCarloCandidateStats {
     "total_playouts": "実行した playout の総数。candidates の試行数の合計と一致する",
     "fallback": "playout を1回も完了できず、先頭の合法手を返した時に true",
     "elapsed_ms": "探索に使った壁時計の時間（ミリ秒）。診断用で、判断には使わない",
-    "simulations_per_sec": "playout の毎秒数。経過時間が 0 の時は 0"
+    "simulations_per_sec": "playout の毎秒数。経過時間が 0 の時は 0",
+    "gumbel_candidates": "Gumbel 配分で考慮した候補数（Top-k）。round-robin の時は 0。Top-k に選ばれなかった候補は playout を1回も受けない（永久除外）",
+    "halving_rounds": "Sequential Halving で候補を半分に絞った段階数。round-robin の時は 0"
   },
   "補足": ["単一の合法手の時は playout を省略し、total_playouts は 0 になる"]
 }
@@ -76,6 +97,9 @@ struct PureMonteCarloSearchResult {
     bool fallback{false};
     double elapsed_ms{0.0};
     double simulations_per_sec{0.0};
+    // Gumbel 配分の時だけ使う診断（#166）。考慮した候補数（Top-k の m）と、半減を行った段階数
+    std::size_t gumbel_candidates{0};
+    std::size_t halving_rounds{0};
 };
 
 /*
@@ -155,7 +179,8 @@ public:
         "盤面の合法手を列挙し、0 個なら Pass、1 個なら playout 無しで返す",
         "期限は設定の制限時間と input.time_control の判断期限の早い方にする",
         "期限を過ぎていなければ、候補を順に1回ずつ playout して次の round へ進む",
-        "期限切れか playout 上限で止め、select_best_candidate で手を選ぶ"
+        "配分が round-robin の時は、候補を順に1回ずつ playout する。GumbelSequentialHalving の時は Gumbel Top-k と Sequential Halving で候補を絞りながら playout する（#166）",
+        "期限切れか playout 上限で止め、select_best_candidate で手を選ぶ（Gumbel の時は生き残った候補の中から選ぶ）"
       ],
       "引数": { "input": "盤面・手番・時間の情報" },
       "戻り値": { "PureMonteCarloSearchResult": "判断結果と候補別の成績" },
