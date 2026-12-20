@@ -37,7 +37,7 @@ struct TempDir {
         // 同じ名前の一時ディレクトリを別の実行と共有しないよう、毎回一意な名前にする
         std::random_device rd;
         const unsigned long long token = (static_cast<unsigned long long>(rd()) << 32) ^ rd();
-        path = fs::temp_directory_path() /
+        path = kadoka::othello::test::temp_root() /
                ("kadoka_simple_learning_trainer_" + name + "_" + std::to_string(token));
         fs::remove_all(path);
     }

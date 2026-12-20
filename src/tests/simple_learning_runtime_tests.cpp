@@ -298,7 +298,7 @@ void test_package_model_fingerprint_is_pinned() {
     KADOKA_REQUIRE(model.model_id() == "kadoka.simple_learning.mlp10.seed315");
     KADOKA_REQUIRE(model.weights_fingerprint() == weights_fingerprint_of(initialize_network(315)));
 
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_simple_learning_runtime_fp";
+    const std::filesystem::path dir = kadoka::othello::test::temp_root() / "kadoka_simple_learning_runtime_fp";
     std::filesystem::create_directories(dir);
     const auto write_model = [&dir](const std::string& text) {
         const std::string path = (dir / "model.json").string();
@@ -385,7 +385,7 @@ void test_package_is_selectable_in_ten_by_ten() {
 
 // 11. artifact（save・load）から作ったモデルは、package のモデルと同じ手を返す
 void test_artifact_model_matches_package_model() {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_simple_learning_runtime_artifact";
+    const std::filesystem::path dir = kadoka::othello::test::temp_root() / "kadoka_simple_learning_runtime_artifact";
     std::filesystem::remove_all(dir);
     ArtifactMetadata metadata;
     metadata.model_id = "kadoka.simple_learning.test_artifact";

@@ -26,7 +26,7 @@ namespace {
 */
 void test_arguments_are_not_shell_parsed() {
     namespace fs = std::filesystem;
-    const fs::path marker = fs::temp_directory_path() / "kadoka process launcher marker.txt";
+    const fs::path marker = kadoka::othello::test::temp_root() / "kadoka process launcher marker.txt";
     fs::remove(marker);
 
     const std::string value =

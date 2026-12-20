@@ -112,7 +112,7 @@ void test_out_of_order_steps_are_rejected() {
 
 // 保存したチャンピオンは読み直せ、置き換えでも古い内容は残らず、壊れた内容は拒否する（#398）
 void test_champion_store_is_atomic_and_checked() {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_champion_test";
+    const std::filesystem::path dir = kadoka::othello::test::temp_root() / "kadoka_champion_test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     const std::string path = (dir / "champion.json").string();
@@ -147,7 +147,7 @@ void test_champion_store_is_atomic_and_checked() {
 
 // 鍵を持っている間は、別の取得を拒否し、破棄で解放される（#398・複数プロセス）
 void test_champion_lock_is_exclusive() {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_lock_test";
+    const std::filesystem::path dir = kadoka::othello::test::temp_root() / "kadoka_lock_test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     const std::string path = (dir / "champion.json").string();
@@ -162,7 +162,7 @@ void test_champion_lock_is_exclusive() {
 
 // 読んだ時点と同じチャンピオンの時だけ置き換え、古い読み取りによる上書きは拒否する（#410）
 void test_compare_and_swap_refuses_stale_updates() {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_cas_test";
+    const std::filesystem::path dir = kadoka::othello::test::temp_root() / "kadoka_cas_test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     const std::string path = (dir / "champion.json").string();

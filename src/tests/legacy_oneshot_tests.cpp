@@ -31,7 +31,7 @@ AIInput make_input(const Game& game) {
 std::string write_response_script(const std::string& response_lines, const std::string& tag) {
     namespace fs = std::filesystem;
     const auto stamp = std::chrono::high_resolution_clock::now().time_since_epoch().count();
-    const fs::path directory = fs::temp_directory_path() / ("kadoka_legacy_oneshot_test_" + tag + "_" + std::to_string(stamp));
+    const fs::path directory = kadoka::othello::test::temp_root() / ("kadoka_legacy_oneshot_test_" + tag + "_" + std::to_string(stamp));
     fs::create_directories(directory);
     g_test_directories.push_back(directory);
 

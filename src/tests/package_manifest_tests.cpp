@@ -251,7 +251,7 @@ void test_migration_rejects_v2_input() {
 
 // ファイルから読んでも、同じ宣言と置かれたフォルダが得られることを確認する
 void test_load_from_file_sets_source_directory() {
-    const std::filesystem::path directory = std::filesystem::temp_directory_path() / "kadoka_manifest_test";
+    const std::filesystem::path directory = kadoka::othello::test::temp_root() / "kadoka_manifest_test";
     std::filesystem::create_directories(directory);
     const std::filesystem::path file = directory / "manifest.json";
     {
@@ -326,7 +326,7 @@ std::string v2_with_artifacts(const std::string& artifacts_json) {
 // 成果物を一時フォルダに書き、その場所を返す
 std::filesystem::path write_artifact_fixture(const std::string& name, const std::string& content) {
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / "kadoka_artifact_fingerprint_test";
+        kadoka::othello::test::temp_root() / "kadoka_artifact_fingerprint_test";
     std::filesystem::create_directories(directory);
     std::ofstream output(directory / name, std::ios::binary);
     output << content;

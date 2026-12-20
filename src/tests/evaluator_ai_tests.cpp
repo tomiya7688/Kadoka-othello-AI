@@ -78,7 +78,7 @@ std::filesystem::path write_process_fault_script(const std::string& mode) {
     else if (mode == "ok") body = "print \"value score 1\";";
     else throw std::runtime_error("unknown fault mode: " + mode);
 
-    const fs::path path = fs::temp_directory_path() / ("kadoka_eval_fault_" + mode + ".sh");
+    const fs::path path = kadoka::othello::test::temp_root() / ("kadoka_eval_fault_" + mode + ".sh");
     {
         std::ofstream out(path);
         if (!out) throw std::runtime_error("failed to create fault script");

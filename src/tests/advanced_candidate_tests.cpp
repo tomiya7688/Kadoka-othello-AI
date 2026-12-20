@@ -21,7 +21,7 @@ const std::string kFixtureBytes = "synthetic fixture: not a real model";
 
 // 合成 fixture を置いた一時フォルダを作る
 fs::path make_fixture_dir(const std::string& name, bool write_weight) {
-    fs::path dir = fs::temp_directory_path() / "kadoka_advanced_candidate_tests" / name;
+    fs::path dir = kadoka::othello::test::temp_root() / "kadoka_advanced_candidate_tests" / name;
     fs::remove_all(dir);
     fs::create_directories(dir / "weights");
     if (write_weight) {

@@ -16,7 +16,7 @@ namespace {
 
 // テスト用の作業フォルダ。リポジトリの外に作り、終わったら消す
 std::filesystem::path make_work_dir(const std::string& name) {
-    const auto dir = std::filesystem::temp_directory_path() / ("kadoka_ext_test_" + name);
+    const auto dir = kadoka::othello::test::temp_root() / ("kadoka_ext_test_" + name);
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     return dir;

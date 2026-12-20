@@ -41,7 +41,7 @@ namespace {
 struct TempDir {
     std::filesystem::path path;
     explicit TempDir(const std::string& name) {
-        path = std::filesystem::temp_directory_path() / ("kadoka_simple_learning_" + name);
+        path = kadoka::othello::test::temp_root() / ("kadoka_simple_learning_" + name);
         std::filesystem::remove_all(path);
     }
     ~TempDir() {

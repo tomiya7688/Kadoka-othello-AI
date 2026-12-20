@@ -25,7 +25,7 @@ void expect_runtime_error(Callable&& callable) {
 
 // 書き込みが成功した時だけ確定し、途中で失敗した時は確定した場所を作らない（#410）
 void test_generation_is_published_only_when_complete() {
-    const fs::path root = fs::temp_directory_path() / "kadoka_generation_test";
+    const fs::path root = kadoka::othello::test::temp_root() / "kadoka_generation_test";
     fs::remove_all(root);
     fs::create_directories(root);
     const fs::path final_dir = root / "gen-1";
@@ -70,7 +70,7 @@ ArtifactEnvelope generation_envelope() {
 
 // 世代の整合性: 記録した sha256 と違うファイル・欠けたファイル・単純でない名前を拒否する（#410）
 void test_generation_manifest_detects_changes() {
-    const fs::path root = fs::temp_directory_path() / "kadoka_generation_manifest_test";
+    const fs::path root = kadoka::othello::test::temp_root() / "kadoka_generation_manifest_test";
     fs::remove_all(root);
     fs::create_directories(root);
     std::ofstream(root / "weights.bin") << "weights-v1";

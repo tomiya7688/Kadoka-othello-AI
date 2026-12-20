@@ -25,7 +25,7 @@ namespace fs = std::filesystem;
 }
 */
 fs::path make_work_dir(const std::string& name) {
-    fs::path dir = fs::temp_directory_path() / ("kadoka_import_test_" + name);
+    fs::path dir = kadoka::othello::test::temp_root() / ("kadoka_import_test_" + name);
     fs::remove_all(dir);
     fs::create_directories(dir);
     return dir;

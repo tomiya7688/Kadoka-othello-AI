@@ -66,7 +66,7 @@ std::size_t count_entries(const fs::path& directory) {
 }
 */
 void test_temp_files_are_removed_on_success_error_and_timeout() {
-    const fs::path work = fs::temp_directory_path() / "kadoka_script_eval_lifecycle_test";
+    const fs::path work = kadoka::othello::test::temp_root() / "kadoka_script_eval_lifecycle_test";
     fs::remove_all(work);
     fs::create_directories(work / "tmp");
     ::setenv("TMPDIR", (work / "tmp").string().c_str(), 1);
@@ -137,7 +137,7 @@ void test_temp_files_are_removed_on_success_error_and_timeout() {
 }
 */
 void test_timeout_is_loaded_from_config() {
-    const fs::path work = fs::temp_directory_path() / "kadoka_script_eval_timeout_config_test";
+    const fs::path work = kadoka::othello::test::temp_root() / "kadoka_script_eval_timeout_config_test";
     fs::remove_all(work);
     fs::create_directories(work);
     const fs::path good = work / "good.json";

@@ -452,7 +452,7 @@ void test_report_schema_and_determinism() {
     KADOKA_REQUIRE(other_participant.result_fingerprint != first.result_fingerprint);
 
     // immutable: 既存のファイルを上書きしない
-    const std::string path = (std::filesystem::temp_directory_path() / "kadoka_regression_10x10_immutable_test.json").string();
+    const std::string path = (kadoka::othello::test::temp_root() / "kadoka_regression_10x10_immutable_test.json").string();
     std::remove(path.c_str());
     write_regression_report_immutable(path, first);
     KADOKA_REQUIRE(read_text(path) == regression_report_json(first));

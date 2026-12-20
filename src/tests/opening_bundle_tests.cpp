@@ -37,7 +37,7 @@ std::string digest(const std::string& bytes) {
 
 // テスト用の一時ディレクトリ（既存の内容は消す）
 fs::path fresh_root(const std::string& name) {
-    const fs::path root = fs::temp_directory_path() / ("kadoka_bundle_test_" + name);
+    const fs::path root = kadoka::othello::test::temp_root() / ("kadoka_bundle_test_" + name);
     fs::remove_all(root);
     fs::create_directories(root);
     return root;

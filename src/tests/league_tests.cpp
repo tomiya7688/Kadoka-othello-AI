@@ -2229,7 +2229,7 @@ void test_time_profile_matches_enforced_time_control(const std::string& manifest
 */
 void test_runtime_artifacts_change_participant_identity() {
     namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() / "kadoka_league_runtime_artifact_test";
+    const fs::path root = kadoka::othello::test::temp_root() / "kadoka_league_runtime_artifact_test";
     fs::remove_all(root);
 
     // ファイルを内容つきで書く

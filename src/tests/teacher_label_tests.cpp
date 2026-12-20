@@ -1510,7 +1510,7 @@ void test_dataset_split_rejects_missing_family_and_empty_side() {
 
 // 書き出し先の一時ディレクトリを作る（既存なら消してから作る）
 std::filesystem::path fresh_directory(const std::string& name) {
-    const std::filesystem::path directory = std::filesystem::temp_directory_path() / ("kadoka_teacher_label_dataset_" + name);
+    const std::filesystem::path directory = kadoka::othello::test::temp_root() / ("kadoka_teacher_label_dataset_" + name);
     std::error_code ignored;
     std::filesystem::remove_all(directory, ignored);
     std::filesystem::create_directories(directory);
