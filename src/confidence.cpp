@@ -1701,8 +1701,9 @@ ReanalysisPlan ReanalysisStreamPlanner::finish(bool* walk_complete) const {
          ++position) {
         Entry& entry = pool[position];
         if (!entry.high_confidence) continue;
-        std::bernoulli_distribution audit(entry.audit_rate);
-        if (!audit(rng)) continue;
+        // 規格で定まる generate_canonical で [0,1) の値を引き、実効監査率より小さければ当たり（処理系に依らない）
+        const double draw = std::generate_canonical<double, 53>(rng);
+        if (!(draw < entry.audit_rate)) continue;
         if (!fits(entry)) continue;
         entry.reasons.insert(
             entry.reasons.begin(),

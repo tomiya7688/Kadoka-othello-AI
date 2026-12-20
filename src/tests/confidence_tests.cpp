@@ -1234,13 +1234,41 @@ void test_reanalysis_rejects_invalid_inputs() {
 
 }  // namespace
 
-// 逐次の計画器は、入力の並びを変えても同じ選択の集合になり、件数上限を守ることを確かめる（#209）
-// 旧方式（順位順に乱数を引く監査）の選択手順を、計画器の全件の順位から再現する参照実装
+/*
+{
+  "責務": { "LegacyPick": "旧方式の参照実装が選んだ1件（入力の番号と段階）" },
+  "フィールド": {
+    "input_index": "入力の番号",
+    "stage": "選ばれた段階（監査・source飢餓防止・priority）"
+  },
+  "副作用": "なし"
+}
+*/
 struct LegacyPick {
     std::size_t input_index{};
     ReanalysisStage stage{};
 };
 
+/*
+{
+  "責務": { "legacy_priority_walk": "旧方式（順位順に乱数を引く監査）の選択手順を、全件の順位から再現する参照実装" },
+  "処理": [
+    "並べ替え値の降順、同点は source・game・ply・入力順で全件を並べる",
+    "高confidenceの候補ごとに乱数を1回引いて監査し、監査上限まで選ぶ",
+    "source飢餓防止、priority の順に、件数・計算量・quotaに収まる候補を選ぶ"
+  ],
+  "引数": {
+    "inputs": "再評価候補",
+    "ranking_items": "全件を計画器へ渡して得た、並べ替え値と推定を持つ計画の項目",
+    "parameters": "盤面size別parameter",
+    "policy": "監査率の上下限と監査の上限の割合",
+    "budget": "件数・計算量・quotaの上限",
+    "seed": "監査の抽選の seed"
+  },
+  "戻り値": { "std::vector<LegacyPick>": "選ばれた候補の順序付き一覧" },
+  "副作用": "なし"
+}
+*/
 std::vector<LegacyPick> legacy_priority_walk(
     const std::vector<ReanalysisInput>& inputs,
     const std::vector<ReanalysisPlanItem>& ranking_items,
@@ -1321,8 +1349,8 @@ std::vector<LegacyPick> legacy_priority_walk(
             std::clamp(board.high_confidence_audit_rate, 0.0, 1.0),
             policy.audit_rate_floor,
             policy.audit_rate_ceiling);
-        std::bernoulli_distribution audit(rate);
-        if (!audit(rng)) continue;
+        const double draw = std::generate_canonical<double, 53>(rng);
+        if (!(draw < rate)) continue;
         if (!fits(item)) continue;
         take(position, ReanalysisStage::kRandomAudit);
         ++audit_count;
@@ -1353,6 +1381,12 @@ std::vector<LegacyPick> legacy_priority_walk(
 }
 
 // 旧方式の選択と現行の計画が、件数・順序・段階まで一致することを確かめる
+/*
+{
+  "責務": { "test_reanalysis_matches_legacy_priority_walk": "旧方式の選択と現行の計画が、件数・順序・段階まで一致することを確かめる" },
+  "副作用": "なし"
+}
+*/
 void test_reanalysis_matches_legacy_priority_walk() {
     BaselineConfidenceCalculator calculator;
     std::vector<ReanalysisInput> inputs;
@@ -1418,6 +1452,12 @@ void test_reanalysis_matches_legacy_priority_walk() {
 }
 
 // 接頭辞を小さく始め、完了するまで倍にして読み直した計画が、全件の計画と一致することを確かめる
+/*
+{
+  "責務": { "test_reanalysis_prefix_retry_matches_full_plan": "接頭辞を倍にして完結させた計画が、全件の計画と一致することを確かめる" },
+  "副作用": "なし"
+}
+*/
 void test_reanalysis_prefix_retry_matches_full_plan() {
     const auto parameters = full_audit_parameters(0.3);
     BaselineConfidenceCalculator calculator;
@@ -1457,6 +1497,7 @@ void test_reanalysis_prefix_retry_matches_full_plan() {
     KADOKA_REQUIRE(first_attempt_incomplete);
 }
 
+// 逐次の計画器は、入力の並びを変えても同じ選択の集合になり、件数上限を守ることを確かめる（#209）
 void test_reanalysis_stream_planner_is_order_independent() {
     const auto parameters = full_audit_parameters(0.3);
     BaselineConfidenceCalculator calculator;
