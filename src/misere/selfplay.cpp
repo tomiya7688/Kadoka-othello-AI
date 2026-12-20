@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/board_size.hpp"
 #include "misere/features.hpp"
 
 namespace kadoka::othello::misere {
@@ -149,7 +150,7 @@ MisereGameRecord play_misere_game(
     record.provenance = Provenance{seed, policy_black, board_size, rules.rules_version, game_index};
 
     // 無限ループ防止の上限（同一局で手数がマス数を超えることは無い）
-    const std::size_t guard_limit = board_size * board_size * 4 + 8;
+    const std::size_t guard_limit = square_cell_count(board_size) * 4 + 8;
     while (game.status() == GameStatus::Playing) {
         if (record.positions.size() > guard_limit) {
             throw std::logic_error("misere self-play exceeded the ply guard");

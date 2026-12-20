@@ -7,6 +7,7 @@
 
 #include "kadoka_othello/game.hpp"
 #include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/board_size.hpp"
 
 namespace kadoka::othello::misere {
 namespace {
@@ -120,7 +121,7 @@ int run_one_game(
     DeterministicRng rng_b(seed + 1000003ULL);
     DeterministicRng rng_open(seed + 2000003ULL);
 
-    const std::size_t guard_limit = board_size * board_size * 4 + 8;
+    const std::size_t guard_limit = square_cell_count(board_size) * 4 + 8;
     std::size_t steps = 0;
     while (game.status() == GameStatus::Playing) {
         if (++steps > guard_limit) throw std::logic_error("match exceeded the ply guard");

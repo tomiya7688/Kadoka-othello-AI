@@ -1,4 +1,6 @@
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -6,6 +8,8 @@
 #include <vector>
 
 #include "kadoka_othello/ai.hpp"
+#include "kadoka_othello/board.hpp"
+#include "kadoka_othello/board_size.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/headless.hpp"
@@ -438,6 +442,91 @@ void test_headless_ai_failures_are_not_retried() {
     KADOKA_REQUIRE(retried.invalid_attempt_histogram[1] == 1);
 }
 
+// fn を呼んだ時に std::invalid_argument が投げられるかを返す
+template <typename Fn>
+bool throws_invalid_argument(Fn fn) {
+    try {
+        fn();
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+/*
+{
+  "責務": { "test_board_size_contract": "盤面の一辺の受理範囲と、Board・core state・BoardState の寸法の契約を確かめる" },
+  "処理": [
+    "受理範囲の境界（4・32 は受理、3・34・巨大な偶数は拒否）を確かめる",
+    "マス数の求め方が正常サイズで正しく、overflow する値は例外か最大値になることを確かめる",
+    "Board の生成が範囲外の寸法を確保前に拒否することを確かめる",
+    "core state と BoardState の JSON で、範囲外の board_size を読み込み・書き出しの両方で拒否することを確かめる"
+  ],
+  "補足": [
+    "巨大な偶数（2^32+6、2^64-2）は size_t の乗算で overflow しうる値として使う"
+  ]
+}
+*/
+void test_board_size_contract() {
+    // 受理範囲の境界
+    for (const std::uint64_t size : {4U, 6U, 8U, 10U, 32U}) {
+        KADOKA_REQUIRE(is_valid_board_size(size));
+    }
+    for (const std::uint64_t size : {0U, 2U, 3U, 5U, 33U, 34U}) {
+        KADOKA_REQUIRE(!is_valid_board_size(size));
+    }
+    // 巨大な偶数は乗算の前に拒否する
+    KADOKA_REQUIRE(!is_valid_board_size(4294967302ULL));
+    KADOKA_REQUIRE(!is_valid_board_size(18446744073709551614ULL));
+
+    // マス数
+    KADOKA_REQUIRE(square_cell_count(8) == 64);
+    KADOKA_REQUIRE(square_cell_count(32) == 1024);
+    KADOKA_REQUIRE(throws_invalid_argument([] { static_cast<void>(square_cell_count(34)); }));
+    KADOKA_REQUIRE(throws_invalid_argument([] {
+        static_cast<void>(square_cell_count(static_cast<std::size_t>(4294967302ULL)));
+    }));
+    KADOKA_REQUIRE(saturating_square_cell_count(0) == 0);
+    KADOKA_REQUIRE(saturating_square_cell_count(10) == 100);
+    KADOKA_REQUIRE(saturating_square_cell_count(std::numeric_limits<std::size_t>::max()) ==
+                   std::numeric_limits<std::size_t>::max());
+
+    // Board は範囲外の寸法を確保前に拒否する
+    KADOKA_REQUIRE(Board(4).size() == 4);
+    KADOKA_REQUIRE(Board(32).size() == 32);
+    KADOKA_REQUIRE(throws_invalid_argument([] { const Board board(33); static_cast<void>(board); }));
+    KADOKA_REQUIRE(throws_invalid_argument([] {
+        const Board board(static_cast<std::size_t>(4294967302ULL));
+        static_cast<void>(board);
+    }));
+
+    // core state の読み込み・書き出し
+    Game game(6);
+    CoreTimeState time;
+    const std::string core_json = core_state_to_json(CoreStateView{&game.board(), game.current_player(), time});
+    const std::string core_needle = "\"board_size\":6";
+    KADOKA_REQUIRE(core_json.find(core_needle) != std::string::npos);
+    std::string core_huge = core_json;
+    core_huge.replace(core_huge.find(core_needle), core_needle.size(), "\"board_size\":4294967302");
+    KADOKA_REQUIRE(throws_invalid_argument([&] { static_cast<void>(parse_core_state_json(core_huge)); }));
+    std::string core_max = core_json;
+    core_max.replace(core_max.find(core_needle), core_needle.size(), "\"board_size\":18446744073709551614");
+    KADOKA_REQUIRE(throws_invalid_argument([&] { static_cast<void>(parse_core_state_json(core_max)); }));
+
+    // BoardState の読み込み・書き出し
+    GameRecordRecorder recorder(game);
+    const BoardStateRecord record = recorder.record().board_states.front();
+    const std::string record_json = board_state_record_to_json(record);
+    const std::string record_needle = "\"board_size\":6";
+    KADOKA_REQUIRE(record_json.find(record_needle) != std::string::npos);
+    std::string record_huge = record_json;
+    record_huge.replace(record_huge.find(record_needle), record_needle.size(), "\"board_size\":4294967302");
+    KADOKA_REQUIRE(throws_invalid_argument([&] { static_cast<void>(parse_board_state_record_json(record_huge)); }));
+    BoardStateRecord odd_record = record;
+    odd_record.state.board_size = 7;
+    KADOKA_REQUIRE(throws_invalid_argument([&] { static_cast<void>(board_state_record_to_json(odd_record)); }));
+}
+
 void test_headless_search_metrics() {
     HeadlessConfig config;
     config.board_size = 6;
@@ -482,5 +571,6 @@ int main() {
     test_headless_forfeit_policy();
     test_headless_ai_failures_are_not_retried();
     test_headless_search_metrics();
+    test_board_size_contract();
     return 0;
 }

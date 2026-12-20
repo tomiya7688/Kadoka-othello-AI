@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "kadoka_othello/json_reader.hpp"
+#include "kadoka_othello/board_size.hpp"
 
 namespace kadoka::othello::misere {
 namespace {
@@ -22,7 +23,7 @@ constexpr std::size_t kDim = kFeatureCount;
 }
 */
 Board board_from_cells(std::size_t size, const std::vector<Cell>& cells) {
-    if (cells.size() != size * size) {
+    if (cells.size() != square_cell_count(size)) {
         throw std::invalid_argument("cell count does not match the board size");
     }
     Board board(size);

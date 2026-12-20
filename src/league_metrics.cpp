@@ -1,4 +1,5 @@
 #include "kadoka_othello/league_metrics.hpp"
+#include "kadoka_othello/board_size.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -297,7 +298,7 @@ bool league_record_matches(const LeagueGameRecord& game, const LeagueMetricsFilt
 }
 */
 LeagueSlice league_slice_for_discs(std::size_t discs, std::size_t board_size) noexcept {
-    const std::size_t cells = board_size * board_size;
+    const std::size_t cells = saturating_square_cell_count(board_size);
     // 石数の 3 倍と、マス数の 1 倍・2 倍を比べる
     if (discs * 3 < cells) {
         return LeagueSlice::Opening;

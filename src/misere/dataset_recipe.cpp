@@ -9,6 +9,7 @@
 
 #include "kadoka_othello/game.hpp"
 #include "kadoka_othello/sha256.hpp"
+#include "kadoka_othello/board_size.hpp"
 #include "misere/learner.hpp"
 
 namespace kadoka::othello::misere {
@@ -68,7 +69,7 @@ std::string format_number(double value) {
 }
 */
 Board board_from_cells(std::size_t size, const std::vector<Cell>& cells) {
-    if (cells.size() != size * size) {
+    if (cells.size() != square_cell_count(size)) {
         throw std::invalid_argument("cell count does not match the board size");
     }
     Board board(size);

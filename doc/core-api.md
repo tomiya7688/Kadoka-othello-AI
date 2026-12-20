@@ -40,6 +40,14 @@ cell:
 
 timeはmillisecond。`null` は現在のtime-control policyが値を提供しないことを示す。
 
+## 盤面サイズの契約（#35）
+
+- 盤面の一辺は偶数で、4 以上 32 以下だけを受理する（`kBoardSizeMin`・`kBoardSizeMax`、`src/kadoka_othello/board_size.hpp`）。
+- `Board`・core state（v1/v2）・BoardState の読み込みと書き出しは、同じ判定（`is_valid_board_size`）を使う。
+- 読み込みは JSON の `board_size` を uint64 のまま範囲確認してから `size_t` へ変換する。範囲外の大きな値（例: 2^32+6）は変換で切り捨てられず拒否される。
+- マス数は `square_cell_count` で求める。範囲を確かめてから二乗するので、`size * size` は overflow しない。例外を投げられない場面は `saturating_square_cell_count`（overflow 時は最大値）を使う。
+- `Board` は vector を確保する前に寸法を検証する。範囲外の寸法は確保せずに `invalid_argument` で拒否される。
+
 ## v2: 規則の識別子（#442）
 
 `kadoka.core_state.v2` は、規則の識別子 `rules` を必ず持つ。
