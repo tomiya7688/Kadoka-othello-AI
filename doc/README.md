@@ -85,6 +85,7 @@
 | [兄弟手法の移植履歴](sibling-method-provenance.md) | 兄弟プロジェクト由来の手法・設計を採用・検討した経緯と状態を記録する。 |
 | [スライムAI: 魔素記憶（Core）](slime-memory.md) | 局面と指し手の記憶を、有限の魔素（mana）ノードの経路として保持する。記憶の配置・再経験・忘却・想起時間・棋譜の取り込み・保存・検査を、乱数の種で再現できる形で実装する。 |
 | [standard ExactSolver 契約](exact-solver.md) | standard Othello の完全読みの入力・出力・符号・WDL・最善手集合・pass・打ち切り・provenance を1つの契約に固定する。ビットボード版アダプタを実装済み。misère は別契約で、consumer の切り替えは未実装（Issue #382）。 |
+| [固定 benchmark corpus](benchmark-corpus.md) | 回帰・ablation 専用の固定局面 corpus（6x6・8x8・10x10、分類ごとの期待 feature・安全手・exact annotation）を、seed 固定の生成と再計算の検査で定める。training 投入は DataRole::Benchmark で拒否する（Issue #187）。学習レシピ本体への接続は未実装。 |
 | [Teacher Label（教師品質・派生値・昇格履歴）](teacher-label.md) | relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。 |
 
 ## 正本と更新ルール
