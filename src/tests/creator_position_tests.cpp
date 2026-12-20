@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -173,7 +174,6 @@ void test_invalid_creator_positions_are_rejected() {
     KADOKA_REQUIRE(rejected("5 black 0\n.....\n.....\n.....\n.....\n.....\n"));
 }
 
-
 /*
 {
   "責務": { "StatefulCountingEngine": "推論のたびに呼び出し回数を進める、状態を持つテスト用の AI の実体" },
@@ -184,8 +184,23 @@ void test_invalid_creator_positions_are_rejected() {
 */
 class StatefulCountingEngine final : public IAIEngine {
 public:
+    /*
+    {
+      "責務": { "id": "テスト用の実体の識別子を返す" },
+      "戻り値": { "string": "test.stateful" },
+      "副作用": "なし"
+    }
+    */
     [[nodiscard]] std::string id() const override { return "test.stateful"; }
 
+    /*
+    {
+      "責務": { "think": "テストでは手を使わないため、既定の空の出力を返す" },
+      "引数": { "input": "推論に使う入力（テストでは使わない）" },
+      "戻り値": { "AIOutput": "既定の出力" },
+      "副作用": "なし"
+    }
+    */
     [[nodiscard]] AIOutput think(const AIInput& input) override {
         static_cast<void>(input);
         return AIOutput{};
@@ -220,6 +235,13 @@ private:
 */
 class CountingFactory final : public IAIEngineFactory {
 public:
+    /*
+    {
+      "責務": { "CountingFactory": "作成数を数える共有カウンタを受け取る" },
+      "引数": { "created": "作成数を入れる共有カウンタ" },
+      "副作用": "なし"
+    }
+    */
     explicit CountingFactory(std::shared_ptr<int> created) : created_(std::move(created)) {}
 
     /*
@@ -243,7 +265,10 @@ private:
 
 // 独立局面の解析は局面ごとに新しい実体を使う。並び順を変えても各局面の結果は変わらず、単体解析と一致する（#49）
 void test_batch_analysis_is_isolated_per_position() {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_issue49_batch";
+    // 並列実行や前回の失敗残りと衝突しないよう、一意なディレクトリを使う
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / ("kadoka_issue49_batch_" + std::to_string(stamp));
     std::filesystem::create_directories(dir);
     const std::string sample =
         "{\"format\":\"kadoka.core_state.v1\",\"board_size\":8,\"cells\":["

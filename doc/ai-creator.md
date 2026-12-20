@@ -89,6 +89,7 @@ Obake Kadoka / Maru のように `inspect()` が乱数や記憶を進める AI�
 - benchmark の計測は、初回と同じ条件での inspect の時間になる。記憶や乱数の持ち越しは含まない。
 - 状態を局面の間で持ち越す session 解析は、この処理では行わない（必要になった時に別の mode として追加する）。
 - 作成数は batch で局面数、benchmark で反復回数と一致する。テスト `kadoka_creator_position_tests` で確認する。
+- benchmark は反復ごとに実体を作るため、実体の作成が重い package（モデルを読むものなど）では全体の所要時間が「反復回数 × 作成時間」になる。計測値（平均・最小・最大）は作成時間を含まない。
 
 ### Format mapping一覧
 
