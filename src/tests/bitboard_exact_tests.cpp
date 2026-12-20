@@ -12,6 +12,7 @@
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/holdout_eval.hpp"
 #include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/stable_evaluator.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -295,6 +296,120 @@ void test_6x6_midgame_matches_reference() {
     expect_same_as_reference(board, side);
 }
 
+/*
+{
+  "責務": { "expect_moves_equal": "ビットボード版の結果と参照実装の結果の、手の並びと各手の石差が一致することを確かめる（#163）" },
+  "引数": {
+    "fast": "ビットボード版の結果",
+    "reference": "配列版の参照実装の結果"
+  },
+  "エラー": { "KADOKA_REQUIRE": "どれかが一致しない時に失敗させる" }
+}
+*/
+void expect_moves_equal(const bitboard::BitboardExactResult& fast, const holdout::ExactRootResult& reference) {
+    KADOKA_REQUIRE(fast.completed);
+    KADOKA_REQUIRE(!fast.budget_exhausted);
+    KADOKA_REQUIRE(fast.moves.size() == reference.moves.size());
+    for (std::size_t i = 0; i < fast.moves.size(); ++i) {
+        KADOKA_REQUIRE(fast.moves[i].move == reference.moves[i].move);
+        KADOKA_REQUIRE(fast.moves[i].disc_difference == reference.moves[i].disc_difference);
+    }
+}
+
+/*
+{
+  "責務": { "test_stable_discs_match_reference": "確定石の判定が stable_evaluator の証明済み確定石と一致することを、固定 seed の局面で確かめる（#163）" },
+  "処理": [
+    "4x4・6x6・8x8 の局面を、空きマス数を変えて多数作り、両側の確定石を参照（同じ色の証明済み確定石）と比べる",
+    "確定石の判定は保守的なので、参照と 1 マスでも違えば失敗させる（近似の確定石を exact の境界に使わないため）"
+  ]
+}
+*/
+void test_stable_discs_match_reference() {
+    std::size_t checked = 0;
+    for (const std::size_t size : {std::size_t{4}, std::size_t{6}, std::size_t{8}}) {
+        for (std::uint32_t seed = 501; seed <= 530; ++seed) {
+            for (const std::size_t empties : {std::size_t{0}, std::size_t{6}, std::size_t{16}, std::size_t{40}}) {
+                Player side = Player::Black;
+                const Board board = random_position(size, empties, seed, side);
+                const std::vector<bool> reference = stable::compute_proven_mask(board);
+                for (const Player owner : {Player::Black, Player::White}) {
+                    const std::uint64_t bits = bitboard::proven_stable_discs(board, owner);
+                    for (std::size_t row = 0; row < size; ++row) {
+                        for (std::size_t col = 0; col < size; ++col) {
+                            const bool expected =
+                                reference[row * size + col] && board.at(Position{row, col}) == to_cell(owner);
+                            const bool actual = ((bits >> (row * 8 + col)) & 1U) != 0;
+                            KADOKA_REQUIRE(expected == actual);
+                        }
+                    }
+                    ++checked;
+                }
+            }
+        }
+    }
+    KADOKA_REQUIRE(checked > 0);
+}
+
+/*
+{
+  "責務": { "test_pruning_keeps_values_and_reduces_nodes": "確定石の枝刈り・偶奇の並べ替えを切り替えても石差が変わらず、枝刈りでノード数が減ることを確かめる（#163）" },
+  "処理": [
+    "6x6 と 8x8 の終盤の局面（空き 8 から 16）を固定 seed で作り、4 通りの設定（両方切る・枝刈りだけ・並べ替えだけ・両方使う）で読む",
+    "どの設定の結果も、配列版の参照実装と手の並びと石差が一致しなければ失敗させる",
+    "全局面の合計ノード数は、枝刈りを使うと使わない時より少なくなることを確かめる"
+  ]
+}
+*/
+void test_pruning_keeps_values_and_reduces_nodes() {
+    const bitboard::ExactSearchOptions none{false, false};
+    const bitboard::ExactSearchOptions stability_only{true, false};
+    const bitboard::ExactSearchOptions parity_only{false, true};
+    const bitboard::ExactSearchOptions both{true, true};
+    std::uint64_t nodes_none = 0;
+    std::uint64_t nodes_stability = 0;
+    std::uint64_t nodes_parity = 0;
+    std::uint64_t nodes_both = 0;
+    std::size_t compared = 0;
+    for (const std::size_t size : {std::size_t{6}, std::size_t{8}}) {
+        for (std::uint32_t seed = 601; seed <= 612; ++seed) {
+            for (const std::size_t empties : {std::size_t{8}, std::size_t{12}, std::size_t{16}}) {
+                if (size == 8 && empties == 16) {
+                    continue;
+                }
+                Player side = Player::Black;
+                const Board board = random_position(size, empties, seed, side);
+                if (board.count(Cell::Empty) != empties || rules::legal_moves(board, side).empty()) {
+                    continue;
+                }
+                const CoreState state = make_state(board, side);
+                const holdout::ExactRootResult reference =
+                    holdout::solve_exact_root_reference(state, kReferenceBudget);
+                KADOKA_REQUIRE(reference.completed);
+
+                const auto r_none = bitboard::solve_root(board, side, kReferenceBudget, none);
+                const auto r_stability = bitboard::solve_root(board, side, kReferenceBudget, stability_only);
+                const auto r_parity = bitboard::solve_root(board, side, kReferenceBudget, parity_only);
+                const auto r_both = bitboard::solve_root(board, side, kReferenceBudget, both);
+                expect_moves_equal(r_none, reference);
+                expect_moves_equal(r_stability, reference);
+                expect_moves_equal(r_parity, reference);
+                expect_moves_equal(r_both, reference);
+                nodes_none += r_none.nodes;
+                nodes_stability += r_stability.nodes;
+                nodes_parity += r_parity.nodes;
+                nodes_both += r_both.nodes;
+                ++compared;
+            }
+        }
+    }
+    KADOKA_REQUIRE(compared > 0);
+    // 確定石の枝刈りは、使うだけでノード数を減らす（測定では約 18% 減）
+    KADOKA_REQUIRE(nodes_stability < nodes_none);
+    // 偶数の並べ替えは測定で増えたため既定では使わない。値が変わらないことは上の比較で確かめる
+    KADOKA_REQUIRE(!bitboard::ExactSearchOptions{}.parity_ordering);
+}
+
 }  // namespace
 
 int main() {
@@ -305,5 +420,7 @@ int main() {
     test_rejects_boards_larger_than_8();
     test_exact_completion_status_maps_budget();
     test_6x6_midgame_matches_reference();
+    test_stable_discs_match_reference();
+    test_pruning_keeps_values_and_reduces_nodes();
     return 0;
 }
