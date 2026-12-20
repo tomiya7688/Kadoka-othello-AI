@@ -14,3 +14,6 @@ build-safety-clang/
 Thumbs.db
 .claude/handoff.md
 __pycache__/
+
+# サブエージェントの作業用 worktree（入れ子の git 管理。コミットしない）
+.claude/worktrees/

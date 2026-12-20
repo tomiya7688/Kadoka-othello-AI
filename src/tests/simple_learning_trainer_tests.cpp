@@ -1,6 +1,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <random>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -26,14 +27,18 @@ namespace {
 // 一時ディレクトリを作り、終了時に消す
 /*
 {
-  "責務": { "TempDir": "テスト用の一時ディレクトリを作り、終了時に消す（#314）" },
+  "責務": { "TempDir": "テスト用の一時ディレクトリを一意な名前で作り、終了時に消す（#314）" },
   "フィールド": { "path": "ディレクトリの場所" }
 }
 */
 struct TempDir {
     fs::path path;
     explicit TempDir(const std::string& name) {
-        path = fs::temp_directory_path() / ("kadoka_simple_learning_trainer_" + name);
+        // 同じ名前の一時ディレクトリを別の実行と共有しないよう、毎回一意な名前にする
+        std::random_device rd;
+        const unsigned long long token = (static_cast<unsigned long long>(rd()) << 32) ^ rd();
+        path = fs::temp_directory_path() /
+               ("kadoka_simple_learning_trainer_" + name + "_" + std::to_string(token));
         fs::remove_all(path);
     }
     ~TempDir() {
