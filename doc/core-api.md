@@ -116,6 +116,16 @@ listenerはoptional。
 
 通常state transitionはlogger/GUI/Game Record writerを必要としない。
 
+### observer failure（#147）
+
+- listener は observer であり、Core の state transition の一部ではない。
+- 状態遷移（board・手番・ply・status・history）を完了した後に event を通知する。
+- listener が例外を投げても `Game::play()` / `Game::pass()` の戻り値と Core state は変えない。合法着手は `true`、pass は `true` のまま返る。
+- 例外は捕捉して `Game::observer_failures()` へ `ObserverFailure`（event の種類・ply・説明）として記録する。残りの listener への通知は続ける。
+- `MoveAccepted` / `Pass` / `Terminal` の全てで同じ方針。違法手の `InvalidMove` も同じ。
+- Game Record / GUI / logger の失敗は Core state を巻き戻す前提にしない。retry 側が同じ手を再送して二重処理することも起きない。
+- 記録された failure は診断情報であり、呼び出し元の成否判定には使わない。reset しても消さない。
+
 Game Record v1はこのevent contractを購読する。
 
 ## External/script

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "kadoka_othello/core_state.hpp"
@@ -61,6 +62,28 @@ using GameEventListenerId = std::uint64_t;
 
 /*
 {
+  "責務": { "ObserverFailure": "listener（observer）が投げた例外を、対局の結果とは別に記録する" },
+  "処理": [
+    "例外を捕捉した event の種類と ply、例外の説明を保持する",
+    "対局の state（盤面・手番・ply・status）には影響させない"
+  ],
+  "フィールド": {
+    "type": "例外を投げた listener に渡した event の種類",
+    "ply": "event 時点の ply",
+    "message": "例外の説明（std::exception::what() または不明な例外を示す文字列）"
+  },
+  "副作用": "Game の observer failure 一覧に追加される",
+  "補足": "#147: Game::play / pass の戻り値と Core state は observer の成否に依らない"
+}
+*/
+struct ObserverFailure {
+    GameEventType type{GameEventType::InvalidMove};
+    std::size_t ply{};
+    std::string message;
+};
+
+/*
+{
   "責務": { "GameConfig": "対局の盤面サイズと規則の識別子を1つにまとめる（#449）" },
   "フィールド": {
     "board_size": "盤面の一辺",
@@ -104,12 +127,21 @@ public:
     void reset();
     [[nodiscard]] GameEventListenerId add_event_listener(GameEventListener listener);
     void remove_event_listener(GameEventListenerId listener_id) noexcept;
+    /*
+    {
+      "責務": { "observer_failures": "listener が投げて捕捉した例外の一覧を返す" },
+      "処理": ["reset を跨いでも消さず、発生順に返す"],
+      "戻り値": { "observer_failures": "発生順の ObserverFailure 一覧" },
+      "補足": "状態遷移の成否とは別の診断情報。Game Record / GUI / logger の失敗はここへ集める（#147）"
+    }
+    */
+    [[nodiscard]] const std::vector<ObserverFailure>& observer_failures() const noexcept;
 
 private:
     void advance_turn();
     void update_finished_state();
-    void emit_event(const GameEvent& event) const;
-    void emit_terminal_if_finished(Player actor) const;
+    void emit_event(const GameEvent& event);
+    void emit_terminal_if_finished(Player actor);
 
     Board board_;
     RulesetIdentity rules_;
@@ -125,6 +157,7 @@ private:
 
     std::vector<ListenerEntry> listeners_;
     GameEventListenerId next_listener_id_{1};
+    std::vector<ObserverFailure> observer_failures_;
 };
 
 }  // namespace kadoka::othello

@@ -1,6 +1,7 @@
 #include "kadoka_othello/game.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <stdexcept>
 #include <utility>
 
@@ -222,13 +223,52 @@ void Game::update_finished_state() {
         : GameStatus::Playing;
 }
 
-void Game::emit_event(const GameEvent& event) const {
+/*
+{
+  "責務": { "Game::emit_event": "登録された listener へ event を通知する" },
+  "処理": [
+    "状態遷移の完了後に呼ばれ、listener の例外は外へ伝播させない",
+    "例外を捕捉したら ObserverFailure として記録し、残りの listener への通知は続ける"
+  ],
+  "引数": { "event": "通知する event" },
+  "副作用": "listener が投げた例外を observer_failures_ に追加する",
+  "エラー": "listener の例外は捕捉して記録するため、呼び出し元へは投げない",
+  "補足": "#147: observer の失敗を Core の合法着手・pass・終局の結果と矛盾させない"
+}
+*/
+void Game::emit_event(const GameEvent& event) {
     for (const auto& entry : listeners_) {
-        entry.listener(event);
+        try {
+            entry.listener(event);
+        } catch (const std::exception& error) {
+            observer_failures_.push_back(ObserverFailure{event.type, event.ply, error.what()});
+        } catch (...) {
+            observer_failures_.push_back(
+                ObserverFailure{event.type, event.ply, "unknown exception in game event listener"});
+        }
     }
 }
 
-void Game::emit_terminal_if_finished(Player actor) const {
+/*
+{
+  "責務": { "Game::observer_failures": "listener の捕捉済み例外の一覧を返す" },
+  "処理": ["observer_failures_ への参照を返す"],
+  "戻り値": { "observer_failures": "発生順の ObserverFailure 一覧" }
+}
+*/
+const std::vector<ObserverFailure>& Game::observer_failures() const noexcept {
+    return observer_failures_;
+}
+
+/*
+{
+  "責務": { "Game::emit_terminal_if_finished": "終局済みなら Terminal event を通知する" },
+  "処理": ["status が Finished の時だけ Terminal event を emit_event で通知する"],
+  "引数": { "actor": "終局の契機になった手番側" },
+  "副作用": "listener へ Terminal event を通知する"
+}
+*/
+void Game::emit_terminal_if_finished(Player actor) {
     if (status_ != GameStatus::Finished) return;
     emit_event(GameEvent{
         GameEventType::Terminal,

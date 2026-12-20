@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/core_state.hpp"
@@ -72,6 +73,48 @@ void test_apply_move_and_flip() {
     KADOKA_REQUIRE(game.current_player() == Player::White);
     KADOKA_REQUIRE(game.history().size() == 1);
     KADOKA_REQUIRE(game.ply() == 1);
+}
+
+/*
+{
+  "責務": { "test_observer_exception_does_not_change_core_result": "listener の例外が Core の結果と state を変えないことを確認する（#147）" },
+  "処理": [
+    "常に例外を投げる listener を付けた対局と、listener の無い対局を同じ手順で進める",
+    "着手・pass・終局のすべての戻り値と盤面を比べる",
+    "捕捉された observer failure の数が、通知された event の数と一致することを確認する"
+  ],
+  "副作用": "テスト内で作った Game だけを使う"
+}
+*/
+void test_observer_exception_does_not_change_core_result() {
+    Game reference(8);
+    Game observed(8);
+    std::size_t reference_events = 0;
+    static_cast<void>(reference.add_event_listener([&](const GameEvent&) { ++reference_events; }));
+    static_cast<void>(observed.add_event_listener([](const GameEvent&) {
+        throw std::runtime_error("observer failure");
+    }));
+
+    std::size_t steps = 0;
+    while (reference.status() == GameStatus::Playing && steps < 200) {
+        if (reference.can_pass()) {
+            KADOKA_REQUIRE(reference.pass());
+            KADOKA_REQUIRE(observed.pass());
+        } else {
+            const std::vector<Position> moves = reference.legal_moves();
+            KADOKA_REQUIRE(!moves.empty());
+            KADOKA_REQUIRE(reference.play(moves.front()));
+            KADOKA_REQUIRE(observed.play(moves.front()));
+        }
+        KADOKA_REQUIRE(snapshot_to_json(make_snapshot(reference)) == snapshot_to_json(make_snapshot(observed)));
+        ++steps;
+    }
+
+    KADOKA_REQUIRE(observed.status() == GameStatus::Finished);
+    KADOKA_REQUIRE(observed.result().has_value());
+    KADOKA_REQUIRE(observed.observer_failures().size() == reference_events);
+    KADOKA_REQUIRE(observed.observer_failures().back().type == GameEventType::Terminal);
+    KADOKA_REQUIRE(observed.observer_failures().back().message == "observer failure");
 }
 
 void test_illegal_move_event_does_not_advance_state() {
@@ -430,6 +473,7 @@ int main() {
     test_initial_legal_moves();
     test_apply_move_and_flip();
     test_illegal_move_event_does_not_advance_state();
+    test_observer_exception_does_not_change_core_result();
     test_core_state_json_round_trip();
     test_random_ai_protocol();
     test_obake_kadoka_protocol();
