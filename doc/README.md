@@ -74,6 +74,7 @@
 | [tempo・石差・空きマス数の評価器（tempo disc evaluator）](tempo-disc-evaluator.md) | 有段者型AIの終盤で、空きマス数・領域の偶奇・即時 pass による tempo・石差・最後の手の推定を、候補ごとの heuristic feature として純粋関数で出す（Issue #179）。late weight は呼び出し側が渡す。weight の最終値は #333、#174 の集約への接続は未実施。 |
 | [候補手の randomizer（top-candidate weighted randomizer と seed replay）](candidate-randomizer.md) | 有段者型AIの候補 score から、eligibility cutoff と softmax / rank 重み（決定論モードを含む）で 1 手を選ぶ純粋関数を定める。安定順・one-move fast path・`candidate_choice` の seed stream・確率の診断を持つ（Issue #331）。IAIEngine への接続と強さの最終調整（#333・#441）は未実装。 |
 | [Position Identity](position-identity.md) | （要約なし） |
+| [盤面8対称性の augmentation と canonicalization](symmetry-augmentation.md) | D4 の8変換で盤面・候補手・経路を一貫して写し、学習モード（なし・1像・8像・正準形）を split の後の train 側に適用する（Issue #138）。学習の ablation と #103 への接続は未実施。 |
 | [外部棋譜（PGN）の取り込み](external-game-import.md) | PGN の棋譜を、合法性を確かめながら GameRecord に変換する。未終局は既定で捨て、件数を集計する。実データ約13.9万局の集計（非合法 0・未終局 413）を記録する。 |
 | [Random AI](random-ai.md) | Random AI（`kadoka.random`）を、合法手の一様 sampler として固定し、他の character AI と比べる基準（control）にする（Paren |
 | [Pure Monte Carlo AI](pure-monte-carlo.md) | 評価関数・定石・通常探索を使わず、一様ランダム playout の勝率だけで着手を決める純粋モンテカルロ AI（`kadoka.pure_monte_carlo`）と、後続 Monte Carlo 系が再利用する共通 playout 基盤を定める（#139）。 |

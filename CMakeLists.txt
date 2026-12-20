@@ -34,6 +34,7 @@ add_library(kadoka_othello_runtime
     src/position_identity.cpp
     src/kadoka_othello/canonical_family.cpp
     src/kadoka_othello/family_split.cpp
+    src/kadoka_othello/symmetry_augmentation.cpp
     src/seed_context.cpp
     src/capability.cpp
     src/json_reader.cpp
@@ -1723,6 +1724,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_family_split_tests
         COMMAND kadoka_family_split_tests
+    )
+
+    add_executable(kadoka_symmetry_augmentation_tests
+        src/tests/symmetry_augmentation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_symmetry_augmentation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_symmetry_augmentation_tests
+        COMMAND kadoka_symmetry_augmentation_tests
     )
 
     add_executable(kadoka_score_value_tests
