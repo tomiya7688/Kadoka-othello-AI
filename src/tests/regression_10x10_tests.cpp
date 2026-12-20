@@ -465,7 +465,7 @@ void test_report_schema_and_determinism() {
 }
 
 // Obake の固定 seed の振る舞い: fixture と一字一句一致・reject-memory・diversity・決定性
-[[maybe_unused]] void test_behavior_fixture() {
+void test_behavior_fixture() {
     const OpeningArtifact opening = generate_opening_artifact_10x10_v1();
     struct Case { RegressionFamily family; const char* package; const char* fixture; };
     for (const Case& item : {Case{RegressionFamily::ObakeKadoka, "obake_kadoka", "obake_behavior_kadoka.json"},
@@ -588,13 +588,7 @@ int main() {
         test_obake_gate();
         test_evaluate_unsupported();
         test_report_schema_and_determinism();
-#ifdef _WIN32
-        // Windows の標準ライブラリの乱数分布（uniform_int_distribution 等）は POSIX と結果が異なり、固定 seed の fixture と一致しない。
-        // Windows では fixture 比較だけ skip する（doc/build.md の「Windows CI のテスト差分」）。
-        std::cout << "skip: test_behavior_fixture (Windows の乱数分布が fixture と異なる)\n";
-#else
         test_behavior_fixture();
-#endif
         test_league_opening_moves();
         test_small_real_run();
         test_admission();

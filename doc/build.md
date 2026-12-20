@@ -164,10 +164,9 @@ Windows の `build` ジョブ（MSVC、autocrlf 付き checkout）で、テス�
 | `model_pack_release_selftest` / `model_pack_standard_source_has_no_weights` | Python の既定出力が cp1252 で日本語を出せない（UnicodeEncodeError） | CMake で `PYTHONUTF8=1` と `PYTHONIOENCODING=utf-8` を Windows のみ付与 |
 | `kadoka_benchmark_corpus_tests` | 固定 corpus が CRLF の checkout になり、LF の生成結果と比べて不一致 | テスト側で CRLF を LF に揃えてから比べる（POSIX は LF のままで変化なし） |
 | `kadoka_evaluator_core_tests` | `__FILE__` の区切りが `\` で、`tests/` の位置を探せない | 区切りを `/` に揃えてから探す |
-| `kadoka_regression_10x10_tests`（immutable 書き出し） | `"wx"` がテキストモードで CRLF を書く | `"wbx"`（バイナリ）で書く。上書き禁止の動作は同じ |
+| `kadoka_regression_10x10_tests` | immutable 書き出しの `"wx"` がテキストモードで CRLF を書く | `"wbx"`（バイナリ）で書く。上書き禁止の動作は同じ |
 | `kadoka_league_regression_run_a` / `_b`（`_reproducible` は依存で Not Run） | 読み込み用の `ifstream` を開いたまま registry を置き換え、Windows で `Access is denied` | 読み終えてから閉じ、その後で保存する |
-| `kadoka_slime_band_matches_fixture` | league の乱数（`std::uniform_int_distribution` 等）の結果が MSVC と POSIX で異なり、固定 fixture と一致しない | Windows では登録しない（skip）。エンジンの乱数は変えない（POSIX の挙動を変えないため） |
-| `kadoka_regression_10x10_tests` の `test_behavior_fixture` | 同じ理由（固定 seed の振る舞い trace が Windows で fixture と一致しない） | Windows では関数の呼び出しだけ skip し、ほかの検査は実行する |
+| `kadoka_slime_band_matches_fixture` | 比較対象の fixture が CRLF の checkout | Windows のみ `compare_files --ignore-eol`。POSIX は従来どおり厳密比較 |
 | `kadoka_relabel_bounded_memory` | `os.fork` と POSIX の rusage に依存する検査（`tools/relabel_bounded_memory_check.py`） | Windows では登録しない（意図的な除外）。Linux CI では従来どおり実行 |
 
 ### `kadoka_external_ai_session_test`（Windows の 0xc0000409）
