@@ -1359,7 +1359,7 @@ if(BUILD_TESTING)
     )
     add_test(
         NAME kadoka_slime_band_matches_fixture
-        COMMAND ${CMAKE_COMMAND} -E compare_files
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/compare_text_files.py
             "${kadoka_slime_band_artifact}"
             "${kadoka_slime_band_fixture}"
     )

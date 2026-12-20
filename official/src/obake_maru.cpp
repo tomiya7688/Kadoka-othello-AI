@@ -205,7 +205,7 @@ void ObakeMaruAI::infer_last_result(std::uint64_t current_hash) noexcept {
   "副作用": "rng_ の状態を一つ進める",
   "補足": [
     "std::uniform_real_distribution は処理系で結果が違うため使わない（Windows と POSIX で League の対局が食い違う）",
-    "この式で選んだ結果は regression_10x10 の obake fixture に反映される"
+    "Linux の regression_10x10 の obake fixture は、この式に変えても一致したまま（再生成していない）"
   ]
 }
 */

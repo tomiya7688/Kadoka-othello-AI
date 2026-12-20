@@ -305,7 +305,7 @@ ObakeKadokaTelemetry ObakeKadokaAI::telemetry() const noexcept {
   "副作用": "rng_ の状態を一つ進める",
   "補足": [
     "std::uniform_real_distribution は処理系で結果が違うため使わない（Windows と POSIX で対局が食い違う）",
-    "この式で選んだ結果は regression_10x10 の obake fixture に反映される"
+    "Linux の regression_10x10 の obake fixture は、この式に変えても一致したまま（再生成していない）"
   ]
 }
 */

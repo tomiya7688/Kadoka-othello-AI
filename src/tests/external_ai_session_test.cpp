@@ -16,6 +16,20 @@ using namespace kadoka::othello;
 
 namespace {
 
+/*
+{
+  "責務": { "make_config": "helper を起動する既定の設定を作る。時間を検査するケースは response_timeout を明示する" },
+  "引数": {
+    "executable": "helper の実行ファイル",
+    "mode": "helper の動作モード（空なら既定）"
+  },
+  "戻り値": { "ExternalAISessionConfig": "既定の設定。応答の上限は 3 秒" },
+  "補足": [
+    "既定の上限は 500ms だと、起動の遅い Windows の CI で通常の応答まで時間切れになるため 3 秒にした（#502）",
+    "時間切れを狙うケースは、この既定に頼らず response_timeout を明示する"
+  ]
+}
+*/
 ExternalAISessionConfig make_config(
     const std::string& executable,
     const std::string& mode = {}) {
@@ -23,7 +37,7 @@ ExternalAISessionConfig make_config(
     config.executable = executable;
     config.arguments.push_back("--kadoka-session");
     if (!mode.empty()) config.arguments.push_back("--mode=" + mode);
-    config.response_timeout = std::chrono::milliseconds(500);
+    config.response_timeout = std::chrono::milliseconds(3000);
     return config;
 }
 

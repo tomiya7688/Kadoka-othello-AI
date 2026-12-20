@@ -78,7 +78,6 @@ Random AI は他の character AI の比較基準（control）なので、strateg
 - 合法手の選択（`RandomAI`、`src/ai.cpp`）は、上の表のとおり `std::mt19937_64` の出力の剰余で決める。
 - League の対局順（`src/league_scheduler.cpp` の `repeat_shuffled_pairs`）は、`std::mt19937_64` の出力による Fisher-Yates で並べ替える。`std::shuffle` は処理系で結果が違う。
 - obake 系（`official/src/obake_maru.cpp`・`official/src/obake_kadoka.cpp`）の重み付き選択は `std::uniform_real_distribution` を使わず、`rng() >> 11` を 2^-53 倍して [0, 1) の値を作り、重みの合計を掛ける。53bit の変換は処理系に依らない。
-- この変更で League と obake の対局結果が変わるため、Linux で次の fixture を再生成した。
-  - `src/tests/fixtures/regression_10x10/` の obake の fixture
-  - `src/tests/fixtures/slime/strength-band-artifact-001.json`（`kadoka_slime_band_matches_fixture`）
-- Windows の CI で `kadoka_slime_band_matches_fixture` が Linux の fixture と一致することを確かめる。
+- この変更の後も、Linux のローカル ctest（218 件）は全件通過し、既存の fixture（`regression_10x10` の obake、`src/tests/fixtures/slime/strength-band-artifact-001.json`）は再生成していない。
+- Windows の差分が obake の乱数だったかは、Windows の CI で `kadoka_slime_band_matches_fixture` が通るかで確かめる。通らなければ原因は別にある。
+- 失敗時は `tools/compare_text_files.py` が fixture との差分を標準エラーに出す（Windows の CI で何が違うかを読むため）。
