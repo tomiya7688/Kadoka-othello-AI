@@ -71,26 +71,6 @@ int sink_end_result(void* raw) {
     return 0;
 }
 
-void validate_result_ids(
-    const std::vector<ScriptEvaluatorCase>& cases,
-    const std::vector<ScriptEvaluatorResult>& results) {
-    if (results.size() != cases.size()) {
-        throw std::runtime_error("native in-process evaluator returned unexpected result count");
-    }
-
-    std::vector<std::size_t> expected;
-    std::vector<std::size_t> actual;
-    expected.reserve(cases.size());
-    actual.reserve(results.size());
-    for (const auto& item : cases) expected.push_back(item.id);
-    for (const auto& item : results) actual.push_back(item.id);
-    std::sort(expected.begin(), expected.end());
-    std::sort(actual.begin(), actual.end());
-    if (expected != actual) {
-        throw std::runtime_error("native in-process evaluator returned mismatched result ids");
-    }
-}
-
 }  // namespace
 
 struct NativeInProcessEvaluator::Impl {
@@ -201,7 +181,10 @@ std::vector<ScriptEvaluatorResult> NativeInProcessEvaluator::evaluate_batch(
         throw std::runtime_error("native in-process evaluator ended with an open result");
     }
 
-    validate_result_ids(cases, context.results);
+    validate_script_evaluator_results(
+        "native in-process evaluator",
+        cases,
+        context.results);
     return context.results;
 }
 

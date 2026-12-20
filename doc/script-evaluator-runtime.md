@@ -118,6 +118,7 @@ legal_move_count
 全candidateを1 batchで送る。
 
 evaluatorは `score` を返し、optional `policy` / `confidence` は `AIInspection` へ出せる。
+`score` は候補ごとにちょうど1つ必要。値は有限数で、同じ result 内の value key は重複させない（違反は拒否、#52）。
 
 highest scoreをmove proposalにするが、最終legality/state transitionはGame Coreが検証する。
 

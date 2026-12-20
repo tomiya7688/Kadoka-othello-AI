@@ -27,6 +27,30 @@ const ModelAssetDescriptor& evaluator_asset(const ModelRootDescriptor& model) {
     return *selected;
 }
 
+/*
+{
+  "責務": { "required_score_value": "結果から必須の score を読む。欠落や重複は評価器の契約違反として拒否する（#52）" },
+  "処理": ["value key が score の要素を数える", "ちょうど 1 つの場合だけその値を返す"],
+  "引数": { "result": "評価器が返した1候補分の結果" },
+  "戻り値": { "double": "score の値" },
+  "エラー": "score が無い、または複数ある場合は std::runtime_error を投げる",
+  "副作用": "なし"
+}
+*/
+double required_score_value(const ScriptEvaluatorResult& result) {
+    std::size_t count = 0;
+    double value = 0.0;
+    for (const auto& item : result.values) {
+        if (item.key != "score") continue;
+        ++count;
+        value = item.value;
+    }
+    if (count != 1) {
+        throw std::runtime_error("evaluator AI requires exactly one score value per candidate");
+    }
+    return value;
+}
+
 std::vector<Position> derive_legal_moves(const AIInput& input) {
     if (input.board == nullptr) {
         throw std::invalid_argument("EvaluatorAI requires board input");
@@ -135,7 +159,7 @@ AIInspection EvaluatorAI::evaluate(const AIInput& input, bool materialize_candid
     double selected_value = 0.0;
     for (std::size_t index = 0; index < cases.size(); ++index) {
         const ScriptEvaluatorResult& result = *by_id.at(index);
-        const double value = result.value_or("score", 0.0);
+        const double value = required_score_value(result);
         const double policy = result.value_or(
             "policy",
             result.value_or("confidence", 0.0));

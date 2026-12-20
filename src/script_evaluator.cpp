@@ -1,8 +1,10 @@
 #include "kadoka_othello/script_evaluator.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <unordered_set>
 
 #include "kadoka_othello/native_in_process_evaluator.hpp"
 #include "kadoka_othello/process_launcher.hpp"
@@ -295,6 +298,10 @@ std::vector<ScriptEvaluatorResult> ScriptEvaluator::evaluate_batch(
         } else if (kind == "value" && active) {
             ScriptEvaluatorValue value;
             parser >> value.key >> value.value;
+            // 数値として読めない行（nan・inf を含む）は契約違反として拒否する
+            if (parser.fail()) {
+                throw std::runtime_error("script evaluator returned a malformed value line");
+            }
             current.values.push_back(std::move(value));
         } else if (kind == "diag" && active) {
             std::string pair;
@@ -316,10 +323,61 @@ std::vector<ScriptEvaluatorResult> ScriptEvaluator::evaluate_batch(
     // ScopedTempFile when this function returns.
     input.close();
 
-    if (results.size() != cases.size()) {
-        throw std::runtime_error("script evaluator returned unexpected result count");
-    }
+    validate_script_evaluator_results(
+        script_evaluator_runtime_name(config_.runtime),
+        cases,
+        results);
     return results;
+}
+
+/*
+{
+  "責務": { "validate_script_evaluator_results": "評価器の結果が契約どおりか検査する（process と native in-process で共通）" },
+  "処理": ["結果の数と id 集合が候補と一致するか確かめる", "各 value が有限数か確かめる", "同じ result 内で value key が重複していないか確かめる"],
+  "引数": {
+    "source_name": "エラーメッセージに出す評価器の種別名",
+    "cases": "評価に渡した候補",
+    "results": "評価器が返した結果"
+  },
+  "エラー": "契約違反があれば std::runtime_error を投げる",
+  "副作用": "なし"
+}
+*/
+void validate_script_evaluator_results(
+    const std::string& source_name,
+    const std::vector<ScriptEvaluatorCase>& cases,
+    const std::vector<ScriptEvaluatorResult>& results) {
+    if (results.size() != cases.size()) {
+        throw std::runtime_error(source_name + " returned unexpected result count");
+    }
+
+    // 候補 id と結果 id の集合が一致することを確かめる（順序は問わない）
+    std::vector<std::size_t> expected;
+    std::vector<std::size_t> actual;
+    expected.reserve(cases.size());
+    actual.reserve(results.size());
+    for (const auto& item : cases) expected.push_back(item.id);
+    for (const auto& item : results) actual.push_back(item.id);
+    std::sort(expected.begin(), expected.end());
+    std::sort(actual.begin(), actual.end());
+    if (expected != actual) {
+        throw std::runtime_error(source_name + " returned mismatched result ids");
+    }
+
+    for (const auto& result : results) {
+        std::unordered_set<std::string> keys;
+        keys.reserve(result.values.size());
+        for (const auto& item : result.values) {
+            if (!std::isfinite(item.value)) {
+                throw std::runtime_error(
+                    source_name + " returned a non-finite value for key " + item.key);
+            }
+            if (!keys.insert(item.key).second) {
+                throw std::runtime_error(
+                    source_name + " returned a duplicate value key " + item.key);
+            }
+        }
+    }
 }
 
 ScriptEvaluatorConfig load_script_evaluator_config(
