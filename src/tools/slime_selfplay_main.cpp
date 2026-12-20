@@ -22,6 +22,7 @@
 #include "kadoka_othello/slime_memory.hpp"
 #include "kadoka_othello/slime_recall.hpp"
 #include "kadoka_othello/types.hpp"
+#include "kadoka_othello/board_size.hpp"
 
 namespace {
 
@@ -143,7 +144,7 @@ void play_one_game(
     board.reset();
     const RulesetIdentity rules{};
     Player side = Player::Black;
-    const std::size_t max_plies = board_size * board_size * 2;
+    const std::size_t max_plies = kadoka::othello::square_cell_count(board_size) * 2;
     std::size_t game_plies = 0;
 
     while (true) {

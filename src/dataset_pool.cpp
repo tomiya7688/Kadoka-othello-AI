@@ -9,6 +9,8 @@
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -383,11 +385,31 @@ void validate_recipe_shape(const DatasetRecipe& recipe) {
     }
 }
 
-bool contains_game_id(
-    const std::vector<std::string>& game_ids,
-    const std::string& game_id) {
-    return std::find(game_ids.begin(), game_ids.end(), game_id) !=
-        game_ids.end();
+/*
+{
+  "責務": { "build_game_id_index": "親Datasetのgame_id列から、subset検査用の検索集合を作る" },
+  "処理": [
+    "game_id列の要素をunordered_setへ順に登録する",
+    "要素数ぶんの容量を事前確保して再ハッシュを減らす"
+  ],
+  "引数": { "game_ids": "親Datasetのgame_id列（重複は検証済みである前提）" },
+  "戻り値": { "index": "game_idを指すstring_viewの集合" },
+  "副作用": { "game_ids": "変更しない。戻り値のstring_viewはgame_idsの寿命に依存する" },
+  "補足": [
+    "lookupは平均O(1)になり、subset検査全体は O(child_games + parent_games) になる",
+    "呼び出し側はindexを作ったvectorより長く保持しない"
+  ]
+}
+*/
+std::unordered_set<std::string_view> build_game_id_index(
+    const std::vector<std::string>& game_ids) {
+    // 検索用の集合。要素は親のstringを指すので、コピーは発生しない
+    std::unordered_set<std::string_view> index;
+    index.reserve(game_ids.size());
+    for (const auto& game_id : game_ids) {
+        index.insert(game_id);
+    }
+    return index;
 }
 
 }  // namespace
@@ -438,7 +460,31 @@ const std::vector<DatasetEntry>& DatasetRegistry::entries() const noexcept {
     return entries_;
 }
 
+/*
+{
+  "責務": { "DatasetRegistry::validate": "登録済みEntryの整合性（親の存在・board size・game subset・親チェーンの循環）を検査する" },
+  "処理": [
+    "各Entryの単体検査を行う",
+    "派生Entryの親を探し、board sizeを比較する",
+    "親ごとにgame_id集合を一度だけ作り、子のgame_idをO(1)平均で照合する",
+    "親チェーンを辿って循環と未知の親を検出する"
+  ],
+  "副作用": { "なし": "Registryは変更しない" },
+  "エラー": {
+    "std::invalid_argument": "上記いずれかの検査に失敗した場合。メッセージは検査順で最初の違反を示す"
+  },
+  "補足": [
+    "親ごとの集合は検証1回のローカル変数で、Registryへはキャッシュしない",
+    "子のgame_idは元の順に照合するため、拒否される理由と順序は線形走査版と同じ"
+  ]
+}
+*/
 void DatasetRegistry::validate() const {
+    // 親Datasetのgame_id集合のキャッシュ。キーはentries_内の要素のアドレス
+    std::unordered_map<
+        const DatasetEntry*,
+        std::unordered_set<std::string_view>> parent_game_index;
+
     for (const auto& entry : entries_) {
         validate_entry(entry);
         if (!entry.provenance.parent_dataset) continue;
@@ -454,8 +500,17 @@ void DatasetRegistry::validate() const {
                 "derived dataset board_size does not match parent: " +
                 entry.dataset_id);
         }
+        // 同じ親を持つ子が多くても、親の集合は1回だけ作る
+        auto index_it = parent_game_index.find(parent);
+        if (index_it == parent_game_index.end()) {
+            index_it = parent_game_index
+                .emplace(parent, build_game_id_index(parent->provenance.game_ids))
+                .first;
+        }
+        const auto& parent_games = index_it->second;
+        // 子のgame_idを元の順に照合し、未知のIDは従来どおり最初の1件で拒否する
         for (const auto& game_id : entry.provenance.game_ids) {
-            if (!contains_game_id(parent->provenance.game_ids, game_id)) {
+            if (parent_games.find(game_id) == parent_games.end()) {
                 throw std::invalid_argument(
                     "derived dataset game_id is not present in parent: " +
                     game_id);
@@ -481,6 +536,29 @@ void DatasetRegistry::validate() const {
     }
 }
 
+/*
+{
+  "責務": { "DatasetRegistry::resolve": "Recipeを検証し、game_id重複除去後のsliceをratio合計1の学習mix planへ変換する" },
+  "処理": [
+    "Registryとrecipe形状を検証する",
+    "recipe順にdataset・usage・game_idを検査し、重複除去で残ったsliceだけ集める",
+    "残ったsliceの最大ratioを求める",
+    "各ratioを最大ratioで割ってから合計し、overflowを避ける",
+    "正規化後の各ratioが有限かつ正であることを確認し、0に落ちる場合は拒否する",
+    "正規化後の合計が1であることを最終確認する"
+  ],
+  "引数": { "recipe": "学習に使うDatasetの組み合わせと比率" },
+  "戻り値": { "ResolvedDatasetRecipe": "重複除去後のslice・正規化ratio・unique game数を持つ学習plan" },
+  "エラー": {
+    "std::invalid_argument": "形状が不正、usageが合わない、重複除去後に残るgameが無い、正規化後のratioが0または非有限になる",
+    "std::logic_error": "正規化後の合計が許容誤差を超える（内部不変条件の破れ）"
+  },
+  "補足": [
+    "全sliceが重複除去で消えた場合は拒否する",
+    "最大ratioのsliceは正規化の前後で必ず1になるため、合計は0にならない"
+  ]
+}
+*/
 ResolvedDatasetRecipe DatasetRegistry::resolve(
     const DatasetRecipe& recipe) const {
     validate();
@@ -492,7 +570,8 @@ ResolvedDatasetRecipe DatasetRegistry::resolve(
     resolved.usage = recipe.usage;
 
     std::unordered_set<std::string> seen_games;
-    double retained_ratio_total = 0.0;
+    // 残ったsliceのratioの最大値。合計前に各ratioをこの値で割り、overflowを防ぐ
+    double max_retained_ratio = 0.0;
 
     for (const auto& item : recipe.datasets) {
         const DatasetEntry* entry = find(item.dataset_id);
@@ -516,8 +595,9 @@ ResolvedDatasetRecipe DatasetRegistry::resolve(
                 slice.game_ids.push_back(game_id);
             }
         }
+        // 重複除去で空になったsliceは合計にも含めない
         if (slice.game_ids.empty()) continue;
-        retained_ratio_total += slice.ratio;
+        max_retained_ratio = std::max(max_retained_ratio, slice.ratio);
         resolved.datasets.push_back(std::move(slice));
     }
 
@@ -525,14 +605,70 @@ ResolvedDatasetRecipe DatasetRegistry::resolve(
         throw std::invalid_argument(
             "recipe contains no unique games after deduplication");
     }
+    // validate_recipe_shapeで正の有限値のみ許すため、ここで0以下にはならない
+    if (!std::isfinite(max_retained_ratio) || max_retained_ratio <= 0.0) {
+        throw std::invalid_argument("recipe ratio maximum is invalid");
+    }
 
+    // 最大ratioで割った値は(0, 1]に収まり、合計は有限になる
+    double scaled_total = 0.0;
+    for (const auto& slice : resolved.datasets) {
+        scaled_total += slice.ratio / max_retained_ratio;
+    }
+    if (!std::isfinite(scaled_total) || scaled_total <= 0.0) {
+        throw std::invalid_argument("recipe ratio total is not finite");
+    }
+
+    double normalized_total = 0.0;
     for (auto& slice : resolved.datasets) {
-        slice.ratio /= retained_ratio_total;
+        const double normalized =
+            (slice.ratio / max_retained_ratio) / scaled_total;
+        // 極端な差で0へ潰れる比率は、学習分布を黙って変えないよう拒否する
+        if (!std::isfinite(normalized) || normalized <= 0.0) {
+            throw std::invalid_argument(
+                "recipe ratio cannot be normalized without underflow: " +
+                slice.dataset_id);
+        }
+        slice.ratio = normalized;
+        normalized_total += normalized;
         resolved.unique_game_count += slice.game_ids.size();
+    }
+
+    // 正規化後の合計が1であることを最終確認する（許容誤差 1e-9）
+    if (std::abs(normalized_total - 1.0) > 1e-9) {
+        throw std::logic_error(
+            "normalized recipe ratio total deviates from 1");
     }
     return resolved;
 }
 
+/*
+{
+  "責務": { "derive_dataset": "親Datasetの部分集合から、親を参照する派生Dataset Entryを作る" },
+  "処理": [
+    "derivation_tagが空でないことと、game_idsが重複しない空でない列であることを検査する",
+    "親の集合を1回作り、各game_idが親に含まれるか照合する",
+    "親のprovenanceを継承し、source_type・parent_dataset・created_at・game_idsを設定する",
+    "tagsに派生タグを追加する"
+  ],
+  "引数": {
+    "parent": "派生元の親Dataset Entry",
+    "dataset_id": "新しいID。空なら自動生成する",
+    "derivation_tag": "派生理由を表すタグ（空不可）",
+    "usage": "派生Datasetの用途",
+    "created_at": "派生Datasetの作成時刻",
+    "game_ids": "親のgame_idの部分集合"
+  },
+  "戻り値": { "derived": "作成した派生Dataset Entry" },
+  "エラー": {
+    "std::invalid_argument": "親が不正、derivation_tagが空、game_idsが空・重複・空文字、または親に無いgame_idを含む場合"
+  },
+  "補足": [
+    "照合は O(parent_games + child_games) で、子ごとに親を線形走査しない",
+    "未知のgame_idの拒否理由と判定順は従来の線形走査版と同じ"
+  ]
+}
+*/
 DatasetEntry derive_dataset(
     const DatasetEntry& parent,
     std::string dataset_id,
@@ -545,8 +681,10 @@ DatasetEntry derive_dataset(
         throw std::invalid_argument("derivation_tag must not be empty");
     }
     validate_unique_strings(game_ids, "derived game_ids", true);
+    // 親の集合を1回だけ作り、子の各game_idをO(1)平均で照合する
+    const auto parent_games = build_game_id_index(parent.provenance.game_ids);
     for (const auto& game_id : game_ids) {
-        if (!contains_game_id(parent.provenance.game_ids, game_id)) {
+        if (parent_games.find(game_id) == parent_games.end()) {
             throw std::invalid_argument(
                 "derived dataset game_id is not present in parent: " +
                 game_id);

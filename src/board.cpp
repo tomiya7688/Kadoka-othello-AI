@@ -5,9 +5,24 @@
 
 namespace kadoka::othello {
 
+/*
+{
+  "責務": { "Board": "一辺の長さを持つ正方形の盤面を、初期配置を置いた状態で作る" },
+  "処理": [
+    "一辺が受理できる値か検証する（vector の確保より前）",
+    "検証済みの一辺からマス数を求め、空のマスで確保する",
+    "初期配置を置く"
+  ],
+  "引数": { "size": "盤面の一辺（偶数・4 以上 32 以下）" },
+  "副作用": { "cells_": "マス数ぶんの領域を確保し、空と初期配置で埋める" },
+  "エラー": { "invalid_argument": "一辺が偶数の範囲外、または奇数" }
+}
+*/
 Board::Board(std::size_t size)
-    : size_(size), cells_(size * size, Cell::Empty) {
+    : size_(size) {
+    // 確保前に寸法を検証し、乗算の overflow や巨大な確保を防ぐ
     validate_size(size_);
+    cells_.assign(square_cell_count(size_), Cell::Empty);
     reset();
 }
 
@@ -57,8 +72,9 @@ std::size_t Board::index(Position position) const {
 }
 
 void Board::validate_size(std::size_t size) const {
-    if (size < 4 || size % 2 != 0) {
-        throw std::invalid_argument("board size must be an even number greater than or equal to 4");
+    // 受理条件は board_size.hpp の is_valid_board_size に一本化する
+    if (!is_valid_board_size(size)) {
+        throw std::invalid_argument("board size must be an even number between 4 and 32");
     }
 }
 

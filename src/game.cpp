@@ -189,12 +189,47 @@ void Game::reset() {
     update_finished_state();
 }
 
+/*
+{
+  "責務": { "Game::add_event_listener": "event listenerを登録し、解除に使うIDを返す" },
+  "処理": [
+    "IDを採番する",
+    "callbackを共有所有のentryにして登録順の末尾へ追加する",
+    "現在の通知には含めず、次回以降の通知から呼ばれる"
+  ],
+  "引数": { "listener": "通知を受けるcallback" },
+  "戻り値": { "GameEventListenerId": "登録したlistenerのID" },
+  "副作用": { "listeners_": "登録を1件追加する" },
+  "補足": [
+    "通知中に呼ばれても、進行中の通知の呼び出し対象には加えない",
+    "IDは1から増え、再利用しない"
+  ]
+}
+*/
 GameEventListenerId Game::add_event_listener(GameEventListener listener) {
     const GameEventListenerId id = next_listener_id_++;
-    listeners_.push_back(ListenerEntry{id, std::move(listener)});
+    listeners_.push_back(ListenerEntry{
+        id,
+        std::move(listener),
+    });
     return id;
 }
 
+/*
+{
+  "責務": { "Game::remove_event_listener": "IDで指定したevent listenerの購読を解除する" },
+  "処理": [
+    "一致するIDのentryをlisteners_から取り除く",
+    "通知中であれば、同じ通知で未呼び出しのlistenerは呼ばれなくなる"
+  ],
+  "引数": { "listener_id": "解除するlistenerのID" },
+  "副作用": { "listeners_": "一致するentryを削除する" },
+  "補足": [
+    "未知のIDや解除済みのIDを渡しても何もしない",
+    "callbackの中から呼んでも安全（通知は開始時のsnapshotで走査する）"
+  ]
+}
+*/
 void Game::remove_event_listener(GameEventListenerId listener_id) noexcept {
     listeners_.erase(
         std::remove_if(
@@ -225,19 +260,40 @@ void Game::update_finished_state() {
 
 /*
 {
-  "責務": { "Game::emit_event": "登録された listener へ event を通知する" },
+  "責務": { "Game::emit_event": "購読中のlistenerへイベントを登録順に通知する" },
   "処理": [
-    "状態遷移の完了後に呼ばれ、listener の例外は外へ伝播させない",
-    "例外を捕捉したら ObserverFailure として記録し、残りの listener への通知は続ける"
+    "通知開始時点のlistenerのID・callbackをsnapshotに写す",
+    "snapshotを登録順に走査する",
+    "呼ぶ直前に、そのlistenerがまだ購読中か確認する",
+    "購読中のlistenerを呼び出し、例外は捕捉して ObserverFailure として記録し、残りの listener への通知は続ける"
   ],
   "引数": { "event": "通知する event" },
-  "副作用": "listener が投げた例外を observer_failures_ に追加する",
-  "エラー": "listener の例外は捕捉して記録するため、呼び出し元へは投げない",
-  "補足": "#147: observer の失敗を Core の合法着手・pass・終局の結果と矛盾させない"
+  "副作用": { "observer_failures_": "listener が投げた例外を追加する" },
+  "エラー": { "（listenerの例外）": "捕捉して observer_failures_ に記録する。呼び出し元へは投げない" },
+  "補足": [
+    "#147: observer の失敗を Core の合法着手・pass・終局の結果と矛盾させない",
+    "callbackの中で購読解除しても、走査中のコンテナを触らないため安全",
+    "通知中に解除されたlistenerは、同じ通知では呼ばれない",
+    "通知中に追加されたlistenerは、同じ通知では呼ばれず次回以降の通知から呼ばれる",
+    "同じ通知内の呼び出し順は登録順"
+  ]
 }
 */
 void Game::emit_event(const GameEvent& event) {
-    for (const auto& entry : listeners_) {
+    // 通知開始時点の購読をsnapshotする（通知中の追加・削除で走査が壊れないようにする）
+    const std::vector<ListenerEntry> snapshot = listeners_;
+
+    for (const auto& entry : snapshot) {
+        // 通知中に解除されたlistenerは呼ばない
+        const bool still_subscribed = std::any_of(
+            listeners_.begin(),
+            listeners_.end(),
+            [&entry](const ListenerEntry& current) {
+                return current.id == entry.id;
+            });
+        if (!still_subscribed) continue;
+
+        // snapshotが保持するため、呼び出し中に解除されてもcallbackは生存している
         try {
             entry.listener(event);
         } catch (const std::exception& error) {

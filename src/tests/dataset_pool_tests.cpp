@@ -1,4 +1,5 @@
 #include <cmath>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -160,6 +161,75 @@ void test_provenance_parent_validation() {
     }));
 }
 
+void test_large_subset_validation_is_linear() {
+    // 10万件規模でも子ごとの親線形走査をしないことを、完走時間で確かめる
+    constexpr std::size_t kGameCount = 100000;
+    std::vector<std::string> parent_games;
+    parent_games.reserve(kGameCount);
+    for (std::size_t i = 0; i < kGameCount; ++i) {
+        parent_games.push_back("game-" + std::to_string(i));
+    }
+
+    DatasetRegistry registry;
+    registry.register_dataset(make_entry(
+        "large-raw",
+        DatasetUsage::Training,
+        8,
+        parent_games));
+
+    // 全件を子へ入れても、親の部分集合として受理される
+    DatasetEntry child = make_entry(
+        "large-child",
+        DatasetUsage::Training,
+        8,
+        parent_games);
+    child.provenance.source_type = "derived";
+    child.provenance.parent_dataset = "large-raw";
+    registry.register_dataset(child);
+    registry.validate();
+
+    const DatasetEntry derived = derive_dataset(
+        registry.entries().front(),
+        "large-derived",
+        "large_subset",
+        DatasetUsage::Training,
+        "2026-09-20T03:00:00Z",
+        parent_games);
+    KADOKA_REQUIRE(derived.provenance.game_ids.size() == kGameCount);
+
+    // 末尾に親に無いgame_idを1件混ぜると、従来どおり拒否される
+    DatasetRegistry rejected;
+    rejected.register_dataset(make_entry(
+        "large-raw",
+        DatasetUsage::Training,
+        8,
+        parent_games));
+    DatasetEntry bad_child = make_entry(
+        "large-bad-child",
+        DatasetUsage::Training,
+        8,
+        parent_games);
+    bad_child.provenance.game_ids.back() = "game-unknown";
+    bad_child.provenance.source_type = "derived";
+    bad_child.provenance.parent_dataset = "large-raw";
+    rejected.register_dataset(bad_child);
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        rejected.validate();
+    }));
+
+    std::vector<std::string> bad_ids = parent_games;
+    bad_ids.back() = "game-unknown";
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        static_cast<void>(derive_dataset(
+            registry.entries().front(),
+            "large-bad-derived",
+            "large_subset",
+            DatasetUsage::Training,
+            "2026-09-20T04:00:00Z",
+            bad_ids));
+    }));
+}
+
 void test_recipe_dedup_and_usage_separation() {
     DatasetRegistry registry;
     const DatasetEntry raw = make_entry(
@@ -215,6 +285,112 @@ void test_recipe_dedup_and_usage_separation() {
     KADOKA_REQUIRE(throws_invalid_argument([&] {
         static_cast<void>(registry.resolve(invalid));
     }));
+}
+
+void test_recipe_extreme_ratio_normalization() {
+    DatasetRegistry registry;
+    registry.register_dataset(make_entry(
+        "ext-a",
+        DatasetUsage::Training,
+        8,
+        {"ext-game-a"}));
+    registry.register_dataset(make_entry(
+        "ext-b",
+        DatasetUsage::Training,
+        8,
+        {"ext-game-b"}));
+    registry.register_dataset(make_entry(
+        "ext-c",
+        DatasetUsage::Training,
+        8,
+        {"ext-game-c"}));
+
+    DatasetRecipe recipe;
+    recipe.recipe_id = "recipe-extreme";
+    recipe.model_id = "eval_ml_standard";
+    recipe.usage = DatasetUsage::Training;
+
+    // 合計すると+Infになる大きいfinite ratioでも、正規化は1へ収束する
+    recipe.datasets = {
+        {"ext-a", 1e308},
+        {"ext-b", 1e308},
+        {"ext-c", 1e308},
+    };
+    const ResolvedDatasetRecipe large = registry.resolve(recipe);
+    KADOKA_REQUIRE(large.datasets.size() == 3);
+    double large_total = 0.0;
+    for (const auto& slice : large.datasets) {
+        KADOKA_REQUIRE(std::isfinite(slice.ratio));
+        KADOKA_REQUIRE(slice.ratio > 0.0);
+        KADOKA_REQUIRE(std::abs(slice.ratio - 1.0 / 3.0) < 1e-12);
+        large_total += slice.ratio;
+    }
+    KADOKA_REQUIRE(std::abs(large_total - 1.0) < 1e-9);
+
+    // 差が極端で0へ潰れる比率は、silentに0にせず拒否する
+    recipe.datasets = {
+        {"ext-a", 1e300},
+        {"ext-b", 1e-300},
+    };
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        static_cast<void>(registry.resolve(recipe));
+    }));
+
+    // 差が大きくても0へ潰れない比率は、正で合計1のまま残る
+    recipe.datasets = {
+        {"ext-a", 1.0},
+        {"ext-b", 1e-300},
+    };
+    const ResolvedDatasetRecipe skewed = registry.resolve(recipe);
+    KADOKA_REQUIRE(skewed.datasets.size() == 2);
+    KADOKA_REQUIRE(skewed.datasets[0].ratio > 0.0);
+    KADOKA_REQUIRE(skewed.datasets[1].ratio > 0.0);
+    KADOKA_REQUIRE(
+        std::abs(
+            skewed.datasets[0].ratio + skewed.datasets[1].ratio - 1.0) <
+        1e-9);
+
+    // 重複除去で除外されたsliceの巨大ratioは合計に入らない
+    DatasetRegistry dedup;
+    dedup.register_dataset(make_entry(
+        "dup-raw",
+        DatasetUsage::Training,
+        8,
+        {"dup-game-a", "dup-game-b"}));
+    dedup.register_dataset(derive_dataset(
+        dedup.entries()[0],
+        "dup-derived",
+        "uncertain_positions",
+        DatasetUsage::Training,
+        "2026-09-20T01:00:00Z",
+        {"dup-game-b"}));
+    DatasetRecipe dedup_recipe = recipe;
+    dedup_recipe.datasets = {
+        {"dup-raw", 1e308},
+        {"dup-derived", 1e308},
+    };
+    const ResolvedDatasetRecipe deduped = dedup.resolve(dedup_recipe);
+    KADOKA_REQUIRE(deduped.datasets.size() == 1);
+    KADOKA_REQUIRE(deduped.datasets[0].ratio == 1.0);
+    KADOKA_REQUIRE(deduped.unique_game_count == 2);
+
+    // 不正な値（負・0・NaN・Inf）は拒否する
+    const double invalid_values[] = {
+        -1.0,
+        0.0,
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+    };
+    for (const double value : invalid_values) {
+        DatasetRecipe invalid = recipe;
+        invalid.datasets = {
+            {"ext-a", value},
+            {"ext-b", 1.0},
+        };
+        KADOKA_REQUIRE(throws_invalid_argument([&] {
+            static_cast<void>(registry.resolve(invalid));
+        }));
+    }
 }
 
 void test_recipe_round_trip_and_model_metadata() {
@@ -298,7 +474,9 @@ int main() {
     test_registry_round_trip_and_board_sizes();
     test_derived_dataset();
     test_provenance_parent_validation();
+    test_large_subset_validation_is_linear();
     test_recipe_dedup_and_usage_separation();
+    test_recipe_extreme_ratio_normalization();
     test_recipe_round_trip_and_model_metadata();
     test_entry_json_unknown_optional_field();
     return 0;

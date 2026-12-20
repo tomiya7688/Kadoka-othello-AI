@@ -159,6 +159,8 @@ Registry全体の `validate()` は以下も検査する。
 - parent存在
 - parent/child board size一致
 - child game_idがparent game setのsubset
+  - 検査は親ごとにgame_id集合を1回作り、子のgame_idを O(1) 平均で照合する（子×親の二乗走査はしない）。全体は O(親のgame数 + 子のgame数) で、10万件以上でも線形に終わる。未知のgame_idの拒否理由と判定順は従来どおり。
+  - 集合はvalidate()の1回の呼び出しの中だけで作り、Registryへはキャッシュしない。追加メモリは一時的な `string_view` 集合（親1件分、game_idの文字列コピーなし）。`resolve()` は毎回 `validate()` を呼ぶため、その都度この線形コストが掛かる。
 - parent chain cycleなし
 
 派生Datasetは親artifactを参照するvirtual selectionとして使える。実際に別binary/tensorを生成する処理はDataset conversion層で行う。
@@ -207,6 +209,8 @@ ratioはfiniteかつ0より大きい値。
 `DatasetRegistry::resolve()` はRecipe順に `game_id` をglobal dedupし、1つのresolved training plan内では同じgameを1回だけ残す。
 
 重複除去で空になったsliceは除外し、残ったsliceのratioを再正規化する。
+
+正規化は、残ったratioの最大値で各ratioを割ってから合計する。`1e308` のような大きいfinite ratioが複数あっても合計が+Infにならず、正規化後の各ratioは有限かつ0より大きく、合計は1になる。正規化の結果が0や非有限になる極端な比率（例: `1e300` と `1e-300`）は、学習分布を黙って変えないよう `std::invalid_argument` で拒否する。
 
 これによりprovenanceを失わず、同一対局の意図しない二重学習を防ぐ。
 

@@ -8,6 +8,7 @@
 
 - 6x6 / 8x8 / 10x10を同じ可変盤面実装で扱う。
 - rules、合法手生成、game state、pass、終局判定、Headless実行。
+- CLI の数値引数は `src/kadoka_othello/cli_number.hpp` の厳密 parser で受理する。全文字の10進数字、範囲、overflow、有限の実数だけを通し、`abc`・`12junk`・負の符号なし値・NaN/Inf・予算としての0は引数名つきで拒否する（#53）。
 - canonical Core API `kadoka.core_state.v1` は board + side-to-move + time のみ。
 - native hot pathは同じ意味論のzero-copy `CoreStateView` を使う。legal move listはCore/AI入力fieldではない。
 - `Game` は `MoveAccepted` / `InvalidMove` / `Pass` / `Terminal` eventを発行する。
@@ -48,6 +49,7 @@
 - CMakeでnative in-process sample moduleとrunnable configを生成する。
 - CTestにnative in-process smokeがある。
 - evaluator probeはrepeat実行に対応する。
+- `python_process` / `native_process` / `native_in_process` の同一入力比較benchmarkは実装済み。CTest `kadoka_script_evaluator_runtime_benchmark` と Linux CI の `Script Evaluator runtime benchmark` step で毎回実行し、値をlogへ出す（閾値では判定しない）。Issue #8 の完了時に Linux CI の実測値を記録済み（[設計](script-evaluator-runtime.md#benchmark)）。
 
 ### Character AI
 
@@ -148,7 +150,6 @@
 ## Open / Pending
 
 - production character AIが `native_in_process` Script Evaluator assetを実際に必要とする構成への接続。
-- `python_process` / `native_process` / `native_in_process` の同一入力比較performance measurement。
 - WASM Script Evaluator runtime。
 - Windows developer artifactを正式distributionと呼ぶ前のportable distribution境界定義。
 - false positiveが少ない範囲でのrule checker追加。

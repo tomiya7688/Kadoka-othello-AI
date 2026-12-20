@@ -150,6 +150,16 @@ private:
     std::size_t consecutive_passes_{0};
     std::size_t ply_{0};
     std::vector<Move> history_;
+    /*
+    {
+      "責務": { "ListenerEntry": "購読中のlistenerのIDと呼び出し先を保持する" },
+      "フィールド": {
+        "id": "購読を識別するID（解除に使う）",
+        "listener": "通知時に呼ぶcallback。通知開始時にsnapshotへ複製される"
+      },
+      "処理": ["add_event_listenerで作り、listeners_へ登録順に追加する", "emit_eventでIDとcallbackを通知用のsnapshotへ写す"]
+    }
+    */
     struct ListenerEntry {
         GameEventListenerId id{};
         GameEventListener listener;

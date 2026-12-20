@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "kadoka_othello/ai_creator.hpp"
+#include "kadoka_othello/cli_number.hpp"
 #include "kadoka_othello/conversion.hpp"
 #include "kadoka_othello/package.hpp"
 #include "kadoka_othello/package_import.hpp"
@@ -92,7 +93,8 @@ int command_compare(int argc, char** argv) {
 
 int command_benchmark(int argc, char** argv) {
     if (argc < 4) { print_usage(); return 2; }
-    const std::size_t iterations = static_cast<std::size_t>(std::strtoull(argv[3], nullptr, 10));
+    // 反復回数は厳密に parse する。abc や 0 を黙って受理しない（#53）
+    const std::size_t iterations = cli::parse_size_strict("iterations", argv[3], 1, cli::kSizeMax);
     CreatorPosition position = argc > 4 ? load_creator_position(argv[4]) : make_initial_position(8);
     LoadedAIPackage package = load_manifest_package(argv[2]);
     const auto result = benchmark_creator_ai(package, position, iterations, kDefaultCreatorSeed);

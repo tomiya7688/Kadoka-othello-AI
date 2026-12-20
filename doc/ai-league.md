@@ -41,10 +41,28 @@ League participantはAI表示名だけでは識別しません。v2（#447）で
 
 `LeagueParticipantFingerprints`（同一性の内訳）:
 
-- `package`: package ID / version / interface / entry / model、manifest と model asset の内容。配置場所には依らない
+- `package`: package ID / version / interface / entry / model、manifest と model asset の内容。配置場所には依らない。推論の実行コードも内容で含める（#48、下記「推論の実行コード」）
 - `effective_config`: 既定値を適用した後の宣言（`effective_manifest_identity`。[ai-package.md](ai-package.md) 参照）
 - `league_config`: board size・seed・`config_hash`・RatingPoolKey
 - `participant`: 上の3つと package ID / version から作る。participant ID の末尾に使う
+
+### 推論の実行コード（#48）
+
+`package` の内容には、manifest と model asset に加えて、推論に使う実行コードの内容を含めます。含めるのは次のものです。
+
+- `interface` が `external_process`・`python`・`dynamic_library` の時の `entry` ファイル（entry の内容が変わると ID が変わる）
+- `external_process` と `python` の `executable`。実ファイルならその内容、command 名（PATH 上の名前）なら文字列を含める。インタプリタ本体の内容は対象外
+- `kadoka.script_evaluator.v1` の model asset が参照する `script`・`program`・`library`（設定の `runtime` に応じた参照先）
+
+次のものは含めません。
+
+- `native`（`builtin:` の entry）: 宣言の外に実行コードが無いため、項目を混ぜない。既存の native 参加者の ID は変わらない
+- `network`: entry は外部の参照で、内容を手元で固定できない。immutable な version や digest を config として必須化する案は後続（残件）
+- 推論に関係しないファイル（README など）と、配置場所の文字列
+
+内容は長さ付きで混ぜ、大きなファイルは `hash_file` と同じく streaming で読みます。参照先が読めない時は、fingerprint を作らず例外にします（既存の model asset と同じく fail-closed）。
+
+この変更で、外部・python の参加者は package の fingerprint が変わり、参加者 ID も変わります。既存 registry の扱いは [v2 への移行](#v2-への移行447) と同じで、自動で書き換えず、登録し直します。registry の読み込みでは、再計算した ID と保存された ID を比べるため、実行コードが変わった参加者は不一致として拒否されます（fingerprint mismatch）。
 
 participant IDは次の形です。末尾の16桁は `participant` の fingerprint です。
 
@@ -114,6 +132,20 @@ Registry load時に現在のpackage/configからparticipant fingerprintを再計
 - rating deviation / volatility が正の有限値でない
 - wins + losses + draws が games と一致しない
 - 同じ participant_id の登録が既にある（duplicate）
+
+Rating の値は、境界ごとに有限値であることを確かめます（#32）。`validate_league_rating`（`src/league.cpp`）は rating・deviation（正）・volatility（正）を検査し、次の入口で呼びます。
+
+- `run_league_schedule` の開始時: 初期値の不正は一手も打たずに拒否する
+- `updated_glicko` の結果: 更新後の値が有限であることを確かめ、次の対局へ NaN を渡さない
+- `write_game_log`: Rating が有限でない記録は書かずに拒否する（JSON に `nan` を出さない）
+
+登録後の変更も検査付きの関数だけを通す（#58）。`LeagueRegistry` の内部 `vector` は外へ可変で渡さない:
+
+- `entries()` は `const` 参照のみ。挿入・削除・並べ替えは外からできない
+- `find()` は `const` のみ。既存の参加者を書き換えるための可変な参照は返さない
+- 役割の変更は `set_role(participant_id, role)`。存在しない参加者は拒否する
+- Rating の変更は `set_rating(participant_id, rating)`。登録時と同じ検査（RD・volatility が正の有限値、W/L/D と games の一致）を複製に対して行い、通った時だけ反映する。拒否時は登録簿を変えない
+- 対局結果の反映 `apply_run_result` は `set_rating` を通す
 
 同一性の確認（`src/tests/league_tests.cpp` の `test_identity_registry_validation_and_round_trip`、#192）:
 
@@ -248,6 +280,7 @@ Glicko-2（#195）。公式の手順（glicko.net）で、rating・RD（deviatio
 - 公式 worked example（1500/200/0.06 と3対局）で 1464.06 / 151.52 / 0.05999 に一致する
 - draw・対局の無い期間・1局だけの疎な参加者（RDが大きいまま残る）・200局でのRD減少
 - NaN・Inf・RD/σの非正値・得点の範囲外・τの非正値は例外で拒否する
+- Rating の NaN・Inf・非正 deviation を、検証・登録・JSON・run 開始の入口で拒否する（`test_rating_values_must_be_finite`、#32）
 - `replay_league_ratings` が対局記録だけから、実行結果の rating・RD・σ・対局数を再計算する
 - 盤面（pool）が違う対局は別の Rating の key に入り、混ざらない
 - 時間制御が違う対局は別の Rating の key に入り、混ざらない（`rating_pool_key_text` の `:time-<profile>`、#195）
@@ -562,6 +595,12 @@ v2 は記録の版と参加者 ID の計算を変えます。移行の扱いは�
 - 数値は JSON の double として読むため、2^53 を超える seed は v2 の reader でも正確に戻らない。
 - 既存の v1 ログを一括で変換する CLI は未実装。
 
+## 実行コードの fingerprint への追加の移行（#48）
+
+- `external_process`・`python`・`dynamic_library` の参加者は、entry・executable・script evaluator の参照先の内容が package の fingerprint に入るため、参加者 ID が変わる。既存の registry は上の v2 と同じく読み込みで拒否されるので、同じ manifest・seed・config_hash で登録し直す。
+- `native`（builtin）と model asset だけの参加者は、項目を追加しないため ID が変わらない。
+- 既存の registry を自動で書き換える処理は持たない（決定）。
+
 ## API
 
 - `run_round_robin_league()`: 旧互換wrapper
@@ -670,3 +709,13 @@ Game Record
 - 開始手順を使う時は `opening_set` に集合の fingerprint を入れる必要があります（`none` のままだと拒否します）。記録の `opening_set_fingerprint` で、どの集合で打ったかを照合できます。
 - 10x10 の 4 family の suite（`kadoka_regression_10x10`）は、この仕組みで開始局面 64 × 色の入れ替え × seed 集合を打ち、Glicko・勝敗・信頼区間・latency・失敗率を `kadoka.10x10_regression.v1` の artifact に残します。詳細は [10x10 の 4 family regression suite](regression-10x10.md) を参照してください。
 - League の参加者の同一性は model.json を共通のモデル記述（`model_id`・`model_kind`・`engine`）として読みます。Simple Learning の model.json にも `model_kind` と `engine` を足しました（重みは変えていません）。
+
+## 昇格プロファイルの閾値検証（#59）
+
+- `PromotionProfile` の任意の閾値（`min_rating_delta` など optional な値）は、設定されている場合に値域を検証します。NaN・Infは比較がすべて偽になり昇格条件を素通りさせるため、必ず拒否します。
+- 検証は `ChampionRegistry::register_profile`・`decide_promotion`・`evaluate_candidate_generation` から行い、評価を始める前に不正なプロファイルを拒否します。
+- 値域は次のとおりです。
+  - 符号に制約のない差分（`min_rating_delta`・`min_average_disc_difference`）: 有限値のみ。
+  - 時間・速度（`max_average_think_us`・`min_nodes_per_second`・`min_simulations_per_second`）: 有限かつ 0 以上。
+  - 率・精度・スコア（`min_opening_out_score`・`min_difficult_midgame_score`・`min_exact_endgame_accuracy`・`max_major_blunder_rate`）: 有限かつ 0〜1。
+- 未設定の閾値は判定に使われないため検証しません。境界値（0 と 1）は受理します。

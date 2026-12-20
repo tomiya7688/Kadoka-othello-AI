@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "kadoka_othello/cli_number.hpp"
 #include "kadoka_othello/headless.hpp"
 #include "kadoka_othello/package.hpp"
 #include "kadoka_othello/package_loader.hpp"
@@ -40,15 +41,14 @@ int main(int argc, char** argv) {
 
     try {
         HeadlessConfig config;
-        config.games = static_cast<std::size_t>(std::strtoull(argv[1], nullptr, 10));
-        config.board_size = static_cast<std::size_t>(std::strtoull(argv[2], nullptr, 10));
-        config.seed = argc == 6 ? std::strtoull(argv[5], nullptr, 10) : 12345;
+        // 数値引数は厳密に parse する。abc・12junk・負数は 0 や巨大値へ化けさせず拒否する（#53）
+        config.games = cli::parse_size_strict("games", argv[1], 1, cli::kSizeMax);
+        config.board_size = cli::parse_size_strict("board-size", argv[2], 1, cli::kSizeMax);
+        config.seed = argc == 6
+            ? cli::parse_unsigned_strict("seed", argv[5], 0, cli::kUnsignedMax)
+            : 12345;
         config.write_json_lines = false;
         config.collect_metrics = true;
-
-        if (config.games == 0) {
-            throw std::invalid_argument("games must be greater than zero");
-        }
 
         LoadedAIPackage black_package = load_ai_package(load_ai_manifest(argv[3]));
         LoadedAIPackage white_package = load_ai_package(load_ai_manifest(argv[4]));

@@ -70,6 +70,12 @@ end
 
 numeric output channel名はmodel側で追加できる。`score` はconvention。
 
+結果の契約（process・native in-process で共通。違反は評価の失敗として拒否する、#52）:
+
+- 各 `value` は有限数。`nan`・`inf` は拒否する。
+- 同じ result 内で value key は重複させない。
+- EvaluatorAI は候補ごとに `score` をちょうど1つ要求する。欠落・重複は拒否する。
+
 Sage Merry Slimeのようなmodelでは、memory/path handlingをnative engineに残し、package-owned evaluatorへfeatureを渡してscore/confidence/forget modifier等を返す構成が可能。
 
 ## Runtime API

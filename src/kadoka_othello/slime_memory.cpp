@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/board_size.hpp"
 
 namespace kadoka::othello::slime {
 namespace {
@@ -136,7 +137,7 @@ Player parse_player_letter(std::string_view text) {
 }
 */
 void validate_board_text(const std::string& board, std::size_t board_size) {
-    if (board.size() != board_size * board_size) {
+    if (board.size() != square_cell_count(board_size)) {
         throw std::invalid_argument("slime memory: 盤面の文字数が寸法と合わない");
     }
     for (const char c : board) {

@@ -212,6 +212,13 @@ LoadedAIPackage
 - 対局の文脈へ盤面・規則・時間の capability を入れる。
 - Slime・Tree の永続成果物の更新は、対局の後の段階へ分ける（別 Issue の範囲）。
 
+## 外部プロセスの起動（#27）
+
+旧 one-shot 外部 AI（`transport` が無い従来の package）も、要求・応答ファイルのパスを含めて、実行ファイルと引数の配列を `run_process_and_wait` へ渡して起動します。
+shell の文字列連結と `std::system()` は使いません。
+`executable` が空なら `python`（script の時）または `entry` 自体を起動します。
+子プロセスの終了コードが 0 以外なら失敗として扱います。
+
 ## Model files
 
 `model.json` はOthello model root descriptor。

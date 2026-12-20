@@ -94,7 +94,7 @@ Headless は判断結果で手を適用する。Move は手を指し、Pass は�
 
 外部AIの応答の内容が規約に合わない場合（手・候補・診断の書式が不正、要求番号の不一致、未知の記録、手の無い応答など）は `ExternalAIProtocolError` を送出する。persistent の外部AIはこれを安定したコード `invalid_response` の Error として返す。応答1行は読み切っているため、同じ子プロセスとの以後のやり取りは続けられる。通信の失敗（パイプの切断・プロセスの終了）は従来どおり例外のままである。
 
-標準の計測値（`nodes`・`simulations`・`depth`・`search_effort`）は、数として完全に読めた時だけ受理する。符号・空白・接頭辞・nan・inf は拒否する（#450）。`search_effort` は負の値も拒否する。未知の診断は、key と value をそのまま保持する。
+標準の計測値（`nodes`・`simulations`・`depth`・`search_effort`）は、数として完全に読めた時だけ受理する。符号・空白・接頭辞・nan・inf は拒否する（#450）。`nodes`・`simulations`・`depth` は符号なし10進整数で、範囲（64bit・`depth` は size_t）を超える値も拒否する。`search_effort` は有限かつ 0 以上の数で、負の値を拒否する。先頭の空白も拒否する（#54）。不正な値のエラーは `key=value` の形で key と value を含み、どの計測値も変更しない。未知の診断は、key と value をそのまま保持する。
 
 ### 計測値の単位と移行（#451）
 

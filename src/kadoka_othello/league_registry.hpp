@@ -34,22 +34,56 @@ struct LeagueRegistryEntry {
     std::string checkpoint_id;
 };
 
+/*
+{
+  "責務": { "LeagueRegistry": "League の参加者の登録簿。登録・役割・Rating の変更を検査付きの関数に限り、内部の vector を外へ可変で渡さない（#58）" },
+  "フィールド": {
+    "entries_": "登録順の参加者の一覧。外からは読み取り専用の参照だけで見せる"
+  },
+  "処理": [
+    "登録は register_entry で検査してから追加する",
+    "役割と Rating の変更は set_role・set_rating で検査し、検査が通った時だけ反映する",
+    "対局結果の反映は apply_run_result が set_rating を通して行う"
+  ],
+  "補足": [
+    "entries() は const 参照のみ。挿入・削除・並べ替えは外からできない",
+    "find は const のみ。既存の参加者を書き換える経路は set_role・set_rating に限る"
+  ]
+}
+*/
 class LeagueRegistry {
 public:
     void register_entry(LeagueRegistryEntry entry);
 
     [[nodiscard]] const LeagueRegistryEntry* find(
         const std::string& participant_id) const noexcept;
-    [[nodiscard]] LeagueRegistryEntry* find(
-        const std::string& participant_id) noexcept;
 
     [[nodiscard]] const std::vector<LeagueRegistryEntry>& entries()
         const noexcept;
-    [[nodiscard]] std::vector<LeagueRegistryEntry>& entries() noexcept;
+
+    void set_role(const std::string& participant_id,
+                  LeagueParticipantRole role);
+    void set_rating(const std::string& participant_id,
+                    const LeagueRating& rating);
 
     void apply_run_result(const LeagueRunResult& result);
 
 private:
+    /*
+    {
+      "責務": { "find_entry": "内部の登録簿から参加者を探し、変更可能な参照を返す。外へは出さない（#58）" },
+      "処理": [
+        "participant_id が一致する最初のエントリを線形に探す",
+        "見つからなければ nullptr を返す"
+      ],
+      "引数": { "participant_id": "探す参加者 ID" },
+      "戻り値": "見つかったエントリへの参照。無ければ nullptr",
+      "副作用": { "entries_": "返した参照を通してのみ変更されうる。呼び出し元は本クラスのメンバ関数に限る" }
+    }
+    */
+    [[nodiscard]] LeagueRegistryEntry* find_entry(
+        const std::string& participant_id) noexcept;
+
     std::vector<LeagueRegistryEntry> entries_;
 };
 

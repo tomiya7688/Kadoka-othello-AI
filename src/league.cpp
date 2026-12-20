@@ -19,6 +19,7 @@
 #include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/model_descriptor.hpp"
 #include "kadoka_othello/package_loader.hpp"
+#include "kadoka_othello/script_evaluator.hpp"
 
 namespace kadoka::othello {
 namespace {
@@ -80,10 +81,66 @@ void append_field(std::string& out, std::string_view value) {
 
 /*
 {
+  "責務": { "hash_runtime_artifact": "推論に使う実行コード（entry・executable・script evaluator の参照先）の内容を hash に混ぜる（#48）" },
+  "処理": [
+    "ラベルとファイルの大きさを先に混ぜ、別の並びと衝突しないようにする",
+    "ファイルの内容は hash_file と同じ読み方で、streaming に混ぜる"
+  ],
+  "引数": {
+    "hash": "更新中の FNV-1a の値",
+    "label": "どの実行コードかを表すラベル（例: runtime.entry）",
+    "path": "内容を混ぜるファイルのパス（絶対パス）"
+  },
+  "エラー": { "runtime_error": "ファイルの大きさを取れない時、または読めない時" },
+  "補足": ["配置場所の文字列は混ぜない。同じ内容なら場所が変わっても同じ値になる"]
+}
+*/
+void hash_runtime_artifact(
+    std::uint64_t& hash,
+    std::string_view label,
+    const std::filesystem::path& path) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const std::uintmax_t size = fs::file_size(path, error);
+    if (error) {
+        throw std::runtime_error("failed to read league runtime artifact: " + path.string());
+    }
+    hash_text(hash, label);
+    hash_text(hash, std::to_string(size));
+    hash_file(hash, path);
+}
+
+/*
+{
+  "責務": { "resolve_runtime_path": "manifest 上の実行コードの参照を、manifest の置かれたフォルダ基準の絶対パスにする（#48）" },
+  "処理": ["相対パスなら source_directory と連結する。絶対パスはそのまま返す"],
+  "引数": {
+    "manifest": "読み込み済みの宣言（source_directory を使う）",
+    "reference": "manifest 上の参照（entry・executable など）"
+  },
+  "戻り値": { "path": "解決したパス" }
+}
+*/
+std::filesystem::path resolve_runtime_path(
+    const AIPackageManifest& manifest,
+    const std::string& reference) {
+    std::filesystem::path path(reference);
+    if (path.is_relative()) {
+        path = std::filesystem::path(manifest.source_directory) / path;
+    }
+    return path;
+}
+
+/*
+{
   "責務": { "package_content_fingerprint": "manifest・model・model asset の内容から package の fingerprint を作る（#447）" },
   "処理": [
     "宣言の id・版・interface・entry・model と、manifest ファイルの内容を読む",
     "model descriptor の asset の id・種類・必須・内容を読む",
+    "external_process・python・dynamic_library の entry の内容を読む（#48）",
+    "executable が実ファイルなら内容を、command 名なら文字列を読む（#48）",
+    "script evaluator asset が参照する script・program・library の内容を読む（#48）",
+    "native（builtin）は実行コードが宣言の外に無いので、追加の項目を混ぜない（既存の ID を保つ）",
     "配置場所（絶対パス）と、リーグ側の設定（seed・盤面・config_hash）は含めない"
   ],
   "引数": {
@@ -124,6 +181,35 @@ std::string package_content_fingerprint(
             if (!asset_path.empty()) {
                 hash_file(hash, asset_path);
             }
+
+            // script evaluator の設定が参照する実行コード（script・program・library）も内容で固定する（#48）
+            if (asset.type == "kadoka.script_evaluator.v1" && !asset_path.empty()) {
+                const ScriptEvaluatorConfig evaluator = load_script_evaluator_config(asset_path);
+                if (!evaluator.entry_path.empty()) {
+                    hash_runtime_artifact(
+                        hash, "runtime.evaluator_entry", fs::path(evaluator.entry_path));
+                }
+            }
+        }
+    }
+
+    // 推論の実行コードの内容（#48）。native（builtin）は宣言の外に実行コードが無いので混ぜない
+    if (manifest.interface_type != AIPackageInterface::Native &&
+        manifest.interface_type != AIPackageInterface::Network &&
+        !manifest.entry.empty()) {
+        hash_runtime_artifact(
+            hash, "runtime.entry", resolve_runtime_path(manifest, manifest.entry));
+    }
+    // executable は実ファイルなら内容を、command 名（PATH 上の名前）なら文字列を混ぜる。インタプリタ本体の内容は対象外
+    if (!manifest.executable.empty() &&
+        (manifest.interface_type == AIPackageInterface::ExternalProcess ||
+         manifest.interface_type == AIPackageInterface::Python)) {
+        const fs::path executable = resolve_runtime_path(manifest, manifest.executable);
+        if (fs::is_regular_file(executable)) {
+            hash_runtime_artifact(hash, "runtime.executable", executable);
+        } else {
+            hash_text(hash, "runtime.executable_name");
+            hash_text(hash, manifest.executable);
         }
     }
 
@@ -292,6 +378,8 @@ LeagueRating updated_glicko(
     if (score > 0.5) ++updated.wins;
     else if (score < 0.5) ++updated.losses;
     else ++updated.draws;
+    // 更新後の値が有限であることを境界で確かめ、NaN を次の対局へ渡さない（#32）
+    validate_league_rating(updated);
     return updated;
 }
 
@@ -365,10 +453,23 @@ void write_side_ai_metrics(
     "record": "書く対局の記録"
   },
   "副作用": "output に1行を追加する",
+  "戻り値": [],
+  "エラー": { "std::invalid_argument": "Rating か deviation が有限でない時。何も書かずに投げる（#32）" },
   "補足": ["v1 の読み手は、未知の項目を無視すれば従来どおり読める"]
 }
 */
 void write_game_log(std::ostream& output, const LeagueGameRecord& record) {
+    // 無効な Rating を JSON へ書くと読めない値になるため、書く前に拒否する（#32）
+    if (!std::isfinite(record.black_rating_before) ||
+        !std::isfinite(record.white_rating_before) ||
+        !std::isfinite(record.black_rating_after) ||
+        !std::isfinite(record.white_rating_after) ||
+        !std::isfinite(record.black_deviation_before) ||
+        !std::isfinite(record.white_deviation_before) ||
+        !std::isfinite(record.black_deviation_after) ||
+        !std::isfinite(record.white_deviation_after)) {
+        throw std::invalid_argument("league game record rating must be finite");
+    }
     output << "{\"format\":\"kadoka.league_game.v2\""
            << ",\"game_id\":\"" << escape_json(record.game_id) << "\""
            << ",\"reproducibility_key\":\""
@@ -720,6 +821,34 @@ LeagueParticipant load_league_participant(LeagueParticipantConfig config) {
     return participant;
 }
 
+/*
+{
+  "責務": { "validate_league_rating": "1参加者の LeagueRating が Glicko-2 の入力として有効かを確かめる" },
+  "処理": [
+    "rating と deviation が有限値であることを確かめる",
+    "deviation が正であることを確かめる",
+    "volatility が有限かつ正であることを確かめる"
+  ],
+  "引数": { "rating": "確かめる値" },
+  "戻り値": [],
+  "エラー": { "std::invalid_argument": "rating・deviation・volatility のいずれかが有限でない、または条件を外れる時" },
+  "補足": ["NaN や無限大は比較・更新・JSON 出力へ伝播するため、境界で必ず拒否する（#32）"]
+}
+*/
+void validate_league_rating(const LeagueRating& rating) {
+    if (!std::isfinite(rating.rating)) {
+        throw std::invalid_argument("league rating must be finite");
+    }
+    if (!std::isfinite(rating.deviation) || rating.deviation <= 0.0) {
+        throw std::invalid_argument(
+            "league rating deviation must be positive and finite");
+    }
+    if (!std::isfinite(rating.volatility) || rating.volatility <= 0.0) {
+        throw std::invalid_argument(
+            "league rating volatility must be positive and finite");
+    }
+}
+
 LeagueRunResult run_league_schedule(
     const std::vector<LeagueParticipant>& participants,
     const std::vector<LeagueRating>& initial_ratings,
@@ -733,6 +862,10 @@ LeagueRunResult run_league_schedule(
     if (initial_ratings.size() != participants.size()) {
         throw std::invalid_argument(
             "initial rating count must match participant count");
+    }
+    // 初期値の NaN・無限大は一手も打つ前に拒否する（#32）
+    for (const LeagueRating& initial : initial_ratings) {
+        validate_league_rating(initial);
     }
     if (pairings.empty()) {
         throw std::invalid_argument(

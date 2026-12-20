@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "kadoka_othello/cli_number.hpp"
 #include "kadoka_othello/confidence.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/relabel.hpp"
@@ -243,16 +244,17 @@ RelabelEngineSpec parse_engine_spec(
     RelabelEngineSpec spec;
     spec.manifest_path = parts[0];
     if (parts.size() >= 2 && !parts[1].empty()) {
-        spec.rating = std::strtod(
-            parts[1].c_str(), nullptr);
+        // rating は有限の実数に限る。NaN・無限大は選択を不定にするため拒否する（#53）
+        spec.rating = cli::parse_finite_double_strict(
+            "engine rating", parts[1].c_str(), -1000000.0, 1000000.0);
     }
     if (parts.size() >= 3 && !parts[2].empty()) {
-        spec.rating_deviation = std::strtod(
-            parts[2].c_str(), nullptr);
+        spec.rating_deviation = cli::parse_finite_double_strict(
+            "engine rating deviation", parts[2].c_str(), 0.0, 1000000.0);
     }
     if (parts.size() >= 4 && !parts[3].empty()) {
-        spec.seed = std::strtoull(
-            parts[3].c_str(), nullptr, 10);
+        spec.seed = cli::parse_unsigned_strict(
+            "engine seed", parts[3].c_str(), 0, cli::kUnsignedMax);
     }
     if (parts.size() >= 5) {
         spec.search_config = parts[4];
@@ -311,18 +313,19 @@ RelabelTeacherPlanPolicy parse_teacher_plan_option(
         }
         const std::string key = parts[i].substr(0, equal);
         const std::string number = parts[i].substr(equal + 1);
-        if (number.find_first_not_of("0123456789") != std::string::npos) {
-            throw std::invalid_argument("--teacher-plan= value must be a non-negative integer: " + parts[i]);
-        }
-        const std::uint64_t parsed = std::strtoull(number.c_str(), nullptr, 10);
+        // 数値は厳密に parse する。0 は予算として無効なので、件数の negatives 以外は 1 以上に限る（#53）
         if (key == "negatives") {
-            policy.negative_count = static_cast<std::size_t>(parsed);
+            policy.negative_count = cli::parse_size_strict(
+                "--teacher-plan= negatives", number.c_str(), 0, cli::kSizeMax);
         } else if (key == "nodes-per-call") {
-            policy.nodes_per_engine_call = parsed;
+            policy.nodes_per_engine_call = cli::parse_unsigned_strict(
+                "--teacher-plan= nodes-per-call", number.c_str(), 1, cli::kUnsignedMax);
         } else if (key == "elapsed-ms-per-call") {
-            policy.elapsed_ms_per_engine_call = parsed;
+            policy.elapsed_ms_per_engine_call = cli::parse_unsigned_strict(
+                "--teacher-plan= elapsed-ms-per-call", number.c_str(), 1, cli::kUnsignedMax);
         } else if (key == "exact-nodes") {
-            policy.exact_nodes_estimate = parsed;
+            policy.exact_nodes_estimate = cli::parse_unsigned_strict(
+                "--teacher-plan= exact-nodes", number.c_str(), 1, cli::kUnsignedMax);
         } else {
             throw std::invalid_argument("unknown --teacher-plan= option: " + key);
         }
@@ -583,21 +586,16 @@ int main(int argc, char** argv) {
                 ? std::string{}
                 : std::string(argv[5]);
 
+        // 予算の数値は厳密に parse する。0 や負数・文字混じりは予算として無効なので拒否する（#53）
         RelabelBudget budget;
-        budget.max_positions =
-            static_cast<std::size_t>(
-                std::strtoull(
-                    argv[6], nullptr, 10));
-        budget.max_engine_calls =
-            static_cast<std::size_t>(
-                std::strtoull(
-                    argv[7], nullptr, 10));
-        budget.max_exact_nodes =
-            std::strtoull(
-                argv[8], nullptr, 10);
-        budget.max_elapsed_ms =
-            std::strtoull(
-                argv[9], nullptr, 10);
+        budget.max_positions = cli::parse_size_strict(
+            "max-positions", argv[6], 1, cli::kSizeMax);
+        budget.max_engine_calls = cli::parse_size_strict(
+            "max-engine-calls", argv[7], 1, cli::kSizeMax);
+        budget.max_exact_nodes = cli::parse_unsigned_strict(
+            "max-exact-nodes", argv[8], 1, cli::kUnsignedMax);
+        budget.max_elapsed_ms = cli::parse_unsigned_strict(
+            "max-elapsed-ms", argv[9], 1, cli::kUnsignedMax);
         const std::string candidate_mode =
             argv[10];
         if (candidate_mode == "all") {
@@ -613,15 +611,12 @@ int main(int argc, char** argv) {
             throw std::invalid_argument(
                 "candidate mode must be all, top-k or coverage");
         }
-        budget.top_k =
-            static_cast<std::size_t>(
-                std::strtoull(
-                    argv[11], nullptr, 10));
+        budget.top_k = cli::parse_size_strict(
+            "top-k", argv[11], 1, cli::kSizeMax);
         // coverage では <top-k> の引数を1局面あたりの候補上限（max_candidates）として使う
         budget.coverage_budget.max_candidates = budget.top_k;
-        const std::uint64_t sampler_seed =
-            std::strtoull(
-                argv[12], nullptr, 10);
+        const std::uint64_t sampler_seed = cli::parse_unsigned_strict(
+            "sampler-seed", argv[12], 0, cli::kUnsignedMax);
 
         std::vector<RelabelEngineSpec> engines;
         std::string checkpoint_path;

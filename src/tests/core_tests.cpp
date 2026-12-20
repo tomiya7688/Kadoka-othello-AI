@@ -1,4 +1,6 @@
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -6,6 +8,8 @@
 #include <vector>
 
 #include "kadoka_othello/ai.hpp"
+#include "kadoka_othello/board.hpp"
+#include "kadoka_othello/board_size.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/headless.hpp"
@@ -244,6 +248,24 @@ public:
 };
 
 // 再試行の上限を超えた時、投了扱いで対局を終えて次へ進み、例外で止めないことを確認する（#443）
+/*
+{
+  "責務": { "test_standard_metric_parsing_is_strict": "標準AI metricの値域（符号なし整数・有限な非負の努力量）を検査し、不正値を拒否することを確認する（#450, #54）" },
+  "処理": [
+    "正しい値を受理して反映する",
+    "不正な符号なし整数・有限でない努力量・負の努力量を拒否し、値を変更しないことを確認する",
+    "エラーに key と value が含まれることを確認する",
+    "上限ちょうどの符号なし整数を受理することを確認する"
+  ],
+  "引数": {},
+  "戻り値": [],
+  "副作用": {},
+  "エラー": {},
+  "補足": [
+    "再試行の上限を超えた時、投了扱いで対局を終えて次へ進み、例外で止めないことは別のテストで確認する（#443）"
+  ]
+}
+*/
 // 標準の計測値は、数として完全に読めた時だけ受理することを確認する（#450）
 void test_standard_metric_parsing_is_strict() {
     AIOutput output;
@@ -252,7 +274,8 @@ void test_standard_metric_parsing_is_strict() {
     apply_standard_ai_metric(output, "search_effort", "1.5");
     KADOKA_REQUIRE(output.metrics.search_effort.has_value());
 
-    const char* bad_u64[] = {"-1", "+1", " 1", "12abc", "", "99999999999999999999999"};
+    // 符号なし整数の不正値（負数・接頭辞・空白・overflow）はすべて拒否し、値を変更しない
+    const char* bad_u64[] = {"-1", "+1", " 1", "12abc", "", "99999999999999999999999", "18446744073709551616"};
     for (const char* value : bad_u64) {
         AIOutput rejected;
         bool threw = false;
@@ -262,9 +285,11 @@ void test_standard_metric_parsing_is_strict() {
             threw = true;
         }
         KADOKA_REQUIRE(threw);
+        KADOKA_REQUIRE(!rejected.metrics.nodes.has_value());
     }
 
-    const char* bad_double[] = {"nan", "inf", "1.5x", "", "-1"};
+    // 有限でない値（nan・±inf）と負の努力量はすべて拒否する
+    const char* bad_double[] = {"nan", "inf", "-inf", "1.5x", "", "-1", " 1.5", "1e400"};
     for (const char* value : bad_double) {
         AIOutput rejected;
         bool threw = false;
@@ -274,7 +299,23 @@ void test_standard_metric_parsing_is_strict() {
             threw = true;
         }
         KADOKA_REQUIRE(threw);
+        KADOKA_REQUIRE(!rejected.metrics.search_effort.has_value());
     }
+
+    // エラーには key と value を含め、どの値が悪いかを追えるようにする
+    try {
+        AIOutput rejected;
+        apply_standard_ai_metric(rejected, "nodes", "-1");
+        KADOKA_REQUIRE(false);
+    } catch (const std::invalid_argument& error) {
+        const std::string message = error.what();
+        KADOKA_REQUIRE(message.find("nodes=-1") != std::string::npos);
+    }
+
+    // 上限ちょうどの符号なし整数は受理する（既存の値は互換のまま）
+    AIOutput max_output;
+    apply_standard_ai_metric(max_output, "nodes", "18446744073709551615");
+    KADOKA_REQUIRE(max_output.metrics.nodes == std::optional<std::uint64_t>(18446744073709551615ULL));
 }
 
 void test_headless_forfeit_policy() {
@@ -438,6 +479,91 @@ void test_headless_ai_failures_are_not_retried() {
     KADOKA_REQUIRE(retried.invalid_attempt_histogram[1] == 1);
 }
 
+// fn を呼んだ時に std::invalid_argument が投げられるかを返す
+template <typename Fn>
+bool throws_invalid_argument(Fn fn) {
+    try {
+        fn();
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+/*
+{
+  "責務": { "test_board_size_contract": "盤面の一辺の受理範囲と、Board・core state・BoardState の寸法の契約を確かめる" },
+  "処理": [
+    "受理範囲の境界（4・32 は受理、3・34・巨大な偶数は拒否）を確かめる",
+    "マス数の求め方が正常サイズで正しく、overflow する値は例外か最大値になることを確かめる",
+    "Board の生成が範囲外の寸法を確保前に拒否することを確かめる",
+    "core state と BoardState の JSON で、範囲外の board_size を読み込み・書き出しの両方で拒否することを確かめる"
+  ],
+  "補足": [
+    "巨大な偶数（2^32+6、2^64-2）は size_t の乗算で overflow しうる値として使う"
+  ]
+}
+*/
+void test_board_size_contract() {
+    // 受理範囲の境界
+    for (const std::uint64_t size : {4U, 6U, 8U, 10U, 32U}) {
+        KADOKA_REQUIRE(is_valid_board_size(size));
+    }
+    for (const std::uint64_t size : {0U, 2U, 3U, 5U, 33U, 34U}) {
+        KADOKA_REQUIRE(!is_valid_board_size(size));
+    }
+    // 巨大な偶数は乗算の前に拒否する
+    KADOKA_REQUIRE(!is_valid_board_size(4294967302ULL));
+    KADOKA_REQUIRE(!is_valid_board_size(18446744073709551614ULL));
+
+    // マス数
+    KADOKA_REQUIRE(square_cell_count(8) == 64);
+    KADOKA_REQUIRE(square_cell_count(32) == 1024);
+    KADOKA_REQUIRE(throws_invalid_argument([] { static_cast<void>(square_cell_count(34)); }));
+    KADOKA_REQUIRE(throws_invalid_argument([] {
+        static_cast<void>(square_cell_count(static_cast<std::size_t>(4294967302ULL)));
+    }));
+    KADOKA_REQUIRE(saturating_square_cell_count(0) == 0);
+    KADOKA_REQUIRE(saturating_square_cell_count(10) == 100);
+    KADOKA_REQUIRE(saturating_square_cell_count(std::numeric_limits<std::size_t>::max()) ==
+                   std::numeric_limits<std::size_t>::max());
+
+    // Board は範囲外の寸法を確保前に拒否する
+    KADOKA_REQUIRE(Board(4).size() == 4);
+    KADOKA_REQUIRE(Board(32).size() == 32);
+    KADOKA_REQUIRE(throws_invalid_argument([] { const Board board(33); static_cast<void>(board); }));
+    KADOKA_REQUIRE(throws_invalid_argument([] {
+        const Board board(static_cast<std::size_t>(4294967302ULL));
+        static_cast<void>(board);
+    }));
+
+    // core state の読み込み・書き出し
+    Game game(6);
+    CoreTimeState time;
+    const std::string core_json = core_state_to_json(CoreStateView{&game.board(), game.current_player(), time});
+    const std::string core_needle = "\"board_size\":6";
+    KADOKA_REQUIRE(core_json.find(core_needle) != std::string::npos);
+    std::string core_huge = core_json;
+    core_huge.replace(core_huge.find(core_needle), core_needle.size(), "\"board_size\":4294967302");
+    KADOKA_REQUIRE(throws_invalid_argument([&] { static_cast<void>(parse_core_state_json(core_huge)); }));
+    std::string core_max = core_json;
+    core_max.replace(core_max.find(core_needle), core_needle.size(), "\"board_size\":18446744073709551614");
+    KADOKA_REQUIRE(throws_invalid_argument([&] { static_cast<void>(parse_core_state_json(core_max)); }));
+
+    // BoardState の読み込み・書き出し
+    GameRecordRecorder recorder(game);
+    const BoardStateRecord record = recorder.record().board_states.front();
+    const std::string record_json = board_state_record_to_json(record);
+    const std::string record_needle = "\"board_size\":6";
+    KADOKA_REQUIRE(record_json.find(record_needle) != std::string::npos);
+    std::string record_huge = record_json;
+    record_huge.replace(record_huge.find(record_needle), record_needle.size(), "\"board_size\":4294967302");
+    KADOKA_REQUIRE(throws_invalid_argument([&] { static_cast<void>(parse_board_state_record_json(record_huge)); }));
+    BoardStateRecord odd_record = record;
+    odd_record.state.board_size = 7;
+    KADOKA_REQUIRE(throws_invalid_argument([&] { static_cast<void>(board_state_record_to_json(odd_record)); }));
+}
+
 void test_headless_search_metrics() {
     HeadlessConfig config;
     config.board_size = 6;
@@ -466,6 +592,156 @@ void test_headless_search_metrics() {
         static_cast<double>(summary.ai_calls) * 2.5);
 }
 
+
+/*
+{
+  "責務": {
+    "test_listener_can_unsubscribe_itself_during_dispatch": "通知中に自分自身を解除しても安全で、解除後は呼ばれないことを確認する"
+  },
+  "処理": [
+    "listener が1回目の通知中に自分を解除する",
+    "別 listener は両方の通知で呼ばれる",
+    "解除後の通知では解除した listener が呼ばれない"
+  ],
+  "副作用": {
+    "テスト内で作った Game だけを使う": "なし"
+  }
+}
+*/
+void test_listener_can_unsubscribe_itself_during_dispatch() {
+    Game game(8);
+    std::size_t self_calls = 0;
+    std::size_t other_calls = 0;
+    GameEventListenerId self_id = 0;
+
+    self_id = game.add_event_listener([&](const GameEvent&) {
+        ++self_calls;
+        game.remove_event_listener(self_id);
+    });
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) { ++other_calls; }));
+
+    KADOKA_REQUIRE(game.play(game.legal_moves().front()));
+    KADOKA_REQUIRE(self_calls == 1);
+    KADOKA_REQUIRE(other_calls == 1);
+
+    KADOKA_REQUIRE(!game.play({0, 0}));
+    KADOKA_REQUIRE(self_calls == 1);
+    KADOKA_REQUIRE(other_calls == 2);
+}
+
+/*
+{
+  "責務": {
+    "test_listener_can_unsubscribe_another_during_dispatch": "通知中に他の listener を解除すると、同じ通知と次回以降で呼ばれないことを確認する"
+  },
+  "処理": [
+    "先の listener が後の listener を解除する",
+    "解除された listener は同じ通知で呼ばれない",
+    "次回の通知でも呼ばれない"
+  ],
+  "副作用": {
+    "テスト内で作った Game だけを使う": "なし"
+  }
+}
+*/
+void test_listener_can_unsubscribe_another_during_dispatch() {
+    Game game(8);
+    std::size_t first_calls = 0;
+    std::size_t removed_calls = 0;
+    GameEventListenerId removed_id = 0;
+
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) {
+        ++first_calls;
+        game.remove_event_listener(removed_id);
+    }));
+    removed_id = game.add_event_listener([&](const GameEvent&) { ++removed_calls; });
+
+    // 通知中に解除されたlistenerは、同じ通知では呼ばれない
+    KADOKA_REQUIRE(game.play(game.legal_moves().front()));
+    KADOKA_REQUIRE(first_calls == 1);
+    KADOKA_REQUIRE(removed_calls == 0);
+
+    // 次回以降の通知でも呼ばれない
+    KADOKA_REQUIRE(!game.play({0, 0}));
+    KADOKA_REQUIRE(first_calls == 2);
+    KADOKA_REQUIRE(removed_calls == 0);
+}
+
+/*
+{
+  "責務": {
+    "test_listener_added_during_dispatch_receives_next_event_only": "通知中の追加で再確保が起きても、追加 listener は次回通知からのみ呼ばれることを確認する"
+  },
+  "処理": [
+    "通知中に多数の listener を追加し、vector の再確保を起こす",
+    "1回目の通知では追加分が呼ばれない",
+    "2回目の通知で追加分が全て1回ずつ呼ばれる"
+  ],
+  "副作用": {
+    "テスト内で作った Game だけを使う": "なし"
+  }
+}
+*/
+void test_listener_added_during_dispatch_receives_next_event_only() {
+    Game game(8);
+    std::size_t adder_calls = 0;
+    std::size_t added_calls = 0;
+    constexpr std::size_t kAddedCount = 100;
+
+    // 登録時の容量を超える件数を通知中に追加し、vectorの再確保を強制する
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) {
+        ++adder_calls;
+        if (adder_calls != 1) return;
+        for (std::size_t i = 0; i < kAddedCount; ++i) {
+            static_cast<void>(game.add_event_listener([&](const GameEvent&) { ++added_calls; }));
+        }
+    }));
+
+    KADOKA_REQUIRE(game.play(game.legal_moves().front()));
+    KADOKA_REQUIRE(adder_calls == 1);
+    KADOKA_REQUIRE(added_calls == 0);
+
+    KADOKA_REQUIRE(!game.play({0, 0}));
+    KADOKA_REQUIRE(adder_calls == 2);
+    KADOKA_REQUIRE(added_calls == kAddedCount);
+}
+
+/*
+{
+  "責務": {
+    "test_listener_order_and_exception_isolation": "listener の呼び出し順と例外の隔離（#147）を確認する"
+  },
+  "処理": [
+    "登録順に呼ばれることを確認する",
+    "例外を投げた listener の後続も同じ通知で呼ばれる",
+    "例外は ObserverFailure として記録され、対局状態は変わらない"
+  ],
+  "副作用": {
+    "テスト内で作った Game だけを使う": "なし"
+  }
+}
+*/
+void test_listener_order_and_exception_isolation() {
+    Game game(8);
+    std::vector<int> order;
+
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) { order.push_back(1); }));
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) {
+        order.push_back(2);
+        throw std::runtime_error("listener failure");
+    }));
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) { order.push_back(3); }));
+
+    // 例外は捕捉して記録し、後続のlistenerも同じ通知で呼ばれる（#147）
+    KADOKA_REQUIRE(game.play(game.legal_moves().front()));
+    KADOKA_REQUIRE((order == std::vector<int>{1, 2, 3}));
+    KADOKA_REQUIRE(game.observer_failures().size() == 1);
+    KADOKA_REQUIRE(game.observer_failures().front().message == "listener failure");
+    KADOKA_REQUIRE(game.ply() == 1);
+    KADOKA_REQUIRE(game.current_player() == Player::White);
+    KADOKA_REQUIRE(game.history().size() == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -474,6 +750,10 @@ int main() {
     test_apply_move_and_flip();
     test_illegal_move_event_does_not_advance_state();
     test_observer_exception_does_not_change_core_result();
+    test_listener_can_unsubscribe_itself_during_dispatch();
+    test_listener_can_unsubscribe_another_during_dispatch();
+    test_listener_added_during_dispatch_receives_next_event_only();
+    test_listener_order_and_exception_isolation();
     test_core_state_json_round_trip();
     test_random_ai_protocol();
     test_obake_kadoka_protocol();
@@ -482,5 +762,6 @@ int main() {
     test_headless_forfeit_policy();
     test_headless_ai_failures_are_not_retried();
     test_headless_search_metrics();
+    test_board_size_contract();
     return 0;
 }

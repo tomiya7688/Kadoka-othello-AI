@@ -1,4 +1,5 @@
 #include "kadoka_othello/game_record.hpp"
+#include "kadoka_othello/board_size.hpp"
 
 #include <array>
 #include <chrono>
@@ -205,6 +206,27 @@ std::optional<std::string_view> read_optional_object(
     return read_object(json, key);
 }
 
+/*
+{
+  "責務": { "read_cells": "JSON の cells 配列を読み、盤面のマス数と長さが一致することを確かめる" },
+  "処理": [
+    "cells 配列の開始位置を探し、配列でなければ拒否する",
+    "0・1・2 の要素だけを読み、マスの列に追加する",
+    "読んだ要素数が一辺の二乗と一致するか確かめる"
+  ],
+  "引数": {
+    "json": "盤面の JSON 文字列",
+    "board_size": "盤面の一辺（読み込み前に範囲を確かめ済みであること）"
+  },
+  "戻り値": { "vector<Cell>": "行優先の石の列" },
+  "エラー": {
+    "invalid_argument": "cells が配列でない、要素が 0・1・2 でない、またはマス数が一辺の二乗と違う"
+  },
+  "補足": [
+    "マス数は square_cell_count で求め、乗算の overflow を起こさない"
+  ]
+}
+*/
 std::vector<Cell> read_cells(std::string_view json, std::size_t board_size) {
     std::size_t pos = find_value_start(json, "cells");
     if (pos >= json.size() || json[pos] != '[') {
@@ -212,8 +234,10 @@ std::vector<Cell> read_cells(std::string_view json, std::size_t board_size) {
     }
     ++pos;
 
+    // マス数は一辺から範囲を確かめて求める（乗算の overflow を防ぐ）
+    const std::size_t expected = square_cell_count(board_size);
     std::vector<Cell> cells;
-    cells.reserve(board_size * board_size);
+    cells.reserve(expected);
     while (pos < json.size()) {
         while (pos < json.size() &&
                (std::isspace(static_cast<unsigned char>(json[pos])) || json[pos] == ',')) {
@@ -228,7 +252,7 @@ std::vector<Cell> read_cells(std::string_view json, std::size_t board_size) {
         ++pos;
     }
 
-    if (cells.size() != board_size * board_size) {
+    if (cells.size() != expected) {
         throw std::invalid_argument("board state cells length does not match board_size");
     }
     return cells;
@@ -404,7 +428,7 @@ std::string board_state_record_json_body(const BoardStateRecord& record, bool wi
     if (record.game_id.empty()) {
         throw std::invalid_argument("BoardState record requires game_id");
     }
-    if (state.cells.size() != state.board_size * state.board_size) {
+    if (state.cells.size() != square_cell_count(state.board_size)) {
         throw std::invalid_argument("BoardState cells length does not match board_size");
     }
 
@@ -534,10 +558,12 @@ BoardStateRecord parse_board_state_record_json(const std::string& json) {
     BoardStateRecord record;
     record.game_id = read_string(json, "game_id");
     record.ply = static_cast<std::size_t>(read_uint(json, "ply"));
-    record.state.board_size = static_cast<std::size_t>(read_uint(json, "board_size"));
-    if (record.state.board_size < 4 || record.state.board_size % 2 != 0) {
-        throw std::invalid_argument("BoardState board_size must be even and >= 4");
+    // 変換の前に範囲を確かめ、JSON 由来の大きな値の切り捨てを防ぐ
+    const std::uint64_t raw_board_size = read_uint(json, "board_size");
+    if (!is_valid_board_size(raw_board_size)) {
+        throw std::invalid_argument("BoardState board_size must be even and between 4 and 32");
     }
+    record.state.board_size = static_cast<std::size_t>(raw_board_size);
     record.state.cells = read_cells(json, record.state.board_size);
     record.state.side_to_move = parse_player(read_string(json, "side_to_move"));
     if (version == kBoardStateRecordVersionV2) {

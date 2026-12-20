@@ -1,6 +1,8 @@
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/board_size.hpp"
 
 #include <cctype>
+#include <cstdint>
 #include <sstream>
 #include <stdexcept>
 
@@ -118,6 +120,27 @@ std::string_view read_object(std::string_view json, std::string_view key) {
     throw std::invalid_argument("core state object is not closed: " + std::string(key));
 }
 
+/*
+{
+  "責務": { "read_cells": "JSON の cells 配列を読み、盤面のマス数と長さが一致することを確かめる" },
+  "処理": [
+    "cells 配列の開始位置を探し、配列でなければ拒否する",
+    "0・1・2 の要素だけを読み、マスの列に追加する",
+    "読んだ要素数が一辺の二乗と一致するか確かめる"
+  ],
+  "引数": {
+    "json": "盤面の JSON 文字列",
+    "board_size": "盤面の一辺（読み込み前に範囲を確かめ済みであること）"
+  },
+  "戻り値": { "vector<Cell>": "行優先の石の列" },
+  "エラー": {
+    "invalid_argument": "cells が配列でない、要素が 0・1・2 でない、またはマス数が一辺の二乗と違う"
+  },
+  "補足": [
+    "マス数は square_cell_count で求め、乗算の overflow を起こさない"
+  ]
+}
+*/
 std::vector<Cell> read_cells(std::string_view json, std::size_t board_size) {
     std::size_t pos = find_value_start(json, "cells");
     if (pos >= json.size() || json[pos] != '[') {
@@ -125,8 +148,10 @@ std::vector<Cell> read_cells(std::string_view json, std::size_t board_size) {
     }
     ++pos;
 
+    // マス数は一辺から範囲を確かめて求める（乗算の overflow を防ぐ）
+    const std::size_t expected = square_cell_count(board_size);
     std::vector<Cell> cells;
-    cells.reserve(board_size * board_size);
+    cells.reserve(expected);
     while (pos < json.size()) {
         while (pos < json.size() &&
                (std::isspace(static_cast<unsigned char>(json[pos])) || json[pos] == ',')) {
@@ -144,7 +169,7 @@ std::vector<Cell> read_cells(std::string_view json, std::size_t board_size) {
         ++pos;
     }
 
-    if (cells.size() != board_size * board_size) {
+    if (cells.size() != expected) {
         throw std::invalid_argument("core state cells length does not match board_size");
     }
     return cells;
@@ -183,7 +208,7 @@ std::string serialize(
     Player side_to_move,
     const CoreTimeState& time,
     const RulesetIdentity* rules) {
-    if (cells.size() != board_size * board_size) {
+    if (cells.size() != square_cell_count(board_size)) {
         throw std::invalid_argument("core state cells length does not match board_size");
     }
 
@@ -236,6 +261,21 @@ GameVariant parse_game_variant(std::string_view value) {
     return parse_variant(value);
 }
 
+/*
+{
+  "責務": { "make_core_state": "盤面・手番・時間・規則から、保存用の CoreState を作る" },
+  "処理": [
+    "盤面が無ければ拒否する",
+    "盤面の一辺とマスの石を行優先で写す"
+  ],
+  "引数": { "view": "保存元の盤面・手番・時間・規則" },
+  "戻り値": { "CoreState": "保存用の状態" },
+  "エラー": { "invalid_argument": "盤面が null" },
+  "補足": [
+    "盤面は Board の生成時に寸法を検証済みなので、マス数は square_cell_count で求めて確保する"
+  ]
+}
+*/
 CoreState make_core_state(const CoreStateView& view) {
     if (view.board == nullptr) {
         throw std::invalid_argument("core state requires board");
@@ -245,7 +285,7 @@ CoreState make_core_state(const CoreStateView& view) {
     state.side_to_move = view.side_to_move;
     state.time = view.time;
     state.rules = view.rules;
-    state.cells.reserve(state.board_size * state.board_size);
+    state.cells.reserve(square_cell_count(state.board_size));
     for (std::size_t row = 0; row < state.board_size; ++row) {
         for (std::size_t col = 0; col < state.board_size; ++col) {
             state.cells.push_back(view.board->at({row, col}));
@@ -254,8 +294,20 @@ CoreState make_core_state(const CoreStateView& view) {
     return state;
 }
 
+/*
+{
+  "責務": { "board_from_core_state": "保存用の CoreState から盤面を復元する" },
+  "処理": [
+    "マス数が一辺の二乗と一致するか確かめる（一辺が受理範囲外なら square_cell_count が拒否する）",
+    "盤面を作り、行優先の石の列を写す"
+  ],
+  "引数": { "state": "復元元の保存用の状態" },
+  "戻り値": { "Board": "復元した盤面" },
+  "エラー": { "invalid_argument": "一辺が受理範囲外、またはマス数が一辺の二乗と違う" }
+}
+*/
 Board board_from_core_state(const CoreState& state) {
-    if (state.cells.size() != state.board_size * state.board_size) {
+    if (state.cells.size() != square_cell_count(state.board_size)) {
         throw std::invalid_argument("core state cells length does not match board_size");
     }
     Board board(state.board_size);
@@ -360,10 +412,12 @@ CoreState parse_core_state_json(std::string_view json) {
     }
 
     CoreState state;
-    state.board_size = static_cast<std::size_t>(read_uint(json, "board_size"));
-    if (state.board_size < 4 || state.board_size % 2 != 0) {
-        throw std::invalid_argument("core state board_size must be even and >= 4");
+    // 変換の前に範囲を確かめ、JSON 由来の大きな値の切り捨てを防ぐ
+    const std::uint64_t raw_board_size = read_uint(json, "board_size");
+    if (!is_valid_board_size(raw_board_size)) {
+        throw std::invalid_argument("core state board_size must be even and between 4 and 32");
     }
+    state.board_size = static_cast<std::size_t>(raw_board_size);
     state.cells = read_cells(json, state.board_size);
     state.side_to_move = parse_player(read_string(json, "side_to_move"));
 
