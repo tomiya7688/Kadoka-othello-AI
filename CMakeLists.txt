@@ -644,6 +644,22 @@ if(BUILD_TESTING)
         COMMAND kadoka_promotion_profile_tests
     )
 
+    # 世代と League の役割の整合性（Champion/Candidate で同じ participant を共有させない・#42）
+    add_executable(kadoka_promotion_generation_tests
+        src/tests/promotion_generation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_promotion_generation_tests
+        PRIVATE
+            kadoka_othello_league_support
+    )
+
+    add_test(
+        NAME kadoka_promotion_generation_tests
+        COMMAND kadoka_promotion_generation_tests
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+    )
+
     add_executable(kadoka_benchmark_corpus_tests
         src/tests/benchmark_corpus_tests.cpp
     )

@@ -515,6 +515,47 @@ void set_league_roles(
     }
 }
 
+/*
+{
+  "責務": { "validate_no_shared_active_participants": "登録する世代の参加者が、現在有効な世代（Champion・Candidate）の参加者と重ならないことを確かめる（#42）" },
+  "処理": [
+    "generations のうち status が Champion か Candidate の世代の参加者を集める（プロファイルは問わない）",
+    "登録する世代の participant_id が集めた中にあれば例外にする"
+  ],
+  "引数": {
+    "generation": "登録しようとする世代",
+    "generations": "ChampionRegistry が持つ全世代"
+  },
+  "副作用": "なし。検査だけを行い、League Registry の役割も世代の状態も変えない",
+  "エラー": { "std::invalid_argument": "有効な世代の参加者と重なる時" },
+  "補足": [
+    "同じ participant は League Registry の役割を1つしか持てないため、重なると役割と世代の状態が食い違う",
+    "同一 participant_id は同一の競技個体なので、別の世代として評価する意味もない"
+  ]
+}
+*/
+void validate_no_shared_active_participants(
+    const ModelGeneration& generation,
+    const std::vector<ModelGeneration>& generations) {
+    std::unordered_set<std::string> active_participants;
+    for (const auto& existing : generations) {
+        if (existing.status == ModelGenerationStatus::Champion ||
+            existing.status == ModelGenerationStatus::Candidate) {
+            active_participants.insert(
+                existing.participant_ids.begin(),
+                existing.participant_ids.end());
+        }
+    }
+    for (const auto& participant_id : generation.participant_ids) {
+        if (active_participants.find(participant_id) !=
+            active_participants.end()) {
+            throw std::invalid_argument(
+                "model generation shares participant with an active Champion or Candidate: " +
+                participant_id);
+        }
+    }
+}
+
 template <typename T>
 void write_optional_number(
     std::ostringstream& out,
@@ -631,6 +672,10 @@ void ChampionRegistry::bootstrap_champion(
         generation,
         *profile,
         league_registry);
+    // 役割を変える前に、有効な世代と参加者が重ならないことを確かめる（#42）
+    validate_no_shared_active_participants(
+        generation,
+        generations_);
     generation.status =
         ModelGenerationStatus::Champion;
     set_league_roles(
@@ -661,6 +706,10 @@ void ChampionRegistry::register_candidate(
         generation,
         *profile,
         league_registry);
+    // 役割を変える前に、有効な世代と参加者が重ならないことを確かめる（#42）
+    validate_no_shared_active_participants(
+        generation,
+        generations_);
     generation.status =
         ModelGenerationStatus::Candidate;
     set_league_roles(
@@ -813,6 +862,18 @@ PromotionEvaluation evaluate_candidate_generation(
         ModelGenerationStatus::Candidate) {
         throw std::invalid_argument(
             "promotion evaluation requires Candidate generation");
+    }
+    // 同じ participant を Champion と Candidate で比べると自己対局になるため拒否する（#42）
+    for (const auto& champion_participant :
+         champion.participant_ids) {
+        for (const auto& candidate_participant :
+             candidate.participant_ids) {
+            if (champion_participant == candidate_participant) {
+                throw std::invalid_argument(
+                    "promotion evaluation requires disjoint Champion and Candidate participants: " +
+                    champion_participant);
+            }
+        }
     }
 
     PromotionEvaluation evaluation;
