@@ -127,7 +127,7 @@ private:
 /*
 {
   "責務": { "validate_script_evaluator_results": "評価器の結果が契約どおりか検査する（process と native in-process で共通）" },
-  "処理": ["結果の数と id 集合が候補と一致するか確かめる", "各 value が有限数か確かめる", "同じ result 内で value key が重複していないか確かめる"],
+  "処理": ["結果の数と id 集合が候補と一致するか確かめる", "結果の id が重複していないか確かめる", "各 value が有限数か確かめる", "同じ result 内で value key が重複していないか確かめる"],
   "引数": {
     "source_name": "エラーメッセージに出す評価器の種別名",
     "cases": "評価に渡した候補",
