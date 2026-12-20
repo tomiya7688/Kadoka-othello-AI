@@ -172,6 +172,22 @@ std::optional<int> negamax_fixed_depth(
         counter.exhausted = true;
         return std::nullopt;
     }
+    // 期限・キャンセルは、設定された時だけ見る（無い時は従来と同じ）。打ち切った節は格納しない
+    if (counter.deadline) {
+        if (counter.deadline->cancelled) {
+            counter.exhausted = true;
+            counter.cancel_hit = true;
+            return std::nullopt;
+        }
+        if (counter.deadline->deadline && counter.nodes % kDeadlineCheckInterval == 0) {
+            const auto now = counter.now_fn ? counter.now_fn() : SearchDeadline::Clock::now();
+            if (counter.deadline->is_expired(now)) {
+                counter.exhausted = true;
+                counter.deadline_hit = true;
+                return std::nullopt;
+            }
+        }
+    }
     ++counter.nodes;
     if (pv) pv->clear();
 
