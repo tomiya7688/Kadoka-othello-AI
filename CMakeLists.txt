@@ -126,6 +126,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/benchmark_corpus.cpp
     src/kadoka_othello/strong_search.cpp
     src/kadoka_othello/search_core.cpp
+    src/kadoka_othello/search_ablation.cpp
     src/kadoka_othello/zobrist.cpp
     src/kadoka_othello/transposition_table.cpp
     src/misere/features.cpp
@@ -1731,6 +1732,29 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_search_core_tests
         COMMAND kadoka_search_core_tests
+    )
+
+    add_executable(kadoka_search_ablation_tests
+        src/tests/search_ablation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_search_ablation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_search_ablation_tests
+        COMMAND kadoka_search_ablation_tests
+    )
+
+    add_executable(kadoka_search_ablation_tool
+        src/tools/search_ablation_tool.cpp
+    )
+
+    target_link_libraries(kadoka_search_ablation_tool
+        PRIVATE
+            kadoka_othello_runtime
     )
 
     add_executable(kadoka_time_control_tests
