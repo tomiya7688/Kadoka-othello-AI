@@ -3145,15 +3145,13 @@ if(BUILD_TESTING)
             kadoka_othello_runtime
     )
 
-    # Windows では終了コード 0xc0000409 で異常終了するため（原因未特定。doc/build.md の「Windows CI のテスト差分」を参照）、
-    # Windows では実行を登録しない。テスト本体は従来どおりビルドする
-    if(NOT WIN32)
-        add_test(
-            NAME kadoka_external_ai_session_test
-            COMMAND kadoka_external_ai_session_test
-                "$<TARGET_FILE:kadoka_external_ai_session_helper>"
-        )
-    endif()
+    # Windows でも実行する。子プロセスの終了を ProcessExit として伝えないと、捕捉されない例外が 0xc0000409 で
+    # 異常終了していた（doc/build.md の「Windows CI のテスト差分」を参照）
+    add_test(
+        NAME kadoka_external_ai_session_test
+        COMMAND kadoka_external_ai_session_test
+            "$<TARGET_FILE:kadoka_external_ai_session_helper>"
+    )
 
     # legacy_oneshot の応答の検証（#148）。合成の /bin/sh スクリプトを外部 AI として使うため POSIX だけ
     if(NOT WIN32)

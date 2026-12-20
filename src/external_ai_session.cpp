@@ -820,9 +820,16 @@ private:
         while (offset < data.size()) {
             DWORD written = 0;
             const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(data.size() - offset, 1U << 20));
-            if (!WriteFile(stdin_write_, data.data() + offset, chunk, &written, nullptr) || written == 0) {
+            if (!WriteFile(stdin_write_, data.data() + offset, chunk, &written, nullptr)) {
+                // 子プロセスが終わって読み手が無くなると ERROR_BROKEN_PIPE / ERROR_NO_DATA になる。
+                // POSIX の EPIPE と同じく ProcessExit として伝える
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_NO_DATA) {
+                    throw ExternalAIProcessExitError("external AI process closed stdin");
+                }
                 throw std::runtime_error("failed to write external AI request");
             }
+            if (written == 0) throw std::runtime_error("external AI stdin closed");
             offset += written;
         }
 #else
@@ -900,6 +907,11 @@ private:
 #ifdef _WIN32
             DWORD available = 0;
             if (!PeekNamedPipe(stdout_read_, nullptr, 0, nullptr, &available, nullptr)) {
+                // 子プロセスが終わると書き込み側が閉じ、ERROR_BROKEN_PIPE になる。
+                // POSIX の read == 0 と同じく ProcessExit として伝える（PeekNamedPipe が先に失敗する競合がある）
+                if (GetLastError() == ERROR_BROKEN_PIPE) {
+                    throw ExternalAIProcessExitError("external AI process exited before response completed");
+                }
                 throw std::runtime_error("external AI stdout pipe closed");
             }
             if (available == 0) {
@@ -912,8 +924,15 @@ private:
             char buffer[4096];
             const DWORD wanted = std::min<DWORD>(available, static_cast<DWORD>(sizeof(buffer)));
             DWORD read = 0;
-            if (!ReadFile(stdout_read_, buffer, wanted, &read, nullptr) || read == 0) {
+            if (!ReadFile(stdout_read_, buffer, wanted, &read, nullptr)) {
+                if (GetLastError() == ERROR_BROKEN_PIPE) {
+                    throw ExternalAIProcessExitError("external AI process exited before response completed");
+                }
                 throw std::runtime_error("failed to read external AI response");
+            }
+            // 読み込みが 0 のときは子プロセスが stdout を閉じた（終了した）ことを表す（POSIX と同じ）
+            if (read == 0) {
+                throw ExternalAIProcessExitError("external AI process exited before response completed");
             }
             read_buffer_.append(buffer, buffer + read);
 #else

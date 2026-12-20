@@ -167,8 +167,15 @@ Windows の `build` ジョブ（MSVC、autocrlf 付き checkout）で、テス�
 | `kadoka_regression_10x10_tests` | immutable 書き出しの `"wx"` がテキストモードで CRLF を書く | `"wbx"`（バイナリ）で書く。上書き禁止の動作は同じ |
 | `kadoka_league_regression_run_a` / `_b`（`_reproducible` は依存で Not Run） | 読み込み用の `ifstream` を開いたまま registry を置き換え、Windows で `Access is denied` | 読み終えてから閉じ、その後で保存する |
 | `kadoka_slime_band_matches_fixture` | 比較対象の fixture が CRLF の checkout | Windows のみ `compare_files --ignore-eol`。POSIX は従来どおり厳密比較 |
-| `kadoka_relabel_bounded_memory` | `os.fork` と POSIX の rusage に依存する検査 | Windows では登録しない（skip）。Linux CI では従来どおり実行 |
+| `kadoka_relabel_bounded_memory` | `os.fork` と POSIX の rusage に依存する検査（`tools/relabel_bounded_memory_check.py`） | Windows では登録しない（意図的な除外）。Linux CI では従来どおり実行 |
+
+### `kadoka_external_ai_session_test`（Windows の 0xc0000409）
+
+- 原因: 子プロセスが応答の途中で終わったとき（`--mode=exit`）、POSIX では `read == 0` を `ExternalAIProcessExitError` にしていた。Windows では `PeekNamedPipe` / `ReadFile` が `ERROR_BROKEN_PIPE` で失敗し、汎用の `std::runtime_error` になっていた。テストは `ExternalAIProcessExitError` だけを捕捉するため、例外が `main` の外へ出て `std::terminate` → `abort` となり、Windows では 0xc0000409 で終わる。`PeekNamedPipe` が `WaitForSingleObject` より先に失敗する競合があるため、結果も不安定になりうる。
+- 対応: `src/external_ai_session.cpp` の `#ifdef _WIN32` 側で、`ERROR_BROKEN_PIPE`（読み込み・Peek）と `ERROR_BROKEN_PIPE` / `ERROR_NO_DATA`（書き込み）を `ExternalAIProcessExitError` にする。`ReadFile` が 0 バイトを返した場合も POSIX と同じく終了扱いにする。POSIX の挙動は変えていない。
+- CMake: Windows でも `kadoka_external_ai_session_test` を登録する（skip はしない）。
+- 検証: Windows 実機は無いため、CI の `build` ジョブの結果で確認する。
 
 ### 未解決の項目
 
-- `kadoka_external_ai_session_test` が Windows で終了コード `0xc0000409`（異常終了）になる。Windows の実機がないため原因を特定できていない。ログに出力が無く、`REQUIRE` の失敗ではないため、捕捉されない例外か abort と見ている。Windows の I/O 経路（`src/external_ai_session.cpp` の `#ifdef _WIN32` 側）の確認が要る。それまで CMake は Windows で `kadoka_external_ai_session_test` を登録しない（skip）。テスト本体はビルドするため、Windows でもコンパイルは検査される。POSIX では従来どおり実行する。
+- 現時点で、この PR の範囲に未解決の項目は無い（`kadoka_relabel_bounded_memory` の Windows 除外は上の表のとおり、`os.fork` と POSIX の rusage に依存するための意図的な除外）。
