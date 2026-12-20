@@ -1,10 +1,13 @@
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/board_size.hpp"
 
-#include <cctype>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
+
+#include "kadoka_othello/json_reader.hpp"
 
 namespace kadoka::othello {
 namespace {
@@ -44,92 +47,142 @@ Player parse_player(std::string_view value) {
     throw std::invalid_argument("core state side_to_move must be black or white");
 }
 
-std::size_t find_value_start(std::string_view json, std::string_view key) {
-    const std::string token = "\"" + std::string(key) + "\"";
-    std::size_t search_from = 0;
-    while (true) {
-        const std::size_t key_pos = json.find(token, search_from);
-        if (key_pos == std::string_view::npos) {
-            throw std::invalid_argument("core state missing field: " + std::string(key));
-        }
-
-        std::size_t colon = key_pos + token.size();
-        while (colon < json.size() &&
-               std::isspace(static_cast<unsigned char>(json[colon]))) {
-            ++colon;
-        }
-        if (colon < json.size() && json[colon] == ':') {
-            std::size_t pos = colon + 1;
-            while (pos < json.size() &&
-                   std::isspace(static_cast<unsigned char>(json[pos]))) {
-                ++pos;
-            }
-            return pos;
-        }
-        search_from = key_pos + token.size();
+/*
+{
+  "責務": { "require_member": "JSON オブジェクトから必須のキーの値を取り出す" },
+  "処理": [
+    "親がオブジェクトでなければ拒否する",
+    "キーが無ければ拒否する"
+  ],
+  "引数": {
+    "object": "探す先の JSON 値",
+    "key": "取り出すキー名"
+  },
+  "戻り値": { "JsonValue": "キーに対応する値への参照" },
+  "エラー": { "invalid_argument": "親がオブジェクトでない、またはキーが無い" }
+}
+*/
+const JsonValue& require_member(const JsonValue& object, std::string_view key) {
+    if (object.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("core state field parent is not an object");
     }
+    const JsonValue* value = object.find(key);
+    if (value == nullptr) {
+        throw std::invalid_argument("core state missing field: " + std::string(key));
+    }
+    return *value;
 }
 
-std::string read_string(std::string_view json, std::string_view key) {
-    std::size_t pos = find_value_start(json, key);
-    if (pos >= json.size() || json[pos] != '"') {
+/*
+{
+  "責務": { "read_string_field": "必須の文字列フィールドを読む" },
+  "引数": {
+    "object": "探す先の JSON オブジェクト",
+    "key": "文字列のキー名"
+  },
+  "戻り値": { "string": "文字列の値" },
+  "エラー": { "invalid_argument": "キーが無い、または文字列でない" }
+}
+*/
+std::string read_string_field(const JsonValue& object, std::string_view key) {
+    const JsonValue& value = require_member(object, key);
+    if (value.kind != JsonValue::Kind::String) {
         throw std::invalid_argument("core state field is not a string: " + std::string(key));
     }
-    const std::size_t end = json.find('"', pos + 1);
-    if (end == std::string_view::npos) {
-        throw std::invalid_argument("core state unterminated string: " + std::string(key));
-    }
-    return std::string(json.substr(pos + 1, end - pos - 1));
+    return value.string;
 }
 
-std::uint64_t read_uint(std::string_view json, std::string_view key) {
-    std::size_t pos = find_value_start(json, key);
-    const std::size_t begin = pos;
-    while (pos < json.size() && std::isdigit(static_cast<unsigned char>(json[pos]))) ++pos;
-    if (pos == begin) {
+/*
+{
+  "責務": { "uint_from_token": "数値の字句を符号なし整数として読む（小数・指数・符号を拒否する）" },
+  "引数": {
+    "value": "数値の JSON 値",
+    "key": "エラー表示に使うキー名"
+  },
+  "戻り値": { "uint64_t": "読んだ整数" },
+  "エラー": { "invalid_argument": "数値でない、整数でない、または64bitを超える" }
+}
+*/
+std::uint64_t uint_from_token(const JsonValue& value, std::string_view key) {
+    const std::string& token = value.number_token;
+    if (value.kind != JsonValue::Kind::Number || token.empty()) {
         throw std::invalid_argument("core state field is not an unsigned integer: " + std::string(key));
     }
-    return std::stoull(std::string(json.substr(begin, pos - begin)));
+    std::uint64_t result = 0;
+    for (const char c : token) {
+        if (c < '0' || c > '9') {
+            throw std::invalid_argument("core state field is not an unsigned integer: " + std::string(key));
+        }
+        const std::uint64_t digit = static_cast<std::uint64_t>(c - '0');
+        if (result > (std::numeric_limits<std::uint64_t>::max() - digit) / 10) {
+            throw std::invalid_argument("core state field is out of range: " + std::string(key));
+        }
+        result = result * 10 + digit;
+    }
+    return result;
 }
 
-std::optional<std::uint64_t> read_optional_uint(
-    std::string_view object,
-    std::string_view key) {
-    std::size_t pos = find_value_start(object, key);
-    if (object.substr(pos, 4) == "null") return std::nullopt;
-    const std::size_t begin = pos;
-    while (pos < object.size() && std::isdigit(static_cast<unsigned char>(object[pos]))) ++pos;
-    if (pos == begin) {
+/*
+{
+  "責務": { "read_uint_field": "必須の符号なし整数フィールドを読む" },
+  "引数": {
+    "object": "探す先の JSON オブジェクト",
+    "key": "整数のキー名"
+  },
+  "戻り値": { "uint64_t": "読んだ整数" },
+  "エラー": { "invalid_argument": "キーが無い、または整数でない" }
+}
+*/
+std::uint64_t read_uint_field(const JsonValue& object, std::string_view key) {
+    return uint_from_token(require_member(object, key), key);
+}
+
+/*
+{
+  "責務": { "read_optional_uint_field": "時間フィールドを読む。null なら未設定を表す" },
+  "引数": {
+    "object": "time オブジェクト",
+    "key": "時間のキー名"
+  },
+  "戻り値": { "optional<uint64_t>": "残り時間（ms）。null なら nullopt" },
+  "エラー": { "invalid_argument": "キーが無い、または整数でも null でもない" }
+}
+*/
+std::optional<std::uint64_t> read_optional_uint_field(const JsonValue& object, std::string_view key) {
+    const JsonValue& value = require_member(object, key);
+    if (value.kind == JsonValue::Kind::Null) return std::nullopt;
+    if (value.kind != JsonValue::Kind::Number) {
         throw std::invalid_argument("core state time field must be unsigned integer or null");
     }
-    return std::stoull(std::string(object.substr(begin, pos - begin)));
+    return uint_from_token(value, key);
 }
 
-std::string_view read_object(std::string_view json, std::string_view key) {
-    const std::size_t start = find_value_start(json, key);
-    if (start >= json.size() || json[start] != '{') {
-        throw std::invalid_argument("core state field is not an object: " + std::string(key));
-    }
-    std::size_t depth = 0;
-    for (std::size_t pos = start; pos < json.size(); ++pos) {
-        if (json[pos] == '{') ++depth;
-        else if (json[pos] == '}') {
-            if (--depth == 0) return json.substr(start, pos - start + 1);
-        }
-    }
-    throw std::invalid_argument("core state object is not closed: " + std::string(key));
+/*
+{
+  "責務": { "read_cells": "盤面の石の配列を読み、board_size の二乗と一致することを確かめる" },
+  "処理": [
+    "cells が配列であることを確認する",
+    "各要素を 0・1・2 のいずれかの整数として読む",
+    "要素数が board_size の二乗と一致することを確認する"
+  ],
+  "引数": {
+    "object": "盤面を持つ JSON オブジェクト（ルート）",
+    "board_size": "盤面の一辺"
+  },
+  "戻り値": { "vector<Cell>": "行優先の石の列" },
+  "エラー": { "invalid_argument": "配列でない、要素が 0・1・2 でない、または長さが一致しない" }
 }
 
 /*
 {
   "責務": { "read_cells": "JSON の cells 配列を読み、盤面のマス数と長さが一致することを確かめる" },
   "処理": [
-    "cells 配列の開始位置を探し、配列でなければ拒否する",
-    "0・1・2 の要素だけを読み、マスの列に追加する",
+    "cells が配列でなければ拒否する",
+    "各要素を 0・1・2 の整数として読み、マスの列に追加する",
     "読んだ要素数が一辺の二乗と一致するか確かめる"
   ],
   "引数": {
-    "json": "盤面の JSON 文字列",
+    "object": "ルートの JSON オブジェクト",
     "board_size": "盤面の一辺（読み込み前に範囲を確かめ済みであること）"
   },
   "戻り値": { "vector<Cell>": "行優先の石の列" },
@@ -141,32 +194,22 @@ std::string_view read_object(std::string_view json, std::string_view key) {
   ]
 }
 */
-std::vector<Cell> read_cells(std::string_view json, std::size_t board_size) {
-    std::size_t pos = find_value_start(json, "cells");
-    if (pos >= json.size() || json[pos] != '[') {
+std::vector<Cell> read_cells(const JsonValue& object, std::size_t board_size) {
+    const JsonValue& array = require_member(object, "cells");
+    if (array.kind != JsonValue::Kind::Array) {
         throw std::invalid_argument("core state cells must be an array");
     }
-    ++pos;
 
     // マス数は一辺から範囲を確かめて求める（乗算の overflow を防ぐ）
     const std::size_t expected = square_cell_count(board_size);
     std::vector<Cell> cells;
     cells.reserve(expected);
-    while (pos < json.size()) {
-        while (pos < json.size() &&
-               (std::isspace(static_cast<unsigned char>(json[pos])) || json[pos] == ',')) {
-            ++pos;
-        }
-        if (pos >= json.size()) break;
-        if (json[pos] == ']') {
-            ++pos;
-            break;
-        }
-        if (json[pos] < '0' || json[pos] > '2') {
+    for (const JsonValue& item : array.array) {
+        const std::uint64_t value = uint_from_token(item, "cells");
+        if (item.kind != JsonValue::Kind::Number || value > 2) {
             throw std::invalid_argument("core state cell must be 0, 1 or 2");
         }
-        cells.push_back(static_cast<Cell>(json[pos] - '0'));
-        ++pos;
+        cells.push_back(static_cast<Cell>(value));
     }
 
     if (cells.size() != expected) {
@@ -404,8 +447,32 @@ CoreState migrate_core_state_v1_to_v2(CoreState state) {
     return state;
 }
 
+/*
+{
+  "責務": { "parse_core_state_json": "JSON 文字列を厳密に構文解析し、盤面・手番・時間・規則を CoreState に復元する" },
+  "処理": [
+    "parse_json_strict で構文を検証し、ルートがオブジェクトであることを確かめる",
+    "format を読み、v1 または v2 以外を拒否する",
+    "board_size・cells・side_to_move・time を型付きで読み、盤面の整合性を確かめる",
+    "v2 の場合は rules を必須として読み、v1 の場合は標準規則として扱う",
+    "余分なキーは無視する（前方互換のため）"
+  ],
+  "引数": { "json": "core state の JSON 文字列" },
+  "戻り値": { "CoreState": "復元した状態" },
+  "エラー": { "invalid_argument": "JSON として不正、形式が未知、または型・範囲・必須項目が不正な時" },
+  "補足": [
+    "キーの検索は構文木のルート直下・time 直下・rules 直下に限る。文字列の中身や入れ子の同名キーには一致しない",
+    "同じキーが重複するオブジェクトは parse_json_strict が拒否する"
+  ]
+}
+*/
 CoreState parse_core_state_json(std::string_view json) {
-    const std::string format = read_string(json, "format");
+    const JsonValue root = parse_json_strict(json);
+    if (root.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("core state root must be an object");
+    }
+
+    const std::string format = read_string_field(root, "format");
     const bool is_v2 = format == kCoreStateFormatV2;
     if (format != kCoreStateFormat && !is_v2) {
         throw std::invalid_argument("unsupported core state format");
@@ -413,24 +480,30 @@ CoreState parse_core_state_json(std::string_view json) {
 
     CoreState state;
     // 変換の前に範囲を確かめ、JSON 由来の大きな値の切り捨てを防ぐ
-    const std::uint64_t raw_board_size = read_uint(json, "board_size");
+    const std::uint64_t raw_board_size = read_uint_field(root, "board_size");
     if (!is_valid_board_size(raw_board_size)) {
         throw std::invalid_argument("core state board_size must be even and between 4 and 32");
     }
     state.board_size = static_cast<std::size_t>(raw_board_size);
-    state.cells = read_cells(json, state.board_size);
-    state.side_to_move = parse_player(read_string(json, "side_to_move"));
+    state.cells = read_cells(root, state.board_size);
+    state.side_to_move = parse_player(read_string_field(root, "side_to_move"));
 
-    const std::string_view time = read_object(json, "time");
-    state.time.black_remaining_ms = read_optional_uint(time, "black_remaining_ms");
-    state.time.white_remaining_ms = read_optional_uint(time, "white_remaining_ms");
-    state.time.move_limit_ms = read_optional_uint(time, "move_limit_ms");
+    const JsonValue& time = require_member(root, "time");
+    if (time.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("core state field is not an object: time");
+    }
+    state.time.black_remaining_ms = read_optional_uint_field(time, "black_remaining_ms");
+    state.time.white_remaining_ms = read_optional_uint_field(time, "white_remaining_ms");
+    state.time.move_limit_ms = read_optional_uint_field(time, "move_limit_ms");
 
     if (is_v2) {
         // v2 は規則の識別子を必ず持つ
-        const std::string_view rules = read_object(json, "rules");
-        state.rules.variant = parse_variant(read_string(rules, "variant"));
-        state.rules.rules_version = static_cast<std::uint32_t>(read_uint(rules, "rules_version"));
+        const JsonValue& rules = require_member(root, "rules");
+        if (rules.kind != JsonValue::Kind::Object) {
+            throw std::invalid_argument("core state field is not an object: rules");
+        }
+        state.rules.variant = parse_variant(read_string_field(rules, "variant"));
+        state.rules.rules_version = static_cast<std::uint32_t>(read_uint_field(rules, "rules_version"));
     } else {
         // v1 は標準ルールとして読む（互換層。v1 のミゼール表現は存在しない）
         state.rules = RulesetIdentity{};

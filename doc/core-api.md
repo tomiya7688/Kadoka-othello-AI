@@ -93,6 +93,13 @@ legal movesが必要なAIはboard + side-to-moveから生成する。
 
 `core_state_to_json()` / `parse_core_state_json()` がexchange representationを定義・検証する。
 
+`parse_core_state_json()` は共有の厳密な JSON reader（`parse_json_strict`、#445）で構文木を作ってから読む（Issue #23）。
+
+- 文字列の中の引用符・波括弧は構造として扱わず、キーはルート・`time`・`rules` の直下だけを探す。入れ子の同名キーには一致しない。
+- 必須フィールドは型を検証する。`board_size` と `rules_version` は符号なし整数、`cells` は 0・1・2 の要素の配列で `board_size` の二乗と長さが一致する必要がある。小数・指数・符号付きの数は拒否する。
+- 構文が不正（区切り・末尾の余分な文字・重複キー・未閉じの文字列）な入力は拒否する。未知の余分なキーは前方互換のため無視する。
+- 既存の正しい `kadoka.core_state.v1` / `v2` の JSON は従来どおり読める。
+
 bitboard / fixed buffer / tensor / compressed representationは内部表現。
 
 ## AI output / legality
