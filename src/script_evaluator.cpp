@@ -45,7 +45,7 @@ std::string read_all(const std::string& path) {
 JsonValue parse_config_json(const std::string& text) {
     try {
         return parse_json_strict(text);
-    } catch (const std::invalid_argument& error) {
+    } catch (const std::exception& error) {
         throw std::runtime_error(std::string("invalid script evaluator config JSON: ") + error.what());
     }
 }
@@ -98,7 +98,7 @@ std::chrono::milliseconds find_timeout_ms(
     const JsonValue* value = root.find("timeout_ms");
     if (value == nullptr) return fallback;
     if (value->kind != JsonValue::Kind::Number) {
-        throw std::runtime_error("script evaluator timeout_ms must be an integer");
+        throw std::runtime_error("script evaluator timeout_ms must be a positive integer");
     }
 
     // 字句を見て整数として読む。小数・指数・範囲外は設定ミスとして拒否する
@@ -106,13 +106,13 @@ std::chrono::milliseconds find_timeout_ms(
     try {
         parsed = json_uint64(*value, "timeout_ms");
     } catch (const std::exception&) {
-        throw std::runtime_error("script evaluator timeout_ms must be an integer");
+        throw std::runtime_error("script evaluator timeout_ms must be a positive integer");
     }
     if (parsed == 0) {
-        throw std::runtime_error("script evaluator timeout_ms must be positive");
+        throw std::runtime_error("script evaluator timeout_ms must be a positive integer");
     }
     if (parsed > static_cast<std::uint64_t>(std::numeric_limits<long long>::max())) {
-        throw std::runtime_error("script evaluator timeout_ms must be an integer");
+        throw std::runtime_error("script evaluator timeout_ms must be a positive integer");
     }
     return std::chrono::milliseconds(static_cast<long long>(parsed));
 }

@@ -30,7 +30,7 @@ std::string read_all(const std::string& path) {
 JsonValue parse_model_json(const std::string& text) {
     try {
         return parse_json_strict(text);
-    } catch (const std::invalid_argument& error) {
+    } catch (const std::exception& error) {
         throw std::runtime_error(std::string("invalid model descriptor JSON: ") + error.what());
     }
 }
