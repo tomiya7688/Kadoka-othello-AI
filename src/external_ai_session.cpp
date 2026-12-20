@@ -781,7 +781,11 @@ private:
             stdin_write_ = nullptr;
         }
         if (process_ != nullptr) {
-            if (WaitForSingleObject(process_, 100) == WAIT_TIMEOUT) {
+            // POSIX の SIGTERM 前後と同じ段取り（doc/external-ai-session.md の「子プロセスの停止時間」）。
+            // 通常終了を 100ms、強制終了の前に 1000ms 待ち、TerminateProcess の後に 1000ms 待つ。
+            // 待たずに強制終了すると、SIGTERM を無視する子と Windows の停止時間が揃わない
+            if (WaitForSingleObject(process_, 100) == WAIT_TIMEOUT &&
+                WaitForSingleObject(process_, 1000) == WAIT_TIMEOUT) {
                 TerminateProcess(process_, 1);
                 WaitForSingleObject(process_, 1000);
             }

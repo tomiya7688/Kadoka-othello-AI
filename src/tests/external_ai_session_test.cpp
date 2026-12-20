@@ -47,7 +47,19 @@ AIInput input_for(const Game& game) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+/*
+{
+  "責務": { "run_external_ai_session_tests": "外部 AI session の検査を順に実行し、失敗があれば例外で伝える" },
+  "引数": {
+    "argc": "引数の数（helper の実行ファイルの指定が必要）",
+    "argv": "argv[1] に helper の実行ファイルのパス"
+  },
+  "戻り値": { "int": "全件が通ったら 0" },
+  "エラー": { "std::runtime_error": "検査が一つでも失敗した時（KADOKA_REQUIRE）" },
+  "補足": ["main から呼ばれ、例外は main で what() を標準エラーに出してから終了コード 1 にする（Windows で原因を残すため）"]
+}
+*/
+int run_external_ai_session_tests(int argc, char** argv) {
     KADOKA_REQUIRE(argc >= 2);
     const std::string helper = argv[1];
 
@@ -588,4 +600,28 @@ int main(int argc, char** argv) {
     }
 
     return 0;
+}
+
+/*
+{
+  "責務": { "main": "検査を実行し、未捕捉の例外を what() 付きで標準エラーに出す" },
+  "引数": {
+    "argc": "引数の数",
+    "argv": "コマンドライン引数（argv[1] が helper の実行ファイル）"
+  },
+  "戻り値": { "int": "成功は 0、例外が出た時は 1" },
+  "副作用": "失敗時は標準エラーに例外の内容を書く",
+  "補足": ["Windows で terminate になる（終了コード 0xc0000409）時に、原因を CI ログに残すため"]
+}
+*/
+int main(int argc, char** argv) {
+    try {
+        return run_external_ai_session_tests(argc, argv);
+    } catch (const std::exception& error) {
+        std::cerr << "external AI session test failed: " << error.what() << "\n";
+        return 1;
+    } catch (...) {
+        std::cerr << "external AI session test failed: unknown exception\n";
+        return 1;
+    }
 }

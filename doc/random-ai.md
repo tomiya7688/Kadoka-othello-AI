@@ -72,3 +72,13 @@ Random AI は他の character AI の比較基準（control）なので、strateg
   - 同じ registry に比較相手（`official/packages/obake_kadoka/manifest.json`）を登録し、`registry-run round_robin 6 2 9301` で自己対局 4 局を行った。`registry-check` は両方を利用可能と判定した。
   - registry と対局記録は一時ディレクトリに残し、リポジトリへはコミットしない（データは置かない）。
   - 手順: `kadoka_ai_league registry-add <registry.jsonl> standard 6 9301 - random-control-0.1.0 official/packages/random/manifest.json`。
+
+## 処理系に依らない乱数（#502）
+
+- 合法手の選択（`RandomAI`、`src/ai.cpp`）は、上の表のとおり `std::mt19937_64` の出力の剰余で決める。
+- League の対局順（`src/league_scheduler.cpp` の `repeat_shuffled_pairs`）は、`std::mt19937_64` の出力による Fisher-Yates で並べ替える。`std::shuffle` は処理系で結果が違う。
+- obake 系（`official/src/obake_maru.cpp`・`official/src/obake_kadoka.cpp`）の重み付き選択は `std::uniform_real_distribution` を使わず、`rng() >> 11` を 2^-53 倍して [0, 1) の値を作り、重みの合計を掛ける。53bit の変換は処理系に依らない。
+- この変更で League と obake の対局結果が変わるため、Linux で次の fixture を再生成した。
+  - `src/tests/fixtures/regression_10x10/` の obake の fixture
+  - `src/tests/fixtures/slime/strength-band-artifact-001.json`（`kadoka_slime_band_matches_fixture`）
+- Windows の CI で `kadoka_slime_band_matches_fixture` が Linux の fixture と一致することを確かめる。
