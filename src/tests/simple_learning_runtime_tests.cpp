@@ -440,12 +440,12 @@ void test_latency_is_recorded_for_inference() {
 void test_namespace_and_promotion_identity_are_separated() {
     const std::string fp = "sha256:" + std::string(64, 'a');
     const std::string other = "sha256:" + std::string(64, 'b');
-    const std::string dir = artifact_namespace_dir("/root", 10, fp);
-    KADOKA_REQUIRE(dir == "/root/othello/standard/10x10/simple_learning/" + std::string(16, 'a'));
-    KADOKA_REQUIRE(artifact_namespace_dir("/root", 10, other) != dir);
+    const std::string dir = artifact_namespace_dir("/artifact_base", 10, fp);
+    KADOKA_REQUIRE(dir == "/artifact_base/othello/standard/10x10/simple_learning/" + std::string(16, 'a'));
+    KADOKA_REQUIRE(artifact_namespace_dir("/artifact_base", 10, other) != dir);
     bool threw = false;
     try {
-        (void)artifact_namespace_dir("/root", 8, fp);
+        (void)artifact_namespace_dir("/artifact_base", 8, fp);
     } catch (const std::invalid_argument&) {
         threw = true;
     }
