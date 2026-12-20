@@ -128,6 +128,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/move_ordering.cpp
     src/kadoka_othello/strong_search.cpp
     src/kadoka_othello/search_core.cpp
+    src/kadoka_othello/candidate_verification.cpp
     src/kadoka_othello/search_ablation.cpp
     src/kadoka_othello/zobrist.cpp
     src/kadoka_othello/transposition_table.cpp
@@ -1748,6 +1749,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_search_core_tests
         COMMAND kadoka_search_core_tests
+    )
+
+    # 上位候補の verification lane（#160）: 浅い読みで並べた上位候補を深い PVS・NWS で読み直す
+    add_executable(kadoka_candidate_verification_tests
+        src/tests/candidate_verification_tests.cpp
+    )
+
+    target_link_libraries(kadoka_candidate_verification_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_candidate_verification_tests
+        COMMAND kadoka_candidate_verification_tests
     )
 
     # 探索の回帰 suite（#186）: 固定の合成局面で探索どうしの一致・決定性・診断 schema を検査する

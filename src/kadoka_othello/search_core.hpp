@@ -37,6 +37,23 @@ struct SearchContext {
 
 /*
 {
+  "責務": { "make_counter": "SearchContext から、探索の再帰が使う計数を作る。上限・期限・時計を計数へ写す（候補の検証と共有する）" },
+  "処理": [
+    "ノード上限を計数へ写し、max_time_ms があれば開始時刻に足した期限と deadline のうち早い方を使う",
+    "deadline_storage に期限・キャンセルの状態を置き、計数はその場所を指す"
+  ],
+  "引数": {
+    "context": "上限・期限・時計",
+    "deadline_storage": "計数が指す期限の置き場所（呼び出し側の寿命）"
+  },
+  "戻り値": { "SearchCounter": "ノード上限・期限・時計を設定した計数" },
+  "副作用": { "deadline_storage": "期限の状態を context から写して、max_time_ms を反映する" }
+}
+*/
+[[nodiscard]] strong_search::SearchCounter make_counter(const SearchContext& context, SearchDeadline& deadline_storage);
+
+/*
+{
   "責務": { "RootMoveResult": "根の1手の、全窓で読んだ厳密な値（完了した手だけ入る）" },
   "フィールド": { "move": "根の手", "value": "手番側視点の値（その深さの厳密な値）", "pv": "その手から始まる主要変化" }
 }
