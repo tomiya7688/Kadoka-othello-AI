@@ -35,6 +35,64 @@ bool supported_board_size(std::size_t size) noexcept {
     return size == 6 || size == 8 || size == 10;
 }
 
+/*
+{
+  "責務": { "validate_optional_threshold": "任意の double 閾値が有限かつ許容範囲内かを検証する" },
+  "処理": [
+    "値が未設定なら何もしない",
+    "NaN/Infを含む非有限値を拒否する",
+    "許容範囲の外にある値を拒否する"
+  ],
+  "引数": {
+    "value": "検証する任意の閾値（未設定可）",
+    "name": "エラーメッセージに出す閾値名",
+    "min_value": "許容する最小値（下限なしは -inf）",
+    "max_value": "許容する最大値（上限なしは +inf）"
+  },
+  "戻り値": [],
+  "エラー": { "std::invalid_argument": "値が非有限、または許容範囲外" },
+  "補足": [
+    "NaNは比較がすべてfalseになるため、閾値判定を素通りさせる。ここで必ず拒否する",
+    "範囲の境界値そのものは許容する"
+  ]
+}
+*/
+void validate_optional_threshold(
+    const std::optional<double>& value,
+    const char* name,
+    double min_value,
+    double max_value) {
+    // 未設定の閾値は判定に使われないため検証不要
+    if (!value) {
+        return;
+    }
+    // NaNは比較がすべてfalseになり、閾値判定を素通りするため非有限値として拒否する
+    if (!std::isfinite(*value) ||
+        *value < min_value ||
+        *value > max_value) {
+        throw std::invalid_argument(
+            std::string("promotion ") + name +
+            " must be finite and within its allowed range");
+    }
+}
+
+/*
+{
+  "責務": { "validate_profile": "昇格プロファイルの設定値を評価前に一括検証する" },
+  "処理": [
+    "profile_id・board_sizes・games_per_colorなど基本項目を検証する",
+    "必須の閾値を検証する",
+    "任意の閾値をそれぞれの値域で検証する（NaN/Infの迂回を防ぐ）",
+    "tuning_targetsの一意性を検証する"
+  ],
+  "引数": { "profile": "検証対象の昇格プロファイル" },
+  "戻り値": [],
+  "エラー": { "std::invalid_argument": "いずれかの設定値が不正" },
+  "補足": [
+    "register_profile・decide_promotion・evaluate_candidate_generation から呼ばれ、評価開始前に不正値を拒否する"
+  ]
+}
+*/
 void validate_profile(const PromotionProfile& profile) {
     if (profile.profile_id.empty()) {
         throw std::invalid_argument(
@@ -83,6 +141,55 @@ void validate_profile(const PromotionProfile& profile) {
         throw std::invalid_argument(
             "promotion confidence lower bound must be within 0..1");
     }
+
+    // 任意の閾値は未設定なら判定に使われないが、設定されていれば値域を検証する
+    constexpr double kNegativeInfinity =
+        -std::numeric_limits<double>::infinity();
+    constexpr double kPositiveInfinity =
+        std::numeric_limits<double>::infinity();
+    const PromotionThresholds& thresholds = profile.thresholds;
+
+    // 符号や単位に制約のない差分・レーティング系は有限値のみ許可する
+    validate_optional_threshold(
+        thresholds.min_rating_delta,
+        "min_rating_delta",
+        kNegativeInfinity, kPositiveInfinity);
+    validate_optional_threshold(
+        thresholds.min_average_disc_difference,
+        "min_average_disc_difference",
+        kNegativeInfinity, kPositiveInfinity);
+
+    // 時間・速度は負値だと閾値の意味が壊れるため非負に限定する
+    validate_optional_threshold(
+        thresholds.max_average_think_us,
+        "max_average_think_us",
+        0.0, kPositiveInfinity);
+    validate_optional_threshold(
+        thresholds.min_nodes_per_second,
+        "min_nodes_per_second",
+        0.0, kPositiveInfinity);
+    validate_optional_threshold(
+        thresholds.min_simulations_per_second,
+        "min_simulations_per_second",
+        0.0, kPositiveInfinity);
+
+    // 率・精度・スコアは0..1の範囲に限定する
+    validate_optional_threshold(
+        thresholds.min_opening_out_score,
+        "min_opening_out_score",
+        0.0, 1.0);
+    validate_optional_threshold(
+        thresholds.min_difficult_midgame_score,
+        "min_difficult_midgame_score",
+        0.0, 1.0);
+    validate_optional_threshold(
+        thresholds.min_exact_endgame_accuracy,
+        "min_exact_endgame_accuracy",
+        0.0, 1.0);
+    validate_optional_threshold(
+        thresholds.max_major_blunder_rate,
+        "max_major_blunder_rate",
+        0.0, 1.0);
 
     std::unordered_set<std::string> tuning;
     for (const auto& target : profile.tuning_targets) {

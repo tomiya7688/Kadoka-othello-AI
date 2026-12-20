@@ -670,3 +670,13 @@ Game Record
 - 開始手順を使う時は `opening_set` に集合の fingerprint を入れる必要があります（`none` のままだと拒否します）。記録の `opening_set_fingerprint` で、どの集合で打ったかを照合できます。
 - 10x10 の 4 family の suite（`kadoka_regression_10x10`）は、この仕組みで開始局面 64 × 色の入れ替え × seed 集合を打ち、Glicko・勝敗・信頼区間・latency・失敗率を `kadoka.10x10_regression.v1` の artifact に残します。詳細は [10x10 の 4 family regression suite](regression-10x10.md) を参照してください。
 - League の参加者の同一性は model.json を共通のモデル記述（`model_id`・`model_kind`・`engine`）として読みます。Simple Learning の model.json にも `model_kind` と `engine` を足しました（重みは変えていません）。
+
+## 昇格プロファイルの閾値検証（#59）
+
+- `PromotionProfile` の任意の閾値（`min_rating_delta` など optional な値）は、設定されている場合に値域を検証します。NaN・Infは比較がすべて偽になり昇格条件を素通りさせるため、必ず拒否します。
+- 検証は `ChampionRegistry::register_profile`・`decide_promotion`・`evaluate_candidate_generation` から行い、評価を始める前に不正なプロファイルを拒否します。
+- 値域は次のとおりです。
+  - 符号に制約のない差分（`min_rating_delta`・`min_average_disc_difference`）: 有限値のみ。
+  - 時間・速度（`max_average_think_us`・`min_nodes_per_second`・`min_simulations_per_second`）: 有限かつ 0 以上。
+  - 率・精度・スコア（`min_opening_out_score`・`min_difficult_midgame_score`・`min_exact_endgame_accuracy`・`max_major_blunder_rate`）: 有限かつ 0〜1。
+- 未設定の閾値は判定に使われないため検証しません。境界値（0 と 1）は受理します。

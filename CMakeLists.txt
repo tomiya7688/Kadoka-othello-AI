@@ -171,6 +171,7 @@ add_library(kadoka_othello_league_support
     src/league_metrics.cpp
     src/league_regression.cpp
     src/regression_10x10.cpp
+    src/promotion.cpp
 )
 
 target_link_libraries(kadoka_othello_league_support
@@ -581,6 +582,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_promotion_gate_tests
         COMMAND kadoka_promotion_gate_tests
+    )
+
+    # 昇格プロファイルの閾値検証（NaN/Inf による昇格判定の迂回を防ぐ）
+    add_executable(kadoka_promotion_profile_tests
+        src/tests/promotion_profile_tests.cpp
+    )
+
+    target_link_libraries(kadoka_promotion_profile_tests
+        PRIVATE
+            kadoka_othello_league_support
+    )
+
+    add_test(
+        NAME kadoka_promotion_profile_tests
+        COMMAND kadoka_promotion_profile_tests
     )
 
     add_executable(kadoka_data_roles_tests
