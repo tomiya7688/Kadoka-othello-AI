@@ -1,6 +1,7 @@
 #include <cstddef>
 #include <exception>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 
 #include "kadoka_othello/json_escape.hpp"
@@ -67,6 +68,33 @@ void test_all_control_characters_round_trip() {
     require_round_trip("");
 }
 
+// 厳密な読み取りが invalid_argument で拒否することを確認する
+void require_rejected(const std::string& json) {
+    bool rejected = false;
+    try {
+        (void)parse_json_strict(json);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
+// \uXXXX の非 ASCII は UTF-8 のバイト列へ直し、サロゲート対は組として読むことを確認する
+void test_unicode_escapes_are_decoded() {
+    KADOKA_REQUIRE(parse_json_strict(R"("\u0041")").string == "A");
+    KADOKA_REQUIRE(parse_json_strict(R"("\u00e9")").string == "\xC3\xA9");
+    KADOKA_REQUIRE(parse_json_strict(R"("\u3042")").string == "\xE3\x81\x82");
+    KADOKA_REQUIRE(parse_json_strict(R"("\ud83d\ude00")").string == "\xF0\x9F\x98\x80");
+}
+
+// 単独のサロゲートや、続きが低サロゲートでない組は拒否することを確認する
+void test_invalid_surrogates_are_rejected() {
+    require_rejected(R"("\ud83d")");
+    require_rejected(R"("\ude00")");
+    require_rejected(R"("\ud83d\u0041")");
+    require_rejected(R"("\ud83dx")");
+}
+
 }  // namespace
 
 int main() {
@@ -75,6 +103,8 @@ int main() {
         test_plain_text_is_unchanged();
         test_all_control_characters_are_encoded();
         test_all_control_characters_round_trip();
+        test_unicode_escapes_are_decoded();
+        test_invalid_surrogates_are_rejected();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

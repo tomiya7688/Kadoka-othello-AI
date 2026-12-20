@@ -1,5 +1,6 @@
 #include "kadoka_othello/league_registry.hpp"
 #include "kadoka_othello/json_escape.hpp"
+#include "kadoka_othello/json_reader.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -15,132 +16,93 @@
 namespace kadoka::othello {
 namespace {
 
-std::size_t find_value_start(
-    std::string_view json,
-    std::string_view key) {
-    const std::string token = "\"" + std::string(key) + "\"";
-    std::size_t search_from = 0;
-    while (true) {
-        const std::size_t key_pos = json.find(token, search_from);
-        if (key_pos == std::string_view::npos) {
-            throw std::invalid_argument(
-                "league registry missing field: " +
-                std::string(key));
-        }
-
-        std::size_t colon = key_pos + token.size();
-        while (colon < json.size() &&
-               std::isspace(static_cast<unsigned char>(json[colon]))) {
-            ++colon;
-        }
-        if (colon < json.size() && json[colon] == ':') {
-            std::size_t pos = colon + 1;
-            while (pos < json.size() &&
-                   std::isspace(static_cast<unsigned char>(json[pos]))) {
-                ++pos;
-            }
-            return pos;
-        }
-        search_from = key_pos + token.size();
-    }
+/*
+{
+  "責務": { "required_field": "registry の 1 行のオブジェクトから必須の項目を探す。項目が無ければ拒否する" },
+  "引数": { "object": "読み取り済みのオブジェクト", "key": "項目名" },
+  "戻り値": { "JsonValue": "項目の値への参照" },
+  "エラー": { "invalid_argument": "項目が無い時" }
 }
-
-std::string parse_string_at(
-    std::string_view json,
-    std::size_t pos) {
-    if (pos >= json.size() || json[pos] != '"') {
+*/
+const JsonValue& required_field(const JsonValue& object, std::string_view key) {
+    const JsonValue* found = object.find(key);
+    if (found == nullptr) {
         throw std::invalid_argument(
-            "league registry expected string");
+            "league registry missing field: " +
+            std::string(key));
     }
-
-    std::string result;
-    for (++pos; pos < json.size(); ++pos) {
-        const char ch = json[pos];
-        if (ch == '"') return result;
-        if (ch != '\\') {
-            result += ch;
-            continue;
-        }
-        if (++pos >= json.size()) {
-            throw std::invalid_argument(
-                "league registry unterminated escape");
-        }
-        switch (json[pos]) {
-            case '\\': result += '\\'; break;
-            case '"': result += '"'; break;
-            case 'n': result += '\n'; break;
-            case 'r': result += '\r'; break;
-            case 't': result += '\t'; break;
-            default:
-                throw std::invalid_argument(
-                    "league registry unsupported JSON escape");
-        }
-    }
-    throw std::invalid_argument(
-        "league registry unterminated string");
+    return *found;
 }
 
+/*
+{
+  "責務": { "read_string": "registry の必須の文字列項目を読む" },
+  "引数": { "object": "読み取り済みのオブジェクト", "key": "項目名" },
+  "戻り値": { "string": "項目の文字列" },
+  "エラー": { "invalid_argument": "項目が無い、または文字列でない時" }
+}
+*/
 std::string read_string(
-    std::string_view json,
+    const JsonValue& object,
     std::string_view key) {
-    return parse_string_at(json, find_value_start(json, key));
+    const JsonValue& value = required_field(object, key);
+    if (value.kind != JsonValue::Kind::String) {
+        throw std::invalid_argument(
+            "league registry expected string: " +
+            std::string(key));
+    }
+    return value.string;
 }
 
 /*
 {
   "責務": { "read_optional_string": "任意項目を読む。項目が無い古い registry は空文字として扱う（#193）" },
-  "引数": { "json": "registry の1行", "key": "項目名" },
+  "引数": { "object": "読み取り済みのオブジェクト", "key": "項目名" },
   "戻り値": "項目の文字列。項目が無ければ空文字",
-  "エラー": "項目があるのに値が壊れている時は read_string と同じ例外"
+  "エラー": "項目があるのに文字列でない時は read_string と同じ例外"
 }
 */
 std::string read_optional_string(
-    std::string_view json,
+    const JsonValue& object,
     std::string_view key) {
-    const std::string token = "\"" + std::string(key) + "\"";
-    if (json.find(token) == std::string_view::npos) {
+    if (object.find(key) == nullptr) {
         return {};
     }
-    return read_string(json, key);
+    return read_string(object, key);
 }
 
+/*
+{
+  "責務": { "read_uint": "registry の必須の符号なし整数項目を読む" },
+  "引数": { "object": "読み取り済みのオブジェクト", "key": "項目名" },
+  "戻り値": { "uint64_t": "項目の整数" },
+  "エラー": { "invalid_argument": "項目が無い、または符号なし整数でない時" }
+}
+*/
 std::uint64_t read_uint(
-    std::string_view json,
+    const JsonValue& object,
     std::string_view key) {
-    std::size_t pos = find_value_start(json, key);
-    const std::size_t begin = pos;
-    while (pos < json.size() &&
-           std::isdigit(static_cast<unsigned char>(json[pos]))) {
-        ++pos;
-    }
-    if (pos == begin) {
-        throw std::invalid_argument(
-            "league registry expected unsigned integer: " +
-            std::string(key));
-    }
-    return std::stoull(std::string(json.substr(begin, pos - begin)));
+    return json_uint64(required_field(object, key), key);
 }
 
+/*
+{
+  "責務": { "read_double": "registry の必須の数値項目を読む" },
+  "引数": { "object": "読み取り済みのオブジェクト", "key": "項目名" },
+  "戻り値": { "double": "項目の数値" },
+  "エラー": { "invalid_argument": "項目が無い、または数値でない時" }
+}
+*/
 double read_double(
-    std::string_view json,
+    const JsonValue& object,
     std::string_view key) {
-    std::size_t pos = find_value_start(json, key);
-    const std::size_t begin = pos;
-    while (pos < json.size()) {
-        const char ch = json[pos];
-        if (!(std::isdigit(static_cast<unsigned char>(ch)) ||
-              ch == '-' || ch == '+' || ch == '.' ||
-              ch == 'e' || ch == 'E')) {
-            break;
-        }
-        ++pos;
-    }
-    if (pos == begin) {
+    const JsonValue& value = required_field(object, key);
+    if (value.kind != JsonValue::Kind::Number) {
         throw std::invalid_argument(
             "league registry expected number: " +
             std::string(key));
     }
-    return std::stod(std::string(json.substr(begin, pos - begin)));
+    return value.number;
 }
 
 void validate_entry(const LeagueRegistryEntry& entry) {
@@ -402,7 +364,12 @@ std::string league_registry_entry_to_json(
 
 LeagueRegistryEntry parse_league_registry_entry_json(
     std::string_view json) {
-    if (read_string(json, "format") !=
+    // 1 行の JSON を構文木にしてから、項目を構造で読む（#23）
+    const JsonValue root = parse_json_strict(json);
+    if (root.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("league registry line must be a JSON object");
+    }
+    if (read_string(root, "format") !=
         kLeagueRegistryFormat) {
         throw std::invalid_argument(
             "unsupported league registry format");
@@ -410,19 +377,19 @@ LeagueRegistryEntry parse_league_registry_entry_json(
 
     LeagueParticipantConfig config;
     config.manifest_path =
-        read_string(json, "manifest_path");
+        read_string(root, "manifest_path");
     config.board_size = static_cast<std::size_t>(
-        read_uint(json, "board_size"));
-    config.seed = read_uint(json, "seed");
+        read_uint(root, "board_size"));
+    config.seed = read_uint(root, "seed");
     config.config_hash =
-        read_string(json, "config_hash");
-    config.time_profile = read_optional_string(json, "time_profile");
+        read_string(root, "config_hash");
+    config.time_profile = read_optional_string(root, "time_profile");
 
     LeagueRegistryEntry entry;
     entry.participant =
         load_league_participant(std::move(config));
     const std::string stored_participant_id =
-        read_string(json, "participant_id");
+        read_string(root, "participant_id");
     if (stored_participant_id !=
         entry.participant.participant_id) {
         throw std::invalid_argument(
@@ -431,31 +398,31 @@ LeagueRegistryEntry parse_league_registry_entry_json(
     }
 
     entry.role = parse_league_participant_role(
-        read_string(json, "role"));
+        read_string(root, "role"));
     entry.checkpoint_id =
-        read_string(json, "checkpoint_id");
-    entry.rating.rating = read_double(json, "rating");
+        read_string(root, "checkpoint_id");
+    entry.rating.rating = read_double(root, "rating");
     entry.rating.deviation =
-        read_double(json, "deviation");
+        read_double(root, "deviation");
     // #195 以前の行には volatility と rating_algorithm が無い。既定値として読む
-    if (json.find("\"rating_algorithm\"") != std::string_view::npos) {
-        if (read_string(json, "rating_algorithm") != kGlicko2Algorithm) {
+    if (root.find("rating_algorithm") != nullptr) {
+        if (read_string(root, "rating_algorithm") != kGlicko2Algorithm) {
             throw std::invalid_argument(
                 "unsupported league registry rating_algorithm");
         }
     }
     entry.rating.volatility =
-        json.find("\"volatility\"") != std::string_view::npos
-            ? read_double(json, "volatility")
+        root.find("volatility") != nullptr
+            ? read_double(root, "volatility")
             : 0.06;
     entry.rating.games = static_cast<std::size_t>(
-        read_uint(json, "games"));
+        read_uint(root, "games"));
     entry.rating.wins = static_cast<std::size_t>(
-        read_uint(json, "wins"));
+        read_uint(root, "wins"));
     entry.rating.losses = static_cast<std::size_t>(
-        read_uint(json, "losses"));
+        read_uint(root, "losses"));
     entry.rating.draws = static_cast<std::size_t>(
-        read_uint(json, "draws"));
+        read_uint(root, "draws"));
 
     validate_entry(entry);
     return entry;
@@ -499,15 +466,21 @@ LeagueRegistryLoadResult read_league_registry_jsonl_checked(
             unavailable.line_number = line_number;
             unavailable.reason = error.what();
             try {
-                unavailable.participant_id = read_string(line, "participant_id");
+                // 構文木にできる行だけ、同一性と役割を読む
+                const JsonValue root = parse_json_strict(line);
+                try {
+                    unavailable.participant_id = read_string(root, "participant_id");
+                } catch (const std::exception&) {
+                    // 同一性が読めない行は、空の ID のまま残す
+                }
+                try {
+                    unavailable.role = parse_league_participant_role(
+                        read_string(root, "role"));
+                } catch (const std::exception&) {
+                    // 役割が読めない行は、未設定のまま残す
+                }
             } catch (const std::exception&) {
-                // 同一性が読めない行は、空の ID のまま残す
-            }
-            try {
-                unavailable.role = parse_league_participant_role(
-                    read_string(line, "role"));
-            } catch (const std::exception&) {
-                // 役割が読めない行は、未設定のまま残す
+                // JSON として読めない行は、同一性と役割を空のまま残す
             }
             loaded.unavailable.push_back(std::move(unavailable));
         }

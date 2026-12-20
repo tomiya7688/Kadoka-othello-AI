@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <stdexcept>
 
 namespace kadoka::othello {
@@ -129,19 +130,20 @@ private:
                 case 'r': out.push_back('\r'); break;
                 case 't': out.push_back('\t'); break;
                 case 'u': {
-                    // ASCII の範囲だけを受理する。それ以外は拒否する
-                    if (pos_ + 4 > text_.size()) fail("short unicode escape");
-                    unsigned int code = 0;
-                    for (int i = 0; i < 4; ++i) {
-                        const char hex = text_[pos_++];
-                        code <<= 4;
-                        if (hex >= '0' && hex <= '9') code |= static_cast<unsigned int>(hex - '0');
-                        else if (hex >= 'a' && hex <= 'f') code |= static_cast<unsigned int>(hex - 'a' + 10);
-                        else if (hex >= 'A' && hex <= 'F') code |= static_cast<unsigned int>(hex - 'A' + 10);
-                        else fail("bad unicode escape");
+                    // \uXXXX は UTF-8 のバイト列へ直す。サロゲート対は組にしてだけ受理する
+                    const unsigned int code = read_hex4();
+                    if (code >= 0xDC00 && code <= 0xDFFF) fail("lone low surrogate");
+                    if (code >= 0xD800 && code <= 0xDBFF) {
+                        if (pos_ + 2 > text_.size() || text_[pos_] != '\\' || text_[pos_ + 1] != 'u') {
+                            fail("lone high surrogate");
+                        }
+                        pos_ += 2;
+                        const unsigned int low = read_hex4();
+                        if (low < 0xDC00 || low > 0xDFFF) fail("invalid surrogate pair");
+                        append_utf8(out, 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00));
+                    } else {
+                        append_utf8(out, code);
                     }
-                    if (code > 0x7f) fail("non-ASCII unicode escape is not supported");
-                    out.push_back(static_cast<char>(code));
                     break;
                 }
                 default:
@@ -149,6 +151,40 @@ private:
             }
         }
         return out;
+    }
+
+    // 4 桁の 16 進数を読む
+    unsigned int read_hex4() {
+        if (pos_ + 4 > text_.size()) fail("short unicode escape");
+        unsigned int code = 0;
+        for (int i = 0; i < 4; ++i) {
+            const char hex = text_[pos_++];
+            code <<= 4;
+            if (hex >= '0' && hex <= '9') code |= static_cast<unsigned int>(hex - '0');
+            else if (hex >= 'a' && hex <= 'f') code |= static_cast<unsigned int>(hex - 'a' + 10);
+            else if (hex >= 'A' && hex <= 'F') code |= static_cast<unsigned int>(hex - 'A' + 10);
+            else fail("bad unicode escape");
+        }
+        return code;
+    }
+
+    // コードポイントを UTF-8 のバイト列にして追加する
+    static void append_utf8(std::string& out, unsigned int code) {
+        if (code < 0x80) {
+            out.push_back(static_cast<char>(code));
+        } else if (code < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (code >> 6)));
+            out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+        } else if (code < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (code >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (code >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+        }
     }
 
     JsonValue read_array() {
@@ -213,6 +249,23 @@ const JsonValue* JsonValue::find(std::string_view key) const noexcept {
 
 JsonValue parse_json_strict(std::string_view text) {
     return Reader(text).read_document();
+}
+
+std::uint64_t json_uint64(const JsonValue& value, std::string_view what) {
+    const std::string error = "JSON value must be an unsigned integer: " + std::string(what);
+    if (value.kind != JsonValue::Kind::Number || value.number_token.empty()) {
+        throw std::invalid_argument(error);
+    }
+    // 字句の数字だけを見る。double を経由すると大きな整数が丸まるため使わない
+    constexpr std::uint64_t kMax = std::numeric_limits<std::uint64_t>::max();
+    std::uint64_t result = 0;
+    for (const char c : value.number_token) {
+        if (c < '0' || c > '9') throw std::invalid_argument(error);
+        const auto digit = static_cast<std::uint64_t>(c - '0');
+        if (result > (kMax - digit) / 10) throw std::invalid_argument(error);
+        result = result * 10 + digit;
+    }
+    return result;
 }
 
 std::string json_quote(std::string_view value) {

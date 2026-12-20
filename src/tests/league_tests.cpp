@@ -801,6 +801,34 @@ void test_identity_registry_validation_and_round_trip(
         format_rejected = true;
     }
     KADOKA_REQUIRE(format_rejected);
+
+    // 構文木で読むため、重複キー・末尾の余剰文字は拒否され、文字列中の引用符は項目を壊さない（#23）
+    std::string duplicate_key = json;
+    duplicate_key.insert(duplicate_key.size() - 1, ",\"wins\":9");
+    bool duplicate_rejected = false;
+    try {
+        static_cast<void>(parse_league_registry_entry_json(duplicate_key));
+    } catch (const std::invalid_argument&) {
+        duplicate_rejected = true;
+    }
+    KADOKA_REQUIRE(duplicate_rejected);
+
+    bool trailing_rejected = false;
+    try {
+        static_cast<void>(parse_league_registry_entry_json(json + "x"));
+    } catch (const std::invalid_argument&) {
+        trailing_rejected = true;
+    }
+    KADOKA_REQUIRE(trailing_rejected);
+
+    std::string escaped_checkpoint = json;
+    const std::string checkpoint_token = "\"checkpoint_id\":\"" + base.checkpoint_id + "\"";
+    const std::size_t checkpoint_pos = escaped_checkpoint.find(checkpoint_token);
+    KADOKA_REQUIRE(checkpoint_pos != std::string::npos);
+    escaped_checkpoint.replace(
+        checkpoint_pos, checkpoint_token.size(),
+        "\"checkpoint_id\":\"a\\\"wins\\\":9\"");
+    KADOKA_REQUIRE(parse_league_registry_entry_json(escaped_checkpoint).checkpoint_id == "a\"wins\":9");
 }
 
 }  // namespace

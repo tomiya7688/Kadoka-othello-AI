@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -52,6 +53,19 @@ struct JsonValue {
 }
 */
 [[nodiscard]] JsonValue parse_json_strict(std::string_view text);
+
+/*
+{
+  "責務": { "json_uint64": "JSON の数値を符号なしの 64bit 整数として読む。字句を見るので大きな値も丸めない（#23）" },
+  "引数": {
+    "value": "数値の JSON 値",
+    "what": "項目名などの説明（エラー文に使う）"
+  },
+  "戻り値": { "uint64_t": "読んだ整数" },
+  "エラー": { "invalid_argument": "数値でない、小数・指数・負数の字句、または 64bit を超える時" }
+}
+*/
+[[nodiscard]] std::uint64_t json_uint64(const JsonValue& value, std::string_view what);
 
 /*
 {
