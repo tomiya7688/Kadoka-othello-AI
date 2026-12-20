@@ -83,6 +83,16 @@ build\Release\kadoka_othello_ai_creator.exe formats
 
 Kadoka ModelRecord変換用のstatic mappingを表示する。
 
+## AI import（copy_source）
+
+要約: `import_ai_package()` は外部 AI 実体を package directory に `manifest.json` として宣言する。`copy_source` で source の扱いを決め、どちらでも生成 manifest の `entry` は load 時に必ず解決する。
+
+- `copy_source=true`（既定）: source を package directory へ copy し、`entry` は basename（manifest 基準の相対 path）を書く。package directory を移動・配布しても entry は解決する。
+- `copy_source=false`: source を copy せず、`entry` に source の絶対 path を書く。元の場所に source が残っている間だけ解決する。package directory だけを移動すると解決できず、source ごと移動・配布する場合は別途 copy が必要。
+- どちらの場合も、source が無い・通常ファイルでない時は例外で止まり、manifest は作らず path も返さない。
+
+確認: `src/tests/package_import_tests.cpp`（`kadoka_package_import_tests`）が両分岐の entry 解決と拒否条件を固定する。
+
 ## Position file
 
 先頭行:

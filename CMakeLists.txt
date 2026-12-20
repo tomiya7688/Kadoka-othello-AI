@@ -2262,6 +2262,21 @@ if(BUILD_TESTING)
             COMMAND kadoka_creator_position_tests
         )
 
+        # AI import の copy_source 両分岐で manifest entry が解決することを確かめる
+        add_executable(kadoka_package_import_tests
+            src/tests/package_import_tests.cpp
+        )
+
+        target_link_libraries(kadoka_package_import_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_package_import_tests
+            COMMAND kadoka_package_import_tests
+        )
+
         add_executable(kadoka_dataset_pool_tests
             src/tests/dataset_pool_tests.cpp
         )
