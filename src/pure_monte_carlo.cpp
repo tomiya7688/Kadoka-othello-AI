@@ -7,6 +7,7 @@
 #include <string>
 #include <system_error>
 
+#include "kadoka_othello/gumbel_allocation.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/search_budget.hpp"
 #include "kadoka_othello/time_control.hpp"
@@ -143,10 +144,11 @@ std::optional<PureMonteCarloConfig> make_pure_monte_carlo_config(std::string_vie
   "処理": [
     "time_limit_ms が 0 なら拒否する",
     "max_simulations が指定されていて 0 なら拒否する",
-    "seed が 0 なら OS の乱数で乱数源を初期化する（既存の RandomAI と同じ規約）"
+    "seed が 0 なら OS の乱数で乱数源を初期化する（既存の RandomAI と同じ規約）",
+    "配分が GumbelSequentialHalving で gumbel_top_k が 2 未満なら拒否する（#166）"
   ],
-  "引数": { "config": "時間制限・試行上限・seed" },
-  "エラー": { "invalid_argument": "制限時間または試行上限が 0 の時" }
+  "引数": { "config": "時間制限・試行上限・seed・配分方式" },
+  "エラー": { "invalid_argument": "制限時間または試行上限が 0 の時。Gumbel の k が 2 未満の時" }
 }
 */
 PureMonteCarloAI::PureMonteCarloAI(PureMonteCarloConfig config)
@@ -157,6 +159,9 @@ PureMonteCarloAI::PureMonteCarloAI(PureMonteCarloConfig config)
     }
     if (config_.max_simulations && *config_.max_simulations == 0) {
         throw std::invalid_argument("PureMonteCarloAI max_simulations must be positive when set");
+    }
+    if (config_.allocation == PureMonteCarloAllocation::GumbelSequentialHalving && config_.gumbel_top_k < 2) {
+        throw std::invalid_argument("PureMonteCarloAI gumbel_top_k must be at least 2");
     }
 }
 
@@ -215,6 +220,16 @@ AIInspection PureMonteCarloAI::inspect(const AIInput& input) {
     inspection.diagnostics.push_back({"legal_move_count", std::to_string(result.candidates.size())});
     inspection.diagnostics.push_back({"simulations", std::to_string(result.total_playouts)});
     inspection.diagnostics.push_back({"fallback", result.fallback ? "true" : "false"});
+    if (config_.allocation == PureMonteCarloAllocation::GumbelSequentialHalving) {
+        // Gumbel 配分の時だけ追加する（既定の round-robin の診断は変えない）
+        inspection.diagnostics.push_back({
+            "allocation",
+            result.gumbel_candidates >= 2 ? "gumbel_sequential_halving" : "round_robin_fallback",
+        });
+        inspection.diagnostics.push_back({"gumbel_top_k", std::to_string(config_.gumbel_top_k)});
+        inspection.diagnostics.push_back({"gumbel_candidates", std::to_string(result.gumbel_candidates)});
+        inspection.diagnostics.push_back({"halving_rounds", std::to_string(result.halving_rounds)});
+    }
 
     for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
         AICandidate out;
@@ -248,7 +263,8 @@ AIInspection PureMonteCarloAI::inspect(const AIInput& input) {
     "盤面の合法手を列挙し、0 個なら Pass、1 個なら playout を行わず返す",
     "期限は設定の制限時間と input.time_control の判断期限の早い方にする",
     "期限を過ぎていなければ、候補を順に1回ずつ playout して次の round へ進む",
-    "期限切れか playout 上限で止め、select_best_candidate で手を選ぶ",
+    "配分が round-robin の時は、候補を順に1回ずつ playout する。GumbelSequentialHalving の時は Gumbel Top-k と Sequential Halving で候補を絞りながら playout する（#166）",
+        "期限切れか playout 上限で止め、select_best_candidate で手を選ぶ（Gumbel の時は生き残った候補の中から選ぶ）",
     "playout を1回も完了できなければ、先頭の合法手を fallback として返す"
   ],
   "引数": { "input": "盤面・手番・時間の情報" },
@@ -291,28 +307,75 @@ PureMonteCarloSearchResult PureMonteCarloAI::search(const AIInput& input) {
         deadline.deadline = *input.time_control->decision_deadline;
     }
 
-    // round-robin：候補を順に1回ずつ playout し、期限か上限まで round を繰り返す
-    bool stop = false;
-    while (!stop) {
-        for (PureMonteCarloCandidateStats& candidate : result.candidates) {
-            if (deadline.is_expired(std::chrono::steady_clock::now())) {
-                stop = true;
-                break;
+    // 候補1つに playout を1回加算する（round-robin と Gumbel 配分で共通）
+    const auto play_once = [&](PureMonteCarloCandidateStats& candidate) {
+        // 候補を打った後の局面から、視点は現在の手番として playout の成績を集計する
+        Board after = *input.board;
+        rules::apply_move(after, candidate.move, input.side_to_move);
+        const GameResult outcome = playout::run_random_playout(
+            after,
+            opponent(input.side_to_move),
+            input.rules.variant,
+            rng_);
+        playout::record_playout(candidate.stats, outcome, input.side_to_move, input.rules.variant);
+        ++result.total_playouts;
+    };
+    // 期限か試行上限に達したかを判定する（新しい playout を始める前に呼ぶ）
+    const auto budget_spent = [&]() {
+        if (deadline.is_expired(std::chrono::steady_clock::now())) return true;
+        return config_.max_simulations && result.total_playouts >= *config_.max_simulations;
+    };
+
+    // Gumbel 配分は、候補数が 2 以上残る時だけ使う。試行上限が小さい時は round-robin へ戻す（低予算の fallback）
+    const std::size_t gumbel_m = config_.allocation == PureMonteCarloAllocation::GumbelSequentialHalving
+        ? gumbel_allocation::gumbel_candidate_count(legal.size(), config_.gumbel_top_k, config_.max_simulations)
+        : 0;
+    const bool use_gumbel = gumbel_m >= 2;
+
+    // Gumbel 配分で最後まで残る候補の添字（昇順）。round-robin の時は使わない
+    std::vector<std::size_t> survivors;
+    if (use_gumbel) {
+        result.gumbel_candidates = gumbel_m;
+        // Top-k に選ばれなかった候補は一度も playout を受けない（永久除外）
+        survivors = gumbel_allocation::gumbel_top_k_indices(legal.size(), gumbel_m, rng_);
+        const std::size_t phases = gumbel_allocation::sequential_halving_phase_count(gumbel_m);
+        bool spent = false;
+        for (std::size_t phase = 0; phase < phases && !spent; ++phase) {
+            const std::uint64_t visits = gumbel_allocation::sequential_halving_visits_per_candidate(
+                config_.max_simulations, phases, survivors.size());
+            // 段階の途中で期限か上限に達したら、その時点の残り候補から選ぶ
+            for (const std::size_t index : survivors) {
+                for (std::uint64_t visit = 0; visit < visits && !spent; ++visit) {
+                    if (budget_spent()) {
+                        spent = true;
+                        break;
+                    }
+                    play_once(result.candidates[index]);
+                }
+                if (spent) break;
             }
-            if (config_.max_simulations && result.total_playouts >= *config_.max_simulations) {
-                stop = true;
-                break;
+            if (spent) break;
+            if (survivors.size() > 1) {
+                std::vector<playout::PlayoutStats> stats;
+                stats.reserve(result.candidates.size());
+                for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
+                    stats.push_back(candidate.stats);
+                }
+                survivors = gumbel_allocation::halve_survivors(stats, survivors);
+                ++result.halving_rounds;
             }
-            // 候補を打った後の局面から、視点は現在の手番として playout の成績を集計する
-            Board after = *input.board;
-            rules::apply_move(after, candidate.move, input.side_to_move);
-            const GameResult outcome = playout::run_random_playout(
-                after,
-                opponent(input.side_to_move),
-                input.rules.variant,
-                rng_);
-            playout::record_playout(candidate.stats, outcome, input.side_to_move, input.rules.variant);
-            ++result.total_playouts;
+        }
+    } else {
+        // round-robin：候補を順に1回ずつ playout し、期限か上限まで round を繰り返す
+        bool stop = false;
+        while (!stop) {
+            for (PureMonteCarloCandidateStats& candidate : result.candidates) {
+                if (budget_spent()) {
+                    stop = true;
+                    break;
+                }
+                play_once(candidate);
+            }
         }
     }
 
@@ -323,7 +386,19 @@ PureMonteCarloSearchResult PureMonteCarloAI::search(const AIInput& input) {
             static_cast<double>(result.total_playouts) * 1000.0 / result.elapsed_ms;
     }
 
-    const std::optional<std::size_t> best = select_best_candidate(result.candidates);
+    std::optional<std::size_t> best;
+    if (use_gumbel) {
+        // 生き残った候補の中から、round-robin と同じ選択規則で選ぶ（survivors は昇順なので添字の順も保たれる）
+        std::vector<PureMonteCarloCandidateStats> finalists;
+        finalists.reserve(survivors.size());
+        for (const std::size_t index : survivors) {
+            finalists.push_back(result.candidates[index]);
+        }
+        const std::optional<std::size_t> pick = select_best_candidate(finalists);
+        if (pick) best = survivors[*pick];
+    } else {
+        best = select_best_candidate(result.candidates);
+    }
     if (!best) {
         // 期限切れで1回も playout できなかった。先頭の合法手は必ず返す
         result.fallback = true;

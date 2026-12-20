@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/gumbel_allocation.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/playout.hpp"
 #include "kadoka_othello/pure_monte_carlo.hpp"
@@ -306,6 +307,189 @@ void test_invalid_config_is_rejected() {
 
 }  // namespace
 
+/*
+{
+  "責務": { "make_gumbel_config": "Gumbel 配分の設定を作る（合成の局面、テスト用）" },
+  "引数": { "budget": "playout 数の上限", "seed": "乱数 seed", "top_k": "Gumbel Top-k の k" },
+  "戻り値": { "PureMonteCarloConfig": "GumbelSequentialHalving の設定" }
+}
+*/
+PureMonteCarloConfig make_gumbel_config(std::uint64_t budget, std::uint64_t seed, std::size_t top_k) {
+    PureMonteCarloConfig config{60000, budget, seed};
+    config.allocation = PureMonteCarloAllocation::GumbelSequentialHalving;
+    config.gumbel_top_k = top_k;
+    return config;
+}
+
+// Sequential Halving の段階数・1段階の試行数・半減の規則が仕様どおりに働く
+void test_sequential_halving_schedule_is_exact() {
+    using namespace kadoka::othello::gumbel_allocation;
+    KADOKA_REQUIRE(sequential_halving_phase_count(1) == 0);
+    KADOKA_REQUIRE(sequential_halving_phase_count(2) == 1);
+    KADOKA_REQUIRE(sequential_halving_phase_count(3) == 2);
+    KADOKA_REQUIRE(sequential_halving_phase_count(4) == 2);
+    KADOKA_REQUIRE(sequential_halving_phase_count(5) == 3);
+    KADOKA_REQUIRE(sequential_halving_phase_count(16) == 4);
+
+    // 上限 64・段階 2・候補 4 なら 1 候補あたり 8 回。上限が足りない時は最低 1 回
+    KADOKA_REQUIRE(sequential_halving_visits_per_candidate(64, 2, 4) == 8);
+    KADOKA_REQUIRE(sequential_halving_visits_per_candidate(1, 2, 4) == 1);
+    KADOKA_REQUIRE(sequential_halving_visits_per_candidate(std::nullopt, 2, 4) == 8);
+
+    // 成績: 添字 0 は勝率 0、添字 1 と 3 は勝率 1、添字 2 は試行なし。上位 2（切り上げで 2 の半分）を残す
+    std::vector<playout::PlayoutStats> stats(4);
+    stats[0].playouts = 4; stats[0].losses = 4;
+    stats[1].playouts = 4; stats[1].wins = 4;
+    stats[3].playouts = 4; stats[3].wins = 4; stats[3].disc_diff_sum = 8;
+    const std::vector<std::size_t> kept = halve_survivors(stats, {0, 1, 2, 3});
+    KADOKA_REQUIRE((kept == std::vector<std::size_t>{1, 3}));
+    // 奇数は切り上げ。残りが 3 なら 2 を残す
+    const std::vector<std::size_t> kept_odd = halve_survivors(stats, {0, 1, 3});
+    KADOKA_REQUIRE((kept_odd == std::vector<std::size_t>{1, 3}));
+}
+
+// Gumbel Top-k は固定 seed で決まり、k 個を昇順で返す。k が候補数以上なら全候補を返す
+void test_gumbel_top_k_is_deterministic_subset() {
+    using namespace kadoka::othello::gumbel_allocation;
+    std::mt19937_64 first(77);
+    std::mt19937_64 second(77);
+    const std::vector<std::size_t> a = gumbel_top_k_indices(20, 5, first);
+    const std::vector<std::size_t> b = gumbel_top_k_indices(20, 5, second);
+    KADOKA_REQUIRE(a.size() == 5);
+    KADOKA_REQUIRE(a == b);
+    for (std::size_t i = 1; i < a.size(); ++i) {
+        KADOKA_REQUIRE(a[i - 1] < a[i]);
+        KADOKA_REQUIRE(a[i] < 20);
+    }
+    std::mt19937_64 rng(5);
+    const std::vector<std::size_t> all = gumbel_top_k_indices(4, 16, rng);
+    KADOKA_REQUIRE((all == std::vector<std::size_t>{0, 1, 2, 3}));
+}
+
+// Gumbel 配分の試行配分は 4 候補・上限 64 で 8 → 16 回の二段になり、上限ちょうどで止まる
+void test_gumbel_playout_counts_follow_halving_schedule() {
+    const Board board = make_initial_board(8);
+    PureMonteCarloAI ai(make_gumbel_config(64, 9, 16));
+    const PureMonteCarloSearchResult result = ai.search(make_view(board, Player::Black));
+    KADOKA_REQUIRE(result.candidates.size() == 4);
+    KADOKA_REQUIRE(result.gumbel_candidates == 4);
+    KADOKA_REQUIRE(result.halving_rounds == 2);
+    KADOKA_REQUIRE(result.total_playouts == 64);
+    // 段階 0 で 8 回ずつ、段階 1 で残り 2 候補に 16 回ずつ。勝ち残った 1 候補は 24 回、途中で落ちた 1 候補も 24 回
+    // 段階 0 で落ちた 2 候補は 8 回
+    std::uint64_t sum = 0;
+    int twenty_four = 0;
+    int eight = 0;
+    for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
+        sum += candidate.stats.playouts;
+        if (candidate.stats.playouts == 24) ++twenty_four;
+        if (candidate.stats.playouts == 8) ++eight;
+    }
+    KADOKA_REQUIRE(sum == 64);
+    KADOKA_REQUIRE(twenty_four == 2);
+    KADOKA_REQUIRE(eight == 2);
+    // 決めた手は、最後まで残った候補（24 回）の中にある
+    bool chosen_survived = false;
+    for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
+        if (candidate.move == result.decision.move && candidate.stats.playouts == 24) chosen_survived = true;
+    }
+    KADOKA_REQUIRE(chosen_survived);
+}
+
+// Top-k に選ばれなかった候補は一度も playout されない（永久除外を明示する仕様）
+void test_gumbel_top_k_excludes_unselected_candidates_permanently() {
+    const Board board = make_initial_board(8);
+    PureMonteCarloAI ai(make_gumbel_config(400, 3, 2));
+    const PureMonteCarloSearchResult result = ai.search(make_view(board, Player::Black));
+    KADOKA_REQUIRE(result.candidates.size() == 4);
+    KADOKA_REQUIRE(result.gumbel_candidates == 2);
+    int untouched = 0;
+    for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
+        if (candidate.stats.playouts == 0) ++untouched;
+    }
+    KADOKA_REQUIRE(untouched == 2);
+    KADOKA_REQUIRE(result.total_playouts == 400);
+}
+
+// 低予算（上限 1）は round-robin へ戻り、Gumbel の診断は 0 のまま
+void test_gumbel_low_budget_falls_back_to_round_robin() {
+    const Board board = make_initial_board(8);
+    PureMonteCarloAI ai(make_gumbel_config(1, 3, 16));
+    const PureMonteCarloSearchResult result = ai.search(make_view(board, Player::Black));
+    KADOKA_REQUIRE(result.gumbel_candidates == 0);
+    KADOKA_REQUIRE(result.halving_rounds == 0);
+    KADOKA_REQUIRE(result.total_playouts == 1);
+    KADOKA_REQUIRE(result.decision.move == result.candidates.front().move);
+}
+
+// 同じ seed と上限なら Gumbel 配分も同じ手・同じ成績になる
+void test_gumbel_is_reproducible_with_seed() {
+    const Board board = make_initial_board(8);
+    PureMonteCarloAI first(make_gumbel_config(200, 2024, 16));
+    PureMonteCarloAI second(make_gumbel_config(200, 2024, 16));
+    const PureMonteCarloSearchResult a = first.search(make_view(board, Player::Black));
+    const PureMonteCarloSearchResult b = second.search(make_view(board, Player::Black));
+    KADOKA_REQUIRE(a.decision.move == b.decision.move);
+    KADOKA_REQUIRE(a.total_playouts == b.total_playouts);
+    for (std::size_t i = 0; i < a.candidates.size(); ++i) {
+        KADOKA_REQUIRE(a.candidates[i].stats.playouts == b.candidates[i].stats.playouts);
+        KADOKA_REQUIRE(a.candidates[i].stats.wins == b.candidates[i].stats.wins);
+    }
+}
+
+// 既定の配分（round-robin）は従来どおりで、Gumbel の設定は既定では無効
+void test_default_allocation_is_round_robin() {
+    const PureMonteCarloConfig config;
+    KADOKA_REQUIRE(config.allocation == PureMonteCarloAllocation::RoundRobin);
+    const Board board = make_initial_board(8);
+    PureMonteCarloAI ai(PureMonteCarloConfig{60000, 300, 11});
+    const PureMonteCarloSearchResult result = ai.search(make_view(board, Player::Black));
+    KADOKA_REQUIRE(result.gumbel_candidates == 0);
+    KADOKA_REQUIRE(result.halving_rounds == 0);
+}
+
+// Gumbel の k が 2 未満は拒否する
+void test_gumbel_invalid_top_k_is_rejected() {
+    bool threw = false;
+    try {
+        PureMonteCarloAI ai(make_gumbel_config(100, 1, 1));
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    KADOKA_REQUIRE(threw);
+}
+
+// 合成の局面で、同じ試行数なら round-robin と Gumbel 配分で選ぶ手が変わることを固定 seed で確かめる
+void test_gumbel_changes_choice_at_same_budget() {
+    // 8x8 の合成局面（黒番）。X は黒、O は白。12 個の合法手がある
+    const char* rows[8] = {
+        ".OX..O..",
+        "..X..O..",
+        "..XOXO..",
+        "..XXOOOO",
+        "...OXOXX",
+        "..OOOO..",
+        "...O..O.",
+        "..O....O",
+    };
+    Board board(8);
+    for (std::size_t row = 0; row < 8; ++row) {
+        for (std::size_t col = 0; col < 8; ++col) {
+            if (rows[row][col] == 'X') board.set(Position{row, col}, Cell::Black);
+            if (rows[row][col] == 'O') board.set(Position{row, col}, Cell::White);
+        }
+    }
+    // 同じ seed・同じ試行上限（256）で、round-robin は (0,0)、Gumbel 配分は別の手を選ぶ
+    PureMonteCarloAI round_robin(PureMonteCarloConfig{60000, 256, 1});
+    PureMonteCarloAI gumbel(make_gumbel_config(256, 1, 16));
+    const PureMonteCarloSearchResult a = round_robin.search(make_view(board, Player::Black));
+    const PureMonteCarloSearchResult b = gumbel.search(make_view(board, Player::Black));
+    KADOKA_REQUIRE(a.candidates.size() == 12);
+    KADOKA_REQUIRE(b.gumbel_candidates == 12);
+    KADOKA_REQUIRE(b.total_playouts <= 256);
+    KADOKA_REQUIRE(!(a.decision.move == b.decision.move));
+}
+
 int main() {
     try {
         test_playout_outcomes_are_counted_consistently();
@@ -322,6 +506,15 @@ int main() {
         test_inspect_reports_all_candidates();
         test_profile_ids_are_strict();
         test_invalid_config_is_rejected();
+        test_sequential_halving_schedule_is_exact();
+        test_gumbel_top_k_is_deterministic_subset();
+        test_gumbel_playout_counts_follow_halving_schedule();
+        test_gumbel_top_k_excludes_unselected_candidates_permanently();
+        test_gumbel_low_budget_falls_back_to_round_robin();
+        test_gumbel_is_reproducible_with_seed();
+        test_default_allocation_is_round_robin();
+        test_gumbel_invalid_top_k_is_rejected();
+        test_gumbel_changes_choice_at_same_budget();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
