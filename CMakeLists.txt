@@ -106,6 +106,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/parity_evaluator.cpp
     src/kadoka_othello/mobility_features.cpp
     src/kadoka_othello/edge_corner_evaluator.cpp
+    src/kadoka_othello/tempo_disc_evaluator.cpp
     src/kadoka_othello/late_evaluator.cpp
     src/kadoka_othello/stable_evaluator.cpp
     src/kadoka_othello/candidate_randomizer.cpp
@@ -911,6 +912,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_edge_corner_evaluator_tests
         COMMAND kadoka_edge_corner_evaluator_tests
+    )
+
+    add_executable(kadoka_tempo_disc_evaluator_tests
+        src/tests/tempo_disc_evaluator_tests.cpp
+    )
+
+    target_link_libraries(kadoka_tempo_disc_evaluator_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_tempo_disc_evaluator_tests
+        COMMAND kadoka_tempo_disc_evaluator_tests
     )
 
     add_executable(kadoka_late_evaluator_tests
