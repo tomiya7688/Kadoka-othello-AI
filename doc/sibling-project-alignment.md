@@ -1,5 +1,9 @@
 # 兄弟プロジェクト連携方針
 
+> 状態: 最新 / 最終確認日: 2026-12-20 / 関連文書: [兄弟手法の移植履歴](sibling-method-provenance.md)、[Family Model Metadata](family-model-metadata.md)
+>
+> 要約: 3つの Kadoka AI は別ゲームの別実装として、思想・境界・再利用できる手法だけを共有します。ゲーム固有の最適化は共通化しません。適用範囲は、この repository から確認できる Othello 側の方針です。
+
 Kadoka Othello AI / Kadoka Shougi AI / Kadoka Tetris AIは兄弟プロジェクト。
 
 ゲーム固有実装を最低共通分母へ押し込まず、実証済みの開発手法・境界・AI研究基盤を相互利用する。
@@ -132,6 +136,137 @@ static / policy check
 OthelloはLinux CMake build/testとWindows developer artifact CIを持つ。
 
 portable distribution境界を定義・smoke testするまではWindows artifactを正式distributionと呼ばない。
+
+## 実装原則の対応（Issue #13）
+
+Issue #13 の「共通実装原則」を、Othello側でどの文書が担うかを次の表で示します。ここには要約だけを書き、詳細は各文書を正本とします。
+
+| Issue #13 の原則 | Othello側の正本 |
+| --- | --- |
+| Game Coreはルール・状態・合法操作・状態遷移・終局判定に集中する | [Canonical Core API](core-api.md) |
+| GUI / 学習 / Dataset / 外部Transport / 画面認識をCoreへ混ぜない | [AI Runtime / AI Creator境界](runtime-creator-boundary.md) |
+| AIは読み取り用State/Observationを受け取り、Move/Actionを返す | [AI Protocol](ai-protocol.md) |
+| AI出力はGame Core側で必ず検証する | 本書「共通Invariant」の Authoritative Core |
+| 内蔵AI / 外部AI / Python / C++ / 他言語をAdapterで吸収する | [External AI Protocol](external-ai-protocol.md)、[Script Evaluator](script-evaluator.md) |
+| RuntimeからCreator/Training/Analysisへ逆依存しない | [AI Runtime / AI Creator境界](runtime-creator-boundary.md) |
+| seed / config / model version / search conditionを保存し、再現可能にする | [SeedContext と Seed 導出](seed-context.md)、[Family Model Metadata](family-model-metadata.md) |
+
+## 共通化するもの・しないもの
+
+兄弟プロジェクト間で共有するのは、思想・境界・再利用できる手法です。ゲーム固有のルール、探索特性、ホットパスは各プロジェクトで最適化します。
+
+| 区分 | 対象 | 扱い |
+| --- | --- | --- |
+| 共有する（思想・境界） | Core / Runtime / Creator の依存方向、Adapter による外部AI吸収、Headless 実行、deterministic seed | 文書と検査で揃えます |
+| 共有する（語彙・メタデータ） | backend 分類（`native` など）、model/package metadata の項目名と意味 | 項目名と意味を揃えます。バイナリ形式は揃えません |
+| 共有する（研究基盤） | Dataset Pool、provenance、League、Champion/Candidate ゲート、confidence、relabel | 概念と検査項目を揃えます。閾値や実装は各ゲームで決めます |
+| 共有しない（ゲーム固有） | ルール、合法手生成、評価関数、盤面表現、探索のホットパス | 各プロジェクトで最適化します |
+| 共有しない（Othello 固有契約） | 下記「Othello固有Core API」 | 兄弟の都合で変更しません |
+
+## Othello固有Core API
+
+兄弟間で State / Observation 境界の考え方は共有しますが、Othello の正規 Core API は次の内容に固定します。
+
+- JSON が正規の交換形式です。
+- 状態入力は盤面・手番・時間情報だけです。
+- 合法手一覧は Core API に含めません。
+- 違法手は盤面と手番を変えず、invalid-move event を返します。
+- 圧縮・binary・tensor などは AI Creator / Dataset Tooling 側で扱います。
+
+この契約は Othello 固有です。兄弟との共通化を理由に、合法手付きの I/F や別の binary Core API へ戻しません。詳細は [Canonical Core API](core-api.md) を参照してください。
+
+## Othelloから兄弟へ提供する設計
+
+Othello で先行している次の設計を、兄弟プロジェクトが参照できる候補として扱います。
+
+| 設計 | Othello 側の文書 |
+| --- | --- |
+| AI Runtime / AI Creator の分離 | [AI Runtime / AI Creator境界](runtime-creator-boundary.md) |
+| `AIPackage` 的なパッケージ概念 | [AI Package仕様](ai-package.md) |
+| `manifest.json -> model descriptor -> assets` の構成 | [AI Package仕様](ai-package.md)、[Kadoka Model Format](model-format.md) |
+| native 高速経路と外部 Transport 経路の分離 | [AI Protocol](ai-protocol.md)、[External AI Protocol](external-ai-protocol.md) |
+| 通常推論と解析用 API の分離 | [Canonical Core API](core-api.md) |
+| Runtime に必要な asset interpreter と Creator 専用変換の分離 | [Model Data Conversion](data-conversion.md) |
+| Adapter / Loader による外部 AI 吸収 | [External AI Protocol](external-ai-protocol.md) |
+| exact solver など専門 solver への段階 handoff | [standard ExactSolver 契約](exact-solver.md) |
+
+Headless Runner は [Build](build.md) と [Coding Rules](coding-rules.md) の方針に従います。
+
+## 将棋からOthelloへ取り込む候補
+
+将棋側の設計は、Othello では次の文書で具体化しています。
+
+| 候補 | Othello 側の文書 |
+| --- | --- |
+| Dataset Pool / Dataset Recipe、provenance、dataset 分離 | [Dataset Pool / Dataset Recipe](dataset-pool.md) |
+| AI League / Elo / Glicko / rating uncertainty | [AI League](ai-league.md) |
+| Champion / Candidate 昇格ゲート | [AI League](ai-league.md) |
+| confidence / uncertainty | [Confidence / Uncertainty](confidence-uncertainty.md) |
+| Multi-engine Relabeling / Active Re-evaluation | [Multi-engine Relabeling](multi-engine-relabeling.md) |
+| Raw / Integrated / Full 階層評価 | 未整理です。Othello の Top AI 設計へ適用できるか、別途判断します。 |
+| checkpoint / pause / resume | [Training Execution](training-execution.md) |
+| Orchestrator による計算予算管理、推論モード | [SearchBudget / SearchDeadline](search-budget.md) |
+| 過去世代 / Hall of Fame 再利用 | [AI League](ai-league.md) |
+| Dataset 多様性の維持・生成元偏りの監視 | [Dataset Pool / Dataset Recipe](dataset-pool.md) |
+
+## Tetrisからオセロへ取り込む候補
+
+| 候補 | Othello 側の扱い |
+| --- | --- |
+| Observation 境界 | 外部画面認識 AI など、必要な経路だけに適用します。内蔵 Runtime は盤面の ground truth を直接持つため、Observed / Belief の分離は必要な経路だけに限ります。 |
+| Observed / Internal(Belief) / Predicted State の分離 | 上と同じ条件で適用します。 |
+| semantic action と入力 Adapter の分離 | [External AI Protocol](external-ai-protocol.md) |
+| seed・設定・操作履歴による再現性 | [SeedContext と Seed 導出](seed-context.md) |
+| Dynamic Node Budget | 未実装です。Othello 探索へ適用する実験を、Issue として別途起票します。 |
+| Decision / Search / Execution / Vision 等の分離 | [AI Runtime / AI Creator境界](runtime-creator-boundary.md) |
+| 配布ビルドの smoke test を CI で維持する | [Build](build.md) |
+
+## AI手法の相互導入レビュー
+
+兄弟プロジェクトのいずれかが新しい汎用 AI 手法を採用したら、Othello 側でも採用可能性をレビューします。
+
+1. 対象手法を、探索・評価・学習・データ・評価統計のどれに当たるかで分類します。
+2. Othello で同じ問題が存在するかを確かめます。
+3. 採用条件を確かめます。teacher 品質、calibration、leakage guard、統計評価、同 budget 比較を含めます。
+4. 採用するなら Issue を起票して実験対象に入れます。不採用なら、理由を該当文書か Issue に残します。
+5. 採用が決まったら、移植履歴 [兄弟手法の移植履歴](sibling-method-provenance.md) に記録します。
+
+対象になりやすい手法の例は次のとおりです。
+
+- Alpha-Beta、NegaMax、Beam、Best-first、MCTS、UCT、PUCT
+- move ordering、transposition、iterative deepening
+- Dynamic budget、confidence routing
+- Policy / Value / Q、Expert Iteration、search distillation
+- self-play、league training、specialist、exploiter
+- bad-move / risk learning、path-aware learning
+- Pure Tree / Tuned Tree、randomizer、deterministic mode
+- opponent modeling、active relabeling、auto tuning
+
+## 共通モデル metadata
+
+model / package の共通項目は [Family Model Metadata](family-model-metadata.md) で定めます。Issue #13 の候補項目（`model_name`、`model_version`、`architecture`、`format_version`、`game`、`runtime_requirements`、`search_config`、`training_recipe`、`dataset_provenance`、seed / deterministic 設定、`benchmark_results`、`license`、`created_at`）は、そこで意味を揃えます。
+
+バイナリ形式の完全共通化は必須にしません。兄弟横断の Model Hub は将来の目標とし、現時点では実装しません。
+
+## 開発体験の統一
+
+C++ 系は、可能な範囲で次を揃えます。
+
+- CMake、`build.bat`、headless path、automated tests
+- `.clang-format`、`.clang-tidy`
+- CI の build / test / static analysis
+- README 以外の詳細設計は `doc/` に置く
+- 機能単位の変更
+- 実装エージェント向けの短い作業ルール（`AGENTS.md` は必要資料へのリンクだけ）
+
+ディレクトリ名やクラス名までは揃えません。
+
+## ライセンスと provenance
+
+- MIT 側コードの再利用は MIT 条件を守ります。
+- キャラクター名・見た目などの別ライセンス領域を Core / AI 実装へ混ぜません。
+- 外部由来の手法は、アルゴリズムとコードのライセンスを分けて判断します。
+- 移植元プロジェクト・元 Issue・参考資料を、[兄弟手法の移植履歴](sibling-method-provenance.md) に記録します。
 
 ## Review trigger
 

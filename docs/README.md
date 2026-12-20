@@ -49,3 +49,4 @@
 | [Script Evaluator](../doc/script-evaluator.md) | Script Evaluatorの仕様 |
 | [Script Evaluator Runtime](../doc/script-evaluator-runtime.md) | Script Evaluatorの実行系 |
 | [兄弟プロジェクト連携方針](../doc/sibling-project-alignment.md) | 兄弟プロジェクトとの連携方針 |
+| [兄弟手法の移植履歴](../doc/sibling-method-provenance.md) | 兄弟由来の手法の採用・検討の経緯 |

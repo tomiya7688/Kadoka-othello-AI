@@ -75,7 +75,8 @@
 | [Script Evaluator](script-evaluator.md) | （要約なし） |
 | [SearchBudget / SearchDeadline](search-budget.md) | （要約なし） |
 | [SeedContext と Seed 導出](seed-context.md) | （要約なし） |
-| [兄弟プロジェクト連携方針](sibling-project-alignment.md) | （要約なし） |
+| [兄弟プロジェクト連携方針](sibling-project-alignment.md) | 兄弟プロジェクト間で共有する思想・境界・手法と、共有しない固有部分の方針。Issue #13 の実装原則と相互導入レビューの手順を定める。 |
+| [兄弟手法の移植履歴](sibling-method-provenance.md) | 兄弟プロジェクト由来の手法・設計を採用・検討した経緯と状態を記録する。 |
 | [スライムAI: 魔素記憶（Core）](slime-memory.md) | 局面と指し手の記憶を、有限の魔素（mana）ノードの経路として保持する。記憶の配置・再経験・忘却・想起時間・棋譜の取り込み・保存・検査を、乱数の種で再現できる形で実装する。 |
 | [standard ExactSolver 契約](exact-solver.md) | standard Othello の完全読みの入力・出力・符号・WDL・最善手集合・pass・打ち切り・provenance を1つの契約に固定する。ビットボード版アダプタを実装済み。misère は別契約で、consumer の切り替えは未実装（Issue #382）。 |
 | [Teacher Label（教師品質・派生値・昇格履歴）](teacher-label.md) | relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。 |
