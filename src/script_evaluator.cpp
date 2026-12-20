@@ -8,19 +8,10 @@
 #include <stdexcept>
 
 #include "kadoka_othello/native_in_process_evaluator.hpp"
+#include "kadoka_othello/process_launcher.hpp"
 
 namespace kadoka::othello {
 namespace {
-
-std::string quote_arg(const std::string& value) {
-    std::string result = "\"";
-    for (char ch : value) {
-        if (ch == '"') result += '\\';
-        result += ch;
-    }
-    result += '"';
-    return result;
-}
 
 std::string read_all(const std::string& path) {
     std::ifstream input(path);
@@ -92,19 +83,21 @@ const ScriptEvaluatorConfig& ScriptEvaluator::config() const noexcept {
     return config_;
 }
 
-std::string ScriptEvaluator::build_command(
+ScriptEvaluator::ProcessCommand ScriptEvaluator::build_process_command(
     const std::string& input_path,
     const std::string& output_path) const {
     namespace fs = std::filesystem;
     const fs::path entry = fs::absolute(config_.entry_path);
 
-    std::string command;
+    // shell の文字列を作らず、実行ファイルと引数を別々に持つ
+    ProcessCommand command;
     switch (config_.runtime) {
         case ScriptEvaluatorRuntime::PythonProcess:
-            command = quote_arg(config_.executable) + " " + quote_arg(entry.string());
+            command.executable = config_.executable;
+            command.arguments.push_back(entry.string());
             break;
         case ScriptEvaluatorRuntime::NativeProcess:
-            command = quote_arg(entry.string());
+            command.executable = entry.string();
             break;
         case ScriptEvaluatorRuntime::NativeInProcess:
             throw std::logic_error("native_in_process evaluator does not build a process command");
@@ -112,16 +105,11 @@ std::string ScriptEvaluator::build_command(
             throw std::runtime_error("WASM evaluator runtime is reserved but not implemented yet");
     }
 
-    command += " --kadoka-eval-input " + quote_arg(input_path);
-    command += " --kadoka-eval-output " + quote_arg(output_path);
-#ifdef _WIN32
-    // std::system() dispatches through cmd.exe /c on Windows. When the
-    // executable itself is quoted, cmd.exe needs one additional outer quote
-    // pair so it does not consume the executable quote as command syntax.
-    return "\"" + command + "\"";
-#else
+    command.arguments.push_back("--kadoka-eval-input");
+    command.arguments.push_back(input_path);
+    command.arguments.push_back("--kadoka-eval-output");
+    command.arguments.push_back(output_path);
     return command;
-#endif
 }
 
 std::vector<ScriptEvaluatorResult> ScriptEvaluator::evaluate_batch(
@@ -154,8 +142,8 @@ std::vector<ScriptEvaluatorResult> ScriptEvaluator::evaluate_batch(
         }
     }
 
-    const std::string command = build_command(input_path.string(), output_path.string());
-    const int exit_code = std::system(command.c_str());
+    const ProcessCommand command = build_process_command(input_path.string(), output_path.string());
+    const int exit_code = run_process_and_wait(command.executable, command.arguments);
     if (exit_code != 0) {
         fs::remove(input_path);
         fs::remove(output_path);

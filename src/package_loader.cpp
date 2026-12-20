@@ -14,12 +14,14 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/evaluator_ai.hpp"
 #include "kadoka_othello/external_ai_session.hpp"
 #include "kadoka_othello/obake_kadoka.hpp"
 #include "kadoka_othello/obake_maru.hpp"
+#include "kadoka_othello/process_launcher.hpp"
 #include "kadoka_othello/slime_ai.hpp"
 #include "simple_learning/simple_learning_ai.hpp"
 
@@ -224,16 +226,6 @@ std::shared_ptr<const IAIEngineFactory> make_native_factory(const AIPackageManif
     throw std::invalid_argument("unknown built-in native AI: " + manifest.id);
 }
 
-std::string quote_arg(const std::string& value) {
-    std::string result = "\"";
-    for (char ch : value) {
-        if (ch == '"') result += '\\';
-        result += ch;
-    }
-    result += '"';
-    return result;
-}
-
 class PersistentExternalProcessAI final : public IAIEngine {
 public:
     /*
@@ -424,7 +416,7 @@ private:
     {
       "責務": { "run_oneshot": "外部 AI のスクリプトを1回起動し、応答ファイルを読む" },
       "処理": [
-        "盤面を canonical JSON の要求ファイルへ書き、外部プロセスを起動する",
+        "盤面を canonical JSON の要求ファイルへ書き、run_process_and_wait で shell を介さず外部プロセスを起動する",
         "応答の move と標準の計測値を読む",
         "collect_inspection が真の時だけ候補と診断を保持する（偽の時は構文だけを読み飛ばす）",
         "一時ファイルを消す"
@@ -453,20 +445,25 @@ private:
             request << core_state_protocol_json(input) << '\n';
         }
 
+        // shell を介さず、実行ファイルと引数を配列で直接渡す（#27）
         const fs::path entry = resolve_entry_path(manifest_);
-        std::string command;
+        std::string executable;
+        std::vector<std::string> arguments;
         if (script_) {
-            const std::string executable = manifest_.executable.empty() ? "python" : manifest_.executable;
-            command = quote_arg(executable) + " " + quote_arg(entry.string());
+            executable = manifest_.executable.empty() ? "python" : manifest_.executable;
+            arguments.push_back(entry.string());
         } else if (!manifest_.executable.empty()) {
-            command = quote_arg(manifest_.executable) + " " + quote_arg(entry.string());
+            executable = manifest_.executable;
+            arguments.push_back(entry.string());
         } else {
-            command = quote_arg(entry.string());
+            executable = entry.string();
         }
-        command += " --kadoka-input " + quote_arg(request_path.string());
-        command += " --kadoka-output " + quote_arg(response_path.string());
+        arguments.push_back("--kadoka-input");
+        arguments.push_back(request_path.string());
+        arguments.push_back("--kadoka-output");
+        arguments.push_back(response_path.string());
 
-        const int exit_code = std::system(command.c_str());
+        const int exit_code = run_process_and_wait(executable, arguments);
         if (exit_code != 0) {
             fs::remove(request_path);
             fs::remove(response_path);

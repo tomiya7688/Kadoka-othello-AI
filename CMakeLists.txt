@@ -57,6 +57,7 @@ add_library(kadoka_othello_runtime
     src/ai.cpp
     src/model_descriptor.cpp
     src/script_evaluator.cpp
+    src/kadoka_othello/process_launcher.cpp
     src/native_in_process_evaluator.cpp
     src/evaluator_ai.cpp
     src/external_ai_session.cpp
@@ -388,6 +389,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_othello_core_tests
         COMMAND kadoka_othello_core_tests
+    )
+
+    add_executable(kadoka_process_launcher_tests
+        src/tests/process_launcher_tests.cpp
+    )
+
+    target_link_libraries(kadoka_process_launcher_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_process_launcher_tests
+        COMMAND kadoka_process_launcher_tests
     )
 
     add_executable(kadoka_model_pack_store_tests

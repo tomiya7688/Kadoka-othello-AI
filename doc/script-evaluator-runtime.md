@@ -159,6 +159,17 @@ end
 
 `native_in_process` もlogical `ScriptEvaluatorCase/Result` contractは同じ。
 
+### 外部プロセスの起動（#27）
+
+`python_process` / `native_process` の子プロセスは、shell を経由せず「実行ファイル」と「引数の配列」を別々に渡して起動します。
+`std::system()` へ渡す文字列を組み立てることはしません。
+
+- POSIX は `fork` の後に `execvp` で起動し、`waitpid` で終了を待ちます。
+- Windows は引数ごとに引用して `CreateProcessA` へ渡し、`cmd.exe` を経由しません。
+- 起動できなかった時（実行ファイルが無い等）は終了コード 127 として扱い、評価は失敗になります。
+- 実装は `kadoka::othello::run_process_and_wait`（`src/kadoka_othello/process_launcher.cpp`）に集約し、Script Evaluator と旧 one-shot 外部 AI（`package_loader.cpp`）で共有します。
+- 空白・引用符・バックスラッシュ・`$()`・`&` を含む path や引数は、1つの引数として届きます。
+
 ## Benchmark
 
 ```text

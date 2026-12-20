@@ -61,7 +61,36 @@ public:
         const std::vector<ScriptEvaluatorCase>& cases) const;
 
 private:
-    [[nodiscard]] std::string build_command(
+    /*
+    {
+      "責務": { "ProcessCommand": "評価器プロセスを起動するための実行ファイルと引数の組（#27）" },
+      "フィールド": {
+        "executable": "起動する実行ファイルのパス",
+        "arguments": "実行ファイルへ渡す引数の配列。shell を経由せず1要素ずつ渡す"
+      }
+    }
+    */
+    struct ProcessCommand {
+        std::string executable;
+        std::vector<std::string> arguments;
+    };
+
+    /*
+    {
+      "責務": { "build_process_command": "評価器プロセスの実行ファイルと引数の配列を作る。shell の文字列は作らない（#27）" },
+      "処理": ["runtime に応じて実行ファイルと先頭の引数を決め、入出力パスの引数を追加する"],
+      "引数": {
+        "input_path": "評価入力ファイルのパス",
+        "output_path": "評価結果ファイルのパス"
+      },
+      "戻り値": { "command": "executable と arguments の組。run_process_and_wait へそのまま渡せる" },
+      "エラー": {
+        "std::logic_error": "native_in_process は子プロセスを作らないため",
+        "std::runtime_error": "WASM 等の未実装の runtime の時"
+      }
+    }
+    */
+    [[nodiscard]] ProcessCommand build_process_command(
         const std::string& input_path,
         const std::string& output_path) const;
 
