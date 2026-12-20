@@ -67,6 +67,7 @@
 | [隅・X/C・辺の評価器（edge-corner evaluator）](edge-corner-evaluator.md) | 隅のアクセス（取得・譲渡・拒否・脅し）、文脈付き X/C の安全性、辺の連結・空き・危険な石を、人間の定義した区分だけで候補ごとに数える評価器を定める（Issue #177）。weight の最終値と midgame・parity への組み込みは後続。 |
 | [終盤評価器（late evaluator）](late-evaluator.md) | 有段者型AIの最終盤だけで石差・確定石・parity・強制列と終局の exact 結果を加える軽量評価器を、候補ごとの raw feature・寄与・診断・ScoreValue として定める（Issue #330）。確定石は #394 の正式版、score semantics は #384、weight の最終値は #333 へ委ねる。 |
 | [mobility 評価（相手の選択肢・pass 強制）](mobility-features.md) | 合法手数・潜在 mobility・着手後の相手の選択肢・pass 強制・強制手の圧力を、盤面から派生する純粋関数で raw と正規化値として求める（Issue #175）。重み付けと score breakdown は #174 へ委ね、未接続。 |
+| [非学習 Evaluator の共通基盤（feature I/F・phase・weight schema・score breakdown）](evaluator-core.md) | 手書き評価 feature の共通 I/F、空きマス数 phase と weight の線形補間、盤面サイズ別 profile、interaction、設定の round-trip・検査・hash、候補ごとの score 内訳を定める（Issue #174）。個別 feature の接続は各 Issue で行う。 |
 | [安定石評価（stable evaluator: 確定石・角から連なる辺・推定安定石）](stable-evaluator.md) | 確定石と安定辺を、証明済み（exact）と推定（heuristic）に分けて数え、石数差と正規化 score・診断を純粋関数で出す（Issue #178）。#174 の共通 I/F と #177 の角評価への接続は未接続。 |
 | [tempo・石差・空きマス数の評価器（tempo disc evaluator）](tempo-disc-evaluator.md) | 有段者型AIの終盤で、空きマス数・領域の偶奇・即時 pass による tempo・石差・最後の手の推定を、候補ごとの heuristic feature として純粋関数で出す（Issue #179）。late weight は呼び出し側が渡す。weight の最終値は #333、#174 の集約への接続は未実施。 |
 | [候補手の randomizer（top-candidate weighted randomizer と seed replay）](candidate-randomizer.md) | 有段者型AIの候補 score から、eligibility cutoff と softmax / rank 重み（決定論モードを含む）で 1 手を選ぶ純粋関数を定める。安定順・one-move fast path・`candidate_choice` の seed stream・確率の診断を持つ（Issue #331）。IAIEngine への接続と強さの最終調整（#333・#441）は未実装。 |
