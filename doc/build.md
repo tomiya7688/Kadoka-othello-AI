@@ -157,7 +157,7 @@ ASAN_OPTIONS="exitcode=23" ./probe; echo $?
 
 ## Windows CI のテスト差分（テスト側の対応）
 
-Windows の `build` ジョブ（MSVC、autocrlf 付き checkout）で、テストを Windows でも通すための対応を記す。POSIX（Linux CI）の挙動は変えていない。
+Windows の `build` ジョブ（MSVC、autocrlf 付き checkout）で、テストを Windows でも通すための対応を記す。テストを skip する対応は使わず、原因を直す。Random AI と League の対局順は、処理系の乱数分布に依らないよう変えた（下の `kadoka_slime_band_matches_fixture` の行。POSIX の League 結果も変わるため、その fixture を再生成した）。
 
 | テスト | 原因 | 対応 |
 |---|---|---|
@@ -166,7 +166,8 @@ Windows の `build` ジョブ（MSVC、autocrlf 付き checkout）で、テス�
 | `kadoka_evaluator_core_tests` | `__FILE__` の区切りが `\` で、`tests/` の位置を探せない | 区切りを `/` に揃えてから探す |
 | `kadoka_regression_10x10_tests` | immutable 書き出しの `"wx"` がテキストモードで CRLF を書く | `"wbx"`（バイナリ）で書く。上書き禁止の動作は同じ |
 | `kadoka_league_regression_run_a` / `_b`（`_reproducible` は依存で Not Run） | 読み込み用の `ifstream` を開いたまま registry を置き換え、Windows で `Access is denied` | 読み終えてから閉じ、その後で保存する |
-| `kadoka_slime_band_matches_fixture` | 比較対象の fixture が CRLF の checkout | Windows のみ `compare_files --ignore-eol`。POSIX は従来どおり厳密比較 |
+| `kadoka_regression_10x10_tests`（`test_behavior_fixture`） | 固定 fixture が autocrlf 付き checkout で CRLF になり、`read_text`（バイナリ読み）の結果が生成値（LF）と一致しない。生成値の振る舞い trace は Windows の CI ログでも fixture と一致していた | `.gitattributes` で `src/tests/fixtures/**` を `text eol=lf` に固定する。比較は POSIX と同じ厳密比較 |
+| `kadoka_slime_band_matches_fixture` | League の対局順（`std::shuffle`）と Random AI の手（`std::uniform_int_distribution`）が処理系の分布実装に依存し、MSVC と libstdc++ で対局結果が違う。`--ignore-eol` では解消しなかった（CRLF ではなく内容の差） | 両方を `std::mt19937_64` の値の剰余で決める（mt19937_64 の出力は規格で決まる）。Fisher-Yates で対局順を並べる。POSIX の League 結果が変わるため、`src/tests/fixtures/slime/strength-band-artifact-001.json` を `tools/check_slime_band.py` の出力で再生成した。比較は厳密のまま |
 | `kadoka_relabel_bounded_memory` | `os.fork` と POSIX の rusage に依存する検査（`tools/relabel_bounded_memory_check.py`） | Windows では登録しない（意図的な除外）。Linux CI では従来どおり実行 |
 
 ### `kadoka_external_ai_session_test`（Windows の 0xc0000409）

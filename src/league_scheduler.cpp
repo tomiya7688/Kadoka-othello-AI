@@ -86,7 +86,11 @@ std::vector<LeagueRegistryPairing> repeat_shuffled_pairs(
     std::vector<LeagueRegistryPairing> schedule;
     schedule.reserve(pair_count);
     while (schedule.size() < pair_count) {
-        std::shuffle(pairs.begin(), pairs.end(), rng);
+        // Fisher-Yates で並べ替える。std::shuffle は処理系で結果が違い、Windows と POSIX で League の対局順が食い違うため使わない
+        for (std::size_t i = pairs.size() - 1; i > 0; --i) {
+            const std::size_t j = static_cast<std::size_t>(rng() % (i + 1));
+            std::swap(pairs[i], pairs[j]);
+        }
         for (const LeagueRegistryPairing pair : pairs) {
             schedule.push_back(pair);
             if (schedule.size() == pair_count) break;

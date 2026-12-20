@@ -1,0 +1,2 @@
+# テストの fixture は行末を LF で固定する。Windows の autocrlf 付き checkout で CRLF になると、バイト単位の比較が一致しなくなるため（#502）
+src/tests/fixtures/** text eol=lf

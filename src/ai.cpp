@@ -179,8 +179,9 @@ AIOutput RandomAI::think(const AIInput& input) {
         throw std::invalid_argument("RandomAI requires at least one legal move");
     }
 
-    std::uniform_int_distribution<std::size_t> pick(0, legal_moves.size() - 1);
-    return AIOutput{legal_moves[pick(rng_)]};
+    // 剰余で添字を決める。std::uniform_int_distribution は処理系で結果が違い、Windows と POSIX で対局が食い違うため使わない
+    const std::size_t index = static_cast<std::size_t>(rng_() % legal_moves.size());
+    return AIOutput{legal_moves[index]};
 }
 
 AIInspection RandomAI::inspect(const AIInput& input) {
@@ -193,9 +194,10 @@ AIInspection RandomAI::inspect(const AIInput& input) {
         throw std::invalid_argument("RandomAI requires at least one legal move");
     }
 
-    std::uniform_int_distribution<std::size_t> pick(0, legal_moves.size() - 1);
+    // 剰余で添字を決める。std::uniform_int_distribution は処理系で結果が違い、Windows と POSIX で対局が食い違うため使わない
+    const std::size_t index = static_cast<std::size_t>(rng_() % legal_moves.size());
     AIInspection inspection;
-    inspection.output = AIOutput{legal_moves[pick(rng_)]};
+    inspection.output = AIOutput{legal_moves[index]};
     inspection.diagnostics.push_back({"engine", id()});
     inspection.diagnostics.push_back({"strategy", "uniform_random_legal_move"});
     inspection.diagnostics.push_back({"legal_move_count", std::to_string(legal_moves.size())});

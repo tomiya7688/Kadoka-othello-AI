@@ -33,13 +33,13 @@
       "second_wins": 91
     },
     {
-      "draws": 13,
+      "draws": 9,
       "first": "kadoka.obake_kadoka@0.1.0:b6:s9203:h33e2f3947a91c2c8",
-      "first_disc_difference": 177,
-      "first_wins": 93,
+      "first_disc_difference": 84,
+      "first_wins": 99,
       "games": 200,
       "second": "kadoka.random@0.1.0:b6:s9201:h94886f877327cd7a",
-      "second_wins": 94
+      "second_wins": 92
     },
     {
       "draws": 9,
@@ -51,13 +51,13 @@
       "second_wins": 100
     },
     {
-      "draws": 10,
+      "draws": 9,
       "first": "kadoka.obake_maru@0.1.0:b6:s9202:hb2eabcc3dd6b2792",
-      "first_disc_difference": -104,
-      "first_wins": 97,
+      "first_disc_difference": -80,
+      "first_wins": 87,
       "games": 200,
       "second": "kadoka.random@0.1.0:b6:s9201:h94886f877327cd7a",
-      "second_wins": 93
+      "second_wins": 104
     },
     {
       "draws": 14,
@@ -69,51 +69,51 @@
       "second_wins": 114
     },
     {
-      "draws": 9,
+      "draws": 13,
       "first": "kadoka.random@0.1.0:b6:s9201:h94886f877327cd7a",
-      "first_disc_difference": -161,
-      "first_wins": 92,
+      "first_disc_difference": 135,
+      "first_wins": 97,
       "games": 200,
       "second": "kadoka.slime@0.1.0:b6:s9204:h933e11d25b36520a",
-      "second_wins": 99
+      "second_wins": 90
     }
   ],
   "participants": [
     {
-      "disc_difference": 372,
-      "draws": 31,
+      "disc_difference": 279,
+      "draws": 27,
       "games": 600,
       "id": "kadoka.obake_kadoka@0.1.0:b6:s9203:h33e2f3947a91c2c8",
-      "losses": 285,
-      "score": 0.499167,
-      "wins": 284
+      "losses": 283,
+      "score": 0.505833,
+      "wins": 290
     },
     {
-      "disc_difference": -930,
-      "draws": 33,
+      "disc_difference": -906,
+      "draws": 32,
       "games": 600,
       "id": "kadoka.obake_maru@0.1.0:b6:s9202:hb2eabcc3dd6b2792",
-      "losses": 307,
-      "score": 0.460833,
-      "wins": 260
+      "losses": 318,
+      "score": 0.443333,
+      "wins": 250
     },
     {
-      "disc_difference": -234,
-      "draws": 32,
+      "disc_difference": 131,
+      "draws": 31,
       "games": 600,
       "id": "kadoka.random@0.1.0:b6:s9201:h94886f877327cd7a",
-      "losses": 289,
-      "score": 0.491667,
-      "wins": 279
+      "losses": 276,
+      "score": 0.514167,
+      "wins": 293
     },
     {
-      "disc_difference": 792,
-      "draws": 32,
+      "disc_difference": 496,
+      "draws": 36,
       "games": 600,
       "id": "kadoka.slime@0.1.0:b6:s9204:h933e11d25b36520a",
-      "losses": 255,
-      "score": 0.548333,
-      "wins": 313
+      "losses": 260,
+      "score": 0.536667,
+      "wins": 304
     }
   ],
   "schema": "kadoka.slime_league_artifact.v1",

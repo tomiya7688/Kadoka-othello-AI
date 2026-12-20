@@ -1314,12 +1314,6 @@ if(BUILD_TESTING)
     set(kadoka_slime_league_summary "${kadoka_slime_league_out}/summary.json")
     set(kadoka_slime_band_artifact "${kadoka_slime_league_out}/strength-band-artifact.json")
     set(kadoka_slime_band_fixture "${CMAKE_CURRENT_SOURCE_DIR}/src/tests/fixtures/slime/strength-band-artifact-001.json")
-    # Windows の autocrlf 付き checkout では fixture が CRLF になるため、行末の差は無視して比べる（POSIX は従来どおり厳密）
-    if(WIN32)
-        set(kadoka_slime_band_compare_options --ignore-eol)
-    else()
-        set(kadoka_slime_band_compare_options)
-    endif()
     add_test(
         NAME kadoka_slime_league_reset
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${kadoka_slime_league_out}"
@@ -1366,7 +1360,6 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_slime_band_matches_fixture
         COMMAND ${CMAKE_COMMAND} -E compare_files
-            ${kadoka_slime_band_compare_options}
             "${kadoka_slime_band_artifact}"
             "${kadoka_slime_band_fixture}"
     )
