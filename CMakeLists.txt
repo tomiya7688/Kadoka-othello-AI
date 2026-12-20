@@ -101,6 +101,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/midgame_evaluator.cpp
     src/kadoka_othello/empty_region.cpp
     src/kadoka_othello/parity_evaluator.cpp
+    src/kadoka_othello/edge_corner_evaluator.cpp
     src/kadoka_othello/late_evaluator.cpp
     src/kadoka_othello/candidate_randomizer.cpp
     src/kadoka_othello/dan_diagnostics.cpp
@@ -832,6 +833,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_parity_evaluator_tests
         COMMAND kadoka_parity_evaluator_tests
+    )
+
+    add_executable(kadoka_edge_corner_evaluator_tests
+        src/tests/edge_corner_evaluator_tests.cpp
+    )
+
+    target_link_libraries(kadoka_edge_corner_evaluator_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_edge_corner_evaluator_tests
+        COMMAND kadoka_edge_corner_evaluator_tests
     )
 
     add_executable(kadoka_late_evaluator_tests
