@@ -1426,6 +1426,7 @@ if(BUILD_TESTING)
 
     target_link_libraries(kadoka_weak_solved_import_tests
         PRIVATE
+            kadoka_othello_runtime
             kadoka_othello_creator_support
     )
 
