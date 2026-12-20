@@ -221,6 +221,14 @@ void test_core_state_json_reader_is_structural() {
     KADOKA_REQUIRE(nested_state.cells.size() == 16);
     KADOKA_REQUIRE(nested_state.side_to_move == Player::Black);
 
+    // 無関係な項目の非 ASCII の \u escape は、UTF-8 として読まれ、盤面の読み取りを妨げない（#23・#445）
+    const std::string unicode_note =
+        "{\"note\":\"\\u3042\\u00e9\\ud83d\\ude00\",\"format\":\"kadoka.core_state.v1\","
+        "\"board_size\":4,\"cells\":[" + cells + "]," + tail;
+    const CoreState unicode_state = parse_core_state_json(unicode_note);
+    KADOKA_REQUIRE(unicode_state.board_size == 4);
+    KADOKA_REQUIRE(unicode_state.cells.size() == 16);
+
     const std::string valid =
         "{\"format\":\"kadoka.core_state.v1\",\"board_size\":4,\"cells\":[" + cells + "]," + tail;
     const std::string rejected[] = {

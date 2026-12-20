@@ -438,6 +438,72 @@ void test_v1_aux_without_detail_still_parses() {
     KADOKA_REQUIRE(!parsed.result->detail.has_value());
 }
 
+// 最小の GameAux の 1 行を作る。game_id と result は JSON の値をそのまま入れる
+std::string minimal_aux_json(const std::string& game_id_json, const std::string& result_json) {
+    return std::string("{\"schema\":\"") + kGameAuxRecordSchema +
+           "\",\"version\":1,\"game_id\":" + game_id_json +
+           ",\"ply\":0,\"event_index\":0,\"event_type\":\"illegal_move\",\"actor\":\"black\"," +
+           "\"action\":null,\"result\":" + result_json + ",\"terminal\":null}";
+}
+
+// GameAux の 1 行が invalid_argument で拒否されるかを確かめる
+bool aux_is_rejected(const std::string& json) {
+    try {
+        (void)parse_game_aux_record_json(json);
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+// 読み取りは JSON の構造で行い、文字列の中身・入れ子の同名キー・不正な区切りを取り違えないことを確かめる
+void test_game_aux_reader_is_structural() {
+    const std::string ok_result = R"({"status":"ok","reason":null,"detail":null})";
+    const std::string valid = minimal_aux_json(R"("game-1")", ok_result);
+    KADOKA_REQUIRE(parse_game_aux_record_json(valid).event_type == "illegal_move");
+
+    // 文字列の中のエスケープされた引用符と波括弧は構造として数えない
+    const GameAuxRecord escaped =
+        parse_game_aux_record_json(minimal_aux_json(R"("x\"event_type\":\"bad}")", ok_result));
+    KADOKA_REQUIRE(escaped.game_id == R"(x"event_type":"bad})");
+    KADOKA_REQUIRE(escaped.event_type == "illegal_move");
+
+    // 入れ子の同名キーは親の項目として読まない
+    const GameAuxRecord nested = parse_game_aux_record_json(minimal_aux_json(
+        R"("game-2")", R"({"status":"ok","reason":null,"detail":null,"event_type":"nested"})"));
+    KADOKA_REQUIRE(nested.event_type == "illegal_move");
+
+    // 入れ子の中にしか無い項目は、トップレベルの項目として見つけない
+    KADOKA_REQUIRE(aux_is_rejected(
+        R"({"schema":"kadoka.game_aux","version":1,"game_id":"g","ply":0,"event_index":0,)"
+        R"("actor":"black","action":null,"result":{"status":"ok","reason":null,"detail":null,)"
+        R"("event_type":"x"},"terminal":null})"));
+
+    // 重複キー・余剰の文字・不正な区切り・不正な整数は拒否する
+    std::string duplicate = valid;
+    duplicate.insert(duplicate.size() - 1, ",\"event_type\":\"other\"");
+    KADOKA_REQUIRE(aux_is_rejected(duplicate));
+    KADOKA_REQUIRE(aux_is_rejected(valid + "x"));
+    std::string bad_separator = valid;
+    bad_separator.replace(bad_separator.find(",\"ply\""), 1, " ");
+    KADOKA_REQUIRE(aux_is_rejected(bad_separator));
+    for (const std::string& ply : {std::string("0.5"), std::string("-1"), std::string("18446744073709551616")}) {
+        std::string bad_ply = valid;
+        bad_ply.replace(bad_ply.find("\"ply\":0"), 7, "\"ply\":" + ply);
+        KADOKA_REQUIRE(aux_is_rejected(bad_ply));
+    }
+    // 末尾の空白は受理する
+    KADOKA_REQUIRE(!aux_is_rejected(valid + " \n"));
+
+    // 非 ASCII の \u escape は UTF-8 として読む。無関係な項目にあっても読める
+    const GameAuxRecord unicode = parse_game_aux_record_json(minimal_aux_json(
+        R"("\u3042")", R"({"status":"ok","reason":null,"detail":"\u00e9"})"));
+    KADOKA_REQUIRE(unicode.game_id == "\xE3\x81\x82");
+    KADOKA_REQUIRE(unicode.result.has_value() && unicode.result->detail == "\xC3\xA9");
+    // 単独のサロゲートは拒否する
+    KADOKA_REQUIRE(aux_is_rejected(minimal_aux_json(R"("\ud83d")", ok_result)));
+}
+
 int main() {
     test_ulid_shape();
     test_misere_board_state_is_rejected_in_v1();
@@ -448,5 +514,6 @@ int main() {
     test_v1_aux_without_detail_still_parses();
     test_corrupt_game_records_are_rejected_on_read();
     test_valid_game_record_with_illegal_attempt_is_accepted();
+    test_game_aux_reader_is_structural();
     return 0;
 }

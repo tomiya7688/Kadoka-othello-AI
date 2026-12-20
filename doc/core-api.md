@@ -100,6 +100,10 @@ legal movesが必要なAIはboard + side-to-moveから生成する。
 - 構文が不正（区切り・末尾の余分な文字・重複キー・未閉じの文字列）な入力は拒否する。未知の余分なキーは前方互換のため無視する。
 - 既存の正しい `kadoka.core_state.v1` / `v2` の JSON は従来どおり読める。
 
+Game Record（`game_record.cpp`）の BoardState・GameAux の 1 行も、同じ `parse_json_strict` で構文木にしてから項目を読む（Issue #23 の移行）。項目の型・範囲・区切りの検証は core_state と同じ方針で、既存の正しい記録は従来どおり読める。League registry（`league_registry.cpp`）の 1 行も同様に移行した。
+
+`parse_json_strict` は `\uXXXX` の非 ASCII escape を UTF-8 のバイト列へ直して受理する（以前は拒否していた）。サロゲート対は組としてだけ受理し、単独のサロゲートは拒否する。これにより、無関係な項目に非 ASCII の escape があっても core_state・Game Record の読み取りが失敗しない。書き出し側は UTF-8 をそのまま出すため、既存の出力は変わらない。
+
 bitboard / fixed buffer / tensor / compressed representationは内部表現。
 
 ## AI output / legality
