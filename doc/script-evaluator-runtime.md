@@ -170,6 +170,22 @@ end
 - 実装は `kadoka::othello::run_process_and_wait`（`src/kadoka_othello/process_launcher.cpp`）に集約し、Script Evaluator と旧 one-shot 外部 AI（`package_loader.cpp`）で共有します。
 - 空白・引用符・バックスラッシュ・`$()`・`&` を含む path や引数は、1つの引数として届きます。
 
+### 制限時間と一時ファイル（#55）
+
+`python_process` / `native_process` の1バッチには制限時間があります。
+
+- 設定 JSON の `timeout_ms`（ミリ秒、正の整数）で指定します。省略時は5分です。0 以下や整数でない値は設定エラーになります。
+- 制限時間を超えた子プロセスは `SIGKILL`（Windows は `TerminateProcess`）で強制終了し、回収してから `ProcessTimeoutError` を投げます。評価が hang しても、Headless・Creator・relabel・Dataset 生成の worker は有限時間で失敗します。
+- 強制終了は直接の子プロセスだけが対象です。評価器が作った孫プロセスは残る可能性があります。
+- 実装は `kadoka::othello::run_process_and_wait_with_timeout`（`src/kadoka_othello/process_launcher.cpp`）です。制限なしの `run_process_and_wait` は制限時間 0 で同じ関数を呼びます。
+
+入出力の一時ファイルは次の規則で作ります。
+
+- 名前は乱数と呼び出しごとの連番を混ぜて作ります。同じ時刻でも同じ名前にはなりません。
+- 排他的な作成（`wbx`）で作るため、既存ファイルを上書きしません。同名があれば別の名前を最大100回まで試します。
+- 所有は RAII の `ScopedTempFile` が持ち、成功・エラー・timeout のどの経路でもスコープを抜ける時に削除します。
+- 一時ディレクトリは `std::filesystem::temp_directory_path()` に従います（POSIX では `TMPDIR`）。
+
 ## Benchmark
 
 ```text

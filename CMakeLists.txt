@@ -405,6 +405,20 @@ if(BUILD_TESTING)
         COMMAND kadoka_process_launcher_tests
     )
 
+    add_executable(kadoka_script_evaluator_lifecycle_tests
+        src/tests/script_evaluator_lifecycle_tests.cpp
+    )
+
+    target_link_libraries(kadoka_script_evaluator_lifecycle_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_script_evaluator_lifecycle_tests
+        COMMAND kadoka_script_evaluator_lifecycle_tests
+    )
+
     add_executable(kadoka_model_pack_store_tests
         src/tests/model_pack_store_tests.cpp
     )

@@ -1,3 +1,4 @@
+#include <chrono>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -70,13 +71,62 @@ void test_missing_executable_returns_127() {
         kadoka::othello::run_process_and_wait("/nonexistent/kadoka-process-launcher-test", {}) == 127);
 }
 
+/*
+{
+  "責務": { "test_timeout_terminates_child": "制限時間を超えた子プロセスが ProcessTimeoutError で打ち切られ、待ちが有限時間で戻ることを確かめる（#55）" },
+  "処理": [
+    "exec で子プロセス自身を長い待機へ置き換え、直接の子を強制終了できる形にする",
+    "200ms の制限で起動し、ProcessTimeoutError が投げられることを確かめる",
+    "経過時間が10秒未満であることで、子を待たず終了したことを確かめる"
+  ]
+}
+*/
+void test_timeout_terminates_child() {
+    const auto started = std::chrono::steady_clock::now();
+    bool timed_out = false;
+    try {
+        kadoka::othello::run_process_and_wait_with_timeout(
+            "/bin/sh",
+            {"-c", "exec sleep 30"},
+            std::chrono::milliseconds(200));
+    } catch (const kadoka::othello::ProcessTimeoutError&) {
+        timed_out = true;
+    }
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+
+    KADOKA_REQUIRE(timed_out);
+    KADOKA_REQUIRE(elapsed < std::chrono::seconds(10));
+}
+
+/*
+{
+  "責務": { "test_timeout_keeps_normal_exit_code": "制限時間内に終了した子プロセスは、通常どおり終了コードを返すことを確かめる（#55）" }
+}
+*/
+void test_timeout_keeps_normal_exit_code() {
+    KADOKA_REQUIRE(
+        kadoka::othello::run_process_and_wait_with_timeout(
+            "/bin/sh", {"-c", "exit 4"}, std::chrono::seconds(10)) == 4);
+}
+
+/*
+{
+  "責務": { "test_zero_timeout_is_unlimited": "制限時間 0 は無制限として扱い、通常の終了コードを返すことを確かめる（#55）" }
+}
+*/
+void test_zero_timeout_is_unlimited() {
+    KADOKA_REQUIRE(
+        kadoka::othello::run_process_and_wait_with_timeout(
+            "/bin/sh", {"-c", "exit 0"}, std::chrono::milliseconds(0)) == 0);
+}
+
 #endif
 
 }  // namespace
 
 /*
 {
-  "責務": { "main": "プロセス起動ヘルパーのテストを実行する（#27）" },
+  "責務": { "main": "プロセス起動ヘルパーのテストを実行する（#27, #55）" },
   "戻り値": { "int": "全件成功なら 0" }
 }
 */
@@ -91,6 +141,9 @@ int main() {
         test_empty_argument_is_kept();
         test_exit_code_is_returned();
         test_missing_executable_returns_127();
+        test_timeout_terminates_child();
+        test_timeout_keeps_normal_exit_code();
+        test_zero_timeout_is_unlimited();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

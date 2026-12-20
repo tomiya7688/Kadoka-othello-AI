@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -44,11 +45,25 @@ enum class ScriptEvaluatorRuntime {
     Wasm,
 };
 
+/*
+{
+  "責務": { "ScriptEvaluatorConfig": "評価器の runtime・配置・起動方法と、子プロセスの制限時間を保持する設定（#55）" },
+  "フィールド": {
+    "runtime": "評価器の実行方式",
+    "entry_path": "評価器のスクリプトまたは実行ファイル、ライブラリのパス",
+    "executable": "python_process で使うインタプリタのパス",
+    "symbol": "native_in_process で呼ぶ評価器のエントリ関数名",
+    "timeout": "python_process / native_process の1バッチに許す最大時間。超えた子は強制終了される。native_in_process では使わない"
+  },
+  "補足": ["設定 JSON の timeout_ms（ミリ秒、正の整数）で変更する。省略時は5分"]
+}
+*/
 struct ScriptEvaluatorConfig {
     ScriptEvaluatorRuntime runtime{ScriptEvaluatorRuntime::PythonProcess};
     std::string entry_path;
     std::string executable{"python"};
     std::string symbol{"kadoka_script_evaluator_v1"};
+    std::chrono::milliseconds timeout{std::chrono::minutes(5)};
 };
 
 class ScriptEvaluator {

@@ -1,11 +1,18 @@
 #include "kadoka_othello/script_evaluator.hpp"
 
+#include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <system_error>
 
 #include "kadoka_othello/native_in_process_evaluator.hpp"
 #include "kadoka_othello/process_launcher.hpp"
@@ -32,6 +39,118 @@ std::string find_string(const std::string& text, const std::string& key, const s
     const std::size_t second = text.find('"', first + 1);
     if (second == std::string::npos) return fallback;
     return text.substr(first + 1, second - first - 1);
+}
+
+/*
+{
+  "責務": { "find_timeout_ms": "設定 JSON の timeout_ms を読み、正の制限時間として返す（#55）" },
+  "処理": [
+    "\"timeout_ms\" が無ければ fallback を返す",
+    "値を整数として読み、0 以下や解析できない値は設定ミスとして例外にする"
+  ],
+  "引数": {
+    "text": "設定 JSON の全文",
+    "fallback": "timeout_ms が無い時に使う制限時間"
+  },
+  "戻り値": { "timeout": "正の制限時間" },
+  "エラー": { "std::runtime_error": "timeout_ms が整数として読めない、または 0 以下の時" }
+}
+*/
+std::chrono::milliseconds find_timeout_ms(
+    const std::string& text,
+    std::chrono::milliseconds fallback) {
+    const std::string token = "\"timeout_ms\"";
+    const std::size_t key_pos = text.find(token);
+    if (key_pos == std::string::npos) return fallback;
+    const std::size_t colon = text.find(':', key_pos + token.size());
+    if (colon == std::string::npos) {
+        throw std::runtime_error("script evaluator timeout_ms is malformed");
+    }
+
+    // 数値の解析は、数値でない・範囲外の入力を例外として扱う
+    long long value = 0;
+    try {
+        value = std::stoll(text.substr(colon + 1));
+    } catch (const std::exception&) {
+        throw std::runtime_error("script evaluator timeout_ms must be an integer");
+    }
+    if (value <= 0) {
+        throw std::runtime_error("script evaluator timeout_ms must be positive");
+    }
+    return std::chrono::milliseconds(value);
+}
+
+/*
+{
+  "責務": { "ScopedTempFile": "Script Evaluator の入出力に使う一時ファイルを一意な名前で作り、破棄時に必ず削除する（#55）" },
+  "フィールド": {
+    "path_": "作成して所有している一時ファイルのパス"
+  },
+  "処理": [
+    "乱数と呼び出しごとの連番を混ぜた名前を作り、排他的な作成（wbx）で既存ファイルを上書きせずに作る",
+    "同名が既にあれば別の名前を最大100回まで試す",
+    "破棄時に一時ファイルを削除する。削除に失敗しても例外は投げない"
+  ],
+  "副作用": "コンストラクタで一時ディレクトリに空のファイルを作り、デストラクタで削除する",
+  "エラー": { "std::runtime_error": "一意な名前のファイルを作れなかった時" },
+  "補足": [
+    "成功・例外・timeout のどの経路でも、スコープを抜ければ削除される",
+    "削除はファイルストリームより後に行うため、Windows でもハンドルが残っていても問題にならない（呼び出し側で先に close する）"
+  ]
+}
+*/
+class ScopedTempFile {
+public:
+    explicit ScopedTempFile(const std::string& kind);
+    ~ScopedTempFile();
+
+    ScopedTempFile(const ScopedTempFile&) = delete;
+    ScopedTempFile& operator=(const ScopedTempFile&) = delete;
+
+    /*
+    {
+      "責務": { "path": "所有している一時ファイルのパスを返す" },
+      "戻り値": { "path": "作成済みの一時ファイルのパス" }
+    }
+    */
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
+
+private:
+    std::filesystem::path path_;
+};
+
+ScopedTempFile::ScopedTempFile(const std::string& kind) {
+    namespace fs = std::filesystem;
+    // 呼び出しごとに変わる連番を乱数へ混ぜ、同じ時刻でも別の名前になるようにする
+    static std::atomic<std::uint64_t> counter{0};
+    std::random_device device;
+    std::mt19937_64 engine((static_cast<std::uint64_t>(device()) << 32) ^ device());
+
+    const fs::path directory = fs::temp_directory_path();
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        const std::uint64_t token =
+            engine() ^ (counter.fetch_add(1) * 0x9E3779B97F4A7C15ULL);
+        const fs::path candidate =
+            directory / ("kadoka_script_eval_" + kind + "_" + std::to_string(token) + ".txt");
+
+        // "wbx" は既存ファイルがあれば失敗する。成功した時だけ、この呼び出しの所有になる
+        std::FILE* file = std::fopen(candidate.string().c_str(), "wbx");
+        if (file != nullptr) {
+            std::fclose(file);
+            path_ = candidate;
+            return;
+        }
+        // 同名以外の失敗（権限・容量など）は再試行しても直らないので打ち切る
+        if (errno != EEXIST) break;
+    }
+    throw std::runtime_error("failed to create unique script evaluator temporary file");
+}
+
+ScopedTempFile::~ScopedTempFile() {
+    if (path_.empty()) return;
+    // 削除の失敗は評価結果に影響させない。元の例外を隠さないよう握りつぶす
+    std::error_code ignored;
+    std::filesystem::remove(path_, ignored);
 }
 
 ScriptEvaluatorRuntime parse_runtime(const std::string& value) {
@@ -123,14 +242,12 @@ std::vector<ScriptEvaluatorResult> ScriptEvaluator::evaluate_batch(
         return native_in_process_->evaluate_batch(cases);
     }
 
-    namespace fs = std::filesystem;
-    const auto stamp = std::chrono::high_resolution_clock::now().time_since_epoch().count();
-    const fs::path temp_dir = fs::temp_directory_path();
-    const fs::path input_path = temp_dir / ("kadoka_script_eval_in_" + std::to_string(stamp) + ".txt");
-    const fs::path output_path = temp_dir / ("kadoka_script_eval_out_" + std::to_string(stamp) + ".txt");
+    // 入出力の一時ファイルは RAII で所有し、成功・失敗・timeout のどの経路でも削除される
+    const ScopedTempFile input_file("in");
+    const ScopedTempFile output_file("out");
 
     {
-        std::ofstream output(input_path);
+        std::ofstream output(input_file.path());
         if (!output) throw std::runtime_error("failed to create script evaluator input");
         output << "KADOKA_SCRIPT_EVALUATOR 1\n";
         for (const auto& item : cases) {
@@ -142,20 +259,23 @@ std::vector<ScriptEvaluatorResult> ScriptEvaluator::evaluate_batch(
         }
     }
 
-    const ProcessCommand command = build_process_command(input_path.string(), output_path.string());
-    const int exit_code = run_process_and_wait(command.executable, command.arguments);
+    const ProcessCommand command = build_process_command(
+        input_file.path().string(),
+        output_file.path().string());
+    // 制限時間を超えた評価器は強制終了・回収されてから ProcessTimeoutError になる
+    const int exit_code = run_process_and_wait_with_timeout(
+        command.executable,
+        command.arguments,
+        config_.timeout);
     if (exit_code != 0) {
-        fs::remove(input_path);
-        fs::remove(output_path);
         throw std::runtime_error(
             std::string("script evaluator process failed runtime=") +
             script_evaluator_runtime_name(config_.runtime) +
             " exit_code=" + std::to_string(exit_code));
     }
 
-    std::ifstream input(output_path);
+    std::ifstream input(output_file.path());
     if (!input) {
-        fs::remove(input_path);
         throw std::runtime_error("script evaluator did not create output");
     }
 
@@ -192,11 +312,9 @@ std::vector<ScriptEvaluatorResult> ScriptEvaluator::evaluate_batch(
     if (active) results.push_back(std::move(current));
 
     // Windows does not allow deleting a file while this stream still owns an
-    // open handle. Linux permits unlinking it, so make the lifetime explicit
-    // and portable before cleaning up the temporary files.
+    // open handle. Close the stream here; the temporary files are removed by
+    // ScopedTempFile when this function returns.
     input.close();
-    fs::remove(input_path);
-    fs::remove(output_path);
 
     if (results.size() != cases.size()) {
         throw std::runtime_error("script evaluator returned unexpected result count");
@@ -215,6 +333,7 @@ ScriptEvaluatorConfig load_script_evaluator_config(
     config.runtime = parse_runtime(find_string(text, "runtime", "python_process"));
     config.executable = find_string(text, "executable", config.executable);
     config.symbol = find_string(text, "symbol", config.symbol);
+    config.timeout = find_timeout_ms(text, config.timeout);
 
     std::string entry;
     if (config.runtime == ScriptEvaluatorRuntime::PythonProcess) {
