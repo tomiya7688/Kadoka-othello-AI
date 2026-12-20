@@ -111,6 +111,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/late_evaluator.cpp
     src/kadoka_othello/stable_evaluator.cpp
     src/kadoka_othello/evaluator_core.cpp
+    src/kadoka_othello/feature_ablation.cpp
     src/kadoka_othello/candidate_randomizer.cpp
     src/kadoka_othello/dan_diagnostics.cpp
     src/kadoka_othello/dan_fixture.cpp
@@ -1017,6 +1018,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_evaluator_core_tests
         COMMAND kadoka_evaluator_core_tests
+    )
+
+    add_executable(kadoka_feature_ablation_tests
+        src/tests/feature_ablation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_feature_ablation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_feature_ablation_tests
+        COMMAND kadoka_feature_ablation_tests
     )
 
     add_executable(kadoka_evaluator_feature_fixture_tests
