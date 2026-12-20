@@ -592,6 +592,156 @@ void test_headless_search_metrics() {
         static_cast<double>(summary.ai_calls) * 2.5);
 }
 
+
+/*
+{
+  "責務": {
+    "test_listener_can_unsubscribe_itself_during_dispatch": "通知中に自分自身を解除しても安全で、解除後は呼ばれないことを確認する"
+  },
+  "処理": [
+    "listener が1回目の通知中に自分を解除する",
+    "別 listener は両方の通知で呼ばれる",
+    "解除後の通知では解除した listener が呼ばれない"
+  ],
+  "副作用": {
+    "テスト内で作った Game だけを使う": "なし"
+  }
+}
+*/
+void test_listener_can_unsubscribe_itself_during_dispatch() {
+    Game game(8);
+    std::size_t self_calls = 0;
+    std::size_t other_calls = 0;
+    GameEventListenerId self_id = 0;
+
+    self_id = game.add_event_listener([&](const GameEvent&) {
+        ++self_calls;
+        game.remove_event_listener(self_id);
+    });
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) { ++other_calls; }));
+
+    KADOKA_REQUIRE(game.play(game.legal_moves().front()));
+    KADOKA_REQUIRE(self_calls == 1);
+    KADOKA_REQUIRE(other_calls == 1);
+
+    KADOKA_REQUIRE(!game.play({0, 0}));
+    KADOKA_REQUIRE(self_calls == 1);
+    KADOKA_REQUIRE(other_calls == 2);
+}
+
+/*
+{
+  "責務": {
+    "test_listener_can_unsubscribe_another_during_dispatch": "通知中に他の listener を解除すると、同じ通知と次回以降で呼ばれないことを確認する"
+  },
+  "処理": [
+    "先の listener が後の listener を解除する",
+    "解除された listener は同じ通知で呼ばれない",
+    "次回の通知でも呼ばれない"
+  ],
+  "副作用": {
+    "テスト内で作った Game だけを使う": "なし"
+  }
+}
+*/
+void test_listener_can_unsubscribe_another_during_dispatch() {
+    Game game(8);
+    std::size_t first_calls = 0;
+    std::size_t removed_calls = 0;
+    GameEventListenerId removed_id = 0;
+
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) {
+        ++first_calls;
+        game.remove_event_listener(removed_id);
+    }));
+    removed_id = game.add_event_listener([&](const GameEvent&) { ++removed_calls; });
+
+    // 通知中に解除されたlistenerは、同じ通知では呼ばれない
+    KADOKA_REQUIRE(game.play(game.legal_moves().front()));
+    KADOKA_REQUIRE(first_calls == 1);
+    KADOKA_REQUIRE(removed_calls == 0);
+
+    // 次回以降の通知でも呼ばれない
+    KADOKA_REQUIRE(!game.play({0, 0}));
+    KADOKA_REQUIRE(first_calls == 2);
+    KADOKA_REQUIRE(removed_calls == 0);
+}
+
+/*
+{
+  "責務": {
+    "test_listener_added_during_dispatch_receives_next_event_only": "通知中の追加で再確保が起きても、追加 listener は次回通知からのみ呼ばれることを確認する"
+  },
+  "処理": [
+    "通知中に多数の listener を追加し、vector の再確保を起こす",
+    "1回目の通知では追加分が呼ばれない",
+    "2回目の通知で追加分が全て1回ずつ呼ばれる"
+  ],
+  "副作用": {
+    "テスト内で作った Game だけを使う": "なし"
+  }
+}
+*/
+void test_listener_added_during_dispatch_receives_next_event_only() {
+    Game game(8);
+    std::size_t adder_calls = 0;
+    std::size_t added_calls = 0;
+    constexpr std::size_t kAddedCount = 100;
+
+    // 登録時の容量を超える件数を通知中に追加し、vectorの再確保を強制する
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) {
+        ++adder_calls;
+        if (adder_calls != 1) return;
+        for (std::size_t i = 0; i < kAddedCount; ++i) {
+            static_cast<void>(game.add_event_listener([&](const GameEvent&) { ++added_calls; }));
+        }
+    }));
+
+    KADOKA_REQUIRE(game.play(game.legal_moves().front()));
+    KADOKA_REQUIRE(adder_calls == 1);
+    KADOKA_REQUIRE(added_calls == 0);
+
+    KADOKA_REQUIRE(!game.play({0, 0}));
+    KADOKA_REQUIRE(adder_calls == 2);
+    KADOKA_REQUIRE(added_calls == kAddedCount);
+}
+
+/*
+{
+  "責務": {
+    "test_listener_order_and_exception_isolation": "listener の呼び出し順と例外の隔離（#147）を確認する"
+  },
+  "処理": [
+    "登録順に呼ばれることを確認する",
+    "例外を投げた listener の後続も同じ通知で呼ばれる",
+    "例外は ObserverFailure として記録され、対局状態は変わらない"
+  ],
+  "副作用": {
+    "テスト内で作った Game だけを使う": "なし"
+  }
+}
+*/
+void test_listener_order_and_exception_isolation() {
+    Game game(8);
+    std::vector<int> order;
+
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) { order.push_back(1); }));
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) {
+        order.push_back(2);
+        throw std::runtime_error("listener failure");
+    }));
+    static_cast<void>(game.add_event_listener([&](const GameEvent&) { order.push_back(3); }));
+
+    // 例外は捕捉して記録し、後続のlistenerも同じ通知で呼ばれる（#147）
+    KADOKA_REQUIRE(game.play(game.legal_moves().front()));
+    KADOKA_REQUIRE((order == std::vector<int>{1, 2, 3}));
+    KADOKA_REQUIRE(game.observer_failures().size() == 1);
+    KADOKA_REQUIRE(game.observer_failures().front().message == "listener failure");
+    KADOKA_REQUIRE(game.ply() == 1);
+    KADOKA_REQUIRE(game.current_player() == Player::White);
+    KADOKA_REQUIRE(game.history().size() == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -600,6 +750,10 @@ int main() {
     test_apply_move_and_flip();
     test_illegal_move_event_does_not_advance_state();
     test_observer_exception_does_not_change_core_result();
+    test_listener_can_unsubscribe_itself_during_dispatch();
+    test_listener_can_unsubscribe_another_during_dispatch();
+    test_listener_added_during_dispatch_receives_next_event_only();
+    test_listener_order_and_exception_isolation();
     test_core_state_json_round_trip();
     test_random_ai_protocol();
     test_obake_kadoka_protocol();

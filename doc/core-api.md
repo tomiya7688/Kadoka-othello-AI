@@ -122,6 +122,14 @@ Core event:
 
 listenerはoptional。
 
+### listenerの購読規則（#25）
+
+- 通知は登録順に同期で呼び出す。
+- 通知開始時点の購読をsnapshotとして走査するため、callback内の `add_event_listener()` / `remove_event_listener()` で走査が壊れない。
+- 通知中に追加したlistenerは、同じ通知では呼ばれず次回以降の通知から呼ばれる。
+- 通知中に解除したlistenerは、同じ通知の未呼び出し分も呼ばれない。解除したlistener自身が解除前に呼ばれた場合は、その呼び出しは完了する。
+- callbackが例外を投げた場合は捕捉して `ObserverFailure` に記録し（#147）、後続のlistenerは同じ通知で呼ばれる。`play()` / `pass()` の戻り値と対局状態は変わらない。
+
 通常state transitionはlogger/GUI/Game Record writerを必要としない。
 
 ### observer failure（#147）
