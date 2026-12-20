@@ -696,29 +696,38 @@ int main(int argc, char** argv) {
         reanalysis_budget.max_samples =
             std::min(budget.max_positions, counted.rows);
         reanalysis_budget.quota = budget.reanalysis_quota;
-        ReanalysisStreamPlanner planner(
-            calculator,
-            default_confidence_board_parameters(),
-            budget.reanalysis_policy,
-            reanalysis_budget,
-            sampler_seed);
-        for_each_paired_input(
-            board_path,
-            confidence_path,
-            [&planner, &source_dataset_id](
-                std::size_t,
-                BoardStateRecord&&,
-                ConfidenceSample&& sample) {
-                ReanalysisInput item;
-                // 来歴に使う source が無い入力は、まとめて既定の source として扱う
-                item.source_id = source_dataset_id.empty()
-                    ? std::string("unspecified")
-                    : source_dataset_id;
-                item.sample = std::move(sample);
-                item.compute_cost = 1.0;
-                planner.add(item);
-            });
-        const ReanalysisPlan plan = planner.finish();
+        // 旧方式の監査は順位の全体から乱数の並びが決まるため、順位の上位が選択を覆うまで倍にして読み直す（#50）
+        ReanalysisPlan plan;
+        std::size_t prefix_limit = 0;
+        for (;;) {
+            ReanalysisStreamPlanner planner(
+                calculator,
+                default_confidence_board_parameters(),
+                budget.reanalysis_policy,
+                reanalysis_budget,
+                sampler_seed,
+                prefix_limit);
+            for_each_paired_input(
+                board_path,
+                confidence_path,
+                [&planner, &source_dataset_id](
+                    std::size_t,
+                    BoardStateRecord&&,
+                    ConfidenceSample&& sample) {
+                    ReanalysisInput item;
+                    // 来歴に使う source が無い入力は、まとめて既定の source として扱う
+                    item.source_id = source_dataset_id.empty()
+                        ? std::string("unspecified")
+                        : source_dataset_id;
+                    item.sample = std::move(sample);
+                    item.compute_cost = 1.0;
+                    planner.add(item);
+                });
+            bool walk_complete = false;
+            plan = planner.finish(&walk_complete);
+            if (walk_complete) break;
+            prefix_limit = planner.prefix_limit() * 2;
+        }
         const std::string reanalysis_plan_json =
             reanalysis_plan_to_json(plan);
 

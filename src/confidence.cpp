@@ -1493,53 +1493,13 @@ void keep_top_candidates(
     std::push_heap(heap.begin(), heap.end(), worst_first);
 }
 
-/*
-{
-  "責務": { "audit_draw_value": "監査の抽選に使う一様な値（0以上1未満）を、候補の識別子と seed から決める（#209）" },
-  "処理": [
-    "source_id・game_id・ply と seed を FNV-1a で混ぜ、splitmix64 の仕上げで散らす",
-    "上位53bitを 2^53 で割って [0,1) の値にする"
-  ],
-  "引数": {
-    "seed": "監査の抽選の seed（0 は 1 として扱うこと）",
-    "input": "抽選する候補"
-  },
-  "戻り値": { "double": "0以上1未満の値" },
-  "副作用": "なし",
-  "補足": ["入力の並び順に依らず、同じ候補と seed なら同じ値になる"]
-}
-*/
-double audit_draw_value(
-    std::uint64_t seed,
-    const ReanalysisInput& input) {
-    std::uint64_t hash = 1469598103934665603ULL ^ seed;
-    const auto mix_text = [&hash](std::string_view text) {
-        for (const unsigned char c : text) {
-            hash ^= c;
-            hash *= 1099511628211ULL;
-        }
-        // 項目の区切りを入れ、連結で同じ値にならないようにする
-        hash ^= 0xffULL;
-        hash *= 1099511628211ULL;
-    };
-    mix_text(input.source_id);
-    mix_text(input.sample.game_id);
-    mix_text(std::to_string(input.sample.ply));
-    hash += 0x9e3779b97f4a7c15ULL;
-    hash = (hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    hash = (hash ^ (hash >> 27)) * 0x94d049bb133111ebULL;
-    hash ^= hash >> 31;
-    return static_cast<double>(hash >> 11) *
-        (1.0 / 9007199254740992.0);
-}
-
 }  // namespace
 
 /*
 {
   "責務": { "ReanalysisStreamPlanner": "計画器を作る" },
   "処理": [
-    "policy と budget の値を検査し、監査の上限と保持の上限を決める",
+    "policy と budget の値を検査し、監査の上限と保持する順位の上位の件数を決める",
     "盤面size別parameterをコピーし、calculator の識別子を控える"
   ],
   "引数": {
@@ -1547,7 +1507,8 @@ double audit_draw_value(
     "parameters": "盤面size別parameter",
     "policy": "理由の閾値と加点",
     "budget": "件数・計算量・quotaの上限",
-    "seed": "監査の抽選の seed"
+    "seed": "監査の抽選の seed",
+    "prefix_limit": "残す順位の上位の件数。0 は既定値（2 × max_samples + 監査上限）"
   },
   "副作用": "なし",
   "エラー": "policy の値・max_compute_cost が不正な時は std::invalid_argument"
@@ -1558,7 +1519,8 @@ ReanalysisStreamPlanner::ReanalysisStreamPlanner(
     const std::vector<ConfidenceBoardParameters>& parameters,
     const ReanalysisPolicy& policy,
     const ReanalysisBudget& budget,
-    std::uint64_t seed)
+    std::uint64_t seed,
+    std::size_t prefix_limit)
     : calculator_(calculator),
       parameters_(parameters),
       policy_(policy),
@@ -1574,20 +1536,22 @@ ReanalysisStreamPlanner::ReanalysisStreamPlanner(
         throw std::invalid_argument(
             "max_compute_cost must be positive");
     }
-    // 監査件数の上限と、並べ替えの上位を保持する件数（選択に必要な範囲を覆う）
+    // 監査件数の上限と、順位の上位を保持する件数（既定値は選択に必要な範囲を覆う）
     audit_cap_ = static_cast<std::size_t>(std::ceil(
         policy_.audit_max_budget_share *
         static_cast<double>(budget_.max_samples)));
-    top_limit_ = 2 * budget_.max_samples + audit_cap_;
+    prefix_limit_ = prefix_limit == 0
+        ? 2 * budget_.max_samples + audit_cap_
+        : prefix_limit;
 }
 
 /*
 {
-  "責務": { "add": "再評価候補を1件受け取り、保持の上限の中で残すかを決める" },
+  "責務": { "add": "再評価候補を1件受け取り、順位の上位の上限の中で残すかを決める" },
   "処理": [
     "source_id と compute_cost を検査する",
-    "候補の推定・理由・並べ替え値を求める（入力の番号は受け取った順）",
-    "高confidenceなら監査の抽選を決め、順位の上位・監査・source ごとの上位の heap に入れる"
+    "候補の推定・理由・並べ替え値を求め、高confidenceかと実効監査率を控える（入力の番号は受け取った順）",
+    "順位の上位 prefix_limit 件の heap に入れる"
   ],
   "引数": { "input": "再評価候補" },
   "副作用": "内部の保持集合を更新する",
@@ -1624,66 +1588,60 @@ void ReanalysisStreamPlanner::add(const ReanalysisInput& input) {
     // 監査は高confidenceの候補だけが対象。実効監査率は盤面parameterを上下限で挟んで使う
     if (entry.estimate.confidence >=
         board_parameters.high_confidence_threshold) {
-        const double rate = std::clamp(
+        entry.high_confidence = true;
+        entry.audit_rate = std::clamp(
             clamp01(board_parameters.high_confidence_audit_rate),
             policy_.audit_rate_floor,
             policy_.audit_rate_ceiling);
-        entry.drawn = audit_draw_value(seed_, input) < rate;
     }
-
-    const bool drawn = entry.drawn;
-    const std::string source_id = input.source_id;
-    keep_top_candidates(top_, Entry(entry), top_limit_);
-    if (drawn) {
-        keep_top_candidates(audit_, Entry(entry), audit_cap_);
-    }
-    // source 飢餓防止の候補は、監査で使われても次の1件が残るよう監査上限+1 件持つ
-    keep_top_candidates(
-        per_source_[source_id],
-        std::move(entry),
-        audit_cap_ + 1);
+    ++source_total_[input.source_id];
+    if (entry.high_confidence) ++high_confidence_total_;
+    keep_top_candidates(top_, std::move(entry), prefix_limit_);
 }
 
 /*
 {
-  "責務": { "finish": "保持した候補から、予算内の再評価計画を作る" },
-  "処理": [
-    "保持した候補を重複なく集め、並べ替え順に並べる",
-    "監査（抽選された候補のうち上位）→source飢餓防止→priority の順に、件数・計算量・quotaに収まる候補を選ぶ"
-  ],
-  "戻り値": { "ReanalysisPlan": "選ばれた候補の順序付き計画" },
-  "副作用": "なし（何度呼んでも同じ結果）",
-  "補足": ["入力を1件も add していない時、または max_samples が 0 の時は空の計画を返す"]
+  "責務": { "prefix_limit": "残す順位の上位の件数（既定値を解決した後の値）を返す" },
+  "戻り値": { "std::size_t": "順位の上位の保持件数" },
+  "副作用": "なし"
 }
 */
-ReanalysisPlan ReanalysisStreamPlanner::finish() const {
+std::size_t ReanalysisStreamPlanner::prefix_limit() const {
+    return prefix_limit_;
+}
+
+/*
+{
+  "責務": { "finish": "保持した順位の上位から、旧方式と同じ予算内の再評価計画を作る" },
+  "処理": [
+    "保持した候補を並べ替え順に並べる",
+    "旧方式の監査（順位順に高confidenceの候補ごとに乱数を1回引く）→source飢餓防止→priority の順に、件数・計算量・quotaに収まる候補を選ぶ",
+    "選択が保持の末尾まで及んだかを walk_complete に書く"
+  ],
+  "引数": {
+    "walk_complete": "選択が保持の外へ及ばず、全件で選んだ結果と一致する時 true を書く（nullptr 可）"
+  },
+  "戻り値": { "ReanalysisPlan": "選ばれた候補の順序付き計画" },
+  "副作用": "なし（何度呼んでも同じ結果）",
+  "補足": ["入力を1件も add していない時、または max_samples が 0 の時は空の計画を返し、walk_complete は true"]
+}
+*/
+ReanalysisPlan ReanalysisStreamPlanner::finish(bool* walk_complete) const {
     ReanalysisPlan plan;
+    if (walk_complete) *walk_complete = true;
     if (budget_.max_samples == 0 || next_index_ == 0) return plan;
 
-    // 保持した候補を入力の番号で重複なく集め、並べ替え順にする
-    std::map<std::size_t, Entry> pool_by_index;
-    for (const Entry& entry : top_) {
-        pool_by_index.emplace(entry.index, entry);
-    }
-    for (const Entry& entry : audit_) {
-        pool_by_index.emplace(entry.index, entry);
-    }
-    for (const auto& source : per_source_) {
-        for (const Entry& entry : source.second) {
-            pool_by_index.emplace(entry.index, entry);
-        }
-    }
-    std::vector<Entry> pool;
-    pool.reserve(pool_by_index.size());
-    for (auto& item : pool_by_index) {
-        pool.push_back(std::move(item.second));
-    }
-    std::stable_sort(
+    // 保持した順位の上位を、並べ替え順にする（入力番号は一意なので順序は決まる）
+    std::vector<Entry> pool(top_);
+    std::sort(
         pool.begin(),
         pool.end(),
         [](const Entry& lhs, const Entry& rhs) {
             return plan_ranks_before(lhs, rhs);
         });
+    // 保持が全件を覆うか。覆わない時は、選択が保持の末尾に届いた段階で結果を確定できない
+    const bool covers_all = pool.size() >= next_index_;
+    bool complete = true;
 
     std::vector<bool> used(pool.size(), false);
     std::unordered_map<std::string, std::size_t> per_source;
@@ -1733,21 +1691,36 @@ ReanalysisPlan ReanalysisStreamPlanner::finish() const {
         plan.items.push_back(std::move(item));
     };
 
-    // 1. 高confidenceのrandom audit。監査件数は audit_cap_ までに抑え、low-confidence 等の枠を食い潰さない
+    // 1. 旧方式の監査。順位順に高confidenceの候補ごとに乱数を1回引き、監査件数は audit_cap_ までに抑える
     std::size_t audit_count = 0;
+    std::mt19937_64 rng(seed_);
     for (std::size_t position = 0;
          position < pool.size() &&
              audit_count < audit_cap_ &&
              plan.items.size() < budget_.max_samples;
          ++position) {
         Entry& entry = pool[position];
-        if (!entry.drawn) continue;
+        if (!entry.high_confidence) continue;
+        std::bernoulli_distribution audit(entry.audit_rate);
+        if (!audit(rng)) continue;
         if (!fits(entry)) continue;
         entry.reasons.insert(
             entry.reasons.begin(),
             ReanalysisReason::kRandomAudit);
         take(position, ReanalysisStage::kRandomAudit);
         ++audit_count;
+    }
+    // 接頭辞の外に高confidenceの候補が無ければ、抽選の walk は接頭辞の中で結果が確定する
+    std::size_t high_in_pool = 0;
+    std::map<std::string, std::size_t> pool_per_source;
+    for (const Entry& entry : pool) {
+        if (entry.high_confidence) ++high_in_pool;
+        ++pool_per_source[entry.input.source_id];
+    }
+    if (!covers_all && audit_count < audit_cap_ &&
+        plan.items.size() < budget_.max_samples &&
+        high_in_pool < high_confidence_total_) {
+        complete = false;
     }
 
     // 2. source飢餓防止: 予算内で各sourceに最低1件を割り当てる
@@ -1763,6 +1736,15 @@ ReanalysisPlan ReanalysisStreamPlanner::finish() const {
         take(position, ReanalysisStage::kSourceFloor);
         source_served[source] = true;
     }
+    // 接頭辞の外に、まだ飢餓防止の対象になる source が残るなら結果は確定しない
+    if (!covers_all && plan.items.size() < budget_.max_samples) {
+        for (const auto& source : source_total_) {
+            const std::size_t in_pool = pool_per_source[source.first];
+            if (!source_served[source.first] && in_pool < source.second) {
+                complete = false;
+            }
+        }
+    }
 
     // 3. 残りの枠を ranking 順に、予算に収まる候補で埋める
     for (std::size_t position = 0;
@@ -1773,10 +1755,23 @@ ReanalysisPlan ReanalysisStreamPlanner::finish() const {
         if (!fits(pool[position])) continue;
         take(position, ReanalysisStage::kPriority);
     }
+    // 接頭辞の外に候補が残り、枠も埋まらなかった時は結果を確定できない
+    if (!covers_all && plan.items.size() < budget_.max_samples) {
+        complete = false;
+    }
 
+    if (walk_complete) *walk_complete = complete;
     return plan;
 }
 
+/*
+{
+  "責務": { "plan_reanalysis_queue": "全件を計画器へ渡し、全件を覆う接頭辞で再評価計画を作る" },
+  "戻り値": { "ReanalysisPlan": "選ばれた候補の順序付き計画" },
+  "副作用": "なし",
+  "補足": ["計画器の接頭辞を入力件数にするため、結果は常に全件で選んだ結果と一致する"]
+}
+*/
 ReanalysisPlan plan_reanalysis_queue(
     const std::vector<ReanalysisInput>& inputs,
     const IConfidenceCalculator& calculator,
@@ -1789,7 +1784,8 @@ ReanalysisPlan plan_reanalysis_queue(
         parameters,
         policy,
         budget,
-        seed);
+        seed,
+        inputs.size());
     for (const ReanalysisInput& input : inputs) {
         planner.add(input);
     }
