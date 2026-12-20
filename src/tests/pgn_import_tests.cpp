@@ -194,8 +194,10 @@ void test_complete_games_convert_with_implicit_passes() {
 
         const GameRecord& record = *conversion.record;
         KADOKA_REQUIRE(validate_game_record(record));
-        KADOKA_REQUIRE(record.board_states.size() == 1);
+        // 初期局面と、指し手・pass の後ごとの局面（ply 0 から連続する）を持つ（#149）
+        KADOKA_REQUIRE(record.board_states.size() == game.tokens.size() + game.passes + 1);
         KADOKA_REQUIRE(record.board_states.front().ply == 0);
+        KADOKA_REQUIRE(record.board_states.back().ply == game.tokens.size() + game.passes);
         KADOKA_REQUIRE(count_events(record, "move") == game.tokens.size());
         KADOKA_REQUIRE(count_events(record, "pass") == game.passes);
         KADOKA_REQUIRE(count_events(record, "terminal") == 1);

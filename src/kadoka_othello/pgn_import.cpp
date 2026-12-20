@@ -325,15 +325,19 @@ PgnConversion convert_pgn_game(
 
     GameRecord record;
     record.game_id = game_id;
-    const CoreStateView initial_view{&board, side, CoreTimeState{}, RulesetIdentity{}};
-    BoardStateRecord start;
-    start.game_id = game_id;
-    start.ply = 0;
-    start.state = make_core_state(initial_view);
-    record.board_states.push_back(std::move(start));
 
     // 手数は、パスも含めてこれまでに行われた事象の数
     std::size_t ply = 0;
+
+    // 現在の局面を BoardState として1件追加する（Recorder と同じく、指し手・pass の後ごとに書く。#149）
+    auto append_board_state = [&]() {
+        BoardStateRecord state;
+        state.game_id = game_id;
+        state.ply = ply;
+        state.state = make_core_state(CoreStateView{&board, side, CoreTimeState{}, RulesetIdentity{}});
+        record.board_states.push_back(std::move(state));
+    };
+    append_board_state();
 
     // 事象を1件追加する。event_index は並びの位置と一致させる
     auto append_event = [&](std::string type,
@@ -363,6 +367,7 @@ PgnConversion convert_pgn_game(
             append_event("pass", side, GameAuxAction{GameAuxActionType::Pass, std::nullopt}, std::nullopt);
             ++out.passes;
             side = opponent(side);
+            append_board_state();
         }
 
         // 両者とも打てない後に手があれば、非合法
@@ -390,6 +395,7 @@ PgnConversion convert_pgn_game(
         rules::apply_move(board, position, side);
         ++out.moves;
         side = opponent(side);
+        append_board_state();
     }
 
     // 両者とも打てない時だけ終局とする。打てる手が残れば未終局

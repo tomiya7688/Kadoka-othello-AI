@@ -464,36 +464,43 @@ GameRecord make_game(std::size_t max_moves) {
     board.set(Position{3, 4}, Cell::Black);
     board.set(Position{4, 3}, Cell::Black);
     Player side = Player::Black;
-    CoreStateView view;
-    view.board = &board;
-    view.side_to_move = side;
     GameRecord record;
     record.game_id = "g-test";
-    BoardStateRecord start;
-    start.game_id = record.game_id;
-    start.ply = 0;
-    start.state = make_core_state(view);
-    record.board_states.push_back(start);
+    // 局面は初期局面と、指し手・pass の後ごとに書く（Recorder と同じ。ply は 0 から連続する）
+    const auto append_state = [&](std::size_t at_ply) {
+        BoardStateRecord snapshot;
+        snapshot.game_id = record.game_id;
+        snapshot.ply = at_ply;
+        snapshot.state = make_core_state(CoreStateView{&board, side, CoreTimeState{}, RulesetIdentity{}});
+        record.board_states.push_back(snapshot);
+    };
+    append_state(0);
 
     std::size_t ply = 0;
     while (ply < max_moves) {
         const auto moves = legal_moves(board, side);
         GameAuxRecord event;
         event.game_id = record.game_id;
-        event.ply = ply;
         event.event_index = record.aux_events.size();
         event.actor = side;
         if (moves.empty()) {
             const Player other = opponent(side);
             if (!has_legal_move(board, other)) break;
+            // 事象の ply は、その pass を行った後の手数（Recorder と同じ）
+            ++ply;
+            event.ply = ply;
             event.event_type = "pass";
             GameAuxAction action;
             action.type = GameAuxActionType::Pass;
             event.action = action;
             record.aux_events.push_back(event);
             side = other;
+            append_state(ply);
             continue;
         }
+        // 事象の ply は、その指した後の手数（Recorder と同じ）
+        ++ply;
+        event.ply = ply;
         event.event_type = "move";
         GameAuxAction action;
         action.type = GameAuxActionType::Move;
@@ -502,7 +509,7 @@ GameRecord make_game(std::size_t max_moves) {
         record.aux_events.push_back(event);
         apply_move(board, moves.front(), side);
         side = opponent(side);
-        ++ply;
+        append_state(ply);
     }
     return record;
 }
@@ -574,9 +581,14 @@ void test_pass_semantics() {
     start.ply = 0;
     start.state = make_core_state(view);
     record.board_states.push_back(start);
+    // pass の後の局面（ply 1）も持つ。手番は白に替わる
+    BoardStateRecord after_pass = start;
+    after_pass.ply = 1;
+    after_pass.state.side_to_move = Player::White;
+    record.board_states.push_back(after_pass);
     GameAuxRecord pass;
     pass.game_id = record.game_id;
-    pass.ply = 0;
+    pass.ply = 1;
     pass.event_index = 0;
     pass.event_type = "pass";
     pass.actor = Player::Black;
@@ -594,8 +606,12 @@ void test_pass_semantics() {
 
     // 初期局面（黒に手がある）でのパスは拒否する
     GameRecord bad = make_game(0);
+    BoardStateRecord bad_after = bad.board_states.front();
+    bad_after.ply = 1;
+    bad.board_states.push_back(bad_after);
     GameAuxRecord wrong_pass = pass;
     wrong_pass.game_id = bad.game_id;
+    wrong_pass.ply = 1;
     bad.aux_events.push_back(wrong_pass);
     KADOKA_REQUIRE(throws_invalid_argument([&bad, &store, &options] {
         import_game_record(store, bad, options);
@@ -605,9 +621,13 @@ void test_pass_semantics() {
 // 非合法手の棋譜は取り込まない
 void test_illegal_move_record_is_rejected() {
     GameRecord record = make_game(0);
+    // 指し手の ply（1）と局面を揃え、拒否の理由を非合法な指し手だけにする
+    BoardStateRecord after_move = record.board_states.front();
+    after_move.ply = 1;
+    record.board_states.push_back(after_move);
     GameAuxRecord event;
     event.game_id = record.game_id;
-    event.ply = 0;
+    event.ply = 1;
     event.event_index = 0;
     event.event_type = "move";
     event.actor = Player::Black;

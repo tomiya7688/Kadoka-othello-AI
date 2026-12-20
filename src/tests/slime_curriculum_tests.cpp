@@ -54,11 +54,18 @@ GameRecord make_random_game(std::size_t board_size, std::uint64_t seed, std::siz
     view.side_to_move = side;
     GameRecord record;
     record.game_id = game_id;
-    BoardStateRecord start;
-    start.game_id = game_id;
-    start.ply = 0;
-    start.state = make_core_state(view);
-    record.board_states.push_back(start);
+    // 局面は初期局面と、指し手・pass の後ごとに書く（Recorder と同じ。ply は 0 から連続する）
+    const auto append_state = [&](std::size_t at_ply) {
+        CoreStateView current;
+        current.board = &board;
+        current.side_to_move = side;
+        BoardStateRecord snapshot;
+        snapshot.game_id = game_id;
+        snapshot.ply = at_ply;
+        snapshot.state = make_core_state(current);
+        record.board_states.push_back(snapshot);
+    };
+    append_state(0);
 
     std::uint64_t state = seed * 6364136223846793005ULL + 1442695040888963407ULL;
     std::size_t ply = 0;
@@ -66,23 +73,29 @@ GameRecord make_random_game(std::size_t board_size, std::uint64_t seed, std::siz
         const auto moves = legal_moves(board, side);
         GameAuxRecord event;
         event.game_id = game_id;
-        event.ply = ply;
         event.event_index = record.aux_events.size();
         event.actor = side;
         if (moves.empty()) {
             if (!has_legal_move(board, opponent(side))) {
                 break;
             }
+            // 事象の ply は、その pass を行った後の手数（Recorder と同じ）
+            ++ply;
+            event.ply = ply;
             event.event_type = "pass";
             GameAuxAction action;
             action.type = GameAuxActionType::Pass;
             event.action = action;
             record.aux_events.push_back(event);
             side = opponent(side);
+            append_state(ply);
             continue;
         }
         state = state * 6364136223846793005ULL + 1442695040888963407ULL;
         const Position chosen = moves[static_cast<std::size_t>((state >> 33) % moves.size())];
+        // 事象の ply は、その指した後の手数（Recorder と同じ）
+        ++ply;
+        event.ply = ply;
         event.event_type = "move";
         GameAuxAction action;
         action.type = GameAuxActionType::Move;
@@ -91,7 +104,7 @@ GameRecord make_random_game(std::size_t board_size, std::uint64_t seed, std::siz
         record.aux_events.push_back(event);
         apply_move(board, chosen, side);
         side = opponent(side);
-        ++ply;
+        append_state(ply);
     }
     return record;
 }
