@@ -132,6 +132,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/search_core.cpp
     src/kadoka_othello/candidate_verification.cpp
     src/kadoka_othello/search_ablation.cpp
+    src/kadoka_othello/multi_probcut.cpp
     src/kadoka_othello/zobrist.cpp
     src/kadoka_othello/transposition_table.cpp
     src/misere/features.cpp
@@ -1781,6 +1782,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_transposition_table_tests
         COMMAND kadoka_transposition_table_tests
+    )
+
+    # 校正済み Multi-ProbCut（#162）: 既定は無効で結果不変。有効でも合法手を返し、校正と監査が決定的
+    add_executable(kadoka_multi_probcut_tests
+        src/tests/multi_probcut_tests.cpp
+    )
+
+    target_link_libraries(kadoka_multi_probcut_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_multi_probcut_tests
+        COMMAND kadoka_multi_probcut_tests
     )
 
     add_executable(kadoka_search_core_tests

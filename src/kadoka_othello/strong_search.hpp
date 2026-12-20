@@ -13,6 +13,7 @@
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/move_ordering.hpp"
+#include "kadoka_othello/probcut_config.hpp"
 #include "kadoka_othello/search_budget.hpp"
 #include "kadoka_othello/teacher_label.hpp"
 #include "kadoka_othello/transposition_table.hpp"
@@ -39,7 +40,10 @@ inline constexpr const char* kWeightedScaleId = "kadoka.weighted_disc.v1";
     "deadline": "期限とキャンセルの状態。null なら期限を見ない（#181）",
     "now_fn": "現在時刻を返す関数。null なら steady_clock を使う（テストで偽の時計を渡す）",
     "deadline_hit": "打ち切りの原因が期限だったか",
-    "cancel_hit": "打ち切りの原因がキャンセルだったか"
+    "cancel_hit": "打ち切りの原因がキャンセルだったか",
+    "ordering": "非学習の手の並べ替えの設定。null や無効なら従来の並び",
+    "probcut": "校正済み MPC の設定。null や無効なら切りを試さない（既定、#162）",
+    "probcut_stats": "MPC の試行・採用・監査の件数の書き出し先。null なら書かない"
   },
   "補足": [
     "同じ counter を複数の探索で共有すると、合計のノード数で上限を判定する",
@@ -57,6 +61,9 @@ struct SearchCounter {
     // 非学習の手の並べ替えの設定と統計（null や無効なら従来の並び）
     const move_ordering::MoveOrderingConfig* ordering{nullptr};
     move_ordering::OrderingStats* ordering_stats{nullptr};
+    // 校正済み MPC の設定と統計（null や無効なら従来の探索と同じ。#162）
+    const probcut::ProbCutConfig* probcut{nullptr};
+    probcut::ProbCutStats* probcut_stats{nullptr};
     bool deadline_hit{false};
     bool cancel_hit{false};
 };

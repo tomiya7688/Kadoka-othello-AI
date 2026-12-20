@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -222,6 +223,136 @@ namespace {
 
 /*
 {
+  "責務": { "ProbCutDecision": "校正済み MPC の判定結果。cut は切り捨ての値を返すこと、aborted は子の探索が上限で止まったことを表す" },
+  "フィールド": {
+    "cut": "切り捨てを採用するか",
+    "aborted": "浅い探索または監査の深い探索が打ち切られ、判定できなかったか",
+    "value": "cut が真の時の値（上側の切りは beta、下側の切りは alpha を返す）"
+  }
+}
+*/
+struct ProbCutDecision {
+    bool cut{false};
+    bool aborted{false};
+    int value{0};
+};
+
+/*
+{
+  "責務": { "try_probcut": "校正済みの回帰で、浅い探索の値から深い探索の値の境界を推定し、確からしい時だけ節を切る" },
+  "処理": [
+    "残り深さに対応する有効な校正の組が無い、終盤（空きマスが min_empties 以下）、窓が value_limit を超える、のどれかなら何もしない",
+    "上側: a*v + b - t*sigma >= beta になる浅い値の閾値 th を求め、浅い探索を (th-1, th) で読む。v >= th なら上側の切りの候補",
+    "下側: a*v + b + t*sigma <= alpha になる閾値 th を求め、浅い探索を (th, th+1) で読む。v <= th なら下側の切りの候補",
+    "監査の間隔に当たる候補は、同じ閾値で深い探索を読んで照合する。合わなければ false_cut を数えて切らない",
+    "候補を採用したら、上側は beta、下側は alpha を値として返す（fail-hard の境界）"
+  ],
+  "引数": {
+    "board": "節の盤面",
+    "side": "節の手番",
+    "depth": "節の残り深さ（校正の深い深さに当たる）",
+    "alpha": "下限の窓",
+    "beta": "上限の窓",
+    "previous_pass": "直前の手がパスだったか",
+    "counter": "ノード数・上限と MPC の設定・統計"
+  },
+  "戻り値": { "ProbCutDecision": "切るかどうか。打ち切られたら aborted" },
+  "副作用": { "counter": "探索のノード数が増える（浅い探索・監査の深い探索の分）", "probcut_stats": "試行・採用・監査の件数を増やす" },
+  "補足": [
+    "a の符号が正でない校正は使わない（傾きが負なら、浅い値から深い値を推定できない）",
+    "切りは確率的な推定に基づくため、既定では無効。結果の差は multi_probcut の実験で測る"
+  ]
+}
+*/
+ProbCutDecision try_probcut(
+    const Board& board,
+    Player side,
+    std::size_t depth,
+    int alpha,
+    int beta,
+    bool previous_pass,
+    SearchCounter& counter) {
+    ProbCutDecision decision;
+    const probcut::ProbCutConfig& config = *counter.probcut;
+    const probcut::ProbCutEntry* entry = config.find(depth);
+    // 校正が無い深さ・傾きが正でない校正・終盤・窓が広すぎる時は切らない（安全側）
+    if (!entry || entry->slope <= 0.0) return decision;
+    if (board.count(Cell::Empty) <= config.min_empties) return decision;
+    if (alpha <= -config.value_limit || beta >= config.value_limit) return decision;
+
+    if (counter.probcut_stats) ++counter.probcut_stats->attempted;
+    const double a = entry->slope;
+    const double b = entry->intercept;
+    const double margin = config.confidence * entry->sigma;
+    const std::size_t shallow = entry->shallow_depth;
+    const bool audit = counter.probcut_stats && config.audit_stride > 0;
+
+    // 上側の切り: 浅い値 v が th 以上なら、深い値は beta 以上と推定される
+    const int high = static_cast<int>(std::ceil((beta + margin - b) / a));
+    const auto shallow_high = negamax_impl(
+        board, side, shallow, high - 1, high, previous_pass, counter, nullptr, nullptr, false, nullptr);
+    if (!shallow_high) {
+        decision.aborted = true;
+        return decision;
+    }
+    if (*shallow_high >= high) {
+        bool keep = true;
+        if (audit && (counter.probcut_stats->accepted + 1) % config.audit_stride == 0) {
+            // 監査: 同じ閾値で深い探索を読み、閾値以上なら切りは正しいと数える
+            const auto deep = negamax_impl(
+                board, side, depth, high - 1, high, previous_pass, counter, nullptr, nullptr, false, nullptr);
+            if (!deep) {
+                decision.aborted = true;
+                return decision;
+            }
+            ++counter.probcut_stats->verified;
+            if (*deep < high) {
+                ++counter.probcut_stats->false_cut;
+                keep = false;
+            }
+        }
+        if (counter.probcut_stats) ++counter.probcut_stats->accepted;
+        if (keep) {
+            decision.cut = true;
+            decision.value = beta;
+            return decision;
+        }
+    }
+
+    // 下側の切り: 浅い値 v が th 以下なら、深い値は alpha 以下と推定される
+    const int low = static_cast<int>(std::floor((alpha - margin - b) / a));
+    const auto shallow_low = negamax_impl(
+        board, side, shallow, low, low + 1, previous_pass, counter, nullptr, nullptr, false, nullptr);
+    if (!shallow_low) {
+        decision.aborted = true;
+        return decision;
+    }
+    if (*shallow_low <= low) {
+        bool keep = true;
+        if (audit && (counter.probcut_stats->accepted + 1) % config.audit_stride == 0) {
+            const auto deep = negamax_impl(
+                board, side, depth, low, low + 1, previous_pass, counter, nullptr, nullptr, false, nullptr);
+            if (!deep) {
+                decision.aborted = true;
+                return decision;
+            }
+            ++counter.probcut_stats->verified;
+            if (*deep > low) {
+                ++counter.probcut_stats->false_cut;
+                keep = false;
+            }
+        }
+        if (counter.probcut_stats) ++counter.probcut_stats->accepted;
+        if (keep) {
+            decision.cut = true;
+            decision.value = alpha;
+        }
+    }
+    return decision;
+}
+
+/*
+{
   "責務": { "negamax_impl": "固定深さの alpha-beta（use_pvs で PVS）の本体。公開の2関数から呼ばれる" },
   "処理": [
     "公開の negamax_fixed_depth と同じ手順で値を求める（置換表・終局・パス・PV の扱いも同じ）",
@@ -302,6 +433,16 @@ std::optional<int> negamax_impl(
     }
     if (depth == 0) {
         return weighted_static_evaluation(board, side_to_move);
+    }
+
+    // 校正済み MPC（#162）。有効な時だけ、浅い探索の判定で節を切る。既定では何もしない
+    if (counter.probcut && counter.probcut->enabled) {
+        const ProbCutDecision decision = try_probcut(board, side_to_move, depth, alpha, beta, previous_pass, counter);
+        if (decision.aborted) return std::nullopt;
+        if (decision.cut) {
+            if (pv) pv->clear();
+            return decision.value;
+        }
     }
 
     // 置換表を使う時は、同じ局面の件を探してから、件の最善手を先頭に置いて読む
