@@ -166,7 +166,8 @@ std::optional<int> negamax_fixed_depth(
     bool previous_pass,
     SearchCounter& counter,
     std::vector<Position>* pv,
-    TranspositionTable* table) {
+    TranspositionTable* table,
+    const std::vector<Position>* pv_hint) {
     // 上限に達していれば、このノードを読まずに打ち切りを記録する
     if (counter.nodes >= counter.max_nodes) {
         counter.exhausted = true;
@@ -206,7 +207,8 @@ std::optional<int> negamax_fixed_depth(
             true,
             counter,
             pv,
-            table);
+            table,
+            pv_hint);
         if (!passed) return std::nullopt;
         return -*passed;
     }
@@ -248,13 +250,34 @@ std::optional<int> negamax_fixed_depth(
         }
     }
 
+    // 並べ替えを有効にした時は、非学習の点数で読む順を決める（値は変わらず、枝刈りの量だけが変わる）
+    if (counter.ordering && counter.ordering->enabled) {
+        // 前の反復の PV の手は、この節の合法手にある時だけ使う
+        std::optional<Position> pv_move;
+        if (pv_hint && !pv_hint->empty()) pv_move = pv_hint->front();
+        ordered = move_ordering::order_moves(
+            board,
+            side_to_move,
+            legal,
+            *counter.ordering,
+            table_move,
+            pv_move,
+            counter.ordering_stats);
+    }
+
     int best = std::numeric_limits<int>::min() / 2;
     std::optional<Position> best_move;
     std::vector<Position> best_line;
+    std::size_t move_index = 0;
     for (const Position move : ordered) {
         Board child = board;
         if (!rules::apply_move(child, move, side_to_move)) {
             throw std::logic_error("strong search received an illegal generated move");
+        }
+        // PV の手順は、読んでいる手と先頭が一致する時だけ子の節へ渡す
+        std::vector<Position> child_hint;
+        if (pv_hint && !pv_hint->empty() && pv_hint->front() == move) {
+            child_hint.assign(pv_hint->begin() + 1, pv_hint->end());
         }
         std::vector<Position> child_line;
         const auto child_value = negamax_fixed_depth(
@@ -266,7 +289,8 @@ std::optional<int> negamax_fixed_depth(
             false,
             counter,
             pv ? &child_line : nullptr,
-            table);
+            table,
+            &child_hint);
         if (!child_value) return std::nullopt;
         const int value = -*child_value;
         if (value > best) {
@@ -280,8 +304,11 @@ std::optional<int> negamax_fixed_depth(
         }
         alpha = std::max(alpha, best);
         if (alpha >= beta) {
+            // 枝刈りの統計（読んだ順の番号）を書く。並べ替えの有無に関わらず数える
+            move_ordering::record_cutoff(counter.ordering_stats, move_index);
             break;
         }
+        ++move_index;
     }
     if (pv) *pv = std::move(best_line);
 
@@ -332,7 +359,8 @@ std::optional<int> negamax_fixed_depth(
 StrongSearchTrace run_iterative_deepening(
     const CoreState& state,
     const StrongSearchOptions& options,
-    TranspositionTable* table) {
+    TranspositionTable* table,
+    move_ordering::OrderingStats* ordering_stats) {
     StrongSearchTrace trace;
     const Board root = board_from_core_state(state);
     const Player side = state.side_to_move;
@@ -346,7 +374,11 @@ StrongSearchTrace run_iterative_deepening(
     }
 
     SearchCounter counter{options.max_nodes, 0, false};
+    counter.ordering = &options.ordering;
+    counter.ordering_stats = ordering_stats;
     std::optional<Position> previous_best;
+    // 前の反復の PV。次の反復の子の節で、並べ替えの PV の手に使う
+    std::vector<Position> previous_pv;
     for (std::uint32_t depth = 1; depth <= options.max_depth; ++depth) {
         StrongSearchTraceIteration iteration;
         iteration.depth = depth;
@@ -362,6 +394,10 @@ StrongSearchTrace run_iterative_deepening(
                 throw std::logic_error("strong search received an illegal root candidate");
             }
             std::vector<Position> line;
+            std::vector<Position> child_hint;
+            if (!previous_pv.empty() && previous_pv.front() == move) {
+                child_hint.assign(previous_pv.begin() + 1, previous_pv.end());
+            }
             // 根は全窓で読み、各手の値をその深さの厳密な値にする
             const auto child_value = negamax_fixed_depth(
                 child,
@@ -372,7 +408,8 @@ StrongSearchTrace run_iterative_deepening(
                 false,
                 counter,
                 &line,
-                table);
+                table,
+                &child_hint);
             if (!child_value) {
                 complete = false;
                 break;
@@ -408,6 +445,7 @@ StrongSearchTrace run_iterative_deepening(
         iteration.completed = true;
         iteration.root_values = std::move(root_values);
         previous_best = iteration.best_move;
+        previous_pv = iteration.pv;
         trace.iterations.push_back(std::move(iteration));
     }
     return trace;
