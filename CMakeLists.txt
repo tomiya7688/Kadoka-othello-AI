@@ -104,6 +104,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/midgame_evaluator.cpp
     src/kadoka_othello/empty_region.cpp
     src/kadoka_othello/parity_evaluator.cpp
+    src/kadoka_othello/mobility_features.cpp
     src/kadoka_othello/late_evaluator.cpp
     src/kadoka_othello/candidate_randomizer.cpp
     src/kadoka_othello/dan_diagnostics.cpp
@@ -866,6 +867,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_midgame_evaluator_tests
         COMMAND kadoka_midgame_evaluator_tests
+    )
+
+    add_executable(kadoka_mobility_features_tests
+        src/tests/mobility_features_tests.cpp
+    )
+
+    target_link_libraries(kadoka_mobility_features_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_mobility_features_tests
+        COMMAND kadoka_mobility_features_tests
     )
 
     add_executable(kadoka_parity_evaluator_tests
