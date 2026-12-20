@@ -12,6 +12,7 @@
 
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/move_ordering.hpp"
 #include "kadoka_othello/search_budget.hpp"
 #include "kadoka_othello/teacher_label.hpp"
 #include "kadoka_othello/transposition_table.hpp"
@@ -38,7 +39,9 @@ inline constexpr const char* kWeightedScaleId = "kadoka.weighted_disc.v1";
     "deadline": "期限とキャンセルの状態。null なら期限を見ない（#181）",
     "now_fn": "現在時刻を返す関数。null なら steady_clock を使う（テストで偽の時計を渡す）",
     "deadline_hit": "打ち切りの原因が期限だったか",
-    "cancel_hit": "打ち切りの原因がキャンセルだったか"
+    "cancel_hit": "打ち切りの原因がキャンセルだったか",
+    "ordering": "手の並べ替えの設定。null なら並べ替えず従来の並びを使う（枝刈りの統計は ordering_stats にだけ書く）",
+    "ordering_stats": "枝刈りと並べ替えの統計の書き先。null なら数えない"
   },
   "補足": [
     "同じ counter を複数の探索で共有すると、合計のノード数で上限を判定する",
@@ -55,6 +58,8 @@ struct SearchCounter {
     SearchDeadline::Clock::time_point (*now_fn)(){nullptr};
     bool deadline_hit{false};
     bool cancel_hit{false};
+    const move_ordering::MoveOrderingConfig* ordering{nullptr};
+    move_ordering::OrderingStats* ordering_stats{nullptr};
 };
 
 // 期限の時刻判定を行うノード間隔（2のべき乗）
@@ -65,14 +70,16 @@ inline constexpr std::uint64_t kDeadlineCheckInterval = 64;
   "責務": { "StrongSearchOptions": "反復深化探索の打ち切り条件を保持する" },
   "フィールド": {
     "max_depth": "反復の最大の深さ（根の手を含む手数）。0 なら反復を1つも行わない",
-    "max_nodes": "探索全体のノード数の上限。0 なら最初の反復から直ちに打ち切る"
+    "max_nodes": "探索全体のノード数の上限。0 なら最初の反復から直ちに打ち切る",
+    "ordering": "非学習の手の並べ替えの設定（既定は無効。無効なら従来と同じ探索）"
   },
-  "補足": ["時間は使わない。深さと、ノード数の上限だけで止まる"]
+  "補足": ["時間は使わない。深さと、ノード数の上限だけで止まる", "並べ替えを有効にしても根の値・根の最善手は変わらない（探索量だけが変わる）"]
 }
 */
 struct StrongSearchOptions {
     std::uint32_t max_depth{8};
     std::uint64_t max_nodes{1000000};
+    move_ordering::MoveOrderingConfig ordering{};
 };
 
 /*
@@ -110,7 +117,8 @@ struct StrongSearchOptions {
     "previous_pass": "直前の手がパスだったか",
     "counter": "ノード数と上限。上限に達すると打ち切りを記録する",
     "pv": "主要変化の書き出し先。null なら書かない。パスは含まない",
-    "table": "置換表。null なら置換表を使わない。使う時は残り深さが一致する件だけで値を打ち切る"
+    "table": "置換表。null なら置換表を使わない。使う時は残り深さが一致する件だけで値を打ち切る",
+    "pv_hint": "前の反復の主要変化のうち、この節から先の手順。null なら無し。並べ替えでの PV の手に使う（値は変えない）"
   },
   "戻り値": { "optional<int>": "手番側視点の値。打ち切られた時は空" },
   "副作用": { "counter": "ノード数が増え、上限に達したら exhausted が真になる", "pv": "呼ぶたびに内容を置き換える", "table": "結果を格納し、統計を増やす（打ち切られた節は格納しない）" },
@@ -130,7 +138,8 @@ struct StrongSearchOptions {
     bool previous_pass,
     SearchCounter& counter,
     std::vector<Position>* pv,
-    TranspositionTable* table = nullptr);
+    TranspositionTable* table = nullptr,
+    const std::vector<Position>* pv_hint = nullptr);
 
 /*
 {
@@ -145,7 +154,8 @@ struct StrongSearchOptions {
   "引数": {
     "state": "根の局面（手番側が指す）",
     "options": "打ち切り条件（最大の深さ・ノード上限）",
-    "table": "置換表。null なら使わない。使う時は探索の開始時に世代を進め、結果は値を変えずに探索量だけを減らす"
+    "table": "置換表。null なら使わない。使う時は探索の開始時に世代を進め、結果は値を変えずに探索量だけを減らす",
+    "ordering_stats": "並べ替えと枝刈りの統計の書き先。null なら数えない"
   },
   "戻り値": { "StrongSearchTrace": "開始した順（浅い順）の反復の記録。根に合法手が無い時は反復を書かない" },
   "副作用": "なし",
@@ -159,7 +169,8 @@ struct StrongSearchOptions {
 [[nodiscard]] StrongSearchTrace run_iterative_deepening(
     const CoreState& state,
     const StrongSearchOptions& options,
-    TranspositionTable* table = nullptr);
+    TranspositionTable* table = nullptr,
+    move_ordering::OrderingStats* ordering_stats = nullptr);
 
 /*
 {
