@@ -189,6 +189,16 @@ manifest:
 
 request fileにはcanonical `kadoka.core_state.v1` JSONを1行で書く。
 
+response fileの座標（`move` と `candidate` の行・列）は次を満たす必要がある（#148）。
+
+- 十進の数字だけで書く。欠落・非数値・符号付き・小数は拒否する。
+- 盤面の1辺の大きさより小さい。範囲外は拒否する。
+- `candidate` の `value`・`policy` が読めない応答も拒否する。
+
+違反した応答は transport の失敗として `std::runtime_error` を投げる（座標の欠落・非数値は `malformed`、範囲外は `out-of-range` のメッセージ）。手の提案が盤面の上で不正な場合（範囲内だが合法でない手）は、従来どおり Core が `InvalidMove` を発行する。
+
+`think` は `inspect` を呼ばず、候補と診断を集めない（#148）。`inspect` は同じ応答を読み、候補と診断も返す。
+
 旧 `KADOKA_AI_PROTOCOL 1` + `legal_count` 形式は現行contractではない。
 
 新packageは `legacy_oneshot` を使用しない。

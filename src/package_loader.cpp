@@ -1,16 +1,21 @@
 #include "kadoka_othello/package_loader.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <istream>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 
+#include "kadoka_othello/board.hpp"
 #include "kadoka_othello/evaluator_ai.hpp"
 #include "kadoka_othello/external_ai_session.hpp"
 #include "kadoka_othello/obake_kadoka.hpp"
@@ -34,6 +39,74 @@ std::filesystem::path resolve_entry_path(const AIPackageManifest& manifest) {
     fs::path entry = fs::path(manifest.entry);
     if (entry.is_relative()) entry = fs::path(manifest.source_directory) / entry;
     return entry;
+}
+
+/*
+{
+  "責務": { "read_legacy_coordinate": "legacy 応答の座標の1つを、盤面の範囲内の符号なし整数として読む（#148 の検証）" },
+  "処理": [
+    "空白区切りの次の語を取り出す。取り出せなければ欠落として拒否する",
+    "語が10進の数字だけ（空でなく、符号・小数点・文字を含まない）であることを確認する",
+    "桁数が長すぎる語は盤面の外として拒否し、整数への変換で溢れないようにする",
+    "値が盤面の1辺の大きさより小さいことを確認する"
+  ],
+  "引数": {
+    "parser": "応答の1行を読んでいる stream",
+    "size": "盤面の1辺の大きさ",
+    "record": "エラーメッセージに出す応答の種類（move・candidate など）"
+  },
+  "戻り値": { "std::size_t": "範囲内の座標" },
+  "例外": "欠落・非数値は malformed、範囲外は out-of-range の std::runtime_error を投げる（legacy 応答の既存の形式に合わせる）",
+  "副作用": "stream の読み位置を進める"
+}
+*/
+std::size_t read_legacy_coordinate(std::istream& parser, std::size_t size, const std::string& record) {
+    // 盤面の大きさは小さいので、これより長い数字は必ず範囲外である
+    constexpr std::size_t kMaxCoordinateDigits = 9;
+
+    std::string token;
+    if (!(parser >> token)) {
+        throw std::runtime_error("legacy external AI response contains malformed " + record + " coordinate");
+    }
+    const bool all_digits = !token.empty() && std::all_of(token.begin(), token.end(), [](char c) {
+        return std::isdigit(static_cast<unsigned char>(c)) != 0;
+    });
+    if (!all_digits) {
+        throw std::runtime_error("legacy external AI response contains malformed " + record + " coordinate");
+    }
+    if (token.size() > kMaxCoordinateDigits) {
+        throw std::runtime_error("legacy external AI response contains out-of-range " + record + " coordinate");
+    }
+    const std::size_t value = static_cast<std::size_t>(std::stoul(token));
+    if (value >= size) {
+        throw std::runtime_error("legacy external AI response contains out-of-range " + record + " coordinate");
+    }
+    return value;
+}
+
+/*
+{
+  "責務": { "read_legacy_position": "legacy 応答の行・列を1組の盤面の位置として読む（#148 の検証）" },
+  "処理": [
+    "行を read_legacy_coordinate で読む",
+    "列を read_legacy_coordinate で読む",
+    "2つの値を Position へ入れて返す"
+  ],
+  "引数": {
+    "parser": "応答の1行を読んでいる stream",
+    "board": "範囲の基準になる盤面",
+    "record": "エラーメッセージに出す応答の種類（move・candidate など）"
+  },
+  "戻り値": { "Position": "盤面の範囲内の位置" },
+  "例外": "read_legacy_coordinate と同じ（欠落・非数値・範囲外は std::runtime_error）",
+  "副作用": "stream の読み位置を進める"
+}
+*/
+Position read_legacy_position(std::istream& parser, const Board& board, const std::string& record) {
+    Position position{};
+    position.row = read_legacy_coordinate(parser, board.size(), record);
+    position.col = read_legacy_coordinate(parser, board.size(), record);
+    return position;
 }
 
 /*
@@ -408,14 +481,15 @@ private:
 
         AIInspection inspection;
         bool has_move = false;
+        const Board& board = *input.board;
         std::string line;
         while (std::getline(response, line)) {
             std::istringstream parser(line);
             std::string kind;
             parser >> kind;
             if (kind == "move") {
-                Position move{};
-                parser >> move.row >> move.col;
+                // 座標は盤面の範囲内の整数だけを受け付ける（欠落・非数値・範囲外は拒否）
+                const Position move = read_legacy_position(parser, board, "move");
                 // 手は判断結果の Move として持つ
                 inspection.output.decision = decision_from_move(move);
                 has_move = true;
@@ -432,7 +506,10 @@ private:
                 }
             } else if (kind == "candidate") {
                 AICandidate candidate;
-                parser >> candidate.move.row >> candidate.move.col >> candidate.value >> candidate.policy;
+                candidate.move = read_legacy_position(parser, board, "candidate");
+                if (!(parser >> candidate.value >> candidate.policy)) {
+                    throw std::runtime_error("legacy external AI response contains malformed candidate");
+                }
                 double q = 0.0;
                 if (parser >> q) candidate.q = q;
                 if (!validate_ai_candidate(candidate)) {

@@ -2654,6 +2654,23 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:kadoka_external_ai_session_helper>"
     )
 
+    # legacy_oneshot の応答の検証（#148）。合成の /bin/sh スクリプトを外部 AI として使うため POSIX だけ
+    if(NOT WIN32)
+        add_executable(kadoka_legacy_oneshot_tests
+            src/tests/legacy_oneshot_tests.cpp
+        )
+
+        target_link_libraries(kadoka_legacy_oneshot_tests
+            PRIVATE
+                kadoka_othello_runtime
+        )
+
+        add_test(
+            NAME kadoka_legacy_oneshot_tests
+            COMMAND kadoka_legacy_oneshot_tests
+        )
+    endif()
+
     if(NOT WIN32)
         add_library(kadoka_test_script_evaluator_module MODULE
             src/tests/script_evaluator_test_module.cpp
