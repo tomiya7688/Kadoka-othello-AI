@@ -1314,12 +1314,6 @@ if(BUILD_TESTING)
     set(kadoka_slime_league_summary "${kadoka_slime_league_out}/summary.json")
     set(kadoka_slime_band_artifact "${kadoka_slime_league_out}/strength-band-artifact.json")
     set(kadoka_slime_band_fixture "${CMAKE_CURRENT_SOURCE_DIR}/src/tests/fixtures/slime/strength-band-artifact-001.json")
-    # Windows の autocrlf 付き checkout では fixture が CRLF になるため、行末の差は無視して比べる（POSIX は従来どおり厳密）
-    if(WIN32)
-        set(kadoka_slime_band_compare_options --ignore-eol)
-    else()
-        set(kadoka_slime_band_compare_options)
-    endif()
     add_test(
         NAME kadoka_slime_league_reset
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${kadoka_slime_league_out}"
@@ -1363,13 +1357,15 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_slime_band.py
             "${kadoka_slime_league_summary}" "${kadoka_slime_band_artifact}"
     )
-    add_test(
-        NAME kadoka_slime_band_matches_fixture
-        COMMAND ${CMAKE_COMMAND} -E compare_files
-            ${kadoka_slime_band_compare_options}
-            "${kadoka_slime_band_artifact}"
-            "${kadoka_slime_band_fixture}"
-    )
+    # Windows では league の乱数（std::uniform_int_distribution 等）の結果が POSIX と異なり fixture と一致しないため登録しない（doc/build.md）
+    if(NOT WIN32)
+        add_test(
+            NAME kadoka_slime_band_matches_fixture
+            COMMAND ${CMAKE_COMMAND} -E compare_files
+                "${kadoka_slime_band_artifact}"
+                "${kadoka_slime_band_fixture}"
+        )
+    endif()
     set_tests_properties(kadoka_slime_league_make_dir PROPERTIES FIXTURES_REQUIRED "kadoka_slime_league_reset_fx")
     set_tests_properties(kadoka_slime_league_reset PROPERTIES FIXTURES_SETUP "kadoka_slime_league_reset_fx")
     set_tests_properties(kadoka_slime_league_make_dir PROPERTIES FIXTURES_SETUP "kadoka_slime_league_make_dir_fx")
