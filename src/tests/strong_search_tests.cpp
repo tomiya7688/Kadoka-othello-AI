@@ -1,6 +1,7 @@
 #include "kadoka_othello/strong_search.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -400,6 +401,170 @@ void test_strong_move_enters_holdout_summary() {
     }
 }
 
+/*
+{
+  "責務": { "test_pvs_matches_plain_fixed_depth": "PVS の固定深さ探索が、窓なしの alpha-beta と同じ値を返し、窓の外は境界として正しい側にあることを確かめる" },
+  "処理": [
+    "複数の局面で、全窓の値が negamax_fixed_depth と一致することを確かめる",
+    "狭い窓で、窓の内側の値は一致し、窓の外側は境界の側（下限・上限）にあることを確かめる"
+  ]
+}
+*/
+void test_pvs_matches_plain_fixed_depth() {
+    for (const std::uint32_t seed : {3U, 11U, 42U}) {
+        const CoreState state = random_midgame(seed, 12);
+        const Board board = board_from_core_state(state);
+        for (const std::size_t depth : {1U, 2U, 3U}) {
+            strong::SearchCounter plain_counter{};
+            const auto plain = strong::negamax_fixed_depth(
+                board, state.side_to_move, depth, -100000, 100000, false, plain_counter, nullptr);
+            strong::SearchCounter pvs_counter{};
+            const auto pvs = strong::negamax_pvs_fixed_depth(
+                board, state.side_to_move, depth, -100000, 100000, false, pvs_counter, nullptr);
+            KADOKA_REQUIRE(plain.has_value() && pvs.has_value());
+            KADOKA_REQUIRE(*plain == *pvs);
+
+            // 狭い窓（真の値の前後）で、内側は一致し、外側は境界の側になる
+            for (const int width : {1, 4}) {
+                const int alpha = *plain - width;
+                const int beta = *plain + width;
+                strong::SearchCounter narrow_counter{};
+                const auto narrow = strong::negamax_pvs_fixed_depth(
+                    board, state.side_to_move, depth, alpha, beta, false, narrow_counter, nullptr);
+                KADOKA_REQUIRE(narrow.has_value());
+                if (*plain > alpha && *plain < beta) {
+                    KADOKA_REQUIRE(*narrow == *plain);
+                } else if (*plain <= alpha) {
+                    KADOKA_REQUIRE(*narrow <= alpha);
+                } else {
+                    KADOKA_REQUIRE(*narrow >= beta);
+                }
+            }
+        }
+    }
+}
+
+/*
+{
+  "責務": { "test_search_modes_match_plain_root": "PVS と窓（aspiration）の探索が、窓なしの探索と同じ最善手・同じ根の値を返し、窓の外の値は境界として正しいことを確かめる" },
+  "処理": [
+    "複数の局面と深さで、窓なし・PVS・窓つき・PVS+窓つきの反復を比べる",
+    "各反復の最善手が一致し、最善手の根の値が厳密に一致する",
+    "各候補の境界が、窓なしの厳密な値と矛盾しない（厳密なら一致、下限は以下、上限は以上）"
+  ]
+}
+*/
+void test_search_modes_match_plain_root() {
+    for (const std::uint32_t seed : {3U, 11U, 42U}) {
+        const CoreState state = random_midgame(seed, 14);
+        const Board board = board_from_core_state(state);
+        strong::StrongSearchOptions plain_options;
+        plain_options.max_depth = 4;
+        const StrongSearchTrace plain = strong::run_iterative_deepening(state, plain_options);
+
+        for (const bool use_pvs : {true, false}) {
+            for (const std::uint32_t window : {0U, 1U, 16U}) {
+                if (!use_pvs && window == 0) continue;
+                strong::StrongSearchOptions options;
+                options.max_depth = 4;
+                options.use_pvs = use_pvs;
+                options.aspiration_window = window;
+                const StrongSearchTrace variant = strong::run_iterative_deepening(state, options);
+
+                KADOKA_REQUIRE(variant.iterations.size() == plain.iterations.size());
+                for (std::size_t index = 0; index < plain.iterations.size(); ++index) {
+                    const StrongSearchTraceIteration& expected = plain.iterations[index];
+                    const StrongSearchTraceIteration& actual = variant.iterations[index];
+                    KADOKA_REQUIRE(actual.completed == expected.completed);
+                    KADOKA_REQUIRE(actual.best_move == expected.best_move);
+                    KADOKA_REQUIRE(actual.root_values.size() == expected.root_values.size());
+
+                    // 最善手の根の値は厳密に一致する
+                    const auto best_expected = find_root_value(expected, expected.best_move);
+                    const auto best_actual = find_root_value(actual, actual.best_move);
+                    KADOKA_REQUIRE(best_expected.has_value() && best_actual.has_value());
+                    KADOKA_REQUIRE(*best_actual == *best_expected);
+
+                    for (const StrongSearchRootValue& root : actual.root_values) {
+                        const auto exact = find_root_value(expected, root.move);
+                        KADOKA_REQUIRE(exact.has_value());
+                        if (root.lower_bound) KADOKA_REQUIRE(*root.lower_bound <= *exact);
+                        if (root.upper_bound) KADOKA_REQUIRE(*exact <= *root.upper_bound);
+                        if (root.lower_bound && root.upper_bound) {
+                            KADOKA_REQUIRE(*root.lower_bound == *exact && *root.upper_bound == *exact);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+{
+  "責務": { "test_deadline_falls_back_to_completed_depth": "期限・キャンセルで止まった反復を完了として書かず、完了した反復の最善手へ戻ることを確かめる" },
+  "処理": [
+    "キャンセル済みの期限では、最初の反復が完了せず、完了した最善手は無い",
+    "偽の時計で途中から期限を過ぎさせ、完了した反復は窓なしの探索と同じ最善手になり、未完了の反復は完了として書かれない"
+  ]
+}
+*/
+/*
+{
+  "責務": { "fake_clock_now": "探索の期限判定に使う偽の時計。最初の5回は期限前、それ以降は期限を過ぎた時刻を返す" },
+  "処理": ["呼ばれた回数を数え、6回目以降は期限（1時間後）より後の時刻を返す"],
+  "戻り値": { "Clock::time_point": "現在時刻の代わりに使う時刻" },
+  "副作用": "呼ばれた回数を増やす（静的変数）"
+}
+*/
+SearchDeadline::Clock::time_point fake_clock_now() {
+    static int calls = 0;
+    ++calls;
+    const auto base = SearchDeadline::Clock::time_point{};
+    return calls > 5 ? base + std::chrono::hours(2) : base;
+}
+
+void test_deadline_falls_back_to_completed_depth() {
+    const CoreState state = random_midgame(21, 16);
+
+    SearchDeadline cancelled;
+    cancelled.cancelled = true;
+    strong::StrongSearchOptions stopped;
+    stopped.max_depth = 3;
+    stopped.deadline = &cancelled;
+    const StrongSearchTrace none = strong::run_iterative_deepening(state, stopped);
+    KADOKA_REQUIRE(none.iterations.size() == 1);
+    KADOKA_REQUIRE(!none.iterations.front().completed);
+    KADOKA_REQUIRE(none.iterations.front().root_values.empty());
+    KADOKA_REQUIRE(!strong::last_completed_best_move(none).has_value());
+
+    strong::StrongSearchOptions plain_options;
+    plain_options.max_depth = 3;
+    const StrongSearchTrace plain = strong::run_iterative_deepening(state, plain_options);
+
+    SearchDeadline timed;
+    timed.deadline = SearchDeadline::Clock::time_point{} + std::chrono::hours(1);
+    strong::StrongSearchOptions clocked;
+    clocked.max_depth = 3;
+    clocked.deadline = &timed;
+    clocked.now_fn = fake_clock_now;
+    const StrongSearchTrace partial = strong::run_iterative_deepening(state, clocked);
+
+    KADOKA_REQUIRE(!partial.iterations.empty());
+    KADOKA_REQUIRE(!partial.iterations.back().completed);
+    for (std::size_t index = 0; index + 1 < partial.iterations.size(); ++index) {
+        KADOKA_REQUIRE(partial.iterations[index].completed);
+        KADOKA_REQUIRE(partial.iterations[index].best_move == plain.iterations[index].best_move);
+    }
+    const auto fallback = strong::last_completed_best_move(partial);
+    if (partial.iterations.size() > 1) {
+        KADOKA_REQUIRE(fallback == partial.iterations[partial.iterations.size() - 2].best_move);
+    } else {
+        KADOKA_REQUIRE(!fallback.has_value());
+    }
+    KADOKA_REQUIRE(strong_search_record_from_trace(partial).depths.size() == partial.iterations.size() - 1);
+}
+
 }  // namespace
 
 int main() {
@@ -410,5 +575,8 @@ int main() {
     test_budget_records_incomplete_iteration();
     test_no_legal_move_gives_empty_trace();
     test_strong_move_enters_holdout_summary();
+    test_pvs_matches_plain_fixed_depth();
+    test_search_modes_match_plain_root();
+    test_deadline_falls_back_to_completed_depth();
     return 0;
 }

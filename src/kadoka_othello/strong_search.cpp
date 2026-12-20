@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "kadoka_othello/move_ordering.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/zobrist.hpp"
 
@@ -127,6 +128,22 @@ int weighted_static_evaluation(const Board& board, Player perspective) {
     return score;
 }
 
+// 公開の2関数から呼ぶ本体の前方宣言（定義は後ろの無名名前空間にある）
+namespace {
+std::optional<int> negamax_impl(
+    const Board& board,
+    Player side_to_move,
+    std::size_t depth,
+    int alpha,
+    int beta,
+    bool previous_pass,
+    SearchCounter& counter,
+    std::vector<Position>* pv,
+    TranspositionTable* table,
+    bool use_pvs,
+    const std::vector<Position>* pv_hint);
+}  // namespace
+
 /*
 {
   "責務": { "negamax_fixed_depth": "手番側視点で、固定深さの alpha-beta による値を求める。PV と上限つきの探索の共有部品" },
@@ -168,6 +185,76 @@ std::optional<int> negamax_fixed_depth(
     std::vector<Position>* pv,
     TranspositionTable* table,
     const std::vector<Position>* pv_hint) {
+    return negamax_impl(board, side_to_move, depth, alpha, beta, previous_pass, counter, pv, table, false, pv_hint);
+}
+
+/*
+{
+  "責務": { "negamax_pvs_fixed_depth": "negamax_fixed_depth と同じ値を、PVS（null-window と再探索）で求める" },
+  "処理": [
+    "最初の子は窓のまま読み、2つ目以降の子はまず null-window（alpha, alpha+1）で読む",
+    "null-window の結果が窓の内側で上がった時だけ、窓を広げて読み直す",
+    "それ以外は negamax_fixed_depth と同じ（置換表・PV・ノード上限・期限の扱いも同じ）"
+  ],
+  "引数": "negamax_fixed_depth と同じ",
+  "戻り値": { "optional<int>": "手番側視点の値。打ち切られた時は空" },
+  "副作用": "negamax_fixed_depth と同じ",
+  "補足": [
+    "窓の内側の値は厳密で、窓の外側は境界になる（fail-soft）。全窓の根の値は negamax_fixed_depth と一致する",
+    "PV は最善の手の筋で、窓の内側の値に対してだけ正確である"
+  ]
+}
+*/
+std::optional<int> negamax_pvs_fixed_depth(
+    const Board& board,
+    Player side_to_move,
+    std::size_t depth,
+    int alpha,
+    int beta,
+    bool previous_pass,
+    SearchCounter& counter,
+    std::vector<Position>* pv,
+    TranspositionTable* table) {
+    return negamax_impl(board, side_to_move, depth, alpha, beta, previous_pass, counter, pv, table, true, nullptr);
+}
+
+namespace {
+
+/*
+{
+  "責務": { "negamax_impl": "固定深さの alpha-beta（use_pvs で PVS）の本体。公開の2関数から呼ばれる" },
+  "処理": [
+    "公開の negamax_fixed_depth と同じ手順で値を求める（置換表・終局・パス・PV の扱いも同じ）",
+    "use_pvs が真なら、2つ目以降の子を null-window で読み、窓の内側で上がった時だけ再探索する"
+  ],
+  "引数": {
+    "board": "盤面",
+    "side_to_move": "手番",
+    "depth": "残りの深さ",
+    "alpha": "下限の窓",
+    "beta": "上限の窓",
+    "previous_pass": "直前の手がパスだったか",
+    "counter": "ノード数と上限・期限",
+    "pv": "主要変化の書き出し先。null なら書かない",
+    "table": "置換表。null なら使わない",
+    "use_pvs": "真なら PVS で子を読む"
+  },
+  "戻り値": { "optional<int>": "手番側視点の値。打ち切られた時は空" },
+  "副作用": { "counter": "ノード数が増える", "pv": "呼ぶたびに内容を置き換える", "table": "結果を格納する" }
+}
+*/
+std::optional<int> negamax_impl(
+    const Board& board,
+    Player side_to_move,
+    std::size_t depth,
+    int alpha,
+    int beta,
+    bool previous_pass,
+    SearchCounter& counter,
+    std::vector<Position>* pv,
+    TranspositionTable* table,
+    bool use_pvs,
+    const std::vector<Position>* pv_hint) {
     // 上限に達していれば、このノードを読まずに打ち切りを記録する
     if (counter.nodes >= counter.max_nodes) {
         counter.exhausted = true;
@@ -198,7 +285,7 @@ std::optional<int> negamax_fixed_depth(
             return kTerminalScale * terminal_disc_difference(board, side_to_move);
         }
         // パスは深さを減らさず、相手番の値の符号を反転して返す
-        const auto passed = negamax_fixed_depth(
+        const auto passed = negamax_impl(
             board,
             opponent(side_to_move),
             depth,
@@ -208,7 +295,8 @@ std::optional<int> negamax_fixed_depth(
             counter,
             pv,
             table,
-            pv_hint);
+            use_pvs,
+            nullptr);
         if (!passed) return std::nullopt;
         return -*passed;
     }
@@ -268,8 +356,8 @@ std::optional<int> negamax_fixed_depth(
     int best = std::numeric_limits<int>::min() / 2;
     std::optional<Position> best_move;
     std::vector<Position> best_line;
-    std::size_t move_index = 0;
-    for (const Position move : ordered) {
+    for (std::size_t index = 0; index < ordered.size(); ++index) {
+        const Position move = ordered[index];
         Board child = board;
         if (!rules::apply_move(child, move, side_to_move)) {
             throw std::logic_error("strong search received an illegal generated move");
@@ -280,17 +368,52 @@ std::optional<int> negamax_fixed_depth(
             child_hint.assign(pv_hint->begin() + 1, pv_hint->end());
         }
         std::vector<Position> child_line;
-        const auto child_value = negamax_fixed_depth(
-            child,
-            opponent(side_to_move),
-            depth - 1,
-            -beta,
-            -alpha,
-            false,
-            counter,
-            pv ? &child_line : nullptr,
-            table,
-            &child_hint);
+        std::optional<int> child_value;
+        if (use_pvs && index > 0) {
+            // 2つ目以降は null-window で読み、窓の内側で上がった時だけ窓を広げて読み直す
+            child_value = negamax_impl(
+                child,
+                opponent(side_to_move),
+                depth - 1,
+                -(alpha + 1),
+                -alpha,
+                false,
+                counter,
+                pv ? &child_line : nullptr,
+                table,
+                true,
+                &child_hint);
+            if (!child_value) return std::nullopt;
+            const int probe = -*child_value;
+            if (probe > alpha && probe < beta) {
+                child_line.clear();
+                child_value = negamax_impl(
+                    child,
+                    opponent(side_to_move),
+                    depth - 1,
+                    -beta,
+                    -alpha,
+                    false,
+                    counter,
+                    pv ? &child_line : nullptr,
+                    table,
+                    true,
+                    &child_hint);
+            }
+        } else {
+            child_value = negamax_impl(
+                child,
+                opponent(side_to_move),
+                depth - 1,
+                -beta,
+                -alpha,
+                false,
+                counter,
+                pv ? &child_line : nullptr,
+                table,
+                use_pvs,
+                &child_hint);
+        }
         if (!child_value) return std::nullopt;
         const int value = -*child_value;
         if (value > best) {
@@ -305,10 +428,9 @@ std::optional<int> negamax_fixed_depth(
         alpha = std::max(alpha, best);
         if (alpha >= beta) {
             // 枝刈りの統計（読んだ順の番号）を書く。並べ替えの有無に関わらず数える
-            move_ordering::record_cutoff(counter.ordering_stats, move_index);
+            move_ordering::record_cutoff(counter.ordering_stats, index);
             break;
         }
-        ++move_index;
     }
     if (pv) *pv = std::move(best_line);
 
@@ -331,6 +453,8 @@ std::optional<int> negamax_fixed_depth(
     }
     return best;
 }
+
+}  // namespace
 
 /*
 {
@@ -372,64 +496,103 @@ StrongSearchTrace run_iterative_deepening(
         // 探索1回ごとに世代を進め、前の探索の件を置き換えやすくする
         table->new_generation();
     }
-
+    // PVS か窓を使う時は根も alpha-beta の窓で読む（既定の全窓の探索は根の値を厳密に保つ）
+    const bool root_pruning = options.use_pvs || options.aspiration_window > 0;
     SearchCounter counter{options.max_nodes, 0, false};
+    counter.deadline = options.deadline;
     counter.ordering = &options.ordering;
     counter.ordering_stats = ordering_stats;
-    std::optional<Position> previous_best;
     // 前の反復の PV。次の反復の子の節で、並べ替えの PV の手に使う
     std::vector<Position> previous_pv;
+    counter.now_fn = options.now_fn;
+    std::optional<Position> previous_best;
+    std::optional<int> previous_value;
     for (std::uint32_t depth = 1; depth <= options.max_depth; ++depth) {
         StrongSearchTraceIteration iteration;
         iteration.depth = depth;
-
+        // 前の反復が完了していれば、その値の前後の窓から読む（深さ1と窓なしは全窓）
+        int window_low = kFullLow;
+        int window_high = kFullHigh;
+        if (options.aspiration_window > 0 && previous_value) {
+            window_low = *previous_value - static_cast<int>(options.aspiration_window);
+            window_high = *previous_value + static_cast<int>(options.aspiration_window);
+        }
+        bool complete = true;
         std::optional<Position> best_move;
         int best_value = 0;
         std::vector<Position> best_pv;
         std::vector<StrongSearchRootValue> root_values;
-        bool complete = true;
-        for (const Position move : ordered_root_moves(legal, previous_best)) {
-            Board child = root;
-            if (!rules::apply_move(child, move, side)) {
-                throw std::logic_error("strong search received an illegal root candidate");
+        // 窓の外に出た時は全窓で読み直す（最善手の値が窓の内側にあれば採用する）
+        bool accepted = false;
+        while (!accepted) {
+            best_move.reset();
+            best_value = 0;
+            best_pv.clear();
+            root_values.clear();
+            int alpha_root = window_low;
+            for (const Position move : ordered_root_moves(legal, previous_best)) {
+                Board child = root;
+                if (!rules::apply_move(child, move, side)) {
+                    throw std::logic_error("strong search received an illegal root candidate");
+                }
+                std::vector<Position> line;
+                const int root_alpha = root_pruning ? alpha_root : kFullLow;
+                const int root_beta = root_pruning ? window_high : kFullHigh;
+                std::vector<Position> root_hint;
+                if (!previous_pv.empty() && previous_pv.front() == move) {
+                    root_hint.assign(previous_pv.begin() + 1, previous_pv.end());
+                }
+                const auto child_value = negamax_impl(
+                    child,
+                    opponent(side),
+                    depth - 1,
+                    -root_beta,
+                    -root_alpha,
+                    false,
+                    counter,
+                    &line,
+                    table,
+                    options.use_pvs,
+                    &root_hint);
+                if (!child_value) {
+                    complete = false;
+                    break;
+                }
+                const int value = -*child_value;
+                StrongSearchRootValue record;
+                record.move = move;
+                record.value = root_score(value);
+                // 窓の内側の値だけ厳密。窓の外は境界（窓なしの探索では常に厳密）
+                if (!root_pruning || (value > root_alpha && value < root_beta)) {
+                    record.lower_bound = static_cast<double>(value);
+                    record.upper_bound = static_cast<double>(value);
+                } else if (value <= root_alpha) {
+                    record.upper_bound = static_cast<double>(value);
+                } else {
+                    record.lower_bound = static_cast<double>(value);
+                }
+                root_values.push_back(record);
+                if (!best_move || value > best_value) {
+                    best_move = move;
+                    best_value = value;
+                    best_pv.clear();
+                    best_pv.push_back(move);
+                    best_pv.insert(best_pv.end(), line.begin(), line.end());
+                }
+                if (root_pruning) {
+                    alpha_root = std::max(alpha_root, best_value);
+                    // 窓の上限に届いたら、この反復は窓の外と分かるので以降の手は読まない
+                    if (best_value >= window_high) break;
+                }
             }
-            std::vector<Position> line;
-            std::vector<Position> child_hint;
-            if (!previous_pv.empty() && previous_pv.front() == move) {
-                child_hint.assign(previous_pv.begin() + 1, previous_pv.end());
-            }
-            // 根は全窓で読み、各手の値をその深さの厳密な値にする
-            const auto child_value = negamax_fixed_depth(
-                child,
-                opponent(side),
-                depth - 1,
-                kFullLow,
-                kFullHigh,
-                false,
-                counter,
-                &line,
-                table,
-                &child_hint);
-            if (!child_value) {
-                complete = false;
-                break;
-            }
-            const int value = -*child_value;
-            root_values.push_back(StrongSearchRootValue{
-                move,
-                root_score(value),
-                static_cast<double>(value),
-                static_cast<double>(value),
-            });
-            if (!best_move || value > best_value) {
-                best_move = move;
-                best_value = value;
-                best_pv.clear();
-                best_pv.push_back(move);
-                best_pv.insert(best_pv.end(), line.begin(), line.end());
+            if (!complete) break;
+            const bool full_window = window_low == kFullLow && window_high == kFullHigh;
+            accepted = full_window || (best_value > window_low && best_value < window_high);
+            if (!accepted) {
+                window_low = kFullLow;
+                window_high = kFullHigh;
             }
         }
-
         if (!complete) {
             // 途中で止まった反復は記録だけ残す。前の最善手を代表手にし、PV と根の値は空にする
             iteration.best_move = previous_best ? *previous_best : legal.front();
@@ -438,13 +601,13 @@ StrongSearchTrace run_iterative_deepening(
             trace.iterations.push_back(std::move(iteration));
             break;
         }
-
         iteration.best_move = *best_move;
         iteration.pv = std::move(best_pv);
         iteration.nodes = counter.nodes;
         iteration.completed = true;
         iteration.root_values = std::move(root_values);
         previous_best = iteration.best_move;
+        previous_value = best_value;
         previous_pv = iteration.pv;
         trace.iterations.push_back(std::move(iteration));
     }

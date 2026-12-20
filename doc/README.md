@@ -84,6 +84,7 @@
 | [置換表（Zobrist hash と Transposition Table）](transposition-table.md) | 反復深化探索で同じ局面の結果を再利用する置換表の設計と計測（Issue #182） |
 | [探索の回帰 suite（cross-check・決定性・診断 schema）](search-regression-suite.md) | 固定の合成局面で、探索経路どうしの一致・決定性・診断の形を検査する回帰 suite（Issue #186） |
 | [非学習の手の並べ替え（Move Ordering）](move-ordering.md) | 置換表の最善手・前の反復の PV・角・相手のパス・相手の合法手数で読む順を決め、学習値を使わずに枝刈りを早める（既定は無効。根の値・最善手は変えない）（Issue #184） |
+| [反復深化探索（PVS / NegaScout・aspiration window）](iterative-deepening.md) | 同じ探索量で深く読む PVS・窓つき反復深化の設計と計測（Issue #183） |
 | [転置局面 consistency と State / Path 分離 head](path-state-separation.md) | 転置局面の群の検査（D4 の family）、経路を入力に含めない State と経路の残差 head の分離、経路 dropout と shuffle の対照（Issue #137。合成データのみ、artifact・#103 ablation は未接続） |
 | [SeedContext と Seed 導出](seed-context.md) | （要約なし） |
 | [兄弟プロジェクト連携方針](sibling-project-alignment.md) | 兄弟プロジェクト間で共有する思想・境界・手法と、共有しない固有部分の方針。Issue #13 の実装原則と相互導入レビューの手順を定める。 |
