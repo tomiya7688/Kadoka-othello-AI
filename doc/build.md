@@ -19,6 +19,12 @@ build.bat
 
 Rule checkerはCMakeの `kadoka_othello_runtime` 依存として組み込まれているため、`cmake --build` を直接実行した場合もRuntimeコンパイル前に実行される。
 
+build typeの扱い:
+
+- configure時に `-DCMAKE_BUILD_TYPE=Release` を常に渡す。Ninja・NMake・MinGW Makefiles等のsingle-config generatorはこの値で構成が決まる。Visual Studio等のmulti-config generatorはこの値を無視し、`--config Release` で構成を選ぶ（CMakeが「未使用の変数」警告を出すが想定どおり）。
+- configure後に `build\CMakeCache.txt` を確認する。multi-configならそのまま `--config Release` でbuildする。single-configで `CMAKE_BUILD_TYPE` が `Release` でなければ、Releaseとして扱わずエラーで止まる（古いbuild directoryの残りを避けるため `build` を削除して再実行する）。
+- 既存のbuild directoryとgeneratorが違う場合、CMakeのconfigureがエラーになり `build.bat` も失敗する（別generatorの結果を誤って使わない）。
+
 必要条件:
 
 - CMake 3.20以上
