@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | `format_version` | 文字列 | 書き出しは `kadoka.model_record.v2` |
 | `model_id` / `game_id` | 文字列 | モデルと対局の識別名 |
-| `ply` | 整数 | 手数。pass を含み、Game Record と同じ数え方 |
+| `ply` | 整数 | 手数。pass を含み、Game Record と同じ数え方（`Game::ply()`。下の「ply の数え方」を参照） |
 | `board_size` / `player` / `board` | 整数・文字列 | 盤面の一辺、手番、盤面 |
 | `ruleset` | オブジェクト | `game_variant`（`Standard` / `Misere`）と `rules_version` |
 | `legal_moves` | 配列 | 手番の合法手（盤面から導く派生情報） |
@@ -128,6 +128,20 @@ internal representation を JSON に固定しません。
 ## Pass の扱い
 
 `ply` は pass を含みます。判断が Pass のとき、記録は `decision` の `kind` だけで Pass を表します。`selected_move` は v2 にありません。読み直しても手は生成されません。
+
+### ply の数え方（#47）
+
+`ply` は `Game::ply()` と同じ値です。次のように数えます。
+
+- 合法な手（accepted move）: `ply` が1増える。
+- pass: `ply` が1増える。
+- 違法な手（illegal）: `ply` は増えない。
+
+Game Record v1 の BoardState も同じ数え方です。そのため、`game_id + ply` で ModelRecord・Confidence sample・Relabel record を Game Record の BoardState と結びつけられます。
+
+`ply` の値は `Game::history()` の件数ではありません。`history()` は合法な手だけを保存するので、最初の pass より後で値が1以上小さくなっていました。
+
+読み込み互換: `ply` は v2 の整数のままで、項目の形式は変えていません。読み取り側は保存された `ply` をそのまま使います。修正前に書かれた記録は pass の位置を持たないため、読み取り時に補正しません。必要なら Game Record から再生成してください。
 
 ## codec
 

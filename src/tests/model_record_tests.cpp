@@ -5,8 +5,10 @@
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/artifact_fingerprint.hpp"
+#include "kadoka_othello/confidence.hpp"
 #include "kadoka_othello/diagnostic_envelope.hpp"
 #include "kadoka_othello/game.hpp"
+#include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/model_data.hpp"
 
 #include "test_support.hpp"
@@ -32,12 +34,21 @@ bool throws_invalid_argument(Fn&& fn) {
 
 /*
 {
-  "責務": { "make_inspection": "Move の判断結果と候補・診断を持つ解析結果を作る" }
+  "責務": { "make_inspection": "Move の判断結果と候補・診断を持つ解析結果を作る。合法手が無い局面（pass の局面）では Pass の判断結果を作る（#47）" },
+  "処理": [
+    "合法手が無ければ Pass の判断結果だけを持つ解析結果を返す",
+    "合法手があれば先頭の手を Move の判断結果にし、先頭と末尾の手を候補にする"
+  ]
 }
 */
 AIInspection make_inspection(const Game& game) {
     AIInspection inspection;
     const auto legal = game.legal_moves();
+    if (legal.empty()) {
+        // 手番側に合法手が無い時は pass の局面として扱う
+        inspection.output.decision = decision_pass();
+        return inspection;
+    }
     inspection.output = AIOutput(legal.front());
     inspection.output.decision = decision_from_move(legal.front());
     AICandidate first;
@@ -281,6 +292,87 @@ void test_envelope_does_not_enter_record_jsonl() {
     KADOKA_REQUIRE(write_line(parsed) == line);
 }
 
+/*
+{
+  "責務": { "find_board_state": "Game Record の BoardState から game_id と ply が一致するものを探す" },
+  "引数": { "record": "探す対象の Game Record", "ply": "探す手数" },
+  "戻り値": { "BoardStateRecord": "見つかった BoardState。無ければ nullptr" }
+}
+*/
+const BoardStateRecord* find_board_state(const GameRecord& record, std::size_t ply) {
+    for (const auto& state : record.board_states) {
+        if (state.game_id == record.game_id && state.ply == ply) return &state;
+    }
+    return nullptr;
+}
+
+/*
+{
+  "責務": { "test_model_record_ply_follows_game_record_across_pass": "pass を含む対局で ModelRecord の ply が Game::ply() と一致し、pass で1増え、違法手で増えず、Game Record の BoardState と game_id + ply で一致することを確かめる（#47）" },
+  "処理": [
+    "途中で pass が必要になる固定の手順で対局を進める",
+    "各手番で ModelRecord を作り、ply・盤面・手番を Game Record の BoardState と照合する",
+    "同じ game_id + ply で Confidence sample を作り、BoardState と結びつくことを確かめる"
+  ]
+}
+*/
+void test_model_record_ply_follows_game_record_across_pass() {
+    // 4x4 の盤では 8 手で pass が必要になる（game_record_tests と同じ手順）
+    Game game(4);
+    GameRecordRecorder recorder(game, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    const std::string game_id = recorder.record().game_id;
+
+    // 手番の AI 判断を模して ModelRecord を作り、Game Record の BoardState と照合する
+    const auto check_join = [&]() {
+        const ModelRecord record = make_model_record(game, "m1", game_id, make_inspection(game), make_identity());
+        KADOKA_REQUIRE(record.ply == game.ply());
+
+        const BoardStateRecord* state = find_board_state(recorder.record(), record.ply);
+        KADOKA_REQUIRE(state != nullptr);
+        KADOKA_REQUIRE(state->state.cells == record.board);
+        KADOKA_REQUIRE(state->state.side_to_move == record.player);
+
+        // Confidence sample を同じ game_id + ply で作り、同じ BoardState に結びつくことを確かめる
+        ConfidenceSample sample;
+        sample.game_id = game_id;
+        sample.ply = record.ply;
+        KADOKA_REQUIRE(find_board_state(recorder.record(), sample.ply) == state);
+        return record;
+    };
+
+    // 違法手は ply を増やさない
+    KADOKA_REQUIRE(!game.play({0, 0}));
+    KADOKA_REQUIRE(check_join().ply == 0);
+
+    const std::vector<Position> sequence{
+        {0, 1}, {0, 0}, {1, 0}, {0, 2},
+        {0, 3}, {2, 0}, {3, 0}, {2, 3},
+    };
+    for (const Position move : sequence) {
+        KADOKA_REQUIRE(game.play(move));
+        KADOKA_REQUIRE(check_join().ply == game.ply());
+    }
+
+    // pass の前後で ply は1増える
+    KADOKA_REQUIRE(game.can_pass());
+    const std::size_t before_pass = check_join().ply;
+    KADOKA_REQUIRE(game.pass());
+    KADOKA_REQUIRE(check_join().ply == before_pass + 1);
+
+    // 残りを最後まで進め、pass を含めて全局面で一致することを確かめる
+    while (game.status() == GameStatus::Playing) {
+        if (game.can_pass()) {
+            KADOKA_REQUIRE(game.pass());
+        } else {
+            const auto legal = game.legal_moves();
+            KADOKA_REQUIRE(!legal.empty());
+            KADOKA_REQUIRE(game.play(legal.front()));
+        }
+        KADOKA_REQUIRE(game.status() == GameStatus::Finished || check_join().ply == game.ply());
+    }
+    KADOKA_REQUIRE(game.ply() == recorder.record().board_states.back().ply);
+}
+
 }  // namespace
 
 int main() {
@@ -292,6 +384,7 @@ int main() {
         test_invalid_records_are_rejected();
         test_v1_migrates_to_v2();
         test_envelope_does_not_enter_record_jsonl();
+        test_model_record_ply_follows_game_record_across_pass();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

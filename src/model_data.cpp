@@ -577,7 +577,8 @@ ModelRecord make_model_record(
     ModelRecord record;
     record.model_id = model_id;
     record.game_id = game_id;
-    record.ply = game.history().size();
+    // ply は Game::ply() を使う（accepted move と pass の両方を数え、Game Record と同じ定義）。history() の件数は pass を含まないので使わない
+    record.ply = game.ply();
     record.board_size = game.board().size();
     record.player = game.current_player();
     record.ruleset = game.ruleset();

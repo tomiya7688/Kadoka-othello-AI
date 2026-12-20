@@ -150,7 +150,8 @@ public:
   "処理": [
     "判断結果は inspection.output.decision をそのまま写す",
     "候補の value と Q は candidate_value_score・candidate_q_score で型付きにする",
-    "規則の同一性は game.ruleset() から取る"
+    "規則の同一性は game.ruleset() から取る",
+    "ply は game.ply() から取る（pass を含み、Game Record の BoardState と同じ数え方）"
   ],
   "引数": {
     "game": "判断の時点の対局",
