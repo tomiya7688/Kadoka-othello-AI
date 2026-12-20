@@ -536,6 +536,29 @@ void DatasetRegistry::validate() const {
     }
 }
 
+/*
+{
+  "責務": { "DatasetRegistry::resolve": "Recipeを検証し、game_id重複除去後のsliceをratio合計1の学習mix planへ変換する" },
+  "処理": [
+    "Registryとrecipe形状を検証する",
+    "recipe順にdataset・usage・game_idを検査し、重複除去で残ったsliceだけ集める",
+    "残ったsliceの最大ratioを求める",
+    "各ratioを最大ratioで割ってから合計し、overflowを避ける",
+    "正規化後の各ratioが有限かつ正であることを確認し、0に落ちる場合は拒否する",
+    "正規化後の合計が1であることを最終確認する"
+  ],
+  "引数": { "recipe": "学習に使うDatasetの組み合わせと比率" },
+  "戻り値": { "ResolvedDatasetRecipe": "重複除去後のslice・正規化ratio・unique game数を持つ学習plan" },
+  "エラー": {
+    "std::invalid_argument": "形状が不正、usageが合わない、重複除去後に残るgameが無い、正規化後のratioが0または非有限になる",
+    "std::logic_error": "正規化後の合計が許容誤差を超える（内部不変条件の破れ）"
+  },
+  "補足": [
+    "全sliceが重複除去で消えた場合は拒否する",
+    "最大ratioのsliceは正規化の前後で必ず1になるため、合計は0にならない"
+  ]
+}
+*/
 ResolvedDatasetRecipe DatasetRegistry::resolve(
     const DatasetRecipe& recipe) const {
     validate();
@@ -547,7 +570,8 @@ ResolvedDatasetRecipe DatasetRegistry::resolve(
     resolved.usage = recipe.usage;
 
     std::unordered_set<std::string> seen_games;
-    double retained_ratio_total = 0.0;
+    // 残ったsliceのratioの最大値。合計前に各ratioをこの値で割り、overflowを防ぐ
+    double max_retained_ratio = 0.0;
 
     for (const auto& item : recipe.datasets) {
         const DatasetEntry* entry = find(item.dataset_id);
@@ -571,8 +595,9 @@ ResolvedDatasetRecipe DatasetRegistry::resolve(
                 slice.game_ids.push_back(game_id);
             }
         }
+        // 重複除去で空になったsliceは合計にも含めない
         if (slice.game_ids.empty()) continue;
-        retained_ratio_total += slice.ratio;
+        max_retained_ratio = std::max(max_retained_ratio, slice.ratio);
         resolved.datasets.push_back(std::move(slice));
     }
 
@@ -580,10 +605,39 @@ ResolvedDatasetRecipe DatasetRegistry::resolve(
         throw std::invalid_argument(
             "recipe contains no unique games after deduplication");
     }
+    // validate_recipe_shapeで正の有限値のみ許すため、ここで0以下にはならない
+    if (!std::isfinite(max_retained_ratio) || max_retained_ratio <= 0.0) {
+        throw std::invalid_argument("recipe ratio maximum is invalid");
+    }
 
+    // 最大ratioで割った値は(0, 1]に収まり、合計は有限になる
+    double scaled_total = 0.0;
+    for (const auto& slice : resolved.datasets) {
+        scaled_total += slice.ratio / max_retained_ratio;
+    }
+    if (!std::isfinite(scaled_total) || scaled_total <= 0.0) {
+        throw std::invalid_argument("recipe ratio total is not finite");
+    }
+
+    double normalized_total = 0.0;
     for (auto& slice : resolved.datasets) {
-        slice.ratio /= retained_ratio_total;
+        const double normalized =
+            (slice.ratio / max_retained_ratio) / scaled_total;
+        // 極端な差で0へ潰れる比率は、学習分布を黙って変えないよう拒否する
+        if (!std::isfinite(normalized) || normalized <= 0.0) {
+            throw std::invalid_argument(
+                "recipe ratio cannot be normalized without underflow: " +
+                slice.dataset_id);
+        }
+        slice.ratio = normalized;
+        normalized_total += normalized;
         resolved.unique_game_count += slice.game_ids.size();
+    }
+
+    // 正規化後の合計が1であることを最終確認する（許容誤差 1e-9）
+    if (std::abs(normalized_total - 1.0) > 1e-9) {
+        throw std::logic_error(
+            "normalized recipe ratio total deviates from 1");
     }
     return resolved;
 }
