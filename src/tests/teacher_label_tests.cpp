@@ -1,9 +1,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -13,12 +16,14 @@
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/candidate_coverage.hpp"
 #include "kadoka_othello/canonical_family.hpp"
+#include "kadoka_othello/dataset_pool.hpp"
 #include "kadoka_othello/family_label_merge.hpp"
 #include "kadoka_othello/family_split.hpp"
 #include "kadoka_othello/hard_negative.hpp"
 #include "kadoka_othello/position_identity.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/teacher_label.hpp"
+#include "kadoka_othello/teacher_label_dataset.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -1406,6 +1411,185 @@ void test_split_artifact_empty_input_is_empty() {
     KADOKA_REQUIRE(artifact.relabel_history_line.find("train_families=0;validation_families=0;cross_split_families=0") != std::string::npos);
 }
 
+DatasetEntry make_parent_entry(const std::vector<TeacherLabel>& labels) {
+    DatasetEntry parent;
+    parent.dataset_id = "parent-dataset";
+    parent.usage = DatasetUsage::Training;
+    parent.provenance.source_type = "test";
+    parent.provenance.board_size = 6;
+    parent.provenance.created_at = "2026-01-01T00:00:00Z";
+    parent.provenance.license = "test";
+    for (const TeacherLabel& label : labels) {
+        parent.provenance.game_ids.push_back(label.game_id);
+    }
+    return parent;
+}
+
+void test_dataset_split_keeps_families_on_one_side() {
+    const std::vector<TeacherLabel> labels = make_family_labels();
+    const DatasetEntry parent = make_parent_entry(labels);
+    const TeacherLabelDatasetEntries entries = make_family_split_teacher_datasets(
+        parent, "train-id", "validation-id", "run-1", "2026-02-01T00:00:00Z", labels, FamilySplitRule{2024, 300});
+
+    // usage は側に応じて決まり、派生の元は親になる
+    KADOKA_REQUIRE(entries.train.usage == DatasetUsage::Training);
+    KADOKA_REQUIRE(entries.validation.usage == DatasetUsage::Validation);
+    KADOKA_REQUIRE(entries.train.provenance.source_type == "derived");
+    KADOKA_REQUIRE(entries.validation.provenance.parent_dataset == std::optional<std::string>("parent-dataset"));
+
+    // 派生 Entry の game_id は側ごとに分かれ、合計は入力の対局数と一致する
+    std::set<std::string> train_games(entries.train.provenance.game_ids.begin(), entries.train.provenance.game_ids.end());
+    std::set<std::string> validation_games(
+        entries.validation.provenance.game_ids.begin(), entries.validation.provenance.game_ids.end());
+    std::vector<std::string> shared;
+    std::set_intersection(train_games.begin(), train_games.end(), validation_games.begin(), validation_games.end(), std::back_inserter(shared));
+    KADOKA_REQUIRE(shared.empty());
+    KADOKA_REQUIRE(train_games.size() + validation_games.size() == labels.size());
+
+    // 分割の記録が両側の relabel_history に残り、同じ family は同じ側の JSON Lines にだけ入る
+    const std::string& split_line = entries.artifact.relabel_history_line;
+    KADOKA_REQUIRE(std::find(entries.train.provenance.relabel_history.begin(),
+                             entries.train.provenance.relabel_history.end(),
+                             split_line) != entries.train.provenance.relabel_history.end());
+    KADOKA_REQUIRE(std::find(entries.validation.provenance.relabel_history.begin(),
+                             entries.validation.provenance.relabel_history.end(),
+                             split_line) != entries.validation.provenance.relabel_history.end());
+    const std::set<std::uint64_t> train = families_in_jsonl(entries.artifact.train_jsonl);
+    const std::set<std::uint64_t> validation = families_in_jsonl(entries.artifact.validation_jsonl);
+    std::vector<std::uint64_t> common;
+    std::set_intersection(train.begin(), train.end(), validation.begin(), validation.end(), std::back_inserter(common));
+    KADOKA_REQUIRE(common.empty());
+    KADOKA_REQUIRE(train.size() + validation.size() == 6);
+
+    // 同じ入力なら派生 Entry も同じ内容になる
+    const TeacherLabelDatasetEntries again = make_family_split_teacher_datasets(
+        parent, "train-id", "validation-id", "run-1", "2026-02-01T00:00:00Z", labels, FamilySplitRule{2024, 300});
+    KADOKA_REQUIRE(dataset_entry_to_json(again.train) == dataset_entry_to_json(entries.train));
+    KADOKA_REQUIRE(dataset_entry_to_json(again.validation) == dataset_entry_to_json(entries.validation));
+}
+
+// 例外が出ることを確かめる（出なければ失敗）
+template <typename Action>
+bool throws_invalid_argument(Action action) {
+    try {
+        action();
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+void test_dataset_split_rejects_missing_family_and_empty_side() {
+    const std::vector<TeacherLabel> labels = make_family_labels();
+    const DatasetEntry parent = make_parent_entry(labels);
+
+    // family_id の無いラベルは拒否する
+    std::vector<TeacherLabel> missing = labels;
+    missing.back().family_id.reset();
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        (void)make_family_split_teacher_datasets(parent, "t", "v", "run", "2026-02-01T00:00:00Z", missing, FamilySplitRule{1, 300});
+    }));
+
+    // 1 family（8対称形）だけでは validation 側が空になるため拒否する（空の Dataset は作らない）
+    const std::vector<TeacherLabel> one_family(labels.begin(), labels.begin() + 8);
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        (void)make_family_split_teacher_datasets(parent, "t", "v", "run", "2026-02-01T00:00:00Z", one_family, FamilySplitRule{1, 300});
+    }));
+
+    // 空の入力・同じ ID・空の run_id も拒否する
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        (void)make_family_split_teacher_datasets(parent, "t", "v", "run", "2026-02-01T00:00:00Z", {}, FamilySplitRule{1, 300});
+    }));
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        (void)make_family_split_teacher_datasets(parent, "same", "same", "run", "2026-02-01T00:00:00Z", labels, FamilySplitRule{1, 300});
+    }));
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        (void)make_family_split_teacher_datasets(parent, "t", "v", "", "2026-02-01T00:00:00Z", labels, FamilySplitRule{1, 300});
+    }));
+}
+
+// 書き出し先の一時ディレクトリを作る（既存なら消してから作る）
+std::filesystem::path fresh_directory(const std::string& name) {
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / ("kadoka_teacher_label_dataset_" + name);
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    std::filesystem::create_directories(directory);
+    return directory;
+}
+
+std::string read_file(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    std::ostringstream text;
+    text << input.rdbuf();
+    return text.str();
+}
+
+void test_dataset_write_creates_files_without_temporaries() {
+    const std::vector<TeacherLabel> labels = make_family_labels();
+    const DatasetEntry parent = make_parent_entry(labels);
+    const TeacherLabelDatasetEntries entries = make_family_split_teacher_datasets(
+        parent, "train-id", "validation-id", "run-1", "2026-02-01T00:00:00Z", labels, FamilySplitRule{2024, 300});
+
+    const std::filesystem::path directory = fresh_directory("write");
+    write_family_split_teacher_datasets(directory.string(), entries);
+
+    const std::filesystem::path train_rows = directory / "train-id.teacher_labels.jsonl";
+    const std::filesystem::path validation_rows = directory / "validation-id.teacher_labels.jsonl";
+    const std::filesystem::path manifest = directory / "train-id.family_split.jsonl";
+    const std::filesystem::path entries_file = directory / "train-id.dataset_entries.jsonl";
+    KADOKA_REQUIRE(std::filesystem::exists(train_rows));
+    KADOKA_REQUIRE(std::filesystem::exists(validation_rows));
+    KADOKA_REQUIRE(std::filesystem::exists(manifest));
+    KADOKA_REQUIRE(std::filesystem::exists(entries_file));
+    KADOKA_REQUIRE(read_file(train_rows) == entries.artifact.train_jsonl);
+    KADOKA_REQUIRE(read_file(validation_rows) == entries.artifact.validation_jsonl);
+
+    // 派生 Entry の JSON Lines は2行で、読み戻すと usage と ID が一致する
+    std::istringstream lines(read_file(entries_file));
+    std::string first;
+    std::string second;
+    KADOKA_REQUIRE(static_cast<bool>(std::getline(lines, first)));
+    KADOKA_REQUIRE(static_cast<bool>(std::getline(lines, second)));
+    KADOKA_REQUIRE(parse_dataset_entry_json(first).usage == DatasetUsage::Training);
+    KADOKA_REQUIRE(parse_dataset_entry_json(second).usage == DatasetUsage::Validation);
+
+    // 一時ファイルは残らない
+    for (const auto& item : std::filesystem::directory_iterator(directory)) {
+        KADOKA_REQUIRE(item.path().extension() != ".tmp");
+    }
+
+    // 既存のファイルがあれば拒否し、内容を変えない（他のファイルも作らない）
+    const std::filesystem::path other = fresh_directory("write_existing");
+    {
+        std::ofstream keep(other / "train-id.family_split.jsonl", std::ios::binary);
+        keep << "keep";
+    }
+    bool rejected = false;
+    try {
+        write_family_split_teacher_datasets(other.string(), entries);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+    KADOKA_REQUIRE(read_file(other / "train-id.family_split.jsonl") == "keep");
+    KADOKA_REQUIRE(!std::filesystem::exists(other / "train-id.teacher_labels.jsonl"));
+    KADOKA_REQUIRE(!std::filesystem::exists(other / "validation-id.teacher_labels.jsonl"));
+}
+
+void test_dataset_write_refused_input_creates_no_files() {
+    // 拒否される入力では make が例外になり、書き出しへ進まない（ファイルは1つも作られない）
+    std::vector<TeacherLabel> labels = make_family_labels();
+    labels.back().family_id.reset();
+    const DatasetEntry parent = make_parent_entry(labels);
+    const std::filesystem::path directory = fresh_directory("refused");
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        const TeacherLabelDatasetEntries entries = make_family_split_teacher_datasets(
+            parent, "train-id", "validation-id", "run-1", "2026-02-01T00:00:00Z", labels, FamilySplitRule{1, 300});
+        write_family_split_teacher_datasets(directory.string(), entries);
+    }));
+    KADOKA_REQUIRE(std::filesystem::is_empty(directory));
+}
+
 }  // namespace
 
 int main() {
@@ -1450,5 +1634,9 @@ int main() {
     test_split_artifact_keeps_each_family_on_one_side();
     test_split_artifact_rejects_missing_family();
     test_split_artifact_empty_input_is_empty();
+    test_dataset_split_keeps_families_on_one_side();
+    test_dataset_split_rejects_missing_family_and_empty_side();
+    test_dataset_write_creates_files_without_temporaries();
+    test_dataset_write_refused_input_creates_no_files();
     return 0;
 }

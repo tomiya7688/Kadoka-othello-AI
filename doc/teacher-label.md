@@ -3,7 +3,7 @@
 ## 目的と状態
 
 - 目的: relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。
-- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続。第11単位: work item の識別・budget 判定・checkpoint と再開の純粋規則。第12単位: relabel runner への budget・checkpoint の接続、checkpoint のファイル書き出しと読み込み、run_id の採番。第13単位: 6・8・10 の盤面サイズごとの統合検証（テストのみ）。第14単位: 探索側の深さごとの書き出し（`StrongSearchTrace`）と、Dataset Pool 向けの family 単位の分割つき書き出し）。第15単位: exact holdout による teacher 精度評価（対局単位の分割・残り空き範囲の局面抽出・厳密読みと教師の手の照合・集計ツール）。第16単位: 決定的な反復深化探索（`strong_search`。深さごとに `StrongSearchTrace` を書く）と、強い教師の exact holdout 評価（参照教師と並べて集計）。実データでの評価の結果は下の「exact holdout による teacher 精度評価」の節を参照。
+- 状態: 実装済み（第1単位: 教師品質・派生値・昇格。第2単位: 候補 coverage の選択。第3単位: D4 canonical family の family_id と手・値の対応づけ。第4単位: family 単位の train/validation 分割規則。第5単位: ラベルへの family_id の持たせ方と分割への接続。第6単位: T1 の割り当て。第7単位: 同一 family の重複ラベルの統合。第8単位: 着手位置の正準形の書き出し。第9単位: family 単位の分割の Dataset Pool への接続点の設計。第10単位: 危険そうな手の hard negative の判定と、coverage の relabel runner への接続。第11単位: work item の識別・budget 判定・checkpoint と再開の純粋規則。第12単位: relabel runner への budget・checkpoint の接続、checkpoint のファイル書き出しと読み込み、run_id の採番。第13単位: 6・8・10 の盤面サイズごとの統合検証（テストのみ）。第14単位: 探索側の深さごとの書き出し（`StrongSearchTrace`）と、Dataset Pool 向けの family 単位の分割つき書き出し）。第15単位: exact holdout による teacher 精度評価（対局単位の分割・残り空き範囲の局面抽出・厳密読みと教師の手の照合・集計ツール）。第16単位: 決定的な反復深化探索（`strong_search`。深さごとに `StrongSearchTrace` を書く）と、強い教師の exact holdout 評価（参照教師と並べて集計）。第17単位: family 単位の派生 Dataset Entry（train は Training、validation は Validation）の作成と、側ごとの JSON Lines・分割の記録・派生 Entry の書き出し（「派生 Entry の作成と書き出し」の節。Dataset Pool への接続点は実装済み）。実データでの評価の結果は下の「exact holdout による teacher 精度評価」の節を参照。
 - 最終確認日: 2026-12-05
 - 関連文書: [multi-engine-relabeling.md](multi-engine-relabeling.md)（親ページ）、[confidence-uncertainty.md](confidence-uncertainty.md)、[dataset-pool.md](dataset-pool.md)
 
@@ -447,10 +447,26 @@ family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;t
 - 分割の既定は family 単位（`FamilySplitRule` の seed と validation 千分率）。seed と validation 千分率は利用者が渡す。
 - 空の入力は、両側が空で family 数 0 の記録を返す。
 
+### 派生 Entry の作成と書き出し（第17単位で実装）
+
+- 作成: `make_family_split_teacher_datasets(parent, train_id, validation_id, run_id, created_at, labels, rule)`（`src/kadoka_othello/teacher_label_dataset.hpp`）が、`build_family_split_teacher_artifact()` で分割と跨がり検査を行い、側ごとの派生 Entry 2件を `derive_dataset()` で作る。ファイルへは書かない。
+- usage: **分割の側に応じて決める**（この関数だけの規則）。train 側は `Training`、validation 側は `Validation`。親の usage は継承しない。理由: 1つの親から学習用と評価用の2件を作る時、親の usage を両方に入れると、学習用 Recipe に評価側が混ざるか、評価側が学習に使われるため。Recipe の usage 検査（`training` の Recipe に `validation` を混ぜない）と合わせて、用途分離を保つ。entry 単位の既存の規則（`make_relabelled_dataset_entry()` は親の usage を継承する）は変えない。
+- 派生の元: `provenance.source_type = "derived"`、`parent_dataset` は親の `dataset_id`、`derivation_tag` は `teacher_label`。`game_ids` は側ごとに、その側のラベルの `game_id` を入力の順に重複なく集めた値（親の `game_ids` に含まれること）。どちらの側も1件以上なければ拒否する（空の Dataset は作らない）。
+- 履歴: 両側の `relabel_history` に次の2行を残す。
+  - `run=<teacher_run_id>;format=kadoka.teacher_label.v1;labels=<件数>`
+  - `family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;train_families=<n>;validation_families=<n>;cross_split_families=0`
+- 書き出し: `write_family_split_teacher_datasets(directory, entries)` は、次の4ファイルを `<名前>.tmp` へ書いてから、すべて書けた後に rename で正式な名前へ置き換える。
+  - `<train id>.teacher_labels.jsonl`（train 側の教師ラベル、1行1件）
+  - `<validation id>.teacher_labels.jsonl`（validation 側）
+  - `<train id>.family_split.jsonl`（分割の記録、`kadoka.family_split.v1` の1行）
+  - `<train id>.dataset_entries.jsonl`（派生 Entry 2行、`kadoka.dataset_entry.v1`。Dataset Pool の registry へ追加する材料）
+  - 派生 Entry の `artifacts` には、両側の JSON Lines・分割の記録・派生 Entry の JSON Lines の名前を入れる。
+- 拒否: 入力の検査（空・ID の重複・family_id の欠落・側が空）と跨がりの検査は、ファイルを書く前に行う。同名のファイルが書き出し先にあれば拒否し、既存の内容は変えない。
+- 制限: rename は4つを順に行うため、rename の途中で失敗した場合は一部だけ新しい名前になりうる（fsync はしない）。Dataset Pool の registry への追記は行わない（呼び出し側が `dataset_entries.jsonl` を読んで登録する）。
+
 ### 未決（残件）
 
-- 派生 Entry の `usage`（training か validation か）の決め方。現状は親の usage を継承する想定で、学習用 Recipe に固定評価 Dataset を混ぜない規則（用途分離）と合わせて決める。Entry 単位の `usage` は変えていないため、この残件は Recipe 側の設計に属する。
-- 側ごとの JSON Lines を Dataset Pool の artifact として登録する経路（ファイル名・保存先）。
+- 派生 Entry を Dataset Pool の registry へ登録し、`dataset_entries.jsonl` から追記する操作（CLI）は未実装。
 
 ## exact holdout による teacher 精度評価
 
@@ -596,7 +612,6 @@ family_split=kadoka.family_split.v1;seed=<seed>;validation_permille=<permille>;t
 - relabel の engine 結果を深さごとに分けて `StrongSearchTrace` に書く経路。反復深化探索（`run_iterative_deepening()`）は作ったが、relabel の engine（既存の `RelabelEngineResult` は深さを1つ（`metrics.depth`）しか持たない）へは接続していない。
 - relabel の engine 結果（engine の manifest が要る）による強い教師の exact holdout 評価は、この環境では未実施。教師の手を外部ファイルから読む入口も未実装（参照教師と反復深化の評価は「exact holdout による teacher 精度評価」の節）。
 - 置換表（TT）を使う枝刈り・aspiration window は未実装。今回の反復深化は alpha-beta のみで、時間ではなくノード上限で止める。
-- 側ごとの JSON Lines を Dataset Pool の artifact として登録する経路（上の「未決（残件）」を参照）。
 
 ## 関連コード
 

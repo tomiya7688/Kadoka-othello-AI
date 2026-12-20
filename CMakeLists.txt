@@ -225,6 +225,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/pessimistic_search.cpp
         src/relabel.cpp
         src/teacher_label.cpp
+        src/teacher_label_dataset.cpp
         src/kadoka_othello/candidate_coverage.cpp
         src/kadoka_othello/hard_negative.cpp
         src/kadoka_othello/family_label_merge.cpp

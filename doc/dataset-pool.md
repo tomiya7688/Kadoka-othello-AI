@@ -265,7 +265,11 @@ sample:
 
 局面単位の学習サンプルを train/validation に分ける時は、D4 の8対称形を同じ側に入れるため family 単位で分ける。entry 単位の `usage` による既存の挙動は変えない。
 
-詳細と決めた内容は [teacher-label.md](teacher-label.md) の「Dataset Pool への接続点」を正本とする。書き出し経路は未実装。
+詳細と決めた内容は [teacher-label.md](teacher-label.md) の「Dataset Pool への接続点」を正本とする。
+
+- 派生 Entry: `make_family_split_teacher_datasets()` が、train と validation の派生 Entry を作る。usage は側に応じて `training` と `validation` にし、親の usage は継承しない（この関数だけの規則）。`relabel_history` に分割の記録を残す。
+- 書き出し: `write_family_split_teacher_datasets()` が、側ごとの教師ラベル（JSON Lines）・分割の記録・派生 Entry の JSON Lines を一時ファイル経由で書く。同名のファイルがあれば拒否する。
+- 登録: 派生 Entry を registry（`registry.jsonl`）へ追記する操作は未実装（残件）。entry 単位の既存の挙動（`make_relabelled_dataset_entry()`、Recipe の usage 検査）は変えていない。
 
 ## 設計原則
 
