@@ -95,6 +95,7 @@
 | [兄弟手法の移植履歴](sibling-method-provenance.md) | 兄弟プロジェクト由来の手法・設計を採用・検討した経緯と状態を記録する。 |
 | [スライムAI: 魔素記憶（Core）](slime-memory.md) | 局面と指し手の記憶を、有限の魔素（mana）ノードの経路として保持する。記憶の配置・再経験・忘却・想起時間・棋譜の取り込み・保存・検査を、乱数の種で再現できる形で実装する。 |
 | [standard ExactSolver 契約](exact-solver.md) | standard Othello の完全読みの入力・出力・符号・WDL・最善手集合・pass・打ち切り・provenance を1つの契約に固定する。ビットボード版アダプタを実装済み。確定石の枝刈りと奇数領域の並べ替えを追加（Issue #163、値は変えずノード数だけを減らす）。misère は別契約で、consumer の切り替えは未実装（Issue #382）。 |
+| [weak-solved 結果の検証用 book と teacher dataset への取り込み](weak-solved-import.md) | weak-solved の値を検証 oracle・exact 教師として使う部品。出所・ライセンス・checksum を記録し、自前の完全読みと照合できる時だけ取り込む。外部データは取り込まない（Issue #172）。 |
 | [固定 benchmark corpus](benchmark-corpus.md) | 回帰・ablation 専用の固定局面 corpus（6x6・8x8・10x10、分類ごとの期待 feature・安全手・exact annotation）を、seed 固定の生成と再計算の検査で定める。training 投入は DataRole::Benchmark で拒否する（Issue #187）。学習レシピ本体への接続は未実装。 |
 | [探索の ablation と nodes/latency benchmark runner](search-ablation-benchmark.md) | 固定 benchmark corpus の上で、置換表の on/off を fixed-depth・fixed-node・fixed-time の3条件で比べ、ノード数・経過時間・完了深さを機械可読な JSON で出す runner。回帰の閾値は設定可能。PVS 等は未実装として報告する（Issue #189）。 |
 | [校正済み Multi-ProbCut（selective pruning）](multi-probcut.md) | 浅い探索と深い探索の校正（合成局面の最小二乗と sigma）から、探索の一部を安全側の条件で切る MPC を既定無効で実装する。監査・根の比較実験の記録を含む。偽の切りが約18%のため採用は未了（Issue #162）。 |

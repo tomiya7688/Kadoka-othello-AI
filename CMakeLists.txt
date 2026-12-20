@@ -248,6 +248,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/relabel.cpp
         src/teacher_label.cpp
         src/teacher_label_dataset.cpp
+        src/kadoka_othello/weak_solved_import.cpp
         src/kadoka_othello/candidate_coverage.cpp
         src/kadoka_othello/hard_negative.cpp
         src/kadoka_othello/family_label_merge.cpp
@@ -1415,6 +1416,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_bitboard_exact_tests
         COMMAND kadoka_bitboard_exact_tests
+    )
+
+    # 検証用 exact book と teacher dataset への取り込み（Issue #172）。教師ラベルの部品を使うので創作支援ライブラリに依存する
+    add_executable(kadoka_weak_solved_import_tests
+        src/tests/weak_solved_import_tests.cpp
+    )
+
+    target_link_libraries(kadoka_weak_solved_import_tests
+        PRIVATE
+            kadoka_othello_creator_support
+    )
+
+    add_test(
+        NAME kadoka_weak_solved_import_tests
+        COMMAND kadoka_weak_solved_import_tests
     )
 
     add_executable(kadoka_exact_solver_tests
