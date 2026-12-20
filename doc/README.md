@@ -74,6 +74,7 @@
 | [Script Evaluator Runtime](script-evaluator-runtime.md) | （要約なし） |
 | [Script Evaluator](script-evaluator.md) | （要約なし） |
 | [SearchBudget / SearchDeadline](search-budget.md) | （要約なし） |
+| [置換表（Zobrist hash と Transposition Table）](transposition-table.md) | 反復深化探索で同じ局面の結果を再利用する置換表の設計と計測（Issue #182） |
 | [SeedContext と Seed 導出](seed-context.md) | （要約なし） |
 | [兄弟プロジェクト連携方針](sibling-project-alignment.md) | （要約なし） |
 | [スライムAI: 魔素記憶（Core）](slime-memory.md) | 局面と指し手の記憶を、有限の魔素（mana）ノードの経路として保持する。記憶の配置・再経験・忘却・想起時間・棋譜の取り込み・保存・検査を、乱数の種で再現できる形で実装する。 |

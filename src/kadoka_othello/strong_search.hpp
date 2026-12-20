@@ -13,6 +13,7 @@
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/teacher_label.hpp"
+#include "kadoka_othello/transposition_table.hpp"
 #include "kadoka_othello/types.hpp"
 
 namespace kadoka::othello::strong_search {
@@ -92,13 +93,15 @@ struct StrongSearchOptions {
     "beta": "上限の窓",
     "previous_pass": "直前の手がパスだったか",
     "counter": "ノード数と上限。上限に達すると打ち切りを記録する",
-    "pv": "主要変化の書き出し先。null なら書かない。パスは含まない"
+    "pv": "主要変化の書き出し先。null なら書かない。パスは含まない",
+    "table": "置換表。null なら置換表を使わない。使う時は残り深さが一致する件だけで値を打ち切る"
   },
   "戻り値": { "optional<int>": "手番側視点の値。打ち切られた時は空" },
-  "副作用": { "counter": "ノード数が増え、上限に達したら exhausted が真になる", "pv": "呼ぶたびに内容を置き換える" },
+  "副作用": { "counter": "ノード数が増え、上限に達したら exhausted が真になる", "pv": "呼ぶたびに内容を置き換える", "table": "結果を格納し、統計を増やす（打ち切られた節は格納しない）" },
   "補足": [
     "窓を全窓（kFullLow・kFullHigh）にした根の値は、その深さの厳密な値になる",
-    "pv は枝刈りの後の最善の筋で、窓の内側の値に対してだけ正確である"
+    "pv は枝刈りの後の最善の筋で、窓の内側の値に対してだけ正確である",
+    "置換表で打ち切った節の pv は、その節の最善手1手だけになる（節の続きは格納していない）"
   ]
 }
 */
@@ -110,7 +113,8 @@ struct StrongSearchOptions {
     int beta,
     bool previous_pass,
     SearchCounter& counter,
-    std::vector<Position>* pv);
+    std::vector<Position>* pv,
+    TranspositionTable* table = nullptr);
 
 /*
 {
@@ -124,20 +128,22 @@ struct StrongSearchOptions {
   ],
   "引数": {
     "state": "根の局面（手番側が指す）",
-    "options": "打ち切り条件（最大の深さ・ノード上限）"
+    "options": "打ち切り条件（最大の深さ・ノード上限）",
+    "table": "置換表。null なら使わない。使う時は探索の開始時に世代を進め、結果は値を変えずに探索量だけを減らす"
   },
   "戻り値": { "StrongSearchTrace": "開始した順（浅い順）の反復の記録。根に合法手が無い時は反復を書かない" },
   "副作用": "なし",
   "補足": [
     "根の値は手番側視点の重み付き評価（kWeightedScaleId）で、境界は下限・上限とも値そのものにする",
-    "置換表などの枝刈りの高速化は持たない（結果は決定的だが、深さに比べて探索は遅い）",
+    "table が null の時は置換表を使わない。使う時も根の値・根の最善手は使わない時と同じになる（置換表は探索量だけを変える）",
     "完了した反復は StrongSearchRecord へ変換して judge_strong_search に渡せる"
   ]
 }
 */
 [[nodiscard]] StrongSearchTrace run_iterative_deepening(
     const CoreState& state,
-    const StrongSearchOptions& options);
+    const StrongSearchOptions& options,
+    TranspositionTable* table = nullptr);
 
 /*
 {

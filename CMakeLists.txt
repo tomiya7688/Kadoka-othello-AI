@@ -115,6 +115,8 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/bitboard_exact.cpp
     src/kadoka_othello/exact_solver.cpp
     src/kadoka_othello/strong_search.cpp
+    src/kadoka_othello/zobrist.cpp
+    src/kadoka_othello/transposition_table.cpp
     src/misere/features.cpp
     src/misere/selfplay.cpp
     src/misere/learner.cpp
@@ -1504,6 +1506,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_search_budget_tests
         COMMAND kadoka_search_budget_tests
+    )
+
+    add_executable(kadoka_transposition_table_tests
+        src/tests/transposition_table_tests.cpp
+    )
+
+    target_link_libraries(kadoka_transposition_table_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_transposition_table_tests
+        COMMAND kadoka_transposition_table_tests
     )
 
     add_executable(kadoka_time_control_tests
