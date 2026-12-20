@@ -23,6 +23,7 @@
 | [対局の時間制御](match-time-control.md) | 一手時間制と持ち時間制の選択、超過時の負けと自動の手の扱い、決定期限の伝え方（設計、未実装。#454 の続き） |
 | [Kadoka Othello AI Architecture](architecture.md) | （要約なし） |
 | [Advanced Model Pack](advanced-model-pack.md) | Advanced model の宣言（資源・区分・成果物）、登録と一覧、導入・検証・選択・benchmark・CI の設計と実装範囲（Parent #173） |
+| [Advanced Model 配布方式](advanced-model-distribution.md) | 重量級モデルの重みの置き場所（Release asset）、サイズの目安、checksum、取得の方式と、Git に入れない方針（Parent #173） |
 | [Artifact Identity Contract](artifact-identity-contract.md) | 成果物の同一性・系譜・昇格・保持・実行環境の契約の地図（#397〜#438 の整理） |
 | [Artifact Envelope](artifact-envelope.md) | （要約なし） |
 | [AI Instance Lifecycle](ai-instance-lifecycle.md) | AI の実体の段階と、対局ごとの状態の境界（#409） |

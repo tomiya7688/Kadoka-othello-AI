@@ -7,7 +7,7 @@
 - 目的: 同梱の Standard AI と、外部から導入する重い Advanced model を、同じ宣言・検証・選択の仕組みで扱えるようにする（親 #173）。Advanced は強さの保証ではなく、資源を多く使う別の区分であることを、宣言と表示で分けて示す。
 - 状態: 2026-12-05 時点で、#334（manifest の resource/capability schema）・#335（registry・catalog）・#336（導入・削除）・#337（checksum・版・署名 hook）・#338（lazy load・lifetime）・#339（資源検出・選択ガード）・#340（benchmark artifact）・#341（UI 表示）・#342（release の生成と検査）を実装し、ctest で検査した。実モデルと実機が要る部分は保留（各節の「未完了」）。
 - 最終確認日: 2026-12-05
-- 関連文書: [Capability Descriptor](capability.md)（#456）、[Artifact Envelope](artifact-envelope.md)（#457 の `ModelPack` 種類）、[AI Package仕様](ai-package.md)（#445）。
+- 関連文書: [Advanced Model 配布方式](advanced-model-distribution.md)（重みの置き場所・取得・checksum の設計）、[Capability Descriptor](capability.md)（#456）、[Artifact Envelope](artifact-envelope.md)（#457 の `ModelPack` 種類）、[AI Package仕様](ai-package.md)（#445）。
 - 範囲: model pack の宣言（schema v1）、正規の JSON 化と fingerprint、Standard/Advanced の区分、対応（盤面・規則・役割）の互換判定、導入済みと利用可能の一覧。
 - 対象外: 実モデルの学習と配布、GPU・VRAM の実測、実際の release upload、署名方式の実装（#337 は hook のみ）、ネットワーク取得の実装（#336 は取得 hook のみ）。
 

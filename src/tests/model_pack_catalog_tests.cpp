@@ -258,9 +258,32 @@ void test_fingerprint_is_content_based() {
 
 }  // namespace
 
+/*
+{
+  "責務": {"test_large_advanced_artifact_size_is_preserved": "2 GiB を超える成果物サイズ（重量級 Advanced）が宣言として欠けず読み書きできることを確かめる"},
+  "処理": [
+    "成果物サイズを 3 GiB とした Advanced の宣言を読む",
+    "読んだ宣言の成果物サイズを確かめる",
+    "書き出した宣言を読み直し、サイズが保たれることを確かめる"
+  ],
+  "引数": {},
+  "戻り値": [],
+  "補足": ["配布方式（doc/advanced-model-distribution.md）の前提: 大きいサイズを 32 bit で切り捨てない"]
+}
+*/
+void test_large_advanced_artifact_size_is_preserved() {
+    const std::string text = replace_once(advanced_json(), "\"size_bytes\": 1024", "\"size_bytes\": 3221225472");
+    const auto manifest = parse_model_pack_manifest(text);
+    KADOKA_REQUIRE(manifest.artifacts.size() == 1);
+    KADOKA_REQUIRE(manifest.artifacts[0].size_bytes == 3221225472ULL);
+    const auto again = parse_model_pack_manifest(serialize_model_pack_manifest(manifest));
+    KADOKA_REQUIRE(again.artifacts[0].size_bytes == 3221225472ULL);
+}
+
 int main() {
     try {
         test_round_trip_and_class_distinction();
+        test_large_advanced_artifact_size_is_preserved();
         test_unknown_version_and_keys_are_rejected();
         test_class_artifact_rules();
         test_value_constraints();
