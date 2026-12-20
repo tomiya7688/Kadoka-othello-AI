@@ -1,6 +1,7 @@
 #include "kadoka_othello/external_ai_session.hpp"
 
 #include <chrono>
+#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -329,6 +330,60 @@ int main(int argc, char** argv) {
             }
             KADOKA_REQUIRE(stopped);
         }
+    }
+
+    // 応答の形が不正（重複・余剰の項目・不正な数値・範囲外・空の診断）なら、どれも ExternalAIProtocolError にする
+    {
+        const std::vector<std::string> bad_bodies = {
+            "move 2 3|move 2 4",
+            "move 2 3 9",
+            "move 2 3|pass",
+            "move +2 3",
+            "move 2 8",
+            "move 2.0 3",
+            "pass extra",
+            "error model_unavailable extra",
+            "move 2 3|candidate 2 3 0.5 0.5 0.1 0.2",
+            "move 2 3|candidate 2 3 0.5 0.5 nan",
+            "move 2 3|candidate 2 3 nan 0.5",
+            "move 2 3|candidate 2 3 0.5 inf",
+            "move 2 3|candidate 2 3 0.5 0.5 0.1junk",
+            "move 2 3|candidate 2 3 0.5",
+            "move 2 3|candidate 2 3 0.5 1.5",
+            "move 2 3|candidate 2 9 0.5 0.5",
+            "move 2 3|diag =1",
+            "move 2 3|diag nodes=",
+            "move 2 3|diag",
+            "move 2 3|diag a=b c",
+        };
+        for (const std::string& body : bad_bodies) {
+            Game game(8);
+            ExternalAISessionConfig config = make_config(helper);
+            config.arguments.push_back("--kadoka-raw=" + body);
+            ExternalAISession session(std::move(config));
+            bool protocol_error = false;
+            try {
+                (void)session.inspect(input_for(game));
+            } catch (const ExternalAIProtocolError&) {
+                protocol_error = true;
+            }
+            if (!protocol_error) {
+                std::cerr << "accepted malformed response: " << body << '\n';
+            }
+            KADOKA_REQUIRE(protocol_error);
+        }
+
+        // 正しい応答は受理する（q の省略と指定、diag の既知と未知の key）
+        Game game(8);
+        ExternalAISessionConfig config = make_config(helper);
+        config.arguments.push_back("--kadoka-raw=move 2 3|candidate 2 3 0.5 0.5|candidate 2 4 0.1 0.2 0.3|diag nodes=5|diag custom=x");
+        ExternalAISession session(std::move(config));
+        const AIInspection accepted = session.inspect(input_for(game));
+        KADOKA_REQUIRE(accepted.candidates.size() == 2);
+        KADOKA_REQUIRE(!accepted.candidates[0].q.has_value());
+        KADOKA_REQUIRE(accepted.candidates[1].q.has_value());
+        KADOKA_REQUIRE(accepted.output.metrics.nodes == 5);
+        KADOKA_REQUIRE(accepted.diagnostics.size() == 2);
     }
 
     // v2 の応答: pass は判断結果の Pass、error は安定したコードの Error になる

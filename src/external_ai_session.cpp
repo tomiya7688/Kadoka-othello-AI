@@ -1,13 +1,16 @@
 #include "kadoka_othello/external_ai_session.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -194,27 +197,101 @@ void expect_ack(const std::vector<std::string>& lines, std::size_t request_id) {
 
 /*
 {
+  "責務": { "parse_finite_number": "10進の数として読めるトークンを、有限の数に限って読む" },
+  "処理": [
+    "トークン全体が数として読めることを確かめる（前後の余剰文字・nan・inf・16進は受理しない）",
+    "読めた値が有限であることを確かめる"
+  ],
+  "引数": {
+    "token": "読む文字列（空白を含まない1語）",
+    "value": "読めた値の出力先"
+  },
+  "戻り値": { "bool": "有限の数として読めれば true" },
+  "副作用": "なし"
+}
+*/
+bool parse_finite_number(const std::string& token, double& value) {
+    std::istringstream number(token);
+    number >> value;
+    // 全体を読み切れていない（余剰文字がある）場合は数として扱わない
+    if (number.fail() || !number.eof()) return false;
+    return std::isfinite(value);
+}
+
+/*
+{
+  "責務": { "read_coordinate": "応答の行から、符号と小数を含まない10進の座標を1つ読む" },
+  "処理": [
+    "次のトークンが数字だけで書かれていることを確かめる（符号・小数・空は拒否する）",
+    "値が盤面の大きさより小さいことを確かめる（範囲外は拒否する）"
+  ],
+  "引数": {
+    "parser": "読んでいる行",
+    "board_size": "盤面の1辺の大きさ",
+    "value": "読めた座標の出力先"
+  },
+  "戻り値": { "bool": "規約どおりに読めれば true" },
+  "副作用": "parser の読み位置を1トークン進める"
+}
+*/
+bool read_coordinate(std::istringstream& parser, std::size_t board_size, std::size_t& value) {
+    std::string token;
+    if (!(parser >> token)) return false;
+    if (token.empty() || token.find_first_not_of("0123456789") != std::string::npos) return false;
+    const char* first = token.data();
+    const char* last = token.data() + token.size();
+    const auto result = std::from_chars(first, last, value, 10);
+    if (result.ec != std::errc{} || result.ptr != last) return false;
+    return value < board_size;
+}
+
+/*
+{
+  "責務": { "expect_no_more_fields": "行の末尾に余剰の項目が無いことを確かめる" },
+  "処理": ["読み位置より後に、まだトークンが残っていれば protocol error にする"],
+  "引数": {
+    "parser": "読み終えた行",
+    "message": "余剰の項目があった時のエラー文"
+  },
+  "例外": { "ExternalAIProtocolError": "余剰の項目がある場合" },
+  "副作用": "parser の読み位置を進める"
+}
+*/
+void expect_no_more_fields(std::istringstream& parser, const std::string& message) {
+    std::string extra;
+    if (parser >> extra) {
+        throw ExternalAIProtocolError(message);
+    }
+}
+
+/*
+{
   "責務": { "parse_response": "外部 AI の result 応答を AIInspection に読む。候補と診断を集めるかは呼び出しごとに決める（#148）" },
   "処理": [
-    "先頭行の request ID を確認する",
-    "判断は move・pass・error のどれか1つだけを許す",
+    "先頭行の request ID を確認し、余剰の項目を拒否する",
+    "判断は move・pass・error のどれか1つだけを許す（重複・判断の無い応答は拒否する）",
+    "move と candidate の座標は、10進の数字だけで盤面の範囲内のものを受理する",
+    "candidate は row col value policy を必須とし、末尾の q は省略または有限数1個だけを許す",
+    "diag は key=value の1項目だけを許し、key と value の空を拒否する",
     "標準の計測値は collect_inspection に関係なく output へ反映する",
     "候補と診断は collect_inspection が真の時だけ配列へ保持する。偽の時も構文と値は検証する"
   ],
   "引数": {
     "expected_request_id": "期待する要求の ID",
     "lines": "応答の行（先頭は result 行）",
-    "collect_inspection": "真なら候補と診断を保持する（inspect）、偽なら保持しない（think）"
+    "collect_inspection": "真なら候補と診断を保持する（inspect）、偽なら保持しない（think）",
+    "board_size": "盤面の1辺の大きさ（座標の範囲の検査に使う）"
   },
   "戻り値": { "AIInspection": "判断と計測値。collect_inspection が真の時だけ候補と診断を含む" },
-  "例外": "形式・ID・判断の数・候補の値が不正なら ExternalAIProtocolError",
+  "例外": "形式・ID・判断の数・座標・候補の値・余剰の項目が不正なら ExternalAIProtocolError",
   "副作用": "なし"
 }
 */
 AIInspection parse_response(
     std::size_t expected_request_id,
     const std::vector<std::string>& lines,
-    bool collect_inspection) {
+    bool collect_inspection,
+    std::size_t board_size) {
     if (lines.empty()) {
         throw ExternalAIProtocolError("external AI returned an empty response");
     }
@@ -227,6 +304,7 @@ AIInspection parse_response(
         if (kind != "result" || request_id != expected_request_id) {
             throw ExternalAIProtocolError("external AI response has invalid request id");
         }
+        expect_no_more_fields(first, "external AI response has extra fields in result");
     }
 
     AIInspection inspection;
@@ -247,26 +325,32 @@ AIInspection parse_response(
 
         if (kind == "move") {
             Position move{};
-            if (!(parser >> move.row >> move.col)) {
+            if (!read_coordinate(parser, board_size, move.row) ||
+                !read_coordinate(parser, board_size, move.col)) {
                 throw ExternalAIProtocolError("external AI response contains malformed move");
             }
+            expect_no_more_fields(parser, "external AI response contains extra fields in move");
             // 手は判断結果の Move として持つ
             set_decision(decision_from_move(move));
         } else if (kind == "pass") {
+            expect_no_more_fields(parser, "external AI response contains extra fields in pass");
             set_decision(decision_pass());
         } else if (kind == "error") {
             std::string code;
             if (!(parser >> code)) {
                 throw ExternalAIProtocolError("external AI response contains malformed error");
             }
+            expect_no_more_fields(parser, "external AI response contains extra fields in error");
             set_decision(decision_error(code, "external AI reported error: " + code));
         } else if (kind == "diag") {
             std::string pair;
             parser >> pair;
             const std::size_t equals = pair.find('=');
-            if (equals == std::string::npos) {
+            // key と value は空であってはならない（key=value の形だけを受理する）
+            if (equals == std::string::npos || equals == 0 || equals + 1 == pair.size()) {
                 throw ExternalAIProtocolError("external AI response contains malformed diagnostic");
             }
+            expect_no_more_fields(parser, "external AI response contains extra fields in diagnostic");
             const std::string key = pair.substr(0, equals);
             const std::string value = pair.substr(equals + 1);
             // 標準の計測値の値が不正なら、応答の内容の違反として扱う（未知の診断は保持するだけ）
@@ -281,11 +365,26 @@ AIInspection parse_response(
             }
         } else if (kind == "candidate") {
             AICandidate candidate;
-            if (!(parser >> candidate.move.row >> candidate.move.col >> candidate.value >> candidate.policy)) {
+            if (!read_coordinate(parser, board_size, candidate.move.row) ||
+                !read_coordinate(parser, board_size, candidate.move.col)) {
                 throw ExternalAIProtocolError("external AI response contains malformed candidate");
             }
-            double q = 0.0;
-            if (parser >> q) candidate.q = q;
+            std::string value_token;
+            std::string policy_token;
+            if (!(parser >> value_token) || !parse_finite_number(value_token, candidate.value) ||
+                !(parser >> policy_token) || !parse_finite_number(policy_token, candidate.policy)) {
+                throw ExternalAIProtocolError("external AI response contains malformed candidate");
+            }
+            // q は省略できるが、書いた時は有限の数1個だけを許す
+            std::string q_token;
+            if (parser >> q_token) {
+                double q = 0.0;
+                if (!parse_finite_number(q_token, q)) {
+                    throw ExternalAIProtocolError("external AI response contains malformed candidate q");
+                }
+                candidate.q = q;
+                expect_no_more_fields(parser, "external AI response contains extra fields in candidate");
+            }
             if (!validate_ai_candidate(candidate)) {
                 throw ExternalAIProtocolError("external AI response contains invalid candidate score");
             }
@@ -947,7 +1046,8 @@ AIInspection ExternalAISession::exchange_v1(const AIInput& input, bool collect_i
     return parse_response(
         request_id,
         impl_->read_response("result " + std::to_string(request_id), request_id, impl_->response_timeout()),
-        collect_inspection);
+        collect_inspection,
+        input.board == nullptr ? 0 : input.board->size());
 }
 
 AIInspection ExternalAISession::exchange_v2(
@@ -964,7 +1064,8 @@ AIInspection ExternalAISession::exchange_v2(
     return parse_response(
         request_id,
         impl_->read_response("result " + std::to_string(request_id), request_id, response_wait),
-        command == "inspect");
+        command == "inspect",
+        input.board == nullptr ? 0 : input.board->size());
 }
 
 std::optional<std::chrono::milliseconds> external_decision_deadline_ms(

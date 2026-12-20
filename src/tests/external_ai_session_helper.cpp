@@ -67,6 +67,12 @@ int main(int argc, char** argv) {
     const Mode mode = parse_mode(argc, argv);
     // Stubborn は SIGTERM を無視し、stdin が閉じても終わらない（停止時の強制終了の検査用）
     if (mode == Mode::Stubborn) std::signal(SIGTERM, SIG_IGN);
+    // --kadoka-raw=<本文> は判断の応答の本文を「|」区切りの行として返す（応答の形の検査用）
+    std::string raw_body;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg.rfind("--kadoka-raw=", 0) == 0) raw_body = arg.substr(std::string("--kadoka-raw=").size());
+    }
     std::size_t request_count = 0;
     std::string line;
 
@@ -163,6 +169,13 @@ int main(int argc, char** argv) {
             continue;
         }
         std::cout << "result " << request_id << '\n';
+        if (!raw_body.empty()) {
+            std::istringstream body(raw_body);
+            std::string body_line;
+            while (std::getline(body, body_line, '|')) std::cout << body_line << '\n';
+            std::cout << "end\n" << std::flush;
+            continue;
+        }
         if (mode == Mode::Pass) {
             std::cout << "pass\nend\n" << std::flush;
             continue;

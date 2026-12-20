@@ -75,9 +75,16 @@ end
 
 判断の種類の追加（`pass` と `error`）は v2 の応答である。版の番号は応答に持たせない。`move` だけを返す従来の AI は、そのまま有効である。判断が2つ以上ある応答と、判断の無い応答は不正な応答として扱う。
 
+応答の形は次の規約で厳密に検査する（違反は `ExternalAIProtocolError` の不正な応答）。
+
+- `result <id>` の後ろに余剰の項目を置かない。`move`・`pass` の後ろにも余剰の項目を置かない。`error <code>` の後ろも同様である。
+- `move` の座標は10進の数字だけで書く（符号・小数は拒否する）。盤面の1辺の大きさ未満の範囲だけを受理する。
+- `candidate` の `value`・`policy` は有限数の全体が読めることを要求する（`nan`・`inf`・末尾に文字の付いた値は拒否する）。
+- `diag` は `key=value` の1項目だけを受理する。key と value の一方でも空なら拒否する。
+
 optional:
 
-- `candidate row col value policy [q]`（`value`・`policy`・`q` は有限数。`policy` は 0 以上 1 以下の確率。違反は不正な応答）
+- `candidate row col value policy [q]`（`value`・`policy`・`q` は有限数。`policy` は 0 以上 1 以下の確率。`q` は省略できるが、書く時は有限数1個だけ。余剰の項目も不正な応答）
 - `diag key=value`（標準の計測値 `nodes`・`simulations`・`depth` は非負の整数、`search_effort` は有限の数。値が読めなければ不正な応答。それ以外の key は保持するだけで、意味は解釈しない）
 
 末尾 `q` はoptional。従来の4数値candidateも有効。
