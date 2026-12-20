@@ -721,6 +721,65 @@ void load_bits(const Board& board, Player side, std::uint64_t& mover, std::uint6
     }
 }
 
+/*
+{
+  "責務": { "small_negamax": "空きマスが少ない局面を、置換表と枝刈りなしで全て読み、手番側視点の石差を返す（#185）" },
+  "処理": [
+    "訪れた局面数を数え、上限に達したら aborted を真にして戻る",
+    "手番側に合法手が無く相手にもあれば pass として相手番で読み、符号を反転する",
+    "両者とも打てなければ終局とし、石数の差を返す（空きは数えない）",
+    "合法手ごとに指した後の局面を読み、最大の値を返す"
+  ],
+  "引数": {
+    "mover": "手番側の石",
+    "opp": "相手の石",
+    "valid": "有効マスのビット集合",
+    "nodes": "訪れた局面数の合計（書き換える）",
+    "max_nodes": "訪れた局面数の上限",
+    "aborted": "上限に達したら真にする（書き換える）"
+  },
+  "戻り値": { "int": "手番側視点の最終石差。aborted が真の時の値は使わない" },
+  "副作用": { "nodes": "加算する", "aborted": "上限に達した時に真にする" }
+}
+*/
+int small_negamax(
+    std::uint64_t mover,
+    std::uint64_t opp,
+    std::uint64_t valid,
+    std::uint64_t& nodes,
+    std::uint64_t max_nodes,
+    bool& aborted) {
+    if (nodes >= max_nodes) {
+        aborted = true;
+        return 0;
+    }
+    ++nodes;
+
+    std::uint64_t moves = legal_moves(mover, opp, valid);
+    if (moves == 0) {
+        if (legal_moves(opp, mover, valid) == 0) {
+            // 両者とも打てない。空きマスは数えず、石数の差で終局とする
+            return popcount64(mover) - popcount64(opp);
+        }
+        // 手番側だけ打てない時は pass として相手番で読み、符号を反転する
+        return -small_negamax(opp, mover, valid, nodes, max_nodes, aborted);
+    }
+
+    int best = -65;
+    while (moves != 0) {
+        const std::uint64_t bit = moves & (~moves + 1);  // 最下位の立っているビット
+        moves &= moves - 1;
+        const std::uint64_t flips = flips_for_move(bit, mover, opp);
+        // 次の手番は相手。相手の石から裏返しを除き、手番側の石を加える
+        const int value = -small_negamax(opp & ~flips, mover | bit | flips, valid, nodes, max_nodes, aborted);
+        if (aborted) {
+            return 0;
+        }
+        best = std::max(best, value);
+    }
+    return best;
+}
+
 }  // namespace
 
 /*
@@ -888,6 +947,74 @@ std::uint64_t proven_stable_discs(const Board& board, Player owner) {
     std::uint64_t opp = 0;
     load_bits(board, owner, mover, opp);
     return proven_stable_bits(mover, valid_mask(board.size()));
+}
+
+/*
+{
+  "責務": { "solve_small_root": "空きマスが 4 以下の局面を、置換表・枝刈り・並べ替えなしで全て読み、全合法手の厳密な石差を求める（#185）" },
+  "処理": [
+    "盤サイズと空きマス数を確かめ、範囲外なら例外を投げる",
+    "max_nodes が 0 なら直ちに打ち切る（solve_root と同じ）",
+    "根の合法手が無い時は completed を真にし、moves を空にする",
+    "合法手を盤のマス順に読み、各手を small_negamax で全窓の値にする。上限に達したら未完了にして手を空にする"
+  ],
+  "引数": {
+    "board": "根の盤面（一辺は 8 以下、空きマスは 4 以下）",
+    "side": "根の手番（この側が指す）",
+    "max_nodes": "訪れた局面数の合計上限。0 なら直ちに打ち切る"
+  },
+  "戻り値": { "BitboardExactResult": "厳密値の結果" },
+  "エラー": {
+    "std::invalid_argument": "盤の一辺が 8 を超える、または空きマスが kSmallEmptiesMaxEmpties を超える"
+  },
+  "副作用": "なし",
+  "補足": ["空きマスが 0 の時も、合法手が無いので moves は空で completed になる"]
+}
+*/
+BitboardExactResult solve_small_root(const Board& board, Player side, std::uint64_t max_nodes) {
+    if (!supports_board_size(board.size())) {
+        throw std::invalid_argument("bitboard exact search supports boards up to 8x8");
+    }
+    std::uint64_t mover = 0;
+    std::uint64_t opp = 0;
+    load_bits(board, side, mover, opp);
+    const std::uint64_t valid = valid_mask(board.size());
+    if (popcount64(valid & ~(mover | opp)) > static_cast<int>(kSmallEmptiesMaxEmpties)) {
+        throw std::invalid_argument("small exact search supports at most 4 empty squares");
+    }
+
+    BitboardExactResult result;
+    if (max_nodes == 0) {
+        result.budget_exhausted = true;
+        return result;
+    }
+
+    std::uint64_t moves = legal_moves(mover, opp, valid);
+    std::uint64_t nodes = 0;
+    bool aborted = false;
+    while (moves != 0) {
+        const std::uint64_t bit = moves & (~moves + 1);
+        moves &= moves - 1;
+        const std::uint64_t flips = flips_for_move(bit, mover, opp);
+        const int value = -small_negamax(opp & ~flips, mover | bit | flips, valid, nodes, max_nodes, aborted);
+        if (aborted) {
+            break;
+        }
+        const int square = lowest_index(bit);
+        result.moves.push_back(BitboardExactMove{
+            Position{static_cast<std::size_t>(square / 8), static_cast<std::size_t>(square % 8)},
+            value});
+    }
+
+    result.nodes = nodes;
+    if (aborted) {
+        // 部分結果を厳密値として扱わない
+        result.budget_exhausted = true;
+        result.moves.clear();
+        return result;
+    }
+    result.completed = true;
+    return result;
 }
 
 }  // namespace kadoka::othello::bitboard_exact
