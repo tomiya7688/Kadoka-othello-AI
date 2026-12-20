@@ -71,6 +71,24 @@ std::vector<LeagueRegistryPairing> all_pairs(
     return pairs;
 }
 
+/*
+{
+  "責務": { "repeat_shuffled_pairs": "対局の組を seed に従って並べ替えて繰り返し、指定の対局数の予定を作る" },
+  "処理": [
+    "組を Fisher-Yates で並べ替え、予定の末尾まで順に積む",
+    "並べ替えは mt19937_64 の出力の剰余で決め、処理系の std::shuffle に依らない"
+  ],
+  "引数": {
+    "pairs": "対局の組（空であってはならない）",
+    "pair_count": "作る対局数（1 以上）",
+    "seed": "並べ替えの seed（0 は 1 として扱う）"
+  },
+  "戻り値": { "vector<LeagueRegistryPairing>": "pair_count 件の対局予定" },
+  "エラー": {
+    "std::invalid_argument": "pair_count が 0、または pairs が空の時"
+  }
+}
+*/
 std::vector<LeagueRegistryPairing> repeat_shuffled_pairs(
     std::vector<LeagueRegistryPairing> pairs,
     std::size_t pair_count,

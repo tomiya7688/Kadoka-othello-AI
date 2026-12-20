@@ -169,6 +169,15 @@ std::string RandomAI::id() const {
     return "kadoka.random";
 }
 
+/*
+{
+  "責務": { "think": "合法手から seed に従って 1 手を選ぶ（剰余で添字を決め、処理系の分布に依らない）" },
+  "処理": ["合法手を作り、mt19937_64 の出力を合法手の数で割った余りを添字にする"],
+  "引数": { "input": "局面・手番・ルール。board は null であってはならない" },
+  "戻り値": { "AIOutput": "選んだ手" },
+  "エラー": { "std::invalid_argument": "board が null、または合法手が無い時" }
+}
+*/
 AIOutput RandomAI::think(const AIInput& input) {
     if (input.board == nullptr) {
         throw std::invalid_argument("RandomAI requires board input");
@@ -184,6 +193,15 @@ AIOutput RandomAI::think(const AIInput& input) {
     return AIOutput{legal_moves[index]};
 }
 
+/*
+{
+  "責務": { "inspect": "think と同じ手を選び、診断（エンジン名・戦略・合法手の数）を付けて返す" },
+  "処理": ["think と同じく、mt19937_64 の出力を合法手の数で割った余りを添字にする"],
+  "引数": { "input": "局面・手番・ルール。board は null であってはならない" },
+  "戻り値": { "AIInspection": "選んだ手と診断" },
+  "エラー": { "std::invalid_argument": "board が null、または合法手が無い時" }
+}
+*/
 AIInspection RandomAI::inspect(const AIInput& input) {
     if (input.board == nullptr) {
         throw std::invalid_argument("RandomAI requires board input");

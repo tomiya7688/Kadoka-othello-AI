@@ -20,7 +20,7 @@ Random AI は他の AI の強さの下限と、character の距離を測る基�
 
 | 項目 | 内容 |
 | --- | --- |
-| 手の生成 | `rules::legal_moves` で合法手を作り、`std::uniform_int_distribution` で 1 手を選ぶ |
+| 手の生成 | `rules::legal_moves` で合法手を作り、`std::mt19937_64` の出力を合法手の数で割った余りで 1 手を選ぶ。分布クラスは処理系で結果が違うため使わない（64bit の剰余の偏りは無視できる）。Windows と POSIX で同じ手になる |
 | 乱数 | コンストラクタの explicit seed を `std::mt19937_64` に渡す。0 は OS の乱数を使う既存規約 |
 | 対応盤面 | 6・8・10（manifest の `board_sizes`） |
 | 合法手が無い時 | `think` は `std::invalid_argument` を投げる。pass は Game が扱い、AI は手を返さない |
