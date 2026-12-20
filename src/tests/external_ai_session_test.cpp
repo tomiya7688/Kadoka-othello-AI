@@ -259,6 +259,41 @@ int main(int argc, char** argv) {
         KADOKA_REQUIRE(typed_protocol == (mode == "malformed" || mode == "badpolicy" || mode == "badmetric"));
     }
 
+    // #148: think は候補と診断を集めないが、構文と値の検証は inspect と同じく行う。
+    // V1（1回ごとの要求）と V2（persistent）の両方で、不正な応答は think でも専用の型で拒否される
+    for (const ExternalAIProtocolVersion protocol : {ExternalAIProtocolVersion::V1, ExternalAIProtocolVersion::V2}) {
+        for (const std::string mode : {"malformed", "badpolicy", "badmetric"}) {
+            Game game(8);
+            ExternalAISessionConfig config = make_config(helper, mode);
+            config.protocol = protocol;
+            ExternalAISession session(std::move(config));
+            if (protocol == ExternalAIProtocolVersion::V2) {
+                session.start_game("think-reject-" + mode);
+            }
+            bool typed_protocol = false;
+            try {
+                (void)session.think(input_for(game));
+            } catch (const ExternalAIProtocolError&) {
+                typed_protocol = true;
+            }
+            KADOKA_REQUIRE(typed_protocol);
+        }
+    }
+
+    // #148: V2 の think は正常な応答で合法手を返し、同じ局面の inspect と同じ手を選ぶ（候補は inspect だけが持つ）
+    {
+        Game game(8);
+        ExternalAISessionConfig config = make_config(helper);
+        config.protocol = ExternalAIProtocolVersion::V2;
+        ExternalAISession session(std::move(config));
+        session.start_game("think-vs-inspect");
+        const AIOutput thought = session.think(input_for(game));
+        const AIInspection inspected = session.inspect(input_for(game));
+        KADOKA_REQUIRE(ai_output_selected_move(thought) == ai_output_selected_move(inspected.output));
+        KADOKA_REQUIRE(inspected.candidates.size() == 1);
+        session.end_game();
+    }
+
     // v2 の応答: pass は判断結果の Pass、error は安定したコードの Error になる
     {
         Game game(8);
