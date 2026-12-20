@@ -1,4 +1,5 @@
 #include "kadoka_othello/promotion.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,22 +15,6 @@
 
 namespace kadoka::othello {
 namespace {
-
-std::string escape_json(std::string_view value) {
-    std::string escaped;
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\': escaped += "\\\\"; break;
-            case '"': escaped += "\\\""; break;
-            case '\n': escaped += "\\n"; break;
-            case '\r': escaped += "\\r"; break;
-            case '\t': escaped += "\\t"; break;
-            default: escaped += ch; break;
-        }
-    }
-    return escaped;
-}
 
 bool supported_board_size(std::size_t size) noexcept {
     return size == 6 || size == 8 || size == 10;
@@ -570,7 +555,7 @@ void write_string_array(
     out << '[';
     for (std::size_t i = 0; i < values.size(); ++i) {
         if (i) out << ',';
-        out << '\"' << escape_json(values[i]) << '\"';
+        out << '\"' << json_escape_string(values[i]) << '\"';
     }
     out << ']';
 }
@@ -582,9 +567,9 @@ void write_string_pairs(
     for (std::size_t i = 0; i < values.size(); ++i) {
         if (i) out << ',';
         out << "{\"key\":\""
-            << escape_json(values[i].first)
+            << json_escape_string(values[i].first)
             << "\",\"value\":\""
-            << escape_json(values[i].second)
+            << json_escape_string(values[i].second)
             << "\"}";
     }
     out << ']';
@@ -1158,7 +1143,7 @@ std::string promotion_profile_to_json(
     out << "{\"format\":\""
         << kPromotionProfileFormat
         << "\",\"profile_id\":\""
-        << escape_json(profile.profile_id)
+        << json_escape_string(profile.profile_id)
         << "\",\"board_sizes\":[";
     for (std::size_t i = 0;
          i < profile.board_sizes.size();
@@ -1244,9 +1229,9 @@ std::string model_generation_to_json(
     out << "{\"format\":\""
         << kModelGenerationFormat
         << "\",\"generation_id\":\""
-        << escape_json(generation.generation_id)
+        << json_escape_string(generation.generation_id)
         << "\",\"profile_id\":\""
-        << escape_json(generation.profile_id)
+        << json_escape_string(generation.profile_id)
         << "\",\"status\":\""
         << model_generation_status_name(
                generation.status)
@@ -1256,15 +1241,15 @@ std::string model_generation_to_json(
         generation.participant_ids);
     out << ",\"reproducibility\":{"
         << "\"parent_model_id\":\""
-        << escape_json(
+        << json_escape_string(
             generation.reproducibility
                 .parent_model_id)
         << "\",\"parent_model_version\":\""
-        << escape_json(
+        << json_escape_string(
             generation.reproducibility
                 .parent_model_version)
         << "\",\"training_recipe_id\":\""
-        << escape_json(
+        << json_escape_string(
             generation.reproducibility
                 .training_recipe_id)
         << "\",\"dataset_versions\":";
@@ -1273,17 +1258,17 @@ std::string model_generation_to_json(
         generation.reproducibility
             .dataset_versions);
     out << ",\"config_hash\":\""
-        << escape_json(
+        << json_escape_string(
             generation.reproducibility
                 .config_hash)
         << "\",\"seed\":"
         << generation.reproducibility.seed
         << ",\"code_version\":\""
-        << escape_json(
+        << json_escape_string(
             generation.reproducibility
                 .code_version)
         << "\",\"benchmark_result\":\""
-        << escape_json(
+        << json_escape_string(
             generation.reproducibility
                 .benchmark_result)
         << "\",\"tuning_parameters\":";
@@ -1313,18 +1298,18 @@ std::string promotion_decision_to_json(
     out << "{\"format\":\""
         << kPromotionDecisionFormat
         << "\",\"decision_id\":\""
-        << escape_json(decision.decision_id)
+        << json_escape_string(decision.decision_id)
         << "\",\"promoted\":"
         << (decision.promoted ? "true" : "false")
         << ",\"profile_id\":\""
-        << escape_json(
+        << json_escape_string(
             decision.evaluation.profile_id)
         << "\",\"candidate_generation_id\":\""
-        << escape_json(
+        << json_escape_string(
             decision.evaluation
                 .candidate_generation_id)
         << "\",\"champion_generation_id\":\""
-        << escape_json(
+        << json_escape_string(
             decision.evaluation
                 .champion_generation_id)
         << "\",\"reasons\":";

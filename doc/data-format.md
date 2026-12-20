@@ -16,6 +16,17 @@ Core stateに含むのはboard / side-to-move / timeのみ。
 - search diagnostics
 - training labels
 
+## JSON 文字列の書き出し
+
+独自の JSON writer は、文字列の中身を `src/kadoka_othello/json_escape.hpp` の `json_escape_string` で書く。各 writer に escape を複製しない（#24）。
+
+- 引用符とバックスラッシュは `\"` と `\\` にする。
+- `\n`・`\r`・`\t`・`\b`・`\f` は短縮形にする。
+- 残りの U+0000〜U+001F は `\u00XX`（小文字の16進2桁）にする。生の制御文字は JSON として読めない。
+- 通常の文字と UTF-8 の多バイト文字は変換せず、そのまま出す。
+
+検証は `src/tests/json_escape_tests.cpp` が行う（全制御文字の往復を厳密な読み取りで確認する）。
+
 ## Game Record v1
 
 実対局履歴は2本のJSON Linesへ分離する。

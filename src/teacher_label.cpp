@@ -1,4 +1,5 @@
 #include "kadoka_othello/teacher_label.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -138,28 +139,6 @@ void write_optional_position(
     const std::optional<Position>& move) {
     if (move) write_position(out, *move);
     else out << "null";
-}
-
-/*
-{
-  "責務": { "escape_json_text": "文字列を JSON の文字列として安全な形へエスケープする" },
-  "引数": { "value": "エスケープする文字列" },
-  "戻り値": { "string": "前後の引用符を含まない、エスケープ済みの文字列" }
-}
-*/
-std::string escape_json_text(std::string_view value) {
-    std::string escaped;
-    for (char ch : value) {
-        switch (ch) {
-            case '"': escaped += "\\\""; break;
-            case '\\': escaped += "\\\\"; break;
-            case '\n': escaped += "\\n"; break;
-            case '\r': escaped += "\\r"; break;
-            case '\t': escaped += "\\t"; break;
-            default: escaped += ch; break;
-        }
-    }
-    return escaped;
 }
 
 /*
@@ -606,15 +585,15 @@ TeacherLabel upgrade_teacher_label(
 std::string teacher_label_to_json(const TeacherLabel& label) {
     std::ostringstream out;
     out << "{\"format\":\"" << kTeacherLabelFormat << "\""
-        << ",\"label_id\":\"" << escape_json_text(label.label_id) << "\""
+        << ",\"label_id\":\"" << json_escape_string(label.label_id) << "\""
         << ",\"label_version\":" << label.label_version
         << ",\"parent_label_id\":";
     if (label.parent_label_id) {
-        out << "\"" << escape_json_text(*label.parent_label_id) << "\"";
+        out << "\"" << json_escape_string(*label.parent_label_id) << "\"";
     } else {
         out << "null";
     }
-    out << ",\"game_id\":\"" << escape_json_text(label.game_id) << "\""
+    out << ",\"game_id\":\"" << json_escape_string(label.game_id) << "\""
         << ",\"ply\":" << label.ply
         << ",\"board_size\":" << label.board_size
         << ",\"family_id\":";
@@ -642,7 +621,7 @@ std::string teacher_label_to_json(const TeacherLabel& label) {
             << ",\"semantic\":\"" << to_string(label.best_value->semantic) << "\""
             << ",\"perspective\":\"" << to_string(label.best_value->perspective) << "\""
             << ",\"certainty\":\"" << to_string(label.best_value->certainty) << "\""
-            << ",\"scale_id\":\"" << escape_json_text(label.best_value->scale_id) << "\"}";
+            << ",\"scale_id\":\"" << json_escape_string(label.best_value->scale_id) << "\"}";
     } else {
         out << "null";
     }
@@ -679,7 +658,7 @@ std::string teacher_label_to_json(const TeacherLabel& label) {
         const auto& entry = label.history[i];
         if (i > 0) out << ',';
         out << "{\"label_version\":" << entry.label_version
-            << ",\"label_id\":\"" << escape_json_text(entry.label_id) << "\""
+            << ",\"label_id\":\"" << json_escape_string(entry.label_id) << "\""
             << ",\"teacher_quality\":\"" << teacher_quality_name(entry.quality) << "\""
             << ",\"exact\":" << (entry.exact ? "true" : "false")
             << ",\"selected_move\":";

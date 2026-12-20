@@ -1,4 +1,5 @@
 #include "kadoka_othello/relabel.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <algorithm>
 #include <array>
@@ -46,33 +47,6 @@ bool is_legal_position(
                legal_moves.begin(),
                legal_moves.end(),
                move) != legal_moves.end();
-}
-
-std::string escape_json(std::string_view value) {
-    std::string escaped;
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\': escaped += "\\\\"; break;
-            case '"': escaped += "\\\""; break;
-            case '\n': escaped += "\\n"; break;
-            case '\r': escaped += "\\r"; break;
-            case '\t': escaped += "\\t"; break;
-            default:
-                // 制御文字は JSON の文字列に生で書けないため \u00XX にする（読み戻しで拒否されないように）
-                if (static_cast<unsigned char>(ch) < 0x20) {
-                    constexpr char kHex[] = "0123456789abcdef";
-                    const auto code = static_cast<unsigned char>(ch);
-                    escaped += "\\u00";
-                    escaped += kHex[code >> 4U];
-                    escaped += kHex[code & 0x0FU];
-                } else {
-                    escaped += ch;
-                }
-                break;
-        }
-    }
-    return escaped;
 }
 
 const char* player_name(Player player) noexcept {
@@ -173,7 +147,7 @@ void write_optional_score(
     out << ",\"semantic\":\"" << to_string(score->semantic) << "\"";
     out << ",\"perspective\":\"" << to_string(score->perspective) << "\"";
     out << ",\"certainty\":\"" << to_string(score->certainty) << "\"";
-    out << ",\"scale_id\":\"" << escape_json(score->scale_id) << "\"}";
+    out << ",\"scale_id\":\"" << json_escape_string(score->scale_id) << "\"}";
 }
 
 void write_optional_u64(
@@ -3460,13 +3434,13 @@ std::string relabel_record_to_json(
     out << "{\"format\":\""
         << kRelabelRecordFormat << "\""
         << ",\"game_id\":\""
-        << escape_json(record.game_id) << "\""
+        << json_escape_string(record.game_id) << "\""
         << ",\"ply\":" << record.ply
         << ",\"board_size\":" << record.board_size
         << ",\"side_to_move\":\""
         << player_name(record.side_to_move) << "\""
         << ",\"source_dataset_id\":\""
-        << escape_json(record.source_dataset_id) << "\"";
+        << json_escape_string(record.source_dataset_id) << "\"";
 
     out << ",\"before\":{\"selected_move\":";
     write_position_or_null(
@@ -3475,7 +3449,7 @@ std::string relabel_record_to_json(
     out << ",\"value\":";
     write_optional_score(out, record.before.value);
     out << ",\"source\":\""
-        << escape_json(record.before.source) << "\"}";
+        << json_escape_string(record.before.source) << "\"}";
 
     out << ",\"confidence_before\":{"
         << "\"confidence\":"
@@ -3552,15 +3526,15 @@ std::string relabel_record_to_json(
         const auto& engine =
             record.engines[i];
         out << "{\"model_id\":\""
-            << escape_json(engine.model_id)
+            << json_escape_string(engine.model_id)
             << "\",\"model_version\":\""
-            << escape_json(engine.model_version)
+            << json_escape_string(engine.model_version)
             << "\",\"rating\":"
             << engine.rating
             << ",\"rating_deviation\":"
             << engine.rating_deviation
             << ",\"search_config\":\""
-            << escape_json(engine.search_config)
+            << json_escape_string(engine.search_config)
             << "\",\"seed\":"
             << engine.seed
             << ",\"selected_move\":";
@@ -3609,10 +3583,10 @@ std::string relabel_record_to_json(
              ++d) {
             if (d) out << ',';
             out << '\"'
-                << escape_json(
+                << json_escape_string(
                     engine.diagnostics[d].key)
                 << "\":\""
-                << escape_json(
+                << json_escape_string(
                     engine.diagnostics[d].value)
                 << '\"';
         }
@@ -3691,7 +3665,7 @@ std::string relabel_record_to_json(
                 ? "true"
                 : "false")
         << ",\"source\":\""
-        << escape_json(record.after.source)
+        << json_escape_string(record.after.source)
         << "\"}";
 
     out << ",\"provenance\":[";
@@ -3700,7 +3674,7 @@ std::string relabel_record_to_json(
          ++i) {
         if (i) out << ',';
         out << '\"'
-            << escape_json(
+            << json_escape_string(
                 record.provenance[i])
             << '\"';
     }

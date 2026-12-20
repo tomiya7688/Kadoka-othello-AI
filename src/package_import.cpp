@@ -1,4 +1,5 @@
 #include "kadoka_othello/package_import.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -6,15 +7,6 @@
 
 namespace kadoka::othello {
 namespace {
-
-std::string escape_json(const std::string& value) {
-    std::string result;
-    for (char ch : value) {
-        if (ch == '\\' || ch == '"') result.push_back('\\');
-        result.push_back(ch);
-    }
-    return result;
-}
 
 }  // namespace
 
@@ -55,9 +47,9 @@ std::string import_ai_package(const AIPackageImportRequest& request) {
     }
 
     output << "{\n";
-    output << "  \"id\": \"" << escape_json(request.id) << "\",\n";
-    output << "  \"name\": \"" << escape_json(request.name) << "\",\n";
-    output << "  \"version\": \"" << escape_json(request.version) << "\",\n";
+    output << "  \"id\": \"" << json_escape_string(request.id) << "\",\n";
+    output << "  \"name\": \"" << json_escape_string(request.name) << "\",\n";
+    output << "  \"version\": \"" << json_escape_string(request.version) << "\",\n";
     output << "  \"protocol_version\": 1,\n";
     output << "  \"board_sizes\": [";
     for (std::size_t i = 0; i < request.board_sizes.size(); ++i) {
@@ -66,7 +58,7 @@ std::string import_ai_package(const AIPackageImportRequest& request) {
     }
     output << "],\n";
     output << "  \"interface\": \"" << package_interface_name(request.interface_type) << "\",\n";
-    output << "  \"entry\": \"" << escape_json(entry_field) << "\",\n";
+    output << "  \"entry\": \"" << json_escape_string(entry_field) << "\",\n";
     output << "  \"capabilities\": [\"move\", \"inspection\"]\n";
     output << "}\n";
 

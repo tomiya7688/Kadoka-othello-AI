@@ -1,4 +1,5 @@
 #include "kadoka_othello/league_regression.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -10,41 +11,6 @@
 
 namespace kadoka::othello {
 namespace {
-
-/*
-{
-  "責務": { "escape_json_string": "JSON の文字列に入れるため、引用符と制御文字を退避する（#197）" },
-  "引数": { "value": "退避する文字列" },
-  "戻り値": { "string": "前後の引用符を含まない、退避済みの文字列" }
-}
-*/
-std::string escape_json_string(const std::string& value) {
-    std::string escaped;
-    escaped.reserve(value.size());
-    for (const char ch : value) {
-        switch (ch) {
-        case '\\':
-            escaped += "\\\\";
-            break;
-        case '"':
-            escaped += "\\\"";
-            break;
-        case '\n':
-            escaped += "\\n";
-            break;
-        case '\r':
-            escaped += "\\r";
-            break;
-        case '\t':
-            escaped += "\\t";
-            break;
-        default:
-            escaped += ch;
-            break;
-        }
-    }
-    return escaped;
-}
 
 /*
 {
@@ -163,15 +129,15 @@ LeagueRegressionReport build_league_regression_report(const LeagueRegistry& regi
 void write_league_regression_json(const LeagueRegressionReport& report, std::ostream& output) {
     std::ostringstream out;
     out << "{\"format\":\"" << kLeagueRegressionFormat << "\"" << ",\"board_size\":" << report.board_size
-        << ",\"rating_pool\":\"" << escape_json_string(report.rating_pool) << "\"" << ",\"rows\":[";
+        << ",\"rating_pool\":\"" << json_escape_string(report.rating_pool) << "\"" << ",\"rows\":[";
     out << std::fixed << std::setprecision(6);
     for (std::size_t i = 0; i < report.rows.size(); ++i) {
         const LeagueRegressionRow& row = report.rows[i];
         if (i != 0)
             out << ",";
-        out << "{\"champion_participant_id\":\"" << escape_json_string(row.champion_participant_id) << "\""
-            << ",\"opponent_participant_id\":\"" << escape_json_string(row.opponent_participant_id) << "\""
-            << ",\"opponent_checkpoint_id\":\"" << escape_json_string(row.opponent_checkpoint_id) << "\""
+        out << "{\"champion_participant_id\":\"" << json_escape_string(row.champion_participant_id) << "\""
+            << ",\"opponent_participant_id\":\"" << json_escape_string(row.opponent_participant_id) << "\""
+            << ",\"opponent_checkpoint_id\":\"" << json_escape_string(row.opponent_checkpoint_id) << "\""
             << ",\"games\":" << row.games << ",\"wins\":" << row.wins << ",\"losses\":" << row.losses
             << ",\"draws\":" << row.draws << ",\"score\":" << row.score
             << ",\"champion_failures\":" << row.champion_failures << ",\"opponent_failures\":" << row.opponent_failures

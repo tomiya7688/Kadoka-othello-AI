@@ -1,5 +1,6 @@
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/board_size.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <array>
 #include <chrono>
@@ -40,22 +41,6 @@ Winner parse_winner(std::string_view value) {
     if (value == "white") return Winner::White;
     if (value == "draw") return Winner::Draw;
     throw std::invalid_argument("record winner must be black, white or draw");
-}
-
-std::string escape_json(std::string_view value) {
-    std::string escaped;
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\': escaped += "\\\\"; break;
-            case '"': escaped += "\\\""; break;
-            case '\n': escaped += "\\n"; break;
-            case '\r': escaped += "\\r"; break;
-            case '\t': escaped += "\\t"; break;
-            default: escaped += ch; break;
-        }
-    }
-    return escaped;
 }
 
 std::size_t find_value_start(std::string_view json, std::string_view key) {
@@ -435,7 +420,7 @@ std::string board_state_record_json_body(const BoardStateRecord& record, bool wi
     std::ostringstream out;
     out << "{\"schema\":\"" << kBoardStateRecordSchema << "\""
         << ",\"version\":" << (with_rules ? kBoardStateRecordVersionV2 : static_cast<std::uint64_t>(kGameRecordVersion))
-        << ",\"game_id\":\"" << escape_json(record.game_id) << "\""
+        << ",\"game_id\":\"" << json_escape_string(record.game_id) << "\""
         << ",\"ply\":" << record.ply
         << ",\"board_size\":" << state.board_size
         << ",\"cells\":[";
@@ -491,10 +476,10 @@ std::string game_aux_record_to_json(const GameAuxRecord& record) {
     std::ostringstream out;
     out << "{\"schema\":\"" << kGameAuxRecordSchema << "\""
         << ",\"version\":" << kGameRecordVersion
-        << ",\"game_id\":\"" << escape_json(record.game_id) << "\""
+        << ",\"game_id\":\"" << json_escape_string(record.game_id) << "\""
         << ",\"ply\":" << record.ply
         << ",\"event_index\":" << record.event_index
-        << ",\"event_type\":\"" << escape_json(record.event_type) << "\""
+        << ",\"event_type\":\"" << json_escape_string(record.event_type) << "\""
         << ",\"actor\":";
     if (record.actor) out << "\"" << player_name(*record.actor) << "\"";
     else out << "null";
@@ -516,16 +501,16 @@ std::string game_aux_record_to_json(const GameAuxRecord& record) {
     if (!record.result) {
         out << "null";
     } else {
-        out << "{\"status\":\"" << escape_json(record.result->status) << "\""
+        out << "{\"status\":\"" << json_escape_string(record.result->status) << "\""
             << ",\"reason\":";
         if (record.result->reason) {
-            out << "\"" << escape_json(*record.result->reason) << "\"";
+            out << "\"" << json_escape_string(*record.result->reason) << "\"";
         } else {
             out << "null";
         }
         out << ",\"detail\":";
         if (record.result->detail) {
-            out << "\"" << escape_json(*record.result->detail) << "\"";
+            out << "\"" << json_escape_string(*record.result->detail) << "\"";
         } else {
             out << "null";
         }

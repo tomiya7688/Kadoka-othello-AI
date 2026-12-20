@@ -1,4 +1,5 @@
 #include "kadoka_othello/confidence.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -39,22 +40,6 @@ void add_if_present(
     if (!std::isfinite(value)) return;
     total += clamp01(value);
     ++count;
-}
-
-std::string escape_json(std::string_view value) {
-    std::string escaped;
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\': escaped += "\\\\"; break;
-            case '"': escaped += "\\\""; break;
-            case '\n': escaped += "\\n"; break;
-            case '\r': escaped += "\\r"; break;
-            case '\t': escaped += "\\t"; break;
-            default: escaped += ch; break;
-        }
-    }
-    return escaped;
 }
 
 std::size_t find_value_start(
@@ -770,7 +755,7 @@ std::string confidence_sample_to_json(
     std::ostringstream out;
     out.precision(17);
     out << "{\"format\":\"" << kConfidenceSampleFormat << "\""
-        << ",\"game_id\":\"" << escape_json(sample.game_id) << "\""
+        << ",\"game_id\":\"" << json_escape_string(sample.game_id) << "\""
         << ",\"ply\":" << sample.ply
         << ",\"board_size\":" << sample.board_size
         << ",\"factors\":{";
@@ -778,7 +763,7 @@ std::string confidence_sample_to_json(
     const auto& entries = sample.factors.entries();
     for (std::size_t i = 0; i < entries.size(); ++i) {
         if (i) out << ',';
-        out << "\"" << escape_json(entries[i].first)
+        out << "\"" << json_escape_string(entries[i].first)
             << "\":" << entries[i].second;
     }
     out << "}}";
@@ -1818,10 +1803,10 @@ std::string reanalysis_plan_to_json(const ReanalysisPlan& plan) {
         const ReanalysisPlanItem& item = plan.items[i];
         if (i) out << ',';
         out << "{\"input_index\":" << item.input_index
-            << ",\"game_id\":\"" << escape_json(item.game_id) << "\""
+            << ",\"game_id\":\"" << json_escape_string(item.game_id) << "\""
             << ",\"ply\":" << item.ply
-            << ",\"source_id\":\"" << escape_json(item.source_id) << "\""
-            << ",\"slice_id\":\"" << escape_json(item.slice_id) << "\""
+            << ",\"source_id\":\"" << json_escape_string(item.source_id) << "\""
+            << ",\"slice_id\":\"" << json_escape_string(item.slice_id) << "\""
             << ",\"stage\":\"" << reanalysis_stage_name(item.stage) << "\""
             << ",\"reasons\":[";
         for (std::size_t r = 0; r < item.reasons.size(); ++r) {
@@ -1837,7 +1822,7 @@ std::string reanalysis_plan_to_json(const ReanalysisPlan& plan) {
             << ",\"exact_endgame_candidate\":"
             << (item.estimate.exact_endgame_candidate ? "true" : "false")
             << ",\"compute_cost\":" << format_double(item.compute_cost)
-            << ",\"calculator_id\":\"" << escape_json(item.calculator_id)
+            << ",\"calculator_id\":\"" << json_escape_string(item.calculator_id)
             << "\"}";
     }
     out << "],\"used_compute_cost\":"

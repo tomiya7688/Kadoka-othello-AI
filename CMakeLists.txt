@@ -54,6 +54,7 @@ add_library(kadoka_othello_runtime
     src/artifact_generation.cpp
     src/core_state.cpp
     src/game_record.cpp
+    src/kadoka_othello/json_escape.cpp
     src/ai.cpp
     src/playout.cpp
     src/pure_monte_carlo.cpp
@@ -557,6 +558,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_capability_tests
         COMMAND kadoka_capability_tests
+    )
+
+    add_executable(kadoka_json_escape_tests
+        src/tests/json_escape_tests.cpp
+    )
+
+    target_link_libraries(kadoka_json_escape_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_json_escape_tests
+        COMMAND kadoka_json_escape_tests
     )
 
     add_executable(kadoka_artifact_generation_tests
