@@ -1,4 +1,7 @@
+#include <algorithm>
 #include <cmath>
+#include <map>
+#include <random>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -1231,6 +1234,269 @@ void test_reanalysis_rejects_invalid_inputs() {
 
 }  // namespace
 
+/*
+{
+  "責務": { "LegacyPick": "旧方式の参照実装が選んだ1件（入力の番号と段階）" },
+  "フィールド": {
+    "input_index": "入力の番号",
+    "stage": "選ばれた段階（監査・source飢餓防止・priority）"
+  },
+  "副作用": "なし"
+}
+*/
+struct LegacyPick {
+    std::size_t input_index{};
+    ReanalysisStage stage{};
+};
+
+/*
+{
+  "責務": { "legacy_priority_walk": "旧方式（順位順に乱数を引く監査）の選択手順を、全件の順位から再現する参照実装" },
+  "処理": [
+    "並べ替え値の降順、同点は source・game・ply・入力順で全件を並べる",
+    "高confidenceの候補ごとに乱数を1回引いて監査し、監査上限まで選ぶ",
+    "source飢餓防止、priority の順に、件数・計算量・quotaに収まる候補を選ぶ"
+  ],
+  "引数": {
+    "inputs": "再評価候補",
+    "ranking_items": "全件を計画器へ渡して得た、並べ替え値と推定を持つ計画の項目",
+    "parameters": "盤面size別parameter",
+    "policy": "監査率の上下限と監査の上限の割合",
+    "budget": "件数・計算量・quotaの上限",
+    "seed": "監査の抽選の seed"
+  },
+  "戻り値": { "std::vector<LegacyPick>": "選ばれた候補の順序付き一覧" },
+  "副作用": "なし"
+}
+*/
+std::vector<LegacyPick> legacy_priority_walk(
+    const std::vector<ReanalysisInput>& inputs,
+    const std::vector<ReanalysisPlanItem>& ranking_items,
+    const std::vector<ConfidenceBoardParameters>& parameters,
+    const ReanalysisPolicy& policy,
+    const ReanalysisBudget& budget,
+    std::uint64_t seed) {
+    // 旧方式の並べ替え: 並べ替え値の降順、同点は source・game・ply・入力順
+    std::vector<ReanalysisPlanItem> ranked = ranking_items;
+    std::stable_sort(
+        ranked.begin(),
+        ranked.end(),
+        [&inputs](const ReanalysisPlanItem& lhs,
+                  const ReanalysisPlanItem& rhs) {
+            if (lhs.ranking_score != rhs.ranking_score) {
+                return lhs.ranking_score > rhs.ranking_score;
+            }
+            const ReanalysisInput& a = inputs[lhs.input_index];
+            const ReanalysisInput& b = inputs[rhs.input_index];
+            if (a.source_id != b.source_id) return a.source_id < b.source_id;
+            if (a.sample.game_id != b.sample.game_id) {
+                return a.sample.game_id < b.sample.game_id;
+            }
+            if (a.sample.ply != b.sample.ply) return a.sample.ply < b.sample.ply;
+            return lhs.input_index < rhs.input_index;
+        });
+
+    std::vector<LegacyPick> picks;
+    std::vector<bool> used(ranked.size(), false);
+    std::map<std::string, std::size_t> per_source;
+    std::map<std::string, std::size_t> per_slice;
+    double used_cost = 0.0;
+
+    const auto fits = [&](const ReanalysisPlanItem& item) {
+        if (picks.size() >= budget.max_samples) return false;
+        if (used_cost + item.compute_cost > budget.max_compute_cost) {
+            return false;
+        }
+        if (budget.quota.max_per_source != 0 &&
+            per_source[item.source_id] >= budget.quota.max_per_source) {
+            return false;
+        }
+        if (budget.quota.max_per_slice != 0 &&
+            per_slice[item.slice_id] >= budget.quota.max_per_slice) {
+            return false;
+        }
+        return true;
+    };
+    const auto take = [&](std::size_t position, ReanalysisStage stage) {
+        const ReanalysisPlanItem& item = ranked[position];
+        used[position] = true;
+        used_cost += item.compute_cost;
+        ++per_source[item.source_id];
+        ++per_slice[item.slice_id];
+        picks.push_back(LegacyPick{item.input_index, stage});
+    };
+
+    // 1. 高confidenceの監査。順位順に1件ずつ乱数を引く（旧方式の手順）
+    const std::size_t audit_cap = static_cast<std::size_t>(std::ceil(
+        policy.audit_max_budget_share *
+        static_cast<double>(budget.max_samples)));
+    std::size_t audit_count = 0;
+    std::mt19937_64 rng(seed == 0 ? 1 : seed);
+    for (std::size_t position = 0;
+         position < ranked.size() &&
+             audit_count < audit_cap &&
+             picks.size() < budget.max_samples;
+         ++position) {
+        const ReanalysisPlanItem& item = ranked[position];
+        const ConfidenceBoardParameters& board =
+            find_confidence_board_parameters(
+                parameters,
+                inputs[item.input_index].sample.board_size);
+        if (item.estimate.confidence < board.high_confidence_threshold) {
+            continue;
+        }
+        const double rate = std::clamp(
+            std::clamp(board.high_confidence_audit_rate, 0.0, 1.0),
+            policy.audit_rate_floor,
+            policy.audit_rate_ceiling);
+        const double draw = std::generate_canonical<double, 53>(rng);
+        if (!(draw < rate)) continue;
+        if (!fits(item)) continue;
+        take(position, ReanalysisStage::kRandomAudit);
+        ++audit_count;
+    }
+
+    // 2. source飢餓防止
+    std::map<std::string, bool> source_served;
+    for (std::size_t position = 0;
+         position < ranked.size() && picks.size() < budget.max_samples;
+         ++position) {
+        if (used[position]) continue;
+        const std::string source = ranked[position].source_id;
+        if (source_served[source]) continue;
+        if (!fits(ranked[position])) continue;
+        take(position, ReanalysisStage::kSourceFloor);
+        source_served[source] = true;
+    }
+
+    // 3. 残りの枠を順位順に埋める
+    for (std::size_t position = 0;
+         position < ranked.size() && picks.size() < budget.max_samples;
+         ++position) {
+        if (used[position]) continue;
+        if (!fits(ranked[position])) continue;
+        take(position, ReanalysisStage::kPriority);
+    }
+    return picks;
+}
+
+// 旧方式の選択と現行の計画が、件数・順序・段階まで一致することを確かめる
+/*
+{
+  "責務": { "test_reanalysis_matches_legacy_priority_walk": "旧方式の選択と現行の計画が、件数・順序・段階まで一致することを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_reanalysis_matches_legacy_priority_walk() {
+    BaselineConfidenceCalculator calculator;
+    std::vector<ReanalysisInput> inputs;
+    for (int i = 0; i < 120; ++i) {
+        ConfidenceSample sample = i % 3 == 0
+            ? make_low_confidence_sample()
+            : make_high_confidence_sample();
+        sample.factors.set(
+            confidence_factor::kTopCandidateGap,
+            static_cast<double>(i % 4));
+        inputs.push_back(make_reanalysis_input(
+            "s" + std::to_string(i % 3), "g" + std::to_string(i), 30,
+            sample, 1.0));
+    }
+
+    struct Case {
+        double rate;
+        double share;
+        std::size_t max_samples;
+        std::uint64_t seed;
+        std::size_t per_source;
+    };
+    const std::vector<Case> cases{
+        {0.3, 0.5, 7, 11, 0},
+        {0.05, 1.0, 10, 42, 0},
+        {0.6, 0.25, 20, 5, 4},
+        {0.2, 0.5, 120, 3, 0},
+        {1.0, 0.5, 15, 0, 0},
+    };
+    std::size_t audited_total = 0;
+    for (const Case& test_case : cases) {
+        const auto parameters = full_audit_parameters(test_case.rate);
+        ReanalysisPolicy policy;
+        policy.audit_max_budget_share = test_case.share;
+        ReanalysisBudget budget;
+        budget.max_samples = test_case.max_samples;
+        budget.max_compute_cost = 1.0e9;
+        budget.quota.max_per_source = test_case.per_source;
+
+        // 全件を計画に入れ、各候補の並べ替え値と推定を得る
+        ReanalysisBudget all = budget;
+        all.max_samples = inputs.size();
+        all.quota = ReanalysisQuota{};
+        const auto ranking = plan_reanalysis_queue(
+            inputs, calculator, parameters, policy, all, test_case.seed);
+        KADOKA_REQUIRE(ranking.items.size() == inputs.size());
+
+        const auto expected = legacy_priority_walk(
+            inputs, ranking.items, parameters, policy, budget,
+            test_case.seed);
+        const auto actual = plan_reanalysis_queue(
+            inputs, calculator, parameters, policy, budget, test_case.seed);
+        KADOKA_REQUIRE(actual.items.size() == expected.size());
+        for (std::size_t k = 0; k < expected.size(); ++k) {
+            KADOKA_REQUIRE(
+                actual.items[k].input_index == expected[k].input_index);
+            KADOKA_REQUIRE(actual.items[k].stage == expected[k].stage);
+        }
+        audited_total += count_stage(actual, ReanalysisStage::kRandomAudit);
+    }
+    // 監査の抽選が実際に当たる場合も検査している
+    KADOKA_REQUIRE(audited_total > 0);
+}
+
+// 接頭辞を小さく始め、完了するまで倍にして読み直した計画が、全件の計画と一致することを確かめる
+/*
+{
+  "責務": { "test_reanalysis_prefix_retry_matches_full_plan": "接頭辞を倍にして完結させた計画が、全件の計画と一致することを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_reanalysis_prefix_retry_matches_full_plan() {
+    const auto parameters = full_audit_parameters(0.3);
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+    policy.audit_max_budget_share = 0.5;
+    ReanalysisBudget budget;
+    budget.max_samples = 7;
+
+    std::vector<ReanalysisInput> inputs;
+    for (int i = 0; i < 300; ++i) {
+        const ConfidenceSample sample =
+            i % 3 == 0 ? make_low_confidence_sample()
+                       : make_high_confidence_sample();
+        inputs.push_back(make_reanalysis_input(
+            i % 4 == 0 ? "a" : (i % 4 == 1 ? "b" : "c"),
+            "g" + std::to_string(i), 30, sample, 1.0));
+    }
+    const auto full = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, budget, 11);
+    const std::string expected_json = reanalysis_plan_to_json(full);
+
+    bool first_attempt_incomplete = false;
+    for (std::size_t prefix = 1;; prefix *= 2) {
+        ReanalysisStreamPlanner planner(
+            calculator, parameters, policy, budget, 11, prefix);
+        for (const ReanalysisInput& input : inputs) planner.add(input);
+        bool complete = false;
+        const ReanalysisPlan plan = planner.finish(&complete);
+        if (prefix == 1) first_attempt_incomplete = !complete;
+        if (complete) {
+            KADOKA_REQUIRE(reanalysis_plan_to_json(plan) == expected_json);
+            break;
+        }
+        // 全件より大きい接頭辞は、必ず完了する
+        KADOKA_REQUIRE(prefix < inputs.size());
+    }
+    KADOKA_REQUIRE(first_attempt_incomplete);
+}
+
 // 逐次の計画器は、入力の並びを変えても同じ選択の集合になり、件数上限を守ることを確かめる（#209）
 void test_reanalysis_stream_planner_is_order_independent() {
     const auto parameters = full_audit_parameters(0.3);
@@ -1265,8 +1531,9 @@ void test_reanalysis_stream_planner_is_order_independent() {
     }
 
     // 逐次に add しても、一括の関数と同じ計画になる
+    // （全件を覆う接頭辞にすると、既定の接頭辞の読み直し判定に依らず一括と同じになる）
     ReanalysisStreamPlanner planner(
-        calculator, parameters, policy, budget, 11);
+        calculator, parameters, policy, budget, 11, inputs.size());
     for (const ReanalysisInput& input : inputs) {
         planner.add(input);
     }
@@ -1383,6 +1650,8 @@ int main() {
     test_reanalysis_audit_respects_source_quota();
     test_reanalysis_rejects_invalid_inputs();
     test_reanalysis_stream_planner_is_order_independent();
+    test_reanalysis_matches_legacy_priority_walk();
+    test_reanalysis_prefix_retry_matches_full_plan();
     test_confidence_board_parameters_reject_invalid_values();
     return 0;
 }

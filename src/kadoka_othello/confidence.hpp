@@ -358,17 +358,19 @@ struct ReanalysisPlan {
 
 /*
 {
-  "責務": { "ReanalysisStreamPlanner": "再評価候補を1件ずつ受け取り、保持量を予算と source 数で抑えたまま再評価計画を作る（#209 bounded memory）" },
+  "責務": { "ReanalysisStreamPlanner": "再評価候補を1件ずつ受け取り、順位の上位だけを上限付きで残して、旧方式と同じ再評価計画を作る（#209 bounded memory・#50 parity）" },
   "処理": [
-    "add で候補の推定・理由・並べ替え値を求め、順位の上位・監査の抽選・source ごとの上位だけを上限付きで残す",
-    "finish で残した候補を並べ替え、監査→source飢餓防止→priority の順に予算内で選ぶ"
+    "add で候補の推定・理由・並べ替え値・監査の対象かを求め、順位の上位 prefix_limit 件だけを残す",
+    "finish で残した候補を順位順に並べ、旧方式の監査（順位順に乱数を引く）→source飢餓防止→priority の順に予算内で選ぶ",
+    "残した接頭辞の外まで選択が及んだ時は walk_complete を false にし、呼び出し側に接頭辞を広げて読み直させる"
   ],
   "引数": {
     "calculator": "推定に使う calculator（計画器より長く生きること。計画器は参照を持つ）",
     "parameters": "盤面size別parameter（計画器がコピーを持つ）",
     "policy": "理由の閾値と加点",
     "budget": "件数・計算量・quotaの上限",
-    "seed": "監査の抽選の seed（0は1として扱う）"
+    "seed": "監査の抽選の seed（0は1として扱う）",
+    "prefix_limit": "残す順位の上位の件数。0 の時は 2 × max_samples + 監査上限。全件で選ぶには入力件数以上を渡す"
   },
   "戻り値": { "finish": "選ばれた候補の順序付き計画（plan_reanalysis_queue と同じ形式）" },
   "副作用": { "なし": "入力と設定を読むだけで、外部状態を変えない" },
@@ -376,10 +378,10 @@ struct ReanalysisPlan {
     "std::invalid_argument": "コンストラクタで policy の値・max_compute_cost が不正な時。add で source_id が空、または compute_cost が有限かつ正でない時"
   },
   "補足": [
-    "保持量は max_samples・監査上限・source 数で決まり、入力の件数に比例しない",
-    "監査の抽選は候補の (source, game, ply) と seed から決まるため、入力の並び順に依らない",
-    "件数上限だけの時は、順位の上位と source ごとの上位が選択に必要な範囲を覆うため、入力を全件持つ場合と同じ計画になる",
-    "quota や計算量の制限で飛ばされた候補の代わりに、保持の外にある候補は選ばれない（上限付きの近似）"
+    "保持量は prefix_limit で決まり、入力の件数に比例しない",
+    "旧方式の監査は順位の全体に依って乱数の並びが決まるため、接頭辞が足りないと選択が全件の結果と食い違う。その時 walk_complete は false を返す",
+    "接頭辞が全件を覆う時、または選択が接頭辞の中で完結した時は、全件で選んだ結果と一致する",
+    "同じ入力・設定・seed からは入力の並び順に依らず同じ計画になる"
   ]
 }
 */
@@ -389,7 +391,7 @@ public:
     {
       "責務": { "ReanalysisStreamPlanner": "計画器を作る" },
       "処理": [
-        "policy と budget の値を検査し、監査の上限と保持の上限を決める",
+        "policy と budget の値を検査し、監査の上限と保持する順位の上位の件数を決める",
         "盤面size別parameterをコピーし、calculator の識別子を控える"
       ],
       "引数": {
@@ -397,7 +399,8 @@ public:
         "parameters": "盤面size別parameter",
         "policy": "理由の閾値と加点",
         "budget": "件数・計算量・quotaの上限",
-        "seed": "監査の抽選の seed"
+        "seed": "監査の抽選の seed",
+        "prefix_limit": "残す順位の上位の件数。0 は既定値（2 × max_samples + 監査上限）"
       },
       "副作用": "なし",
       "エラー": "policy の値・max_compute_cost が不正な時は std::invalid_argument"
@@ -408,15 +411,16 @@ public:
         const std::vector<ConfidenceBoardParameters>& parameters,
         const ReanalysisPolicy& policy,
         const ReanalysisBudget& budget,
-        std::uint64_t seed);
+        std::uint64_t seed,
+        std::size_t prefix_limit = 0);
 
     /*
     {
-      "責務": { "add": "再評価候補を1件受け取り、保持の上限の中で残すかを決める" },
+      "責務": { "add": "再評価候補を1件受け取り、順位の上位の上限の中で残すかを決める" },
       "処理": [
         "source_id と compute_cost を検査する",
-        "候補の推定・理由・並べ替え値を求める（入力の番号は受け取った順）",
-        "高confidenceなら監査の抽選を (source, game, ply, seed) から決め、順位の上位・監査・source ごとの上位の heap に入れる"
+        "候補の推定・理由・並べ替え値を求め、高confidenceかと実効監査率を控える（入力の番号は受け取った順）",
+        "順位の上位 prefix_limit 件の heap に入れる"
       ],
       "引数": { "input": "再評価候補" },
       "副作用": "内部の保持集合を更新する",
@@ -427,20 +431,33 @@ public:
 
     /*
     {
-      "責務": { "finish": "保持した候補から、予算内の再評価計画を作る" },
-      "処理": [
-        "保持した候補を重複なく集め、並べ替え値の降順（同点は source・game・ply・入力順）に並べる",
-        "監査（抽選された候補のうち上位）→source飢餓防止→priority の順に、件数・計算量・quotaに収まる候補を選ぶ"
-      ],
-      "戻り値": { "ReanalysisPlan": "選ばれた候補の順序付き計画" },
-      "副作用": "なし（何度呼んでも同じ結果）",
-      "補足": ["入力を1件も add していない時、または max_samples が 0 の時は空の計画を返す"]
+      "責務": { "prefix_limit": "残す順位の上位の件数（既定値を解決した後の値）を返す" },
+      "戻り値": { "std::size_t": "順位の上位の保持件数" },
+      "副作用": "なし"
     }
     */
-    [[nodiscard]] ReanalysisPlan finish() const;
+    [[nodiscard]] std::size_t prefix_limit() const;
+
+    /*
+    {
+      "責務": { "finish": "保持した順位の上位から、旧方式と同じ予算内の再評価計画を作る" },
+      "処理": [
+        "保持した候補を並べ替え順に並べる",
+        "旧方式の監査（順位順に高confidenceの候補ごとに乱数を1回引く）→source飢餓防止→priority の順に、件数・計算量・quotaに収まる候補を選ぶ",
+        "選択が保持の末尾まで及んだかを walk_complete に書く"
+      ],
+      "引数": {
+        "walk_complete": "選択が保持の外へ及ばず、全件で選んだ結果と一致する時 true を書く（nullptr 可）"
+      },
+      "戻り値": { "ReanalysisPlan": "選ばれた候補の順序付き計画" },
+      "副作用": "なし（何度呼んでも同じ結果）",
+      "補足": ["入力を1件も add していない時、または max_samples が 0 の時は空の計画を返し、walk_complete は true"]
+    }
+    */
+    [[nodiscard]] ReanalysisPlan finish(bool* walk_complete = nullptr) const;
 
 private:
-    // 保持する候補。入力の情報と推定・理由・並べ替え値を持つ
+    // 保持する候補。入力の情報と推定・理由・並べ替え値、監査の対象かを持つ
     struct Entry {
         std::size_t index{};
         ReanalysisInput input;
@@ -448,7 +465,8 @@ private:
         std::vector<ReanalysisReason> reasons;
         double ranking_score{};
         std::string slice_id;
-        bool drawn{false};
+        bool high_confidence{false};
+        double audit_rate{0.0};
     };
 
     const IConfidenceCalculator& calculator_;
@@ -458,11 +476,12 @@ private:
     std::uint64_t seed_;
     std::string calculator_id_;
     std::size_t audit_cap_{0};
-    std::size_t top_limit_{0};
+    std::size_t prefix_limit_{0};
     std::size_t next_index_{0};
     std::vector<Entry> top_;
-    std::vector<Entry> audit_;
-    std::map<std::string, std::vector<Entry>> per_source_;
+    // 全件の内訳（接頭辞の外に候補が残るかの判定に使う。件数は source 数と高confidenceの有無で決まる）
+    std::map<std::string, std::size_t> source_total_;
+    std::size_t high_confidence_total_{0};
 };
 
 /*

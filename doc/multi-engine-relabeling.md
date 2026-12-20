@@ -473,14 +473,14 @@ format = kadoka.relabel_record.v2
 
 ### bounded memory（#209）
 
-CLI のメモリは局面数に比例しない。入力は1件ずつ読み、選ばれた局面の数と再評価計画器の保持量で決まる。
+CLI のメモリは、通常の設定では局面数に比例しない。入力は1件ずつ読み、選ばれた局面の数と再評価計画器の保持量（順位の上位の接頭辞）で決まる。例外は既知の制限として後述する（quota・計算量の制限で読み直しが入力全件に及ぶ場合）。
 
 - 入力の契約: BoardState と confidence は **同じ順・同じ数** で並ぶこと（1件ずつ対応させる）。同じ位置の `(game_id, ply)` が違えば、行番号つきで失敗する（従来の「対応する行だけ使う」は行わない）。同じ対局の ply は増えること。同じ対局で同じ ply が続いた行は重複として除外し、`suppressed_inputs` に数える。離れた位置に戻る同じ対局は検出できないため、選ばれた局面の中で同じ `(game_id, ply)` が2件あれば失敗する。
-- 読み方（CLI の `main`）: (1) 件数を数え、同時に各行を `check_relabel_input` で検査する。(2) 件数に合わせた上限で `ReanalysisStreamPlanner` へ1件ずつ `add` して `finish` する。(3) GameAux を1回読み、選ばれた局面の元の着手だけを集める。(4) BoardState と confidence をもう一度読み、選ばれた局面を集める。(5) `relabel_selected_positions` へ選ばれた局面だけを渡す。
-- 選択（`ReanalysisStreamPlanner`）: 候補の全件をソートせず、保持するのは次の3つだけ。順位の上位（`2 × max_samples + 監査上限` 件）、高confidenceで監査の抽選に当たった候補の上位（監査上限 件）、source ごとの上位（監査上限+1 件）。`finish` で、この集合を並べ替え、監査→source飢餓防止→priority の順に選ぶ。保持量は `max_samples`・監査上限・source 数で決まる。
-- 監査の抽選: 旧方式は ranking 順に乱数を引いたため、全件をソートしないと決められなかった。新方式は候補の `(source_id, game_id, ply)` と seed から [0,1) の値を決め、その値が盤面parameterの監査率（上下限で挟んだ値）より小さければ当たりとする。入力の並びに依らず、同じ入力と seed なら同じ計画になる。
-- 近似: quota（source・slice の上限）や計算量の上限で飛ばされる候補の代わりに、保持の外にある候補は選ばれない。quota と計算量が無い既定の設定では、全件を持つ計画と同じ選択になる。
-- 既存の checkpoint: run_id の指紋の作り方は従来どおり（選ばれた局面の番号・game_id・ply・family・source）。ただし監査の抽選が変わったため、同じ入力でも選択と run_id は旧方式と異なる。旧方式で作った checkpoint は run_id が一致せず、別の run の checkpoint として中止される（上書きしない）。新しい run は新しい checkpoint で始めること。
+- 読み方（CLI の `main`）: (1) 件数を数え、同時に各行を `check_relabel_input` で検査する。(2) 件数に合わせた上限で `ReanalysisStreamPlanner` へ1件ずつ `add` して `finish` する。`finish` が選択は保持の外へ及んだと返した時は、保持の件数を2倍にして (2) から読み直す（完結するまで）。(3) GameAux を1回読み、選ばれた局面の元の着手だけを集める。(4) BoardState と confidence をもう一度読み、選ばれた局面を集める。(5) `relabel_selected_positions` へ選ばれた局面だけを渡す。
+- 選択（`ReanalysisStreamPlanner`）: 候補の全件をソートせず、保持するのは順位の上位 `prefix` 件（既定は `2 × max_samples + 監査上限`）だけ。`finish` で、この集合を並べ替え、旧方式の監査→source飢餓防止→priority の順に選ぶ。保持量は `prefix` の件数で決まり、入力の件数に比例しない。
+- 監査の抽選（#50 で旧方式へ戻した）: 順位の順に候補を見て、高confidenceの候補ごとに `std::mt19937_64`（seed）から乱数を1回引き（`std::generate_canonical<double, 53>`。規格で定まる式なので処理系に依らない）、盤面parameterの監査率（上下限で挟んだ値）より小さければ当たりとする。監査は監査上限まで。選択は全件を並べた旧方式と一致する（`confidence_tests` の `test_reanalysis_matches_legacy_priority_walk` が参照実装と比べる）。
+- 読み直しの理由: 旧方式の抽選は順位の全体に依って乱数の並びが決まるため、保持した順位の上位（接頭辞）の外まで選択が及ぶと、接頭辞だけでは結果を確定できない。このため `finish` は `walk_complete` を返し、完結しなければ CLI が接頭辞を倍にして読み直す。接頭辞が入力件数以上なら必ず完結する。読み直しは入力を読む回数を増やすが、メモリは接頭辞の件数に比例する。 近似はなく、quota や計算量の制限がある時も旧方式と同じ選択になる。ただし既知の制限として、quota・計算量の制限で保持の外まで選択が及ぶ場合（例: source 数 × quota が件数上限に届かない）は、読み直しが入力全件に及び、メモリは局面数に比例する。この制限の解消は残件とする（Issue #50 に記録）。 完結の判定: 接頭辞の外に高confidenceの候補が無ければ抽選は確定し、接頭辞の外に未取得の source が無ければ飢餓防止は確定する（件数は source 数と高confidenceの有無だけで決まり、候補の本体は持たない）。
+- 既存の checkpoint: run_id の指紋の作り方は従来どおり（選ばれた局面の番号・game_id・ply・family・source）。選択が旧方式と一致するため、旧方式で作った checkpoint の run_id と一致しうる。ハッシュ方式の期間（#209 から #50 の修正まで）に作った checkpoint は、選択が異なるため run_id が一致せず、別の run の checkpoint として中止される（上書きしない）。
 
 計測（合成入力・選択 10 件・engine 1件・`kadoka_relabel_tool` の子プロセスの最大常駐メモリ）:
 
