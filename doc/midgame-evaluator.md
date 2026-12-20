@@ -5,8 +5,8 @@
 ## 要約
 
 - 目的: 有段者型AIの中盤（MIDGAME）の主評価器を定める。中心は解放度（openness）で、解放度を第一判断、mobility・潜在 mobility・frontier・位置の安全性を補助判断にする（Issue #328）。
-- 状態: 候補手ごとの raw feature、weight 付きの寄与、mid_score、診断項目を純粋関数として実装済み。深い探索は使わない（相手の応手は 1 手分だけ見る）。IAIEngine への接続と、#394 の stable primitive・#403 の最適化版は本リポジトリに無いため未接続。
-- 最終確認日: 2026-12-05
+- 状態: 候補手ごとの raw feature、weight 付きの寄与、mid_score、診断項目を純粋関数として実装済み。前線（frontier）の前後差・正規化、新規露出（exposure）、大量返し × 露出の交互作用（flip cost）を追加した（Issue #176）。新しい値の既定 weight は 0 で、観測のみ。深い探索は使わない（相手の応手は 1 手分だけ見る）。IAIEngine への接続と、#394 の stable primitive・#403 の最適化版は本リポジトリに無いため未接続。
+- 最終確認日: 2026-12-20
 - 関連文書: [Phase Profile](phase-profile.md)（中盤 weight を渡す側）、[ScoreValue](score-value.md)（score の意味と視点）、[定石 adapter](opening-book-adapter.md)（外れた後に midgame へ渡す側）、[Canonical Core API](core-api.md)。
 - 範囲: 8x8 盤面で、手番のプレイヤーの全合法手を評価し、候補ごとの raw feature・寄与・mid_score を返すこと。
 - 対象外: 探索（minimax・alpha-beta）、終盤の石数評価、偶数理論の評価（#329）、終盤（#330）、bitboard 等の最適化（#403 の後）、strategy asset への保存（#439）、IAIEngine としての接続。
@@ -56,6 +56,9 @@ board + side_to_move（候補手は受け取らない）
 | `stable_delta` | 自分の隅の石の増加数（隅は反転しないため確実に安定） | `+0.5` / 石 | 大きいほど良い |
 | `forced_pressure` | 相手の合法手がちょうど 1 手か | `+1.0` | 真の時に良い |
 | `is_zero_openness` | 標準解放度が 0（中割り） | `+1.0` | 真の時に良い |
+| `frontier_normalized_difference` | 正規化した前線差（自分 - 相手） | `0.0`（観測のみ。#441 系で決める） | 増えるほど悪い |
+| `exposure_normalized` | 新規露出 / 板面積 | `0.0`（観測のみ） | 増えるほど悪い |
+| `flip_cost` | 返し数 × 新規露出 / 板面積 | `0.0`（観測のみ） | 増えるほど悪い |
 | `flipped_count` | 返した石の数（`disc_gain`） | `0.0` | 中盤では加点しない |
 | 石差 | 着手後の自分の石数 - 相手の石数（`disc_difference`） | `0.0` | 中盤では加点しない |
 
@@ -80,6 +83,21 @@ board + side_to_move（候補手は受け取らない）
 
 - frontier 石は、8 近傍に空きを 1 つ以上持つ石とする。
 - `frontier_delta` は、自分の frontier 石の数が着手後に着手前より増えた分とする。増えすぎる手を抑える。
+
+### 前線（frontier）の前後差と正規化
+
+- 前線の石の数は、着手前と着手後の両方を持つ（`own_frontier_before`・`opp_frontier_before`）。自分の増加は `frontier_delta`、相手の増加は `opp_frontier_delta` とする。
+- `frontier_ratio` は、自分の石のうち前線の石の割合（自分の石が無い時は 0）。
+- `frontier_normalized_difference` は `(自分の前線 - 相手の前線) / (両者の合計)` とし、両者が 0 の時は 0 とする。値は -1 から 1 の間に入り、盤面の大きさに依らない。
+- `frontier_delta_normalized` は `frontier_delta / 板面積` とする。板面積は一辺の 2 乗（`board_area`）。
+
+### 新規露出（exposure）と大量返し（flip cost）
+
+- `exposed_new` は、着手後に自分の前線の石で、着手前は自分の前線でなかった石の数とする。返した石（相手の石だったもの）と、置いた石を含む。
+- `exposure_normalized` は `exposed_new / 板面積`。
+- `flip_cost` は `返した石の数 × exposed_new / 板面積` とする。大量返しが新たな露出を生む時だけ大きくなる交互作用の値である。
+- 不変条件: `frontier_delta <= exposed_new`（露出は gross の数で、失った前線を引くと純増になるため）。
+- 石数の加点とは別にする。石数は `disc_gain` の weight を 0 のまま保ち、大量返しは `flip_cost` の減点として扱う。
 
 ### 隅と X / C
 
@@ -117,7 +135,9 @@ board + side_to_move（候補手は受け取らない）
 候補ごとに次の値を出す。`midgame_diagnostic_fields` が名前付きの数値の列にする。
 
 - raw feature: `midgame.raw.*`（`flipped_count`・`openness_unique_post`・`is_zero_openness`・`opp_mobility`・`potential_delta`・`frontier_delta`・`corner_gain`・`opponent_corner_count`・`corner_concession`・`unsafe_x`・`unsafe_c`・`safe_edge`・`stable_delta`・`forced_pressure`・`disc_difference`。有効な時だけ `openness_sum_pre`・`opp_best_openness`）
-- 寄与: `midgame.contribution.*`（16 項目）
+- raw feature の追加: `midgame.raw.own_frontier`・`opp_frontier`・`own_frontier_before`・`opp_frontier_before`・`opp_frontier_delta`・`frontier_ratio`・`frontier_normalized_difference`・`frontier_delta_normalized`・`exposed_new`・`exposure_normalized`・`flip_cost`・`board_area`
+- 寄与: `midgame.contribution.*`（19 項目。Issue #176 で `frontier_normalized`・`exposure`・`flip_cost` を追加）
+- #174 の診断接続: `dan_diagnostics` は `midgame_diagnostic_fields` をそのまま取り込むため、追加した項目も候補の診断に出る
 - 合計: `midgame.mid_score`
 
 ## 再現性と最適化
@@ -143,6 +163,11 @@ board + side_to_move（候補手は受け取らない）
 - 全合法手の評価（順序・score の意味・視点・確からしさ）と、合法手が無い局面の空の結果
 - 不正な入力（非合法手・6x6 の盤面・NaN の weight・空の profile_id）の拒否
 - 診断項目の出力と mid_score の一致
+- 前線が 0 になる局面（全マス埋まる手）で、frontier 系の値と正規化が 0 になること
+- 前後の前線差と delta の一致、`frontier_delta <= exposed_new`、正規化の式（板面積で割る）の一致
+- 転置と色の反転で、前線・露出・交互作用の raw feature が一致すること（同程度の mobility の局面を含む）
+- 露出と大量返しの weight は既定で 0 で mid_score を変えず、weight を与えた時だけ寄与の分だけ変わること
+- 板面積による正規化が一辺 6・8・10 で同じ比になること（評価本体は 8x8 専用のため、正規化の式だけを 3 つの一辺で確かめる）
 - 決定的に進めた対局の各局面での不変条件:
   - 寄与の合計と mid_score の一致、有限であること
   - 相手の合法手数と独立に数えた値の一致
@@ -162,6 +187,9 @@ board + side_to_move（候補手は受け取らない）
 | X / C は soft にする | 隅の状態によっては危険でない場合があるため。隅が自分の石なら危険としない |
 | 寄与と raw feature を分ける | weight の調整と診断を、feature の定義と独立に行えるようにするため |
 | 候補手は盤面と手番から派生する | 呼び出し側の候補が不正でも、評価の対象を合法手に限るため |
+| 前線・露出・交互作用の weight は既定 0 にする | 既存の mid_score の値を変えず、weight の最終値は #441 系の評価で決めるため。値は診断で観測できる |
+| 大量返しは石数の加点ではなく、新規露出との積（flip cost）の減点として扱う | 序中盤で「多く返す手」を正の報酬にしないため。危険なのは露出を伴う大量返しだけとする |
+| 正規化は板面積（一辺の 2 乗）で割る | 盤面の大きさが変わっても、同じ意味の値を同じ尺度で比べられるようにするため |
 
 ## 未解決事項
 
@@ -171,4 +199,6 @@ board + side_to_move（候補手は受け取らない）
 - #384 の score semantics の詳細（本リポジトリでは ScoreValue の既存の定義を使う）
 - 偶数理論の評価（#329）と終盤の評価（#330）との境界の調整
 - 1 応答分析の計算 budget の実測値
+- 前線・露出・交互作用の weight の最終値（#441 系）。既定は 0 で観測のみ
+- 評価本体の 8x8 以外の盤面対応（#176 では正規化の式だけを 3 つの一辺で検査した）
 - bitboard・incremental の最適化（#403 の方針で後日、raw feature の完全一致を要求する）

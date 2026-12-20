@@ -32,7 +32,10 @@ namespace kadoka::othello::midgame {
     "forced_pressure": "相手の合法手が 1 手の時の加点（強制圧力の補助）",
     "quiet": "is_zero_openness（中割りで解放度 0）の時の加点",
     "disc_gain": "返した石の数 1 つあたりの加点。中盤では 0（石数で選ばない）",
-    "disc_difference": "着手後の石差 1 つあたりの加点。中盤では 0"
+    "disc_difference": "着手後の石差 1 つあたりの加点。中盤では 0",
+    "frontier_normalized": "frontier_normalized_difference 1 単位あたりの減点（板面積で正規化した自分の frontier 過多。既定 0 は観測のみ）",
+    "exposure": "exposure_normalized 1 単位あたりの減点（新たに露出した自分の石。既定 0 は観測のみ）",
+    "flip_cost": "flip_cost 1 単位あたりの減点（大量返し × 露出の交互作用。既定 0 は観測のみ）"
   },
   "補足": [
     "既定値は初期値であり、最終値は評価による調整（#441 系）で決める。ここでは weight を魔法の数で隠さず、この構造体に明示する",
@@ -57,6 +60,9 @@ struct MidgameWeights {
     double quiet{1.0};
     double disc_gain{0.0};
     double disc_difference{0.0};
+    double frontier_normalized{0.0};
+    double exposure{0.0};
+    double flip_cost{0.0};
 };
 
 /*
@@ -95,6 +101,16 @@ struct MidgameConfig {
     "own_frontier": "着手後の自分の frontier 石の数（8 近傍に空きを 1 つ以上持つ石）",
     "opp_frontier": "着手後の相手の frontier 石の数",
     "frontier_delta": "自分の frontier の増加数（着手後 - 着手前）。増えるほど不利",
+    "own_frontier_before": "着手前の自分の frontier 石の数",
+    "opp_frontier_before": "着手前の相手の frontier 石の数",
+    "opp_frontier_delta": "相手の frontier の増加数（着手後 - 着手前）。増えるほど相手に前線が増えた",
+    "frontier_ratio": "自分の石のうち frontier 石の割合（自分の石が無い時は 0）",
+    "frontier_normalized_difference": "(自分の frontier - 相手の frontier) / (両者の合計)。両者 0 の時は 0。盤面の大きさに依らない",
+    "frontier_delta_normalized": "frontier_delta / 板面積（一辺の 2 乗）",
+    "exposed_new": "着手後の自分の石のうち、新たに frontier になった数（返した石と置いた石を含む）",
+    "exposure_normalized": "exposed_new / 板面積",
+    "flip_cost": "返した石の数 × exposed_new / 板面積（大量返しと露出の交互作用。中盤では weight 0 の既定で観測のみ）",
+    "board_area": "板面積（一辺の 2 乗）。正規化の分母",
     "opp_best_openness": "相手の各合法手の後の解放度の最小値。enable_reply_openness が false か相手に合法手が無い時は空",
     "corner_gain": "今回の手で隅を取った数（0 か 1）",
     "opponent_corner_count": "着手後に相手が隅へ打てる合法手の数（診断用）",
@@ -126,6 +142,16 @@ struct CandidateFeatures {
     std::size_t own_frontier{0};
     std::size_t opp_frontier{0};
     int frontier_delta{0};
+    std::size_t own_frontier_before{0};
+    std::size_t opp_frontier_before{0};
+    int opp_frontier_delta{0};
+    double frontier_ratio{0.0};
+    double frontier_normalized_difference{0.0};
+    double frontier_delta_normalized{0.0};
+    std::size_t exposed_new{0};
+    double exposure_normalized{0.0};
+    double flip_cost{0.0};
+    std::size_t board_area{0};
     std::optional<std::size_t> opp_best_openness;
     int corner_gain{0};
     std::size_t opponent_corner_count{0};
@@ -158,7 +184,10 @@ struct CandidateFeatures {
     "forced_pressure": "強制圧力の寄与（正の値）",
     "quiet": "中割り（解放度 0）の寄与（正の値）",
     "disc_gain": "返し数の寄与（既定では 0）",
-    "disc_difference": "石差の寄与（既定では 0）"
+    "disc_difference": "石差の寄与（既定では 0）",
+    "frontier_normalized": "正規化した frontier 差の寄与（負の値。既定では 0）",
+    "exposure": "正規化した新規露出の寄与（負の値。既定では 0）",
+    "flip_cost": "大量返し × 露出の寄与（負の値。既定では 0）"
   }
 }
 */
@@ -179,6 +208,9 @@ struct CandidateContributions {
     double quiet{0.0};
     double disc_gain{0.0};
     double disc_difference{0.0};
+    double frontier_normalized{0.0};
+    double exposure{0.0};
+    double flip_cost{0.0};
 
     /*
     {
@@ -269,6 +301,25 @@ void validate_midgame_board(const Board& board);
 }
 */
 [[nodiscard]] std::size_t count_openness_sum_pre(const Board& before, const std::vector<Position>& flips);
+
+/*
+{
+  "責務": { "normalize_by_board_area": "値を板面積（一辺の 2 乗）で割り、盤面の大きさに依らない比にする" },
+  "処理": [
+    "板面積 board_size * board_size を求める",
+    "value を板面積で割って返す"
+  ],
+  "引数": {
+    "value": "正規化する値（負の値も可）",
+    "board_size": "一辺のマス数（1 以上）"
+  },
+  "戻り値": { "double": "value / (board_size * board_size)" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "board_size が 0 の時" },
+  "補足": ["評価本体は 8x8 専用だが、正規化の式は 6・8・10 など任意の一辺で同じに働く"]
+}
+*/
+[[nodiscard]] double normalize_by_board_area(double value, std::size_t board_size);
 
 /*
 {
