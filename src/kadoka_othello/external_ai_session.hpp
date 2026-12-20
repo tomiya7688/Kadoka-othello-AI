@@ -226,7 +226,7 @@ public:
 
     /*
     {
-      "責務": { "think": "判断（DecisionResult）と標準の計測値を求める。候補と診断は返さない（V2）。V1 では inspect と同じ" },
+      "責務": { "think": "判断（DecisionResult）と標準の計測値を求める。候補と診断は集めない（V2 の think・V1 の request とも、#148）" },
       "引数": { "input": "CoreState v2 に相当する盤面・手番・時間・規則" },
       "戻り値": { "AIOutput": "判断結果と標準の計測値" },
       "副作用": "think（V2）または request（V1）の frame を送り、応答を読む",
@@ -281,12 +281,15 @@ private:
 
     /*
     {
-      "責務": { "exchange_v1": "V1 の request frame を送り、判断と候補と診断を受け取る" },
-      "引数": { "input": "送る盤面の状態" },
+      "責務": { "exchange_v1": "V1 の request frame を送り、判断と計測値（inspect なら候補と診断も）を受け取る" },
+      "引数": {
+        "input": "送る盤面の状態",
+        "collect_inspection": "真なら候補と診断を保持する（inspect）。偽なら保持しない（think・#148）"
+      },
       "戻り値": { "AIInspection": "応答の内容" }
     }
     */
-    AIInspection exchange_v1(const AIInput& input);
+    AIInspection exchange_v1(const AIInput& input, bool collect_inspection);
 
     /*
     {

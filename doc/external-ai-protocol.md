@@ -124,6 +124,8 @@ end
 応答は `result <request_id>` で始め、判断（`move` / `pass` / `error` のどれか1つ）と、`diag`・`candidate` を続けて `end` で閉じる。
 
 - `think` は判断と標準の計測値（`nodes`・`simulations`・`depth`・`search_effort`）だけを使う。`candidate` と標準以外の `diag` は受け取っても使わない。
+- `think` の経路では候補と診断の配列を作らない（#148）。構文と値の検証は `inspect` と同じく行うため、不正な `candidate` は `think` でも拒否する。標準の計測値は `think` の出力へ反映する。
+- legacy oneshot（`LegacyOneshotExternalProcessAI`）も同じ原則。`think` は `inspect` を呼ばず、候補と診断を集めない。
 - `inspect` は判断・候補・診断をすべて返す。
 
 `think` と `inspect` の応答の書式は同じである。候補の有無だけが違う。
@@ -167,7 +169,7 @@ end
 - v1 の `request` / `result` の framing と、`move` だけの応答は変更しない。既存の AI はそのまま動く。
 - v1 の package は lifecycle を持たず、Runtime は start_game・end_game を送らない。
 - v2 は manifest の `protocol_version` で明示的に選ぶ。版の判定を応答の内容から推測しない。
-- v1 の session の think は inspect と同じ応答を返す。
+- v1 の session の think は inspect と同じ応答を返す。ただし候補と診断の配列は作らない（#148）。
 
 ## legacy_oneshot
 

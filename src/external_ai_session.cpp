@@ -196,9 +196,29 @@ void expect_ack(const std::vector<std::string>& lines, std::size_t request_id) {
     }
 }
 
+/*
+{
+  "責務": { "parse_response": "外部 AI の result 応答を AIInspection に読む。候補と診断を集めるかは呼び出しごとに決める（#148）" },
+  "処理": [
+    "先頭行の request ID を確認する",
+    "判断は move・pass・error のどれか1つだけを許す",
+    "標準の計測値は collect_inspection に関係なく output へ反映する",
+    "候補と診断は collect_inspection が真の時だけ配列へ保持する。偽の時も構文と値は検証する"
+  ],
+  "引数": {
+    "expected_request_id": "期待する要求の ID",
+    "lines": "応答の行（先頭は result 行）",
+    "collect_inspection": "真なら候補と診断を保持する（inspect）、偽なら保持しない（think）"
+  },
+  "戻り値": { "AIInspection": "判断と計測値。collect_inspection が真の時だけ候補と診断を含む" },
+  "例外": "形式・ID・判断の数・候補の値が不正なら ExternalAIProtocolError",
+  "副作用": "なし"
+}
+*/
 AIInspection parse_response(
     std::size_t expected_request_id,
-    const std::vector<std::string>& lines) {
+    const std::vector<std::string>& lines,
+    bool collect_inspection) {
     if (lines.empty()) {
         throw ExternalAIProtocolError("external AI returned an empty response");
     }
@@ -253,12 +273,15 @@ AIInspection parse_response(
             }
             const std::string key = pair.substr(0, equals);
             const std::string value = pair.substr(equals + 1);
-            inspection.diagnostics.push_back({key, value});
             // 標準の計測値の値が不正なら、応答の内容の違反として扱う（未知の診断は保持するだけ）
             try {
                 apply_standard_ai_metric(inspection.output, key, value);
             } catch (const std::logic_error&) {
                 throw ExternalAIProtocolError("external AI response contains malformed metric: " + key);
+            }
+            // think では診断の配列を作らない（#148）
+            if (collect_inspection) {
+                inspection.diagnostics.push_back({key, value});
             }
         } else if (kind == "candidate") {
             AICandidate candidate;
@@ -270,7 +293,10 @@ AIInspection parse_response(
             if (!validate_ai_candidate(candidate)) {
                 throw ExternalAIProtocolError("external AI response contains invalid candidate score");
             }
-            inspection.candidates.push_back(candidate);
+            // think では候補の配列を作らない（#148）。値の検証は inspect と同じく行う
+            if (collect_inspection) {
+                inspection.candidates.push_back(candidate);
+            }
         } else {
             throw ExternalAIProtocolError("external AI response contains unknown record: " + kind);
         }
@@ -794,7 +820,8 @@ void ExternalAISession::end_game() {
 
 AIOutput ExternalAISession::think(const AIInput& input) {
     if (protocol_ == ExternalAIProtocolVersion::V1) {
-        return exchange_v1(input).output;
+        // V1 に軽い応答の frame は無いが、候補と診断は集めない（#148）
+        return exchange_v1(input, false).output;
     }
     // 候補と診断は think では受け取らない（軽い応答）。標準の計測値と判断だけを返す
     return exchange_v2("think", input, impl_->response_timeout(), impl_->response_timeout()).output;
@@ -802,17 +829,18 @@ AIOutput ExternalAISession::think(const AIInput& input) {
 
 AIInspection ExternalAISession::inspect(const AIInput& input) {
     if (protocol_ == ExternalAIProtocolVersion::V1) {
-        return exchange_v1(input);
+        return exchange_v1(input, true);
     }
     return exchange_v2("inspect", input, impl_->response_timeout(), impl_->response_timeout());
 }
 
-AIInspection ExternalAISession::exchange_v1(const AIInput& input) {
+AIInspection ExternalAISession::exchange_v1(const AIInput& input, bool collect_inspection) {
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_request(request_id, input));
     return parse_response(
         request_id,
-        impl_->read_response("result " + std::to_string(request_id), request_id, impl_->response_timeout()));
+        impl_->read_response("result " + std::to_string(request_id), request_id, impl_->response_timeout()),
+        collect_inspection);
 }
 
 AIInspection ExternalAISession::exchange_v2(
@@ -825,9 +853,11 @@ AIInspection ExternalAISession::exchange_v2(
     }
     const std::size_t request_id = next_request_id_++;
     impl_->write_request(build_decision_frame(command, request_id, game_id_, deadline, input));
+    // 候補と診断は inspect の応答だけで集める（think は軽い応答）
     return parse_response(
         request_id,
-        impl_->read_response("result " + std::to_string(request_id), request_id, response_wait));
+        impl_->read_response("result " + std::to_string(request_id), request_id, response_wait),
+        command == "inspect");
 }
 
 std::optional<std::chrono::milliseconds> external_decision_deadline_ms(

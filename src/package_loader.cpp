@@ -318,11 +318,54 @@ public:
 
     std::string id() const override { return manifest_.id; }
 
+    /*
+    {
+      "責務": { "think": "判断と標準の計測値を求める。候補と診断は集めない（#148）" },
+      "処理": ["run_oneshot を collect_inspection = false で呼び、output だけを返す"],
+      "引数": { "input": "送る盤面の状態" },
+      "戻り値": { "AIOutput": "判断と標準の計測値" },
+      "例外": "run_oneshot と同じ",
+      "副作用": "外部プロセスを1回起動し、一時ファイルを作って消す"
+    }
+    */
     AIOutput think(const AIInput& input) override {
-        return inspect(input).output;
+        return run_oneshot(input, false).output;
     }
 
+    /*
+    {
+      "責務": { "inspect": "判断・候補・診断をすべて求める（explicit inspect 用）" },
+      "処理": ["run_oneshot を collect_inspection = true で呼ぶ"],
+      "引数": { "input": "送る盤面の状態" },
+      "戻り値": { "AIInspection": "判断・候補・診断" },
+      "例外": "run_oneshot と同じ",
+      "副作用": "外部プロセスを1回起動し、一時ファイルを作って消す"
+    }
+    */
     AIInspection inspect(const AIInput& input) override {
+        return run_oneshot(input, true);
+    }
+
+private:
+    /*
+    {
+      "責務": { "run_oneshot": "外部 AI のスクリプトを1回起動し、応答ファイルを読む" },
+      "処理": [
+        "盤面を canonical JSON の要求ファイルへ書き、外部プロセスを起動する",
+        "応答の move と標準の計測値を読む",
+        "collect_inspection が真の時だけ候補と診断を保持する（偽の時は構文だけを読み飛ばす）",
+        "一時ファイルを消す"
+      ],
+      "引数": {
+        "input": "送る盤面の状態",
+        "collect_inspection": "真なら候補と診断を保持する。偽なら think 用に保持しない（#148）"
+      },
+      "戻り値": { "AIInspection": "判断と計測値。collect_inspection が真の時だけ候補と診断を含む" },
+      "例外": "盤面が無い・要求の作成・プロセス失敗・応答が無い・move が無い時は runtime_error 系",
+      "副作用": "一時ディレクトリへ要求と応答のファイルを作り、外部プロセスを起動する"
+    }
+    */
+    AIInspection run_oneshot(const AIInput& input, bool collect_inspection) {
         if (input.board == nullptr) throw std::invalid_argument("external AI requires board input");
 
         namespace fs = std::filesystem;
@@ -383,8 +426,9 @@ public:
                 if (equals != std::string::npos) {
                     const std::string key = pair.substr(0, equals);
                     const std::string value = pair.substr(equals + 1);
-                    inspection.diagnostics.push_back({key, value});
                     apply_standard_ai_metric(inspection.output, key, value);
+                    // think では診断の配列を作らない（#148）
+                    if (collect_inspection) inspection.diagnostics.push_back({key, value});
                 }
             } else if (kind == "candidate") {
                 AICandidate candidate;
@@ -394,7 +438,8 @@ public:
                 if (!validate_ai_candidate(candidate)) {
                     throw std::runtime_error("legacy external AI response contains invalid candidate score");
                 }
-                inspection.candidates.push_back(candidate);
+                // think では候補の配列を作らない（#148）
+                if (collect_inspection) inspection.candidates.push_back(candidate);
             }
         }
 
@@ -404,7 +449,6 @@ public:
         return inspection;
     }
 
-private:
     AIPackageManifest manifest_;
     bool script_{};
 };
