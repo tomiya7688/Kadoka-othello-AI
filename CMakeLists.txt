@@ -1521,6 +1521,66 @@ if(BUILD_TESTING)
         COMMAND kadoka_time_control_tests
     )
 
+    # CLI の数値引数（#53）。共通 helper の単体テストと、各 CLI の不正値の拒否を確かめる
+    add_executable(kadoka_cli_number_tests
+        src/tests/cli_number_tests.cpp
+    )
+
+    target_link_libraries(kadoka_cli_number_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_cli_number_tests
+        COMMAND kadoka_cli_number_tests
+    )
+
+    # 不正な数値引数は、対局や計算の前に拒否メッセージを出す（abc・12junk・負数・nan・空）
+    foreach(bad "abc" "12junk" "-1" "")
+        string(MAKE_C_IDENTIFIER "${bad}" bad_id)
+        add_test(
+            NAME kadoka_headless_cli_number_rejects_games_${bad_id}
+            COMMAND kadoka_othello_headless "${bad}" 8 - 1
+        )
+        set_tests_properties(kadoka_headless_cli_number_rejects_games_${bad_id} PROPERTIES
+            PASS_REGULAR_EXPRESSION "invalid argument: games"
+            FAIL_REGULAR_EXPRESSION "games=")
+    endforeach()
+    add_test(
+        NAME kadoka_headless_cli_number_rejects_seed
+        COMMAND kadoka_othello_headless 1 8 - -5
+    )
+    set_tests_properties(kadoka_headless_cli_number_rejects_seed PROPERTIES
+        PASS_REGULAR_EXPRESSION "invalid argument: seed"
+        FAIL_REGULAR_EXPRESSION "games=")
+    add_test(
+        NAME kadoka_headless_benchmark_rejects_games
+        COMMAND kadoka_headless_benchmark 12junk 8 a b
+    )
+    set_tests_properties(kadoka_headless_benchmark_rejects_games PROPERTIES
+        PASS_REGULAR_EXPRESSION "games: not an unsigned integer")
+    add_test(
+        NAME kadoka_league_cli_number_rejects_board
+        COMMAND kadoka_ai_league registry-regress reg abc 1 - - -
+    )
+    set_tests_properties(kadoka_league_cli_number_rejects_board PROPERTIES
+        PASS_REGULAR_EXPRESSION "board-size: not an unsigned integer")
+    if(TARGET kadoka_relabel_tool)
+        add_test(
+            NAME kadoka_relabel_cli_number_rejects_budget
+            COMMAND kadoka_relabel_tool b a c o - abc 1 1 1 all 1 1
+        )
+        set_tests_properties(kadoka_relabel_cli_number_rejects_budget PROPERTIES
+            PASS_REGULAR_EXPRESSION "max-positions: not an unsigned integer")
+        add_test(
+            NAME kadoka_relabel_cli_number_rejects_nan_rating
+            COMMAND kadoka_relabel_tool b a c o - 1 1 1 1 all 1 1 nan.json,nan
+        )
+        set_tests_properties(kadoka_relabel_cli_number_rejects_nan_rating PROPERTIES
+            PASS_REGULAR_EXPRESSION "engine rating: must be finite")
+    endif()
+
     # CLI の時間制御指定（argv[10]）の入口。正常系は対局まで走り、不正な指定は対局前に非 0 で終わる（#454）
     add_test(
         NAME kadoka_headless_cli_time_control_accepts

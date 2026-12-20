@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "kadoka_othello/capability.hpp"
+#include "kadoka_othello/cli_number.hpp"
 #include "kadoka_othello/headless.hpp"
 #include "kadoka_othello/package.hpp"
 #include "kadoka_othello/package_loader.hpp"
@@ -74,10 +75,16 @@ int main(int argc, char** argv) {
     std::string game_aux_path;
     std::string role_name = "player";
 
-    if (argc >= 2) config.games = static_cast<std::size_t>(std::strtoull(argv[1], nullptr, 10));
-    if (argc >= 3) config.board_size = static_cast<std::size_t>(std::strtoull(argv[2], nullptr, 10));
+    // 数値引数は厳密に parse し、不正値（abc・12junk・負数・範囲外）は対局前に拒否する（#53）
+    try {
+        if (argc >= 2) config.games = cli::parse_size_strict("games", argv[1], 1, cli::kSizeMax);
+        if (argc >= 3) config.board_size = cli::parse_size_strict("board_size", argv[2], 1, cli::kSizeMax);
+        if (argc >= 5) config.seed = cli::parse_unsigned_strict("seed", argv[4], 0, cli::kUnsignedMax);
+    } catch (const std::invalid_argument& error) {
+        std::cerr << "invalid argument: " << error.what() << '\n';
+        return 2;
+    }
     if (argc >= 4 && std::string(argv[3]) != "-") output_path = argv[3];
-    if (argc >= 5) config.seed = std::strtoull(argv[4], nullptr, 10);
     if (argc >= 6 && std::string(argv[5]) != "-") black_manifest_path = argv[5];
     if (argc >= 7 && std::string(argv[6]) != "-") white_manifest_path = argv[6];
     if (argc >= 8 && std::string(argv[7]) != "-") board_state_path = argv[7];

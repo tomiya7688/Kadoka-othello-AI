@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "kadoka_othello/cli_number.hpp"
 #include "kadoka_othello/script_evaluator.hpp"
 
 namespace {
@@ -50,8 +51,8 @@ int main(int argc, char** argv) {
     }
 
     try {
-        const std::size_t repeat = static_cast<std::size_t>(std::strtoull(argv[1], nullptr, 10));
-        if (repeat == 0) throw std::invalid_argument("repeat must be greater than zero");
+        // repeat は厳密に parse する。abc や 0 を黙って受理せず、1 以上に限る（#53）
+        const std::size_t repeat = kadoka::othello::cli::parse_size_strict("repeat", argv[1], 1, kadoka::othello::cli::kSizeMax);
         run_one(argv[2], repeat);
         run_one(argv[3], repeat);
         run_one(argv[4], repeat);

@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "kadoka_othello/cli_number.hpp"
 #include "kadoka_othello/league.hpp"
 #include "kadoka_othello/league_registry.hpp"
 #include "kadoka_othello/artifact_fingerprint.hpp"
@@ -127,9 +128,9 @@ int command_registry_add(int argc, char** argv) {
         load_registry_file(registry_path, true);
 
     LeagueParticipantConfig config;
-    config.board_size = static_cast<std::size_t>(
-        std::strtoull(argv[4], nullptr, 10));
-    config.seed = std::strtoull(argv[5], nullptr, 10);
+    // 数値引数は厳密に parse する。abc・12junk・負数は 0 や巨大値へ化けさせず拒否する（#53）
+    config.board_size = cli::parse_size_strict("board-size", argv[4], 1, cli::kSizeMax);
+    config.seed = cli::parse_unsigned_strict("seed", argv[5], 0, cli::kUnsignedMax);
     if (std::string(argv[6]) != "-") {
         config.config_hash = argv[6];
     }
@@ -182,7 +183,7 @@ int command_summarize(int argc, char** argv) {
         }
         if (option == "--board") {
             options.filter.board_size =
-                static_cast<std::size_t>(std::strtoull(argv[index + 1], nullptr, 10));
+                cli::parse_size_strict("--board", argv[index + 1], 1, cli::kSizeMax);
         } else if (option == "--time-profile") {
             options.filter.time_profile_fingerprint = argv[index + 1];
         } else {
@@ -273,8 +274,7 @@ std::vector<LeagueRegistryPairing> make_registry_schedule(
         return schedule_random_matches(
             registry,
             board_size,
-            static_cast<std::size_t>(
-                std::strtoull(argv[10], nullptr, 10)),
+            cli::parse_size_strict("pair-count", argv[10], 1, cli::kSizeMax),
             seed);
     }
     if (scheduler == "rating_band") {
@@ -285,9 +285,8 @@ std::vector<LeagueRegistryPairing> make_registry_schedule(
         return schedule_rating_band(
             registry,
             board_size,
-            static_cast<std::size_t>(
-                std::strtoull(argv[10], nullptr, 10)),
-            std::strtod(argv[11], nullptr),
+            cli::parse_size_strict("pair-count", argv[10], 1, cli::kSizeMax),
+            cli::parse_finite_double_strict("max-rating-gap", argv[11], 0.0, 1000000.0),
             seed);
     }
     if (scheduler == "candidate_champion") {
@@ -321,14 +320,12 @@ int command_registry_run(int argc, char** argv) {
     const std::string registry_path = argv[2];
     const std::string scheduler = argv[3];
     const std::size_t board_size =
-        static_cast<std::size_t>(
-            std::strtoull(argv[4], nullptr, 10));
+        cli::parse_size_strict("board-size", argv[4], 1, cli::kSizeMax);
 
     LeagueRunConfig config;
     config.games_per_color =
-        static_cast<std::size_t>(
-            std::strtoull(argv[5], nullptr, 10));
-    config.seed = std::strtoull(argv[6], nullptr, 10);
+        cli::parse_size_strict("games-per-color", argv[5], 1, cli::kSizeMax);
+    config.seed = cli::parse_unsigned_strict("seed", argv[6], 0, cli::kUnsignedMax);
     config.collect_metrics = true;
 
     LeagueRegistry registry =
@@ -405,15 +402,14 @@ int legacy_round_robin(int argc, char** argv) {
         return 2;
     }
 
+    // 数値引数は厳密に parse する。不正値は対局前に拒否する（#53）
     const std::size_t board_size =
-        static_cast<std::size_t>(
-            std::strtoull(argv[1], nullptr, 10));
+        cli::parse_size_strict("board-size", argv[1], 1, cli::kSizeMax);
     LeagueRunConfig run_config;
     run_config.games_per_color =
-        static_cast<std::size_t>(
-            std::strtoull(argv[2], nullptr, 10));
+        cli::parse_size_strict("games-per-color", argv[2], 1, cli::kSizeMax);
     run_config.seed =
-        std::strtoull(argv[3], nullptr, 10);
+        cli::parse_unsigned_strict("seed", argv[3], 0, cli::kUnsignedMax);
     run_config.collect_metrics = true;
 
     std::ofstream game_log_file;
@@ -523,12 +519,12 @@ int command_registry_regress(int argc, char** argv) {
 
     const std::string registry_path = argv[2];
     const std::size_t board_size =
-        static_cast<std::size_t>(std::strtoull(argv[3], nullptr, 10));
+        cli::parse_size_strict("board-size", argv[3], 1, cli::kSizeMax);
 
     LeagueRunConfig config;
     config.games_per_color =
-        static_cast<std::size_t>(std::strtoull(argv[4], nullptr, 10));
-    config.seed = std::strtoull(argv[5], nullptr, 10);
+        cli::parse_size_strict("games-per-color", argv[4], 1, cli::kSizeMax);
+    config.seed = cli::parse_unsigned_strict("seed", argv[5], 0, cli::kUnsignedMax);
     config.collect_metrics = true;
 
     std::ifstream registry_input(registry_path);
