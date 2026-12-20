@@ -46,6 +46,7 @@
 | [Obake Kadoka AI](../doc/obake-kadoka.md) | Obake Kadoka AI |
 | [Obake Maru AI](../doc/obake-maru.md) | Obake Maru AI |
 | [AI Runtime / AI Creator境界](../doc/runtime-creator-boundary.md) | 実行系とAI Creatorの境界 |
+| [Pure Monte Carlo AI](../doc/pure-monte-carlo.md) | 評価関数なしの一様 playout 勝率 AI（`kadoka.pure_monte_carlo`）と共通 playout 基盤 |
 | [Script Evaluator](../doc/script-evaluator.md) | Script Evaluatorの仕様 |
 | [Script Evaluator Runtime](../doc/script-evaluator-runtime.md) | Script Evaluatorの実行系 |
 | [兄弟プロジェクト連携方針](../doc/sibling-project-alignment.md) | 兄弟プロジェクトとの連携方針 |
