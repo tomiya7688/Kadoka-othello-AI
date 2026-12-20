@@ -104,6 +104,10 @@ Game Record（`game_record.cpp`）の BoardState・GameAux の 1 行も、同じ
 
 `parse_json_strict` は `\uXXXX` の非 ASCII escape を UTF-8 のバイト列へ直して受理する（以前は拒否していた）。サロゲート対は組としてだけ受理し、単独のサロゲートは拒否する。これにより、無関係な項目に非 ASCII の escape があっても core_state・Game Record の読み取りが失敗しない。書き出し側は UTF-8 をそのまま出すため、既存の出力は変わらない。
 
+Model descriptor（`model_descriptor.cpp`の `load_model_root_descriptor`）と Script Evaluator 設定（`script_evaluator.cpp` の `load_script_evaluator_config`）も `parse_json_strict` で構文木にしてから、ルートの同じ階層の項目だけを読む（Issue #23 の移行）。文字列の中の引用符・波括弧や、入れ子の同名キーは取り違えない。項目の型（文字列・真偽値・配列・整数）と必須項目（asset の id・type・path）を検証し、`timeout_ms` は数値の字句として整数に読む（文字列・小数・末尾の余分な文字は拒否する）。JSON として不正な入力は `std::runtime_error` で拒否する。
+
+未移行（残件）: `confidence.cpp`・`dataset_pool.cpp` の手書き reader（`find_value_start` と `parse_string_at` 系）は、対象の項目数と呼び出し側の範囲が大きいため別の単位で移す。`package.cpp` は既に `parse_json_strict` を使っており、`promotion.cpp` は読み取りを持たない（書き出しのみ）。
+
 bitboard / fixed buffer / tensor / compressed representationは内部表現。
 
 ## AI output / legality
