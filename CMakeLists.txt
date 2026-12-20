@@ -956,6 +956,20 @@ if(BUILD_TESTING)
         COMMAND kadoka_stable_evaluator_tests
     )
 
+    add_executable(kadoka_evaluator_feature_fixture_tests
+        src/tests/evaluator_feature_fixture_tests.cpp
+    )
+
+    target_link_libraries(kadoka_evaluator_feature_fixture_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_evaluator_feature_fixture_tests
+        COMMAND kadoka_evaluator_feature_fixture_tests
+    )
+
     add_executable(kadoka_candidate_randomizer_tests
         src/tests/candidate_randomizer_tests.cpp
     )
