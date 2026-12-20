@@ -75,6 +75,21 @@ build\Release\kadoka_othello_ai_creator.exe benchmark src\packages\random\manife
 
 Hyper Faster等のlatency-sensitive AI開発に利用できる。
 
+### 推論の状態の扱い（#49）
+
+Obake Kadoka / Maru のように `inspect()` が乱数や記憶を進める AI（stateful AI）は、前の局面の呼び出しで結果が変わる。Creator は次の2つを区別し、同じ実体を局面の間で使い回さない。
+
+| 処理 | 実体の作り方 | seed | 対応する関数 |
+| --- | --- | --- | --- |
+| 単体解析（`analyze`） | 1 回作る | 指定値 | `run_creator_inference` |
+| batch（独立局面） | 局面ごとに新しく作る | 全局面で同じ値 | `run_batch_analysis` |
+| benchmark（cold） | 反復ごとに新しく作る。作成は計測の外 | 全反復で同じ値 | `benchmark_creator_ai` |
+
+- batch は局面の並び順を変えても各局面の結果が変わらず、単体解析と同じ局面は同じ結果になる。
+- benchmark の計測は、初回と同じ条件での inspect の時間になる。記憶や乱数の持ち越しは含まない。
+- 状態を局面の間で持ち越す session 解析は、この処理では行わない（必要になった時に別の mode として追加する）。
+- 作成数は batch で局面数、benchmark で反復回数と一致する。テスト `kadoka_creator_position_tests` で確認する。
+
 ### Format mapping一覧
 
 ```bat

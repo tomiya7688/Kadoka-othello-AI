@@ -1,5 +1,8 @@
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -10,6 +13,7 @@
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/game.hpp"
 #include "kadoka_othello/game_record.hpp"
+#include "kadoka_othello/package_loader.hpp"
 
 #include "test_support.hpp"
 
@@ -169,6 +173,136 @@ void test_invalid_creator_positions_are_rejected() {
     KADOKA_REQUIRE(rejected("5 black 0\n.....\n.....\n.....\n.....\n.....\n"));
 }
 
+
+/*
+{
+  "責務": { "StatefulCountingEngine": "推論のたびに呼び出し回数を進める、状態を持つテスト用の AI の実体" },
+  "フィールド": { "calls": "この実体での inspect の呼び出し回数" },
+  "処理": ["inspect は呼び出し回数を進め、diagnostics の calls に記録する"],
+  "補足": ["新しい実体は calls が 0 から始まるため、独立した局面では毎回 calls が 1 になる"]
+}
+*/
+class StatefulCountingEngine final : public IAIEngine {
+public:
+    [[nodiscard]] std::string id() const override { return "test.stateful"; }
+
+    [[nodiscard]] AIOutput think(const AIInput& input) override {
+        static_cast<void>(input);
+        return AIOutput{};
+    }
+
+    /*
+    {
+      "責務": { "inspect": "呼び出し回数を進め、その値を diagnostics へ入れる" },
+      "引数": { "input": "推論に使う入力（テストでは中身を使わない）" },
+      "戻り値": { "AIInspection": "calls の診断を 1 つ持つ検査結果" },
+      "副作用": "calls を 1 増やす"
+    }
+    */
+    [[nodiscard]] AIInspection inspect(const AIInput& input) override {
+        static_cast<void>(input);
+        ++calls;
+        AIInspection inspection;
+        inspection.diagnostics.push_back({"calls", std::to_string(calls)});
+        return inspection;
+    }
+
+private:
+    int calls{0};
+};
+
+/*
+{
+  "責務": { "CountingFactory": "作った実体の数を数えるテスト用の factory" },
+  "フィールド": { "created": "作った実体の数を共有して数える" },
+  "処理": ["create_match_instance のたびに created を 1 増やし、新しい StatefulCountingEngine を返す"]
+}
+*/
+class CountingFactory final : public IAIEngineFactory {
+public:
+    explicit CountingFactory(std::shared_ptr<int> created) : created_(std::move(created)) {}
+
+    /*
+    {
+      "責務": { "create_match_instance": "新しい StatefulCountingEngine を作り、作成数を 1 増やす" },
+      "引数": { "context": "テストでは使わない" },
+      "戻り値": { "unique_ptr<IAIEngine>": "新しい実体" },
+      "副作用": "created の値を 1 増やす"
+    }
+    */
+    [[nodiscard]] std::unique_ptr<IAIEngine> create_match_instance(
+        const MatchAIContext& context) const override {
+        static_cast<void>(context);
+        ++*created_;
+        return std::make_unique<StatefulCountingEngine>();
+    }
+
+private:
+    std::shared_ptr<int> created_;
+};
+
+// 独立局面の解析は局面ごとに新しい実体を使う。並び順を変えても各局面の結果は変わらず、単体解析と一致する（#49）
+void test_batch_analysis_is_isolated_per_position() {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_issue49_batch";
+    std::filesystem::create_directories(dir);
+    const std::string sample =
+        "{\"format\":\"kadoka.core_state.v1\",\"board_size\":8,\"cells\":["
+        "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,1,0,0,0,"
+        "0,0,0,1,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"
+        "\"side_to_move\":\"black\",\"time\":{\"black_remaining_ms\":null,"
+        "\"white_remaining_ms\":null,\"move_limit_ms\":null}}\n";
+    std::vector<std::string> paths;
+    for (const char* name : {"a.json", "b.json", "c.json"}) {
+        const std::string path = (dir / name).string();
+        std::ofstream(path) << sample;
+        paths.push_back(path);
+    }
+
+    auto created = std::make_shared<int>(0);
+    LoadedAIPackage package;
+    package.manifest.id = "test.stateful";
+    package.factory = std::make_shared<CountingFactory>(created);
+
+    const auto forward = run_batch_analysis(package, paths, 7);
+    std::vector<std::string> reversed_paths(paths.rbegin(), paths.rend());
+    const auto backward = run_batch_analysis(package, reversed_paths, 7);
+    KADOKA_REQUIRE(forward.size() == 3);
+    KADOKA_REQUIRE(backward.size() == 3);
+    // 状態を持つ AI でも、各局面は新しい実体で 1 回目の結果になる
+    for (const auto& item : forward) {
+        KADOKA_REQUIRE(item.result.inspection.diagnostics.size() == 1);
+        KADOKA_REQUIRE(item.result.inspection.diagnostics[0].value == "1");
+    }
+    for (const auto& item : backward) {
+        KADOKA_REQUIRE(item.result.inspection.diagnostics[0].value == "1");
+    }
+    // 局面ごとに 1 つ作るため、2 回のバッチで計 6 個
+    KADOKA_REQUIRE(*created == 6);
+
+    // 単体解析と同じ局面は同じ結果になる
+    const CreatorPosition position = parse_creator_position_text(sample);
+    const AICreatorRunResult single = run_creator_inference(package, position, 7);
+    KADOKA_REQUIRE(single.inspection.diagnostics[0].value == forward[0].result.inspection.diagnostics[0].value);
+
+    std::filesystem::remove_all(dir);
+}
+
+// benchmark は反復ごとに新しい実体で計る。実体の作成数は反復回数と一致する（#49）
+void test_benchmark_resets_instance_per_iteration() {
+    auto created = std::make_shared<int>(0);
+    LoadedAIPackage package;
+    package.manifest.id = "test.stateful";
+    package.factory = std::make_shared<CountingFactory>(created);
+    const CreatorPosition position = parse_creator_position_text(
+        "{\"format\":\"kadoka.core_state.v1\",\"board_size\":8,\"cells\":["
+        "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,1,0,0,0,"
+        "0,0,0,1,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"
+        "\"side_to_move\":\"black\",\"time\":{\"black_remaining_ms\":null,"
+        "\"white_remaining_ms\":null,\"move_limit_ms\":null}}");
+    static_cast<void>(benchmark_creator_ai(package, position, 4, 7));
+    KADOKA_REQUIRE(*created == 4);
+}
+
 }  // namespace
 
 int main() {
@@ -177,5 +311,7 @@ int main() {
     test_legacy_text_is_imported_through_core_state();
     test_board_state_record_uses_the_core_state_path();
     test_invalid_creator_positions_are_rejected();
+    test_batch_analysis_is_isolated_per_position();
+    test_benchmark_resets_instance_per_iteration();
     return 0;
 }

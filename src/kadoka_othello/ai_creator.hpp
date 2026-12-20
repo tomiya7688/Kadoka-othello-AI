@@ -164,14 +164,19 @@ struct BatchAnalysisItem {
 
 /*
 {
-  "責務": { "benchmark_creator_ai": "同じ局面で AI の推論時間を繰り返し計る。実体は 1 つを使い回す（#444）" },
+  "責務": { "benchmark_creator_ai": "同じ局面で AI の推論時間を繰り返し計る。反復ごとに新しい実体で計る（cold, #444）" },
+  "処理": [
+    "反復ごとに create_match_instance で新しい実体を作り、状態の持ち越しを防ぐ",
+    "実体の作成は計測の外で行い、計測は inspect の時間だけを含める"
+  ],
   "引数": {
     "package": "読み込み済みの AI package",
     "position": "計る局面",
     "iterations": "繰り返し数。0 は不可",
-    "seed": "実体に渡す seed"
+    "seed": "各反復の実体に渡す seed（全反復で同じ値）"
   },
-  "戻り値": { "AIBenchmarkResult": "平均・最小・最大の経過時間" }
+  "戻り値": { "AIBenchmarkResult": "平均・最小・最大の経過時間" },
+  "補足": ["記憶や乱数を持つ AI でも、各反復は初回と同じ条件で計られる。状態を持ち越す計測は別の mode とする"]
 }
 */
 [[nodiscard]] AIBenchmarkResult benchmark_creator_ai(
@@ -199,14 +204,18 @@ struct BatchAnalysisItem {
 
 /*
 {
-  "責務": { "run_batch_analysis": "複数の局面を 1 つの対局の実体で順に推論する（#444）" },
-  "処理": ["局面をまたいで実体を共有する。記憶を持つ AI は前の局面の影響を受けるため、実体は 1 回だけ作る"],
+  "責務": { "run_batch_analysis": "複数の局面を独立に推論する。局面ごとに新しい実体を作る（isolated, #444）" },
+  "処理": [
+    "局面ごとに run_creator_inference を呼び、実体を局面の間で共有しない",
+    "全局面へ同じ seed を渡すため、単体解析と同じ局面の結果は一致し、並び順にも依存しない"
+  ],
   "引数": {
     "package": "読み込み済みの AI package",
     "position_paths": "局面ファイルのパス一覧",
-    "seed": "実体に渡す seed"
+    "seed": "各局面の実体に渡す seed（全局面で同じ値）"
   },
-  "戻り値": { "vector<BatchAnalysisItem>": "局面ごとの結果" }
+  "戻り値": { "vector<BatchAnalysisItem>": "局面ごとの結果（入力と同じ順）" },
+  "補足": ["局面をまたいで状態を持つ session 解析は、この関数では行わない"]
 }
 */
 [[nodiscard]] std::vector<BatchAnalysisItem> run_batch_analysis(

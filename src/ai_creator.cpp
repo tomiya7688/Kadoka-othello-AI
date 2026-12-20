@@ -212,13 +212,14 @@ AIBenchmarkResult benchmark_creator_ai(
     std::size_t iterations,
     std::uint64_t seed) {
     if (iterations == 0) throw std::invalid_argument("benchmark iterations must be greater than zero");
-    // 計測中は同じ実体を使い回す。実体の作成時間は計測に含めない
-    const auto engine = package.create_match_instance(MatchAIContext{"", package.manifest.id, seed});
     const AIInput input{&position.board, position.player, position.time, position.rules};
     double total = 0.0;
     double minimum = std::numeric_limits<double>::max();
     double maximum = 0.0;
     for (std::size_t i = 0; i < iterations; ++i) {
+        // 反復ごとに新しい実体で計る（cold）。前の反復の記憶や乱数の進みを持ち越さない
+        // 実体の作成時間は計測に含めない
+        const auto engine = package.create_match_instance(MatchAIContext{"", package.manifest.id, seed});
         const auto start = std::chrono::steady_clock::now();
         static_cast<void>(inspect_ai(AIPackage{engine.get()}, input));
         const auto end = std::chrono::steady_clock::now();
@@ -249,11 +250,11 @@ std::vector<BatchAnalysisItem> run_batch_analysis(
     std::uint64_t seed) {
     std::vector<BatchAnalysisItem> items;
     items.reserve(position_paths.size());
-    // バッチは 1 つの対局として扱い、局面をまたいで同じ実体を使う
-    const auto engine = package.create_match_instance(MatchAIContext{"", package.manifest.id, seed});
+    // 独立局面の解析として扱う。局面ごとに新しい実体を作り、全局面へ同じ seed を渡す
+    // 単体解析 run_creator_inference と同じ結果になり、局面の並び順にも依存しない
     for (const auto& path : position_paths) {
         CreatorPosition position = load_creator_position(path);
-        AICreatorRunResult result = infer_with_engine(*engine, package.manifest.id, position);
+        AICreatorRunResult result = run_creator_inference(package, position, seed);
         items.emplace_back(path, std::move(position), std::move(result));
     }
     return items;
