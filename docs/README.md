@@ -34,6 +34,7 @@
 | [Model Data Conversion](../doc/data-conversion.md) | モデルデータの変換 |
 | [State / Dataset Format](../doc/data-format.md) | 状態・データセット形式 |
 | [Dataset Pool / Dataset Recipe](../doc/dataset-pool.md) | データセットプール・レシピ |
+| [Feature Ablation](../doc/feature-ablation.md) | handcrafted feature の ablation runner と比較 report |
 | [文書言語ポリシー](../doc/document-language-policy.md) | 設計書の言語方針 |
 | [External AI Protocol](../doc/external-ai-protocol.md) | 外部AIのプロトコル |
 | [Persistent External AI Session](../doc/external-ai-session.md) | 外部AIセッションの仕様 |
