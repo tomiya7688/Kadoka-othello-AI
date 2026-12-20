@@ -110,7 +110,7 @@ Headless は判断結果で手を適用する。Move は手を指し、Pass は�
 - Headless・League の集計（`total_search_effort`）は従来どおり AI の報告の合計で、キー名は変えない。
 - 単位の付いた拡張計測値は、`elapsed_ms` のように単位を名前に含めて表す。
 
-`think()` は手だけを返し、候補一覧を作らない。`inspect()` だけが候補と診断を作る（#450）。Evaluator は `think()` と `inspect()` が同じ評価の本体（`evaluate`）を使い、候補一覧の作成だけを切り替える。`think()` の候補の省略は公開の戻り値からは見えないが、作業量を減らす。
+`think()` は手だけを返し、候補一覧も診断の文字列も作らない。`inspect()` だけが候補と診断を作る（#450, #44）。候補 id から結果を引く照合は、`think()` と `inspect()` の両方で、id を添字にした配列で行う（unordered_map を作らない）。Evaluator は `think()` と `inspect()` が同じ評価の本体（`evaluate`）を使い、候補一覧の作成だけを切り替える。`think()` の候補の省略は公開の戻り値からは見えないが、作業量を減らす。
 
 候補の数値は `validate_ai_candidate` で検査する（#450）。`value` と `q` は有限数、`policy` は有限で 0 以上 1 以下の確率である。外部AIの違反は不正な応答（`invalid_response`）、Evaluator の違反は例外として扱う。`value` の意味（尺度・視点）は producer ごとに上の表で確認し、未確定の行は既定値を仮定として使う。
 
