@@ -267,7 +267,9 @@ struct TableEntry {
     "nodes": "これまでに使ったノード数",
     "exhausted": "上限に達して打ち切ったか",
     "table": "置換表（固定の大きさ）",
-    "table_mask": "置換表の添字を取る為のマスク"
+    "table_mask": "置換表の添字を取る為のマスク",
+    "stability_cutoff": "確定石による窓の外の切り捨てを使うか（#163）",
+    "parity_ordering": "奇数の空き領域に入る手を先に読むか（#163）"
   }
 }
 */
@@ -278,6 +280,8 @@ struct SearchContext {
     bool exhausted{false};
     std::vector<TableEntry> table;
     std::uint64_t table_mask{};
+    bool stability_cutoff{true};
+    bool parity_ordering{true};
     // D4 対称変換ごとの、マスの添字の写し先（row * 8 + col の添字）
     std::array<std::array<int, 64>, 8> symmetry{};
 };
@@ -306,7 +310,8 @@ struct CanonicalKey {
     "opp": "指した後の相手（元の手番側）の石",
     "square": "指したマスの添字（row * 8 + col）",
     "mobility": "指した後の手番（相手）の合法手の数（並べ替えの基準）",
-    "hint": "置換表の最善手と同じマスか"
+    "hint": "置換表の最善手と同じマスか",
+    "odd_region": "指すマスが奇数マスの空き領域に含まれるか（#163 の偶奇の並べ替え）"
   }
 }
 */
@@ -316,7 +321,107 @@ struct Child {
     int square{};
     int mobility{};
     bool hint{};
+    bool odd_region{};
 };
+
+/*
+{
+  "責務": { "axis_blocked": "1 本の軸（向きが反対の 2 方向）で、片側が盤外か確定石のマスを求める（#163）" },
+  "処理": [
+    "plus 側が盤外のマス、または plus 側の隣が確定石のマスを集める",
+    "minus 側についても同じに集め、どちらかを満たすマスを返す"
+  ],
+  "引数": {
+    "stable": "現在の確定石の集合（同じ色の石だけ）",
+    "valid": "有効マスのビット集合",
+    "plus": "軸の片方の方向",
+    "minus": "軸のもう片方の方向（plus の逆）"
+  },
+  "戻り値": { "uint64_t": "この軸で反転しないと言えるマス集合" },
+  "副作用": "なし",
+  "補足": ["shift(valid, minus) は plus 側の隣が盤内にあるマスの集合、shift(stable, minus) は plus 側の隣が確定石のマスの集合"]
+}
+*/
+std::uint64_t axis_blocked(std::uint64_t stable, std::uint64_t valid, const Direction& plus, const Direction& minus) {
+    const std::uint64_t plus_edge = valid & ~shift(valid, minus);
+    const std::uint64_t minus_edge = valid & ~shift(valid, plus);
+    const std::uint64_t plus_stable = shift(stable, minus);
+    const std::uint64_t minus_stable = shift(stable, plus);
+    return plus_edge | minus_edge | plus_stable | minus_stable;
+}
+
+/*
+{
+  "責務": { "proven_stable_bits": "同じ色の石のうち、反転しないと証明できる石の集合を最小不動点で求める（#163）" },
+  "処理": [
+    "確定石の集合を空から始め、4 本の軸の全てで止まっているマスだけを同じ色の石から足す",
+    "集合が増えなくなるまで繰り返す（stable_evaluator の compute_proven_mask と同じ保守的な規則）"
+  ],
+  "引数": {
+    "own": "確定石を調べる色の石のビット集合",
+    "valid": "有効マスのビット集合"
+  },
+  "戻り値": { "uint64_t": "確定石のビット集合" },
+  "副作用": "なし",
+  "補足": [
+    "空から増やすので、互いに止め合う石の塊を誤って確定にしない（最大不動点を使わない）",
+    "確定石は反転しないため、この集合の石数は手番に関係なく最終石数の下限になる"
+  ]
+}
+*/
+std::uint64_t proven_stable_bits(std::uint64_t own, std::uint64_t valid) {
+    // kDirections の添字の組。同じ軸で向きが反対の 2 方向（縦・横・斜め 2 本）
+    constexpr std::array<std::pair<int, int>, 4> kAxes{{{0, 1}, {2, 3}, {4, 7}, {5, 6}}};
+    std::uint64_t stable = 0;
+    while (true) {
+        std::uint64_t blocked = valid;
+        for (const auto& [a, b] : kAxes) {
+            blocked &= axis_blocked(stable, valid, kDirections[static_cast<std::size_t>(a)], kDirections[static_cast<std::size_t>(b)]);
+        }
+        const std::uint64_t next = own & valid & blocked;
+        if (next == stable) {
+            return stable;
+        }
+        stable = next;
+    }
+}
+
+/*
+{
+  "責務": { "odd_region_squares": "空きマスを隣接（8 方向）でつながった領域に分け、マス数が奇数の領域の空きマスを返す（#163）" },
+  "処理": [
+    "未処理の空きマスから 1 つ取り、8 方向に広げて同じ領域を集める",
+    "領域のマス数の偶奇を調べ、奇数なら領域の全マスを集合に入れる"
+  ],
+  "引数": { "empty": "空きマスのビット集合" },
+  "戻り値": { "uint64_t": "奇数マスの領域に含まれる空きマスのビット集合" },
+  "副作用": "なし",
+  "補足": ["偶奇は並べ替えにだけ使い、値の計算には使わない（パスがあっても値の正しさは変わらない）"]
+}
+*/
+std::uint64_t odd_region_squares(std::uint64_t empty) {
+    std::uint64_t odd = 0;
+    std::uint64_t rest = empty;
+    while (rest != 0) {
+        // 未処理の空きマスを 1 つ選び、そこから連結な領域を広げる
+        std::uint64_t region = rest & (~rest + 1);
+        std::uint64_t frontier = region;
+        while (frontier != 0) {
+            std::uint64_t grown = 0;
+            for (const Direction& direction : kDirections) {
+                grown |= shift(frontier, direction);
+            }
+            grown &= rest & ~region;
+            region |= grown;
+            frontier = grown;
+        }
+        rest &= ~region;
+        if ((popcount64(region) & 1) != 0) {
+            odd |= region;
+        }
+    }
+    return odd;
+}
 
 /*
 {
@@ -446,6 +551,22 @@ std::optional<int> negamax(
         return -*passed;
     }
 
+    // 確定石の数から、この局面の石差の範囲を求める（#163）。窓の外に決まるなら探索せずに返す
+    if (context.stability_cutoff) {
+        // 確定石は反転しないので、相手の確定石の数の分だけ相手の最終石数が下がる。手番側の最終石数は盤の全マス以下
+        const int total = popcount64(context.valid);
+        const int mover_stable = popcount64(proven_stable_bits(mover, context.valid));
+        const int opp_stable = popcount64(proven_stable_bits(opp, context.valid));
+        const int upper = total - 2 * opp_stable;
+        const int lower = 2 * mover_stable - total;
+        if (upper <= alpha) {
+            return upper;
+        }
+        if (lower >= beta) {
+            return lower;
+        }
+    }
+
     const CanonicalKey key = canonical_key(mover, opp, context);
     const std::size_t index = table_index(key.mover, key.opp, context.table_mask);
     int hint = -1;
@@ -465,7 +586,9 @@ std::optional<int> negamax(
         }
     }
 
-    // 指した後の相手の合法手が少ない順に並べる。置換表の最善手は先頭にする
+    // 指した後の相手の合法手が少ない順に並べる。置換表の最善手は先頭にし、次に奇数の空き領域の手を読む（#163）
+    const std::uint64_t odd_squares =
+        context.parity_ordering ? odd_region_squares(context.valid & ~(mover | opp)) : 0;
     std::array<Child, 64> children{};
     std::size_t count = 0;
     for (std::uint64_t bits = moves; bits != 0; bits &= bits - 1) {
@@ -478,11 +601,15 @@ std::optional<int> negamax(
         child.square = square;
         child.mobility = popcount64(legal_moves(child.mover, child.opp, context.valid));
         child.hint = context.symmetry[static_cast<std::size_t>(key.transform)][static_cast<std::size_t>(square)] == hint;
+        child.odd_region = ((odd_squares >> square) & 1U) != 0;
     }
     std::sort(children.begin(), children.begin() + static_cast<std::ptrdiff_t>(count),
         [](const Child& lhs, const Child& rhs) {
             if (lhs.hint != rhs.hint) {
                 return lhs.hint;
+            }
+            if (lhs.odd_region != rhs.odd_region) {
+                return lhs.odd_region;
             }
             if (lhs.mobility != rhs.mobility) {
                 return lhs.mobility < rhs.mobility;
@@ -630,6 +757,33 @@ bool supports_board_size(std::size_t size) noexcept {
 }
 */
 BitboardExactResult solve_root(const Board& board, Player side, std::uint64_t max_nodes) {
+    return solve_root(board, side, max_nodes, ExactSearchOptions{});
+}
+
+/*
+{
+  "責務": { "solve_root (options)": "枝刈りと並べ替えの使用を指定して、手番側の全合法手の厳密な石差を求める（#163）" },
+  "処理": [
+    "盤を手番側と相手のビットに直し、options の枝刈り・並べ替えを探索の文脈に渡す",
+    "合法手ごとに、その手を指した後の局面を全窓で読む。ノード上限の合計で打ち切る"
+  ],
+  "引数": {
+    "board": "根の盤面（一辺は 8 以下）",
+    "side": "根の手番（この側が指す）",
+    "max_nodes": "全合法手の合計ノード上限。0 なら直ちに打ち切る",
+    "options": "枝刈りと並べ替えの使用"
+  },
+  "戻り値": { "BitboardExactResult": "厳密値の結果" },
+  "エラー": { "std::invalid_argument": "盤の一辺が 8 を超える" },
+  "副作用": "なし",
+  "補足": ["options を変えても値は同じになる。ノード数だけが変わる"]
+}
+*/
+BitboardExactResult solve_root(
+    const Board& board,
+    Player side,
+    std::uint64_t max_nodes,
+    const ExactSearchOptions& options) {
     if (!supports_board_size(board.size())) {
         throw std::invalid_argument("bitboard exact search supports boards up to 8x8");
     }
@@ -645,6 +799,8 @@ BitboardExactResult solve_root(const Board& board, Player side, std::uint64_t ma
     SearchContext context;
     context.valid = valid_mask(board.size());
     context.max_nodes = max_nodes;
+    context.stability_cutoff = options.stability_cutoff;
+    context.parity_ordering = options.parity_ordering;
 
     const std::uint64_t root_moves = legal_moves(mover, opp, context.valid);
     if (root_moves == 0) {
@@ -709,6 +865,29 @@ BitboardExactResult solve_root(const Board& board, Player side, std::uint64_t ma
 CompletionStatus exact_completion_status(const BitboardExactResult& result) {
     // 完了していない結果は、打ち切りの理由がノード上限しか無いため NodeLimit とする
     return result.completed ? CompletionStatus::Complete : CompletionStatus::NodeLimit;
+}
+
+/*
+{
+  "責務": { "proven_stable_discs": "指定した側の石のうち、反転しないと証明できる石（確定石）をマス集合で返す（#163）" },
+  "処理": ["盤を指定した側の石に直し、同じ色の石だけで確定石の最小不動点を求める"],
+  "引数": {
+    "board": "判定する盤面（一辺は 8 以下）",
+    "owner": "確定石を調べる側"
+  },
+  "戻り値": { "uint64_t": "確定石のマス集合（マスの添字は row * 8 + col）" },
+  "エラー": { "std::invalid_argument": "盤の一辺が 8 を超える" },
+  "副作用": "なし"
+}
+*/
+std::uint64_t proven_stable_discs(const Board& board, Player owner) {
+    if (!supports_board_size(board.size())) {
+        throw std::invalid_argument("bitboard exact search supports boards up to 8x8");
+    }
+    std::uint64_t mover = 0;
+    std::uint64_t opp = 0;
+    load_bits(board, owner, mover, opp);
+    return proven_stable_bits(mover, valid_mask(board.size()));
 }
 
 }  // namespace kadoka::othello::bitboard_exact
