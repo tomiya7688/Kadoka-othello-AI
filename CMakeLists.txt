@@ -1270,6 +1270,20 @@ if(BUILD_TESTING)
         COMMAND kadoka_presentation_tests
     )
 
+    add_executable(kadoka_obake_e2e_tests
+        src/tests/obake_e2e_tests.cpp
+    )
+
+    target_link_libraries(kadoka_obake_e2e_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_obake_e2e_tests
+        COMMAND kadoka_obake_e2e_tests
+    )
+
     add_executable(kadoka_turn_state_tests
         src/tests/turn_state_tests.cpp
     )

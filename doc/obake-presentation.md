@@ -25,6 +25,7 @@
 | 設定の保存と反映 | `src/kadoka_othello/presentation_settings.hpp`・`src/presentation_settings.cpp` | JSON での保存と読み込み（欠けた値は OFF と既定の名前）・対局中の変更は手番の境界で反映 |
 | テスト | `src/tests/presentation_settings_tests.cpp`（`kadoka_presentation_settings_tests`） | 往復・壊れた JSON・形式違い・欠けた値の既定・型違い・境界での反映 |
 | テスト | `src/tests/turn_state_tests.cpp`（`kadoka_turn_state_tests`） | 段階の順序・演出中の入力・パス・OFF の経路・skip・終局・全手の反映 |
+| E2E テスト | `src/tests/obake_e2e_tests.cpp`（`kadoka_obake_e2e_tests`） | 人間・AI の組み合わせ（4 通り）・ON/OFF・黒白・パス・最終手・複数反転を、決定的な入力で最後まで進める（#135） |
 
 ## 決定と反映の分離
 
@@ -44,6 +45,21 @@
 - 黒は `black_character`、白は `white_character` を使う。既定は `kadoka`・`maru`。
 - 名前が空の側は演出しない（設定の欠けを既存の経路で補う）。
 - Core と AI はキャラクターの型を知らない。このモジュールは `official/` の型を include しない。
+
+## E2E の回帰テスト（#135）
+
+`src/tests/obake_e2e_tests.cpp` は、`PresentationDispatcher`・`TurnStateMachine`・`Game` を組み合わせて1試合を最後まで進め、次を確かめる。
+
+- 操作の組み合わせ: 人間対人間・人間対AI・AI対人間・AI対AI を、salt を変えた8試合ずつ回す（計32試合）。乱数を使わず、合法手の添字を手数から決めるので、何度回しても同じ結果になる（flaky にしない）。
+- Core の結果: おばけモードの ON と OFF で、盤面の推移・手の列・パス数・終局が一致する。
+- OFF: 演出のイベントは 0 件。
+- ON: 着手ごとに `MoveDecided` → `BoardApplied` の順で、同じ手数・同じ手を送る。黒は `kadoka`、白は `maru` で演出する。
+- 二重着手: 演出中（Idle 以外）の着手は拒否され、同じ段階で反映の要求は1回だけ通り、同じ決定の二重適用も拒否される。
+- AI 思考の開始: AI は状態機械が Idle の時だけ思考を始める。
+- 人間の誤入力: 打てないマスを送っても決定にならず、演出も始まらない。
+- パス: 演出を通さず、イベントを送らない。
+- 最終手: 終局後は `GameFinished` で止まり、次の手番を始めない。
+- 試合の中に、パスと複数反転（2枚以上）を含む試合があることを確かめる。
 
 ## 未対応
 
