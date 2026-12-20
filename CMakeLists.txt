@@ -135,6 +135,7 @@ add_library(kadoka_othello_runtime
     src/simple_learning/artifact.cpp
     src/simple_learning/training.cpp
     src/simple_learning/trainer.cpp
+    src/simple_learning/path_heads.cpp
     src/simple_learning/runtime.cpp
     src/simple_learning/simple_learning_ai.cpp
 )
@@ -1859,6 +1860,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_simple_learning_trainer_tests
         COMMAND kadoka_simple_learning_trainer_tests
+    )
+
+    # 転置局面の一致と Path 側 head の学習（#137）。合成データだけを使う
+    add_executable(kadoka_simple_learning_path_head_tests
+        src/tests/simple_learning_path_head_tests.cpp
+    )
+
+    target_link_libraries(kadoka_simple_learning_path_head_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_simple_learning_path_head_tests
+        COMMAND kadoka_simple_learning_path_head_tests
     )
 
     # Simple Learning の推論 Runtime（#315）。package の manifest と model を読むため、ソースの場所を渡す

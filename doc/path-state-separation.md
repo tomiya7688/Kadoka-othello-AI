@@ -1,0 +1,76 @@
+# 転置局面 consistency と State / Path 分離 head（#137）
+
+> この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
+
+## 要約
+
+- 目的: 経路（履歴）を補助情報として使っても、同じ盤面・同じ手番の局面価値が経路ごとに食い違う過学習を防ぐ。Othello は完全情報・決定論的なので、同じ board と side-to-move の intrinsic value は到達経路に依存しない。
+- 状態: 実装済み（`src/simple_learning/path_heads.{hpp,cpp}`）。転置局面の群の検査、State 側（経路を入力に含めない value）と Path 側（経路の特徴から作る残差）の分離、Path 側だけの学習、経路の dropout と shuffle の対照を、合成データのテスト `kadoka_simple_learning_path_head_tests` で確かめる。artifact・学習 CLI・#103 ablation への接続は未対応（後述）。
+- 親: [Simple Learning 10x10 軽量モデル（mlp10）](simple-learning.md)。関連: [D4 の正準形（canonical family）](ai-family-catalog.md)、[局面の同一性](position-identity.md)。
+- 最終確認日: 2026-12-20
+
+## 目的と範囲
+
+- 対象: `simple_learning`（10x10・mlp10）の学習例に付く経路の補助情報と、転置局面（D4 の正準形で同じ family の局面）の value の一致。
+- 対象外: 固定 architecture（301→128→64）の変更、artifact の形式変更、学習 CLI への配線、State 側の D4 不変性の学習（後述「未対応」）。
+
+## 分離の構造
+
+```text
+盤面・手番 ─ encode_position ─► 301 次元の入力 ─► Network（固定）─► State value（経路を含まない）
+                                                                        │
+経路（着手列）─ encode_path_features ─► 4 次元の特徴 ─► Path 残差 head ─┴─► path-aware value = State + 残差
+```
+
+- State 側: 入力は盤面と手番だけから決まる。`state_value` は経路を読まないので、同じ盤面なら経路に依らずビット一致する。
+- Path 側: 残差 `r = w·f + b` だけを学習する。Network の重みは変えない（`train_path_residual` は network を const で受け取る）。
+- 残差の用途は補助に限る（opponent・route prior・uncertainty・candidate ordering・tie-break）。generic な最適プレイの value は、経路で変えない。
+
+## 経路の特徴
+
+| 特徴 | 定義 |
+| --- | --- |
+| 0 | 手数 ÷ 100 |
+| 1 | パスの数 ÷ 10（1 で頭打ち） |
+| 2 | 直前の手がパスなら 1（空の経路は 0） |
+| 3 | 直前の手の添字 ÷ 100（空の経路は 0） |
+
+## 転置局面の群
+
+- 群の鍵は `transposition_family_id`。盤面と手番を `make_position_identity`（既定の規則）と `make_canonical_family` に通した family_id で、D4 で移した盤面と同じ手番は同じ群になる。
+- 手番が違えば別の群になる。群の中で経路が 2 種類以上ある群を「多履歴群」とし、検査の対象にする。
+- 検査は `transposition_stats` が行う。群ごとの value の母分散の平均（mean_variance）と最大と最小の差（max_spread）を返す。
+
+## 学習（Path 側）
+
+損失は、N 例で割った次の和とする。
+
+- 目標との二乗誤差 `(value − 目標)²`
+- 経路の残差の罰則 `λ·r²`（`path_penalty`）
+- 同じ群の value の母分散の罰則 `μ·Σ(value − 群の平均)² / n_群`（`consistency_weight`）
+
+全例の勾配で head を `epochs` 回更新する（全バッチ勾配降下、決定的）。μ を 0 にすると、履歴で揺れる目標に残差が合わせ、群内のばらつきが残る。μ を上げると群内のばらつきは小さくなる。これが転置一致の罰則の効果。
+
+## 対照（control）
+
+- 経路 dropout（`apply_history_dropout`）: seed と確率で選んだ例の経路の特徴を 0 にする。経路を見ない時の性能を比べる用途。
+- 経路 shuffle（`shuffle_path_histories`）: 経路の特徴だけを例の間で並べ替える。盤面と経路の対応を壊す負の対照。盤面・family・目標は動かさない。
+
+## 検証
+
+- テスト: `src/tests/simple_learning_path_head_tests.cpp`（合成データ・決定的な seed）。
+  - 経路の特徴は経路だけから作る（空・直前がパス・範囲外の拒否）。
+  - D4 で転置した盤面は同じ family_id、手番が違えば別の family_id。
+  - 同じ群（同じ盤面・異なる経路）は同じ群に入り、群は 2 つ（転置を含む 5 例と、手番違いの 1 例）になる。
+  - State の value は経路に依らず一致する。残差が 0 なら path-aware も State と一致する。
+  - 学習前の多履歴群のばらつきは 0（State が一致するため）。μ=0 の学習後はばらつきが残り、μ>0 の学習後は小さくなる。
+  - 同じ入力・同じ seed の学習は重みがビット一致する。
+  - 経路 dropout と shuffle の性質（多重集合の保存、盤面・目標の不変、seed の決定性）。
+  - 不正な入力（空の例・学習率 0・epoch 0・負の罰則・範囲外の確率・長さの違う values）は `std::invalid_argument`。
+
+## 未対応と残り
+
+- State 側の D4 不変性（転置した盤面で State の value を一致させる学習の損失）は未実装。`transposition_stats` で測るだけで、学習しない。
+- artifact・学習 CLI・trainer への配線は未実装。経路付きの学習例の生成元（棋譜や教師からの経路）も未接続。
+- #103 ablation への接続（経路あり・なし・dropout・shuffle の比較）は未実施。採用条件（intrinsic value の一致を悪化させず、対象スライスで改善し、unseen-history で退行しない）の評価は次の作業。
+- 採用条件を満たすまで、path-aware の value は正式採用しない。
