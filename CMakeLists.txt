@@ -121,6 +121,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/holdout_eval.cpp
     src/kadoka_othello/bitboard_exact.cpp
     src/kadoka_othello/exact_solver.cpp
+    src/kadoka_othello/benchmark_corpus.cpp
     src/kadoka_othello/strong_search.cpp
     src/kadoka_othello/zobrist.cpp
     src/kadoka_othello/transposition_table.cpp
@@ -635,6 +636,34 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_promotion_profile_tests
         COMMAND kadoka_promotion_profile_tests
+    )
+
+    add_executable(kadoka_benchmark_corpus_tests
+        src/tests/benchmark_corpus_tests.cpp
+    )
+
+    target_link_libraries(kadoka_benchmark_corpus_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    target_compile_definitions(kadoka_benchmark_corpus_tests
+        PRIVATE
+            KADOKA_REPO_ROOT="${CMAKE_SOURCE_DIR}"
+    )
+
+    add_test(
+        NAME kadoka_benchmark_corpus_tests
+        COMMAND kadoka_benchmark_corpus_tests
+    )
+
+    add_executable(kadoka_benchmark_corpus_tool
+        src/tools/benchmark_corpus_tool.cpp
+    )
+
+    target_link_libraries(kadoka_benchmark_corpus_tool
+        PRIVATE
+            kadoka_othello_runtime
     )
 
     add_executable(kadoka_data_roles_tests
