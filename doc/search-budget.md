@@ -75,9 +75,22 @@ Evaluate 探索、Pure/Selective MC、Kadoka Best の台帳、外部バックエ
 - 教師と記録の出力は変わりません。`ExactRootResult`（relabel と holdout_eval が使う）、`kExactSolverName` と `kExactSolverVersion` は変更していません。
 - 影響: 写像は停止理由を共有型で表すための対応だけです。`solve_root` と予算の処理は変えていません。
 
+### 探索核の入口 search_core（#181）
+
+- `src/kadoka_othello/search_core.hpp` / `search_core.cpp` に、固定深さの根の入口 `search_root_fixed_depth` を置きます。後続の PVS・置換表・手の並べ替え・完全読みが依存する基準実装です。
+- 木の再帰は既存の `strong_search::negamax_fixed_depth`（alpha-beta・パス・二重パス終局・置換表対応）を再利用し、重複させません。`search_core` は根の手の列挙・fast path・上限の適用・完了／未完了の区別だけを足します。
+- `SearchContext` は `SearchBudget`（`max_nodes`・`max_time_ms`）、`SearchDeadline`（期限・キャンセル）、時計関数 `now_fn`（テスト用の偽の時計）を束ねます。`max_time_ms` は開始時刻に足して期限にし、`deadline.deadline` があれば早い方を使います。
+- `strong_search::SearchCounter` に任意の `deadline` / `now_fn` を足しました。`deadline` が null の時の挙動は従来と同じで、参照教師（`run_iterative_deepening`・`holdout_eval`）の値と最善手は変わりません。
+- 期限は 64 ノードごと、キャンセルは毎ノードで確認します。期限ちょうどは期限切れ（`is_expired` と同じ `>=`）です。上限 0（ノード 0・キャンセル済み・期限到達済み）は何も読まずに未完了を返します。
+- 停止理由は `Cancelled` > `Deadline` > `NodeLimit` の順で `SearchResult::status` に入ります。`Complete` の時だけ `is_exact()` が真で、`value`・`best_move`・`root_moves` が全手そろいます。
+- 未完了の時は `value` と `best_move` を空にします（未初期化の値・部分木の値を exact として返さない）。完了済みの根の手の厳密な値は `root_moves` に、最良の手は参考として `provisional_move` に入ります。打ち切った節は置換表へ格納しません（`negamax_fixed_depth` が打ち切りで早期に返るため）。
+- 根が終局の時は `terminal`、手番側に合法手が無くパスの時は `passed`（どちらも手は空、値だけ）、合法手が 1 つの時は `forced`（手は探索せず確定し、値は読めた時だけ入る）で区別します。深さ 0 の根は静的評価だけを返します。
+- 同点の最善手は生成順で先の手です。同じ入力なら値・手・ノード数が再現します（`test_matches_brute_force_on_three_sizes`）。
+- テスト: `src/tests/search_core_tests.cpp`（4・6・8 の 3 盤面での全探索との一致、深さ 0/1、終局・パス、1 合法手、ノード上限の境界、期限・キャンセル、置換表との一致、打ち切り後の再探索）。
+
 ### 対象外（参照用の教師経路）
 
-- `src/kadoka_othello/strong_search.*` と `holdout_eval.*` は参照教師であり、今回は変更しません。これらの経路は引き続き対象外です。
+- `src/kadoka_othello/strong_search.*` と `holdout_eval.*` は参照教師です。`SearchCounter` への任意項目の追加（#181）以外は変更せず、値・最善手は変わりません。
 
 ## 未完了（#454 の完了条件）
 

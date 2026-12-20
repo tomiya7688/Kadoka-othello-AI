@@ -12,6 +12,7 @@
 
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/search_budget.hpp"
 #include "kadoka_othello/teacher_label.hpp"
 #include "kadoka_othello/transposition_table.hpp"
 #include "kadoka_othello/types.hpp"
@@ -33,16 +34,31 @@ inline constexpr const char* kWeightedScaleId = "kadoka.weighted_disc.v1";
   "フィールド": {
     "max_nodes": "ノード数の上限。kUnlimitedNodes なら無制限",
     "nodes": "これまでに使ったノード数（探索の関数を呼ぶたびに1増える）",
-    "exhausted": "上限に達して探索を打ち切ったか"
+    "exhausted": "上限・期限・キャンセルのどれかで探索を打ち切ったか",
+    "deadline": "期限とキャンセルの状態。null なら期限を見ない（#181）",
+    "now_fn": "現在時刻を返す関数。null なら steady_clock を使う（テストで偽の時計を渡す）",
+    "deadline_hit": "打ち切りの原因が期限だったか",
+    "cancel_hit": "打ち切りの原因がキャンセルだったか"
   },
-  "補足": ["同じ counter を複数の探索で共有すると、合計のノード数で上限を判定する"]
+  "補足": [
+    "同じ counter を複数の探索で共有すると、合計のノード数で上限を判定する",
+    "deadline が null の時の挙動は従来と同じ（参照教師の結果は変わらない）",
+    "期限の判定は kDeadlineCheckInterval ノードごと、キャンセルは毎ノードで見る"
+  ]
 }
 */
 struct SearchCounter {
     std::uint64_t max_nodes{kUnlimitedNodes};
     std::uint64_t nodes{0};
     bool exhausted{false};
+    const SearchDeadline* deadline{nullptr};
+    SearchDeadline::Clock::time_point (*now_fn)(){nullptr};
+    bool deadline_hit{false};
+    bool cancel_hit{false};
 };
+
+// 期限の時刻判定を行うノード間隔（2のべき乗）
+inline constexpr std::uint64_t kDeadlineCheckInterval = 64;
 
 /*
 {
