@@ -101,6 +101,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/opening_bundle.cpp
     src/kadoka_othello/opening_generation.cpp
     src/kadoka_othello/phase_profile.cpp
+    src/kadoka_othello/manual_tuning_record.cpp
     src/kadoka_othello/midgame_evaluator.cpp
     src/kadoka_othello/empty_region.cpp
     src/kadoka_othello/parity_evaluator.cpp
@@ -858,6 +859,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_phase_profile_tests
         COMMAND kadoka_phase_profile_tests
+    )
+
+    add_executable(kadoka_manual_tuning_record_tests
+        src/tests/manual_tuning_record_tests.cpp
+    )
+
+    target_link_libraries(kadoka_manual_tuning_record_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_manual_tuning_record_tests
+        COMMAND kadoka_manual_tuning_record_tests
     )
 
     add_executable(kadoka_midgame_evaluator_tests
