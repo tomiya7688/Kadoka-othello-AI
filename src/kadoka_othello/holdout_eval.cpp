@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "kadoka_othello/bitboard_exact.hpp"
+#include "kadoka_othello/board_size.hpp"
 #include "kadoka_othello/exact_solver.hpp"
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/strong_search.hpp"
@@ -212,7 +213,8 @@ Position transform_position(Position position, std::size_t size, int transform) 
 */
 ExactKeyed make_exact_key(const Board& board, Player side, bool previous_pass) {
     const std::size_t size = board.size();
-    if (size * size > 2 * 64) {
+    // 二乗が overflow しても上限超過として扱う
+    if (saturating_square_cell_count(size) > 2 * 64) {
         throw std::logic_error("exact key received a board larger than 121 cells");
     }
     struct Stone {

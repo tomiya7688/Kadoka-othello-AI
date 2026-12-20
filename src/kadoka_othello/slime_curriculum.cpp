@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/board_size.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/rules.hpp"
 
@@ -71,7 +72,7 @@ std::string move_key(Position move) {
 }
 */
 bool is_square_board(const CoreState& state) {
-    return state.board_size > 0 && state.cells.size() == state.board_size * state.board_size;
+    return state.board_size > 0 && state.cells.size() == saturating_square_cell_count(state.board_size);
 }
 
 /*

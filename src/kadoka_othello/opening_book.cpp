@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "kadoka_othello/artifact_fingerprint.hpp"
+#include "kadoka_othello/board_size.hpp"
 #include "kadoka_othello/rules.hpp"
 
 namespace kadoka::othello::opening {
@@ -69,7 +70,8 @@ std::size_t row_major_index(Position position, std::size_t board_size) noexcept 
 */
 Board board_from_identity(const PositionIdentity& identity) {
     const std::size_t size = identity.board_size;
-    if (identity.board.size() != size * size) {
+    // overflow しても一致しないよう、飽和する版で比べる
+    if (identity.board.size() != saturating_square_cell_count(size)) {
         throw std::invalid_argument("opening book position board size does not match board_size");
     }
     Board board(size);
