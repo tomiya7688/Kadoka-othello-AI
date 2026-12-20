@@ -2193,6 +2193,114 @@ void test_runtime_artifacts_change_participant_identity() {
     fs::remove_all(root);
 }
 
+/*
+{
+  "責務": { "test_rating_values_must_be_finite": "NaN・無限大・非正の deviation を、直接の API（検証・登録・JSON・run 開始）で拒否することを確かめる（#32）" },
+  "処理": [
+    "validate_league_rating の正常値と不正値を確かめる",
+    "registry 登録と JSON 出力で不正値を拒否し、登録されないことを確かめる",
+    "run_league_schedule が初期値の不正を一手も打つ前に拒否することを確かめる"
+  ],
+  "引数": { "manifest_path": "テスト用 AI マニフェストのパス" },
+  "戻り値": [],
+  "エラー": { "KADOKA_REQUIRE 失敗": "いずれかの拒否条件が成り立たない時" }
+}
+*/
+void test_rating_values_must_be_finite(const std::string& manifest_path) {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const auto rating_of = [](double rating, double deviation) {
+        LeagueRating value;
+        value.rating = rating;
+        value.deviation = deviation;
+        return value;
+    };
+
+    // 検証関数: 正常値は通り、不正値は拒否する
+    validate_league_rating(rating_of(1500.0, 350.0));
+    const std::vector<LeagueRating> invalid_ratings = {
+        rating_of(nan, 350.0), rating_of(inf, 350.0), rating_of(-inf, 350.0),
+        rating_of(1500.0, nan), rating_of(1500.0, inf), rating_of(1500.0, 0.0),
+        rating_of(1500.0, -1.0),
+    };
+    for (const LeagueRating& value : invalid_ratings) {
+        bool rejected = false;
+        try {
+            validate_league_rating(value);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        KADOKA_REQUIRE(rejected);
+    }
+
+    LeagueParticipantConfig config;
+    config.manifest_path = manifest_path;
+    config.board_size = 6;
+    config.seed = 4101;
+    config.config_hash = "finite-rating";
+    const LeagueParticipant first = load_league_participant(config);
+    config.seed = 4102;
+    const LeagueParticipant second = load_league_participant(config);
+
+    // 登録・JSON 出力: 不正な値は登録も JSON 化もされない
+    const auto entry_with = [&](const LeagueRating& value) {
+        LeagueRegistryEntry entry;
+        entry.participant = first;
+        entry.role = LeagueParticipantRole::Standard;
+        entry.checkpoint_id = "finite-check";
+        entry.rating = value;
+        return entry;
+    };
+    for (const LeagueRating& value : invalid_ratings) {
+        LeagueRegistry registry;
+        bool register_rejected = false;
+        try {
+            registry.register_entry(entry_with(value));
+        } catch (const std::invalid_argument&) {
+            register_rejected = true;
+        }
+        KADOKA_REQUIRE(register_rejected);
+        KADOKA_REQUIRE(registry.entries().empty());
+
+        bool json_rejected = false;
+        try {
+            static_cast<void>(league_registry_entry_to_json(entry_with(value)));
+        } catch (const std::invalid_argument&) {
+            json_rejected = true;
+        }
+        KADOKA_REQUIRE(json_rejected);
+    }
+
+    // run 開始: 初期値に NaN があれば、一手も打たずに拒否する
+    LeagueRunConfig run_config;
+    run_config.games_per_color = 1;
+    run_config.seed = 77;
+    std::vector<LeagueRating> initial(2);
+    initial[0].rating = nan;
+    bool run_rejected = false;
+    std::string message;
+    try {
+        static_cast<void>(run_league_schedule(
+            {first, second}, initial, {LeaguePairing{0, 1}}, run_config));
+    } catch (const std::invalid_argument& error) {
+        run_rejected = true;
+        message = error.what();
+    }
+    KADOKA_REQUIRE(run_rejected);
+    KADOKA_REQUIRE(message.find("league rating") != std::string::npos);
+
+    // run 開始: deviation が無限大の初期値も拒否する
+    initial[0] = rating_of(1500.0, inf);
+    run_rejected = false;
+    try {
+        static_cast<void>(run_league_schedule(
+            {first, second}, initial, {LeaguePairing{0, 1}}, run_config));
+    } catch (const std::invalid_argument&) {
+        run_rejected = true;
+    }
+    KADOKA_REQUIRE(run_rejected);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 2);
     const std::string manifest_path = argv[1];
@@ -2218,5 +2326,6 @@ int main(int argc, char** argv) {
     test_league_enforces_manifest_time_control(manifest_path);
     test_time_profile_matches_enforced_time_control(manifest_path);
     test_runtime_artifacts_change_participant_identity();
+    test_rating_values_must_be_finite(manifest_path);
     return 0;
 }

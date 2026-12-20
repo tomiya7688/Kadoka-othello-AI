@@ -378,6 +378,8 @@ LeagueRating updated_glicko(
     if (score > 0.5) ++updated.wins;
     else if (score < 0.5) ++updated.losses;
     else ++updated.draws;
+    // 更新後の値が有限であることを境界で確かめ、NaN を次の対局へ渡さない（#32）
+    validate_league_rating(updated);
     return updated;
 }
 
@@ -451,10 +453,23 @@ void write_side_ai_metrics(
     "record": "書く対局の記録"
   },
   "副作用": "output に1行を追加する",
+  "戻り値": [],
+  "エラー": { "std::invalid_argument": "Rating か deviation が有限でない時。何も書かずに投げる（#32）" },
   "補足": ["v1 の読み手は、未知の項目を無視すれば従来どおり読める"]
 }
 */
 void write_game_log(std::ostream& output, const LeagueGameRecord& record) {
+    // 無効な Rating を JSON へ書くと読めない値になるため、書く前に拒否する（#32）
+    if (!std::isfinite(record.black_rating_before) ||
+        !std::isfinite(record.white_rating_before) ||
+        !std::isfinite(record.black_rating_after) ||
+        !std::isfinite(record.white_rating_after) ||
+        !std::isfinite(record.black_deviation_before) ||
+        !std::isfinite(record.white_deviation_before) ||
+        !std::isfinite(record.black_deviation_after) ||
+        !std::isfinite(record.white_deviation_after)) {
+        throw std::invalid_argument("league game record rating must be finite");
+    }
     output << "{\"format\":\"kadoka.league_game.v2\""
            << ",\"game_id\":\"" << escape_json(record.game_id) << "\""
            << ",\"reproducibility_key\":\""
@@ -806,6 +821,34 @@ LeagueParticipant load_league_participant(LeagueParticipantConfig config) {
     return participant;
 }
 
+/*
+{
+  "責務": { "validate_league_rating": "1参加者の LeagueRating が Glicko-2 の入力として有効かを確かめる" },
+  "処理": [
+    "rating と deviation が有限値であることを確かめる",
+    "deviation が正であることを確かめる",
+    "volatility が有限かつ正であることを確かめる"
+  ],
+  "引数": { "rating": "確かめる値" },
+  "戻り値": [],
+  "エラー": { "std::invalid_argument": "rating・deviation・volatility のいずれかが有限でない、または条件を外れる時" },
+  "補足": ["NaN や無限大は比較・更新・JSON 出力へ伝播するため、境界で必ず拒否する（#32）"]
+}
+*/
+void validate_league_rating(const LeagueRating& rating) {
+    if (!std::isfinite(rating.rating)) {
+        throw std::invalid_argument("league rating must be finite");
+    }
+    if (!std::isfinite(rating.deviation) || rating.deviation <= 0.0) {
+        throw std::invalid_argument(
+            "league rating deviation must be positive and finite");
+    }
+    if (!std::isfinite(rating.volatility) || rating.volatility <= 0.0) {
+        throw std::invalid_argument(
+            "league rating volatility must be positive and finite");
+    }
+}
+
 LeagueRunResult run_league_schedule(
     const std::vector<LeagueParticipant>& participants,
     const std::vector<LeagueRating>& initial_ratings,
@@ -819,6 +862,10 @@ LeagueRunResult run_league_schedule(
     if (initial_ratings.size() != participants.size()) {
         throw std::invalid_argument(
             "initial rating count must match participant count");
+    }
+    // 初期値の NaN・無限大は一手も打つ前に拒否する（#32）
+    for (const LeagueRating& initial : initial_ratings) {
+        validate_league_rating(initial);
     }
     if (pairings.empty()) {
         throw std::invalid_argument(

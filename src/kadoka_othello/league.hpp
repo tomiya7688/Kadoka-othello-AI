@@ -311,6 +311,22 @@ struct LeagueRunOutputs {
     std::ostream* game_aux_output{nullptr};
 };
 
+/*
+{
+  "責務": { "validate_league_rating": "1参加者の LeagueRating が Glicko-2 の入力として有効かを確かめる" },
+  "処理": [
+    "rating と deviation が有限値であることを確かめる",
+    "deviation が正であることを確かめる",
+    "volatility が有限かつ正であることを確かめる"
+  ],
+  "引数": { "rating": "確かめる値" },
+  "戻り値": [],
+  "エラー": { "std::invalid_argument": "rating・deviation・volatility のいずれかが有限でない、または条件を外れる時" },
+  "補足": ["NaN や無限大は比較・更新・JSON 出力へ伝播するため、境界で必ず拒否する（#32）"]
+}
+*/
+void validate_league_rating(const LeagueRating& rating);
+
 [[nodiscard]] LeagueParticipant load_league_participant(
     LeagueParticipantConfig config);
 

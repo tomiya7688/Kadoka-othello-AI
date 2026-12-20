@@ -133,6 +133,12 @@ Registry load時に現在のpackage/configからparticipant fingerprintを再計
 - wins + losses + draws が games と一致しない
 - 同じ participant_id の登録が既にある（duplicate）
 
+Rating の値は、境界ごとに有限値であることを確かめます（#32）。`validate_league_rating`（`src/league.cpp`）は rating・deviation（正）・volatility（正）を検査し、次の入口で呼びます。
+
+- `run_league_schedule` の開始時: 初期値の不正は一手も打たずに拒否する
+- `updated_glicko` の結果: 更新後の値が有限であることを確かめ、次の対局へ NaN を渡さない
+- `write_game_log`: Rating が有限でない記録は書かずに拒否する（JSON に `nan` を出さない）
+
 同一性の確認（`src/tests/league_tests.cpp` の `test_identity_registry_validation_and_round_trip`、#192）:
 
 - 同じ入力を二回読み込むと、participant_id と participant fingerprint が一致する
@@ -266,6 +272,7 @@ Glicko-2（#195）。公式の手順（glicko.net）で、rating・RD（deviatio
 - 公式 worked example（1500/200/0.06 と3対局）で 1464.06 / 151.52 / 0.05999 に一致する
 - draw・対局の無い期間・1局だけの疎な参加者（RDが大きいまま残る）・200局でのRD減少
 - NaN・Inf・RD/σの非正値・得点の範囲外・τの非正値は例外で拒否する
+- Rating の NaN・Inf・非正 deviation を、検証・登録・JSON・run 開始の入口で拒否する（`test_rating_values_must_be_finite`、#32）
 - `replay_league_ratings` が対局記録だけから、実行結果の rating・RD・σ・対局数を再計算する
 - 盤面（pool）が違う対局は別の Rating の key に入り、混ざらない
 - 時間制御が違う対局は別の Rating の key に入り、混ざらない（`rating_pool_key_text` の `:time-<profile>`、#195）
