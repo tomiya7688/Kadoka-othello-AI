@@ -6,7 +6,7 @@
 
 - 目的: 設計書の入口として、機能別の親ページと全文書へのリンクを一覧にする。
 - 状態: 機能ごとの親ページを表にまとめた。新しい文書を追加したら、この表にも行を足す。
-- 最終確認日: 2026-12-05
+- 最終確認日: 2026-12-20
 
 ## 使い方
 
@@ -73,6 +73,7 @@
 | [handcrafted feature の ablation runner と比較 report](feature-ablation.md) | feature と interaction を 1 つずつ無効化し、盤面 score の差・符号変化・判定を盤面サイズ別に集計する runner と report を定める。対局・League/Glicko は後続（Issue #188）。 |
 | [tempo・石差・空きマス数の評価器（tempo disc evaluator）](tempo-disc-evaluator.md) | 有段者型AIの終盤で、空きマス数・領域の偶奇・即時 pass による tempo・石差・最後の手の推定を、候補ごとの heuristic feature として純粋関数で出す（Issue #179）。late weight は呼び出し側が渡す。weight の最終値は #333、#174 の集約への接続は未実施。 |
 | [候補手の randomizer（top-candidate weighted randomizer と seed replay）](candidate-randomizer.md) | 有段者型AIの候補 score から、eligibility cutoff と softmax / rank 重み（決定論モードを含む）で 1 手を選ぶ純粋関数を定める。安定順・one-move fast path・`candidate_choice` の seed stream・確率の診断を持つ（Issue #331）。IAIEngine への接続と強さの最終調整（#333・#441）は未実装。 |
+| [プロジェクト入口（README）の設計](project-entry.md) | README を初見利用者向けの入口として再構成する方針と構成（Issue #20） |
 | [Position Identity](position-identity.md) | （要約なし） |
 | [外部棋譜（PGN）の取り込み](external-game-import.md) | PGN の棋譜を、合法性を確かめながら GameRecord に変換する。未終局は既定で捨て、件数を集計する。実データ約13.9万局の集計（非合法 0・未終局 413）を記録する。 |
 | [Random AI](random-ai.md) | Random AI（`kadoka.random`）を、合法手の一様 sampler として固定し、他の character AI と比べる基準（control）にする（Paren |

@@ -1,6 +1,6 @@
 # 設計書 目次
 
-> 状態: 最新 / 最終確認日: 2026-11-29 / 正本: `doc/`（日本語）
+> 状態: 最新 / 最終確認日: 2026-12-20 / 正本: `doc/`（日本語）
 
 この目次は設計書の入口です。設計書の本文は `doc/` にあり、このページはそこへのリンクだけを置きます。
 
@@ -30,6 +30,7 @@
 | [Confidence / Uncertainty](../doc/confidence-uncertainty.md) | 信頼度・不確実性・再評価優先度 |
 | [Context Routing](../doc/context-routing.md) | AI支援変更で読む範囲の索引 |
 | [Canonical Core API](../doc/core-api.md) | コアAPIの仕様 |
+| [プロジェクト入口（README）の設計](../doc/project-entry.md) | README を初見利用者向けの入口として再構成する方針と構成 |
 | [現在実装](../doc/current-state.md) | 現在の実装状態の索引 |
 | [Model Data Conversion](../doc/data-conversion.md) | モデルデータの変換 |
 | [State / Dataset Format](../doc/data-format.md) | 状態・データセット形式 |
