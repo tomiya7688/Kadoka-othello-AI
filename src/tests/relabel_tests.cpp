@@ -432,6 +432,58 @@ void test_coverage_mode_rejects_zero_budget() {
     KADOKA_REQUIRE(thrown);
 }
 
+/*
+{
+  "責務": { "test_invalid_engine_metadata_is_rejected_before_run": "API を直接呼んでも、非有限の rating や非正・非有限の RD を engine の実行前に拒否することを確かめる（#57）" },
+  "処理": [
+    "正しい manifest を持つ engine に不正な rating・RD を入れ、relabel_positions を呼ぶ",
+    "invalid_argument が投げられ、結果が返らないことを確かめる"
+  ],
+  "引数": { "random_manifest": "読み込めば有効な engine の manifest のパス" },
+  "戻り値": { "void": "なし。違反があれば KADOKA_REQUIRE で失敗する" },
+  "副作用": "なし"
+}
+*/
+void test_invalid_engine_metadata_is_rejected_before_run(
+    const std::string& random_manifest) {
+    BaselineConfidenceCalculator calculator;
+    const RelabelInput input = make_initial_input(
+        8,
+        "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        "invalid-engine-metadata");
+
+    RelabelBudget budget;
+    budget.max_positions = 1;
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    // (rating, rating_deviation) の組。どれも engine を動かす前に拒否する
+    const std::vector<std::pair<double, double>> invalid_cases = {
+        {nan, 350.0},
+        {inf, 350.0},
+        {1500.0, 0.0},
+        {1500.0, -1.0},
+        {1500.0, nan},
+        {1500.0, inf},
+    };
+    for (const auto& [rating, rd] : invalid_cases) {
+        bool rejected = false;
+        try {
+            (void)relabel_positions(
+                {input},
+                {make_engine(random_manifest, 1, rating, rd, "")},
+                calculator,
+                default_confidence_board_parameters(),
+                default_relabel_board_parameters(),
+                budget,
+                1);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        KADOKA_REQUIRE(rejected);
+    }
+}
+
 void test_exact_endgame_and_node_budget() {
     BaselineConfidenceCalculator calculator;
     const RelabelInput input = make_late_6x6_input();
@@ -2050,6 +2102,8 @@ int main(int argc, char** argv) {
     test_default_candidate_mode_is_all_legal();
     test_coverage_mode_connects_to_runner(random_manifest);
     test_coverage_mode_rejects_zero_budget();
+    test_invalid_engine_metadata_is_rejected_before_run(
+        random_manifest);
     test_exact_endgame_and_node_budget();
     test_6_8_10_common_interface(
         random_manifest);

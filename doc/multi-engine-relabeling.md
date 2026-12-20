@@ -71,6 +71,7 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 - 同じ manifest を複数の engine 指定で使っても、読み込みは1回で済む。
 - 読み込みに失敗した engine は、その key を失敗として記録し、再試行しない。他の engine は続けて使う（失敗の隔離）。失敗は `RelabelBatchResult::engine_failures` に engine ごとに1件残す。
 - engine の metadata は読み込みの前に検査する（`validate_relabel_engine_spec`）。manifest_path は空でなく、rating は有限、rating_deviation は有限で正であること。
+- この検査は CLI だけでなく API の直接呼び出し（`relabel_positions` / `relabel_selected_positions`）でも、engine を読み込む前に行う。不正な指定は `invalid_argument` で拒否し、engine を1つも動かさない（#57）。
 - 結果の `engine_package_loads`・`engine_package_reuses` で、読み込みと再利用の回数を確かめられる。
 
 ### 計測と一括評価の差し込み口（#204）
