@@ -149,5 +149,7 @@ AI Creator / Dataset Toolingがcanonical state + separate provenance/analysisか
 ## 合法手の生成の一致（#390）
 
 - `rules::legal_moves` は、参照実装（8 方向を直接調べる単純な実装）と、6・8・10 の盤面の途中の全局面（パスを含む）で一致します。テストは `kadoka_legal_move_parity_tests` です。
+- 合法判定（`rules::is_legal_move`、`has_legal_move`、`legal_moves`）は、方向ごとの一時 vector を確保しません。挟める方向が1つでもあれば、その時点で合法と判定します（#22）。
+- `rules::flips_for_move` は、裏返る石の位置を全方向分まとめて返します。同じ参照実装の結果と、全マスで順序まで一致することを `kadoka_legal_move_parity_tests` で確かめます。
 - パス（合法手が無い時）は、手番を変えて合法手が無ければ終局です。
 

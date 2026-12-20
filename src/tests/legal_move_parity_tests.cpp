@@ -47,6 +47,36 @@ std::vector<Position> reference_legal_moves(const Board& board, Player side) {
     return moves;
 }
 
+// 参照実装: マスに打った時に裏返る石を、方向ごとに直接集める（#22）
+std::vector<Position> reference_flips(const Board& board, Position position, Player side) {
+    const std::size_t size = board.size();
+    const Cell own = side == Player::Black ? Cell::Black : Cell::White;
+    const Cell other = side == Player::Black ? Cell::White : Cell::Black;
+    std::vector<Position> flips;
+    if (board.at(position) != Cell::Empty) return flips;
+    for (int dr = -1; dr <= 1; ++dr) {
+        for (int dc = -1; dc <= 1; ++dc) {
+            if (dr == 0 && dc == 0) continue;
+            std::vector<Position> line;
+            int r = static_cast<int>(position.row) + dr;
+            int c = static_cast<int>(position.col) + dc;
+            while (r >= 0 && c >= 0 && r < static_cast<int>(size) && c < static_cast<int>(size)) {
+                const Position current{static_cast<std::size_t>(r), static_cast<std::size_t>(c)};
+                const Cell cell = board.at(current);
+                if (cell == other) {
+                    line.push_back(current);
+                } else {
+                    if (cell == own) flips.insert(flips.end(), line.begin(), line.end());
+                    break;
+                }
+                r += dr;
+                c += dc;
+            }
+        }
+    }
+    return flips;
+}
+
 // 盤面と手番が同じなら、合法手の集合は一致する（順序は問わない）
 void expect_same_moves(const Board& board, Player side) {
     std::vector<Position> expected = reference_legal_moves(board, side);
@@ -57,6 +87,20 @@ void expect_same_moves(const Board& board, Player side) {
     KADOKA_REQUIRE(expected.size() == actual.size());
     for (std::size_t i = 0; i < expected.size(); ++i) {
         KADOKA_REQUIRE(expected[i] == actual[i]);
+    }
+
+    // 全マスについて、合法判定（is_legal_move）と裏返る石の位置（flips_for_move）も参照実装と一致する
+    for (std::size_t row = 0; row < board.size(); ++row) {
+        for (std::size_t col = 0; col < board.size(); ++col) {
+            const Position position{row, col};
+            const std::vector<Position> expected_flips = reference_flips(board, position, side);
+            const std::vector<Position> actual_flips = rules::flips_for_move(board, position, side);
+            KADOKA_REQUIRE(expected_flips.size() == actual_flips.size());
+            for (std::size_t i = 0; i < expected_flips.size(); ++i) {
+                KADOKA_REQUIRE(expected_flips[i] == actual_flips[i]);
+            }
+            KADOKA_REQUIRE(rules::is_legal_move(board, position, side) == !expected_flips.empty());
+        }
     }
 }
 
