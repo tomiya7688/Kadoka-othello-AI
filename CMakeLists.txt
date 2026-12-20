@@ -102,6 +102,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/empty_region.cpp
     src/kadoka_othello/parity_evaluator.cpp
     src/kadoka_othello/late_evaluator.cpp
+    src/kadoka_othello/stable_evaluator.cpp
     src/kadoka_othello/candidate_randomizer.cpp
     src/kadoka_othello/dan_diagnostics.cpp
     src/kadoka_othello/dan_fixture.cpp
@@ -846,6 +847,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_late_evaluator_tests
         COMMAND kadoka_late_evaluator_tests
+    )
+
+    add_executable(kadoka_stable_evaluator_tests
+        src/tests/stable_evaluator_tests.cpp
+    )
+
+    target_link_libraries(kadoka_stable_evaluator_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_stable_evaluator_tests
+        COMMAND kadoka_stable_evaluator_tests
     )
 
     add_executable(kadoka_candidate_randomizer_tests
