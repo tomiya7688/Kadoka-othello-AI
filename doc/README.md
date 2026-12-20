@@ -82,6 +82,7 @@
 | [Script Evaluator](script-evaluator.md) | （要約なし） |
 | [SearchBudget / SearchDeadline](search-budget.md) | （要約なし） |
 | [置換表（Zobrist hash と Transposition Table）](transposition-table.md) | 反復深化探索で同じ局面の結果を再利用する置換表の設計と計測（Issue #182） |
+| [探索の回帰 suite（cross-check・決定性・診断 schema）](search-regression-suite.md) | 固定の合成局面で、探索経路どうしの一致・決定性・診断の形を検査する回帰 suite（Issue #186） |
 | [転置局面 consistency と State / Path 分離 head](path-state-separation.md) | 転置局面の群の検査（D4 の family）、経路を入力に含めない State と経路の残差 head の分離、経路 dropout と shuffle の対照（Issue #137。合成データのみ、artifact・#103 ablation は未接続） |
 | [SeedContext と Seed 導出](seed-context.md) | （要約なし） |
 | [兄弟プロジェクト連携方針](sibling-project-alignment.md) | 兄弟プロジェクト間で共有する思想・境界・手法と、共有しない固有部分の方針。Issue #13 の実装原則と相互導入レビューの手順を定める。 |

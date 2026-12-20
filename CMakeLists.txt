@@ -1733,6 +1733,21 @@ if(BUILD_TESTING)
         COMMAND kadoka_search_core_tests
     )
 
+    # 探索の回帰 suite（#186）: 固定の合成局面で探索どうしの一致・決定性・診断 schema を検査する
+    add_executable(kadoka_search_regression_suite_tests
+        src/tests/search_regression_suite_tests.cpp
+    )
+
+    target_link_libraries(kadoka_search_regression_suite_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_search_regression_suite_tests
+        COMMAND kadoka_search_regression_suite_tests
+    )
+
     add_executable(kadoka_time_control_tests
         src/tests/time_control_tests.cpp
     )
