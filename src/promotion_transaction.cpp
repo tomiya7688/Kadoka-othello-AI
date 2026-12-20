@@ -1,7 +1,13 @@
 #include "kadoka_othello/promotion_transaction.hpp"
 
 #include <fcntl.h>
+
+#ifdef _WIN32
+#include <io.h>
+#include <sys/stat.h>
+#else
 #include <unistd.h>
+#endif
 
 #include <filesystem>
 #include <iterator>
@@ -105,13 +111,39 @@ std::string recover_champion_store(const std::string& path) {
     return champion;
 }
 
+/*
+{
+  "責務": { "ChampionLock": "champion の排他鍵ファイル（<path>.lock）を O_EXCL で新規作成し、保持する" },
+  "処理": [
+    "排他の新規作成（O_EXCL 相当）を試す",
+    "作成できた時だけ鍵を得る。既にあれば別の昇格が保持しているので例外にする",
+    "作成に使った fd は直後に閉じる（鍵の実体はファイルの存在）"
+  ],
+  "引数": { "path": "champion の保存先パス。鍵ファイルは path + \".lock\" になる" },
+  "副作用": { "<path>.lock": "新規作成する。デストラクタで削除する" },
+  "エラー": { "std::runtime_error": "鍵ファイルが既に存在する時（別の昇格が保持中）" },
+  "補足": [
+    "Windows（MSVC）では POSIX の open/close が無いため、_open/_close（<io.h>）を使う",
+    "POSIX 側の挙動は変更しない"
+  ]
+}
+*/
 ChampionLock::ChampionLock(const std::string& path) : lock_path_(path + ".lock") {
+#ifdef _WIN32
+    // Windows では _O_EXCL で排他の新規作成を行う。既にあれば失敗する
+    const int fd = _open(lock_path_.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY, _S_IREAD | _S_IWRITE);
+    if (fd < 0) {
+        throw std::runtime_error("champion is locked by another promotion");
+    }
+    _close(fd);
+#else
     // 排他の新規作成（O_EXCL）に成功した時だけ鍵を得る。既にあれば別の昇格が保持している
     const int fd = ::open(lock_path_.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0644);
     if (fd < 0) {
         throw std::runtime_error("champion is locked by another promotion");
     }
     ::close(fd);
+#endif
 }
 
 ChampionLock::~ChampionLock() {
