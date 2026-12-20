@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -18,6 +19,7 @@
 #include <system_error>
 #include <unordered_set>
 
+#include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/native_in_process_evaluator.hpp"
 #include "kadoka_othello/process_launcher.hpp"
 
@@ -32,17 +34,44 @@ std::string read_all(const std::string& path) {
     return buffer.str();
 }
 
-std::string find_string(const std::string& text, const std::string& key, const std::string& fallback = {}) {
-    const std::string token = "\"" + key + "\"";
-    const std::size_t key_pos = text.find(token);
-    if (key_pos == std::string::npos) return fallback;
-    const std::size_t colon = text.find(':', key_pos + token.size());
-    if (colon == std::string::npos) return fallback;
-    const std::size_t first = text.find('"', colon + 1);
-    if (first == std::string::npos) return fallback;
-    const std::size_t second = text.find('"', first + 1);
-    if (second == std::string::npos) return fallback;
-    return text.substr(first + 1, second - first - 1);
+/*
+{
+  "責務": { "parse_config_json": "script evaluator 設定の JSON を共有の厳密 parser で読み、不正な書式は runtime_error にする" },
+  "引数": { "text": "設定 JSON の全文" },
+  "戻り値": { "JsonValue": "読んだ構文木" },
+  "エラー": { "std::runtime_error": "JSON として不正な時（余分な文字・重複キーを含む）" }
+}
+*/
+JsonValue parse_config_json(const std::string& text) {
+    try {
+        return parse_json_strict(text);
+    } catch (const std::exception& error) {
+        throw std::runtime_error(std::string("invalid script evaluator config JSON: ") + error.what());
+    }
+}
+
+/*
+{
+  "責務": { "object_string": "設定 JSON のオブジェクトから文字列の項目を読む。項目が無ければ fallback、型が違えば例外にする（構文木の同じ階層だけを見る）" },
+  "引数": {
+    "object": "設定 JSON のルートオブジェクト",
+    "key": "キー名",
+    "fallback": "項目が無い時に返す値"
+  },
+  "戻り値": { "string": "読んだ文字列、または fallback" },
+  "エラー": { "std::runtime_error": "ルートがオブジェクトでない時、または項目が文字列でない時" }
+}
+*/
+std::string object_string(const JsonValue& object, const std::string& key, const std::string& fallback = {}) {
+    if (object.kind != JsonValue::Kind::Object) {
+        throw std::runtime_error("script evaluator config must be a JSON object");
+    }
+    const JsonValue* value = object.find(key);
+    if (value == nullptr) return fallback;
+    if (value->kind != JsonValue::Kind::String) {
+        throw std::runtime_error("script evaluator config field must be a string: " + key);
+    }
+    return value->string;
 }
 
 /*
@@ -50,10 +79,10 @@ std::string find_string(const std::string& text, const std::string& key, const s
   "責務": { "find_timeout_ms": "設定 JSON の timeout_ms を読み、正の制限時間として返す（#55）" },
   "処理": [
     "\"timeout_ms\" が無ければ fallback を返す",
-    "値を整数として読み、0 以下や解析できない値は設定ミスとして例外にする"
+    "値を数値の字句として整数に読み、0 以下・小数・範囲外は設定ミスとして例外にする"
   ],
   "引数": {
-    "text": "設定 JSON の全文",
+    "root": "設定 JSON のルートオブジェクト（parse_json_strict 済み）",
     "fallback": "timeout_ms が無い時に使う制限時間"
   },
   "戻り値": { "timeout": "正の制限時間" },
@@ -61,27 +90,31 @@ std::string find_string(const std::string& text, const std::string& key, const s
 }
 */
 std::chrono::milliseconds find_timeout_ms(
-    const std::string& text,
+    const JsonValue& root,
     std::chrono::milliseconds fallback) {
-    const std::string token = "\"timeout_ms\"";
-    const std::size_t key_pos = text.find(token);
-    if (key_pos == std::string::npos) return fallback;
-    const std::size_t colon = text.find(':', key_pos + token.size());
-    if (colon == std::string::npos) {
-        throw std::runtime_error("script evaluator timeout_ms is malformed");
+    if (root.kind != JsonValue::Kind::Object) {
+        throw std::runtime_error("script evaluator config must be a JSON object");
+    }
+    const JsonValue* value = root.find("timeout_ms");
+    if (value == nullptr) return fallback;
+    if (value->kind != JsonValue::Kind::Number) {
+        throw std::runtime_error("script evaluator timeout_ms must be a positive integer");
     }
 
-    // 数値の解析は、数値でない・範囲外の入力を例外として扱う
-    long long value = 0;
+    // 字句を見て整数として読む。小数・指数・範囲外は設定ミスとして拒否する
+    std::uint64_t parsed = 0;
     try {
-        value = std::stoll(text.substr(colon + 1));
+        parsed = json_uint64(*value, "timeout_ms");
     } catch (const std::exception&) {
-        throw std::runtime_error("script evaluator timeout_ms must be an integer");
+        throw std::runtime_error("script evaluator timeout_ms must be a positive integer");
     }
-    if (value <= 0) {
-        throw std::runtime_error("script evaluator timeout_ms must be positive");
+    if (parsed == 0) {
+        throw std::runtime_error("script evaluator timeout_ms must be a positive integer");
     }
-    return std::chrono::milliseconds(value);
+    if (parsed > static_cast<std::uint64_t>(std::numeric_limits<long long>::max())) {
+        throw std::runtime_error("script evaluator timeout_ms must be a positive integer");
+    }
+    return std::chrono::milliseconds(static_cast<long long>(parsed));
 }
 
 /*
@@ -468,20 +501,21 @@ ScriptEvaluatorConfig load_script_evaluator_config(
     if (path.empty()) return config;
 
     const std::string text = read_all(path);
-    config.runtime = parse_runtime(find_string(text, "runtime", "python_process"));
-    config.executable = find_string(text, "executable", config.executable);
-    config.symbol = find_string(text, "symbol", config.symbol);
-    config.timeout = find_timeout_ms(text, config.timeout);
+    const JsonValue root = parse_config_json(text);
+    config.runtime = parse_runtime(object_string(root, "runtime", "python_process"));
+    config.executable = object_string(root, "executable", config.executable);
+    config.symbol = object_string(root, "symbol", config.symbol);
+    config.timeout = find_timeout_ms(root, config.timeout);
 
     std::string entry;
     if (config.runtime == ScriptEvaluatorRuntime::PythonProcess) {
-        entry = find_string(text, "script", config.entry_path);
+        entry = object_string(root, "script", config.entry_path);
     } else if (config.runtime == ScriptEvaluatorRuntime::NativeProcess) {
-        entry = find_string(text, "program", config.entry_path);
+        entry = object_string(root, "program", config.entry_path);
     } else if (config.runtime == ScriptEvaluatorRuntime::NativeInProcess) {
-        entry = find_string(text, "library", config.entry_path);
+        entry = object_string(root, "library", config.entry_path);
     } else {
-        entry = find_string(text, "module", config.entry_path);
+        entry = object_string(root, "module", config.entry_path);
     }
     config.entry_path = entry;
 
