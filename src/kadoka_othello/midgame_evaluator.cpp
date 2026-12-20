@@ -113,22 +113,52 @@ std::size_t count_empty_adjacent_to_color(const Board& board, Cell color) {
     return count;
 }
 
-// 指定色の frontier 石（8 近傍に空きを 1 つ以上持つ石）の数を数える
+/*
+{
+  "責務": { "is_frontier_stone": "位置の石が指定色の frontier 石か（8 近傍に空きを 1 つ以上持つか）を判定する" },
+  "処理": [
+    "位置の石が指定色でなければ偽を返す",
+    "8 近傍に空きが 1 つでもあれば真を返す"
+  ],
+  "引数": {
+    "board": "判定する盤面",
+    "position": "判定する位置",
+    "color": "石の色"
+  },
+  "戻り値": { "bool": "指定色の frontier 石なら真" },
+  "副作用": "なし"
+}
+*/
+bool is_frontier_stone(const Board& board, Position position, Cell color) {
+    if (board.at(position) != color) {
+        return false;
+    }
+    bool has_empty = false;
+    for_each_neighbor(board, position, [&](Position neighbor) {
+        if (board.at(neighbor) == Cell::Empty) {
+            has_empty = true;
+        }
+    });
+    return has_empty;
+}
+
+/*
+{
+  "責務": { "count_frontier": "指定色の frontier 石の数を数える" },
+  "処理": ["盤面の全マスを調べ、is_frontier_stone が真の石を数える"],
+  "引数": {
+    "board": "数える盤面",
+    "color": "数える石の色"
+  },
+  "戻り値": { "size_t": "frontier 石の数" },
+  "副作用": "なし"
+}
+*/
 std::size_t count_frontier(const Board& board, Cell color) {
     std::size_t count = 0;
     for (std::size_t row = 0; row < board.size(); ++row) {
         for (std::size_t col = 0; col < board.size(); ++col) {
-            const Position position{row, col};
-            if (board.at(position) != color) {
-                continue;
-            }
-            bool has_empty = false;
-            for_each_neighbor(board, position, [&](Position neighbor) {
-                if (board.at(neighbor) == Cell::Empty) {
-                    has_empty = true;
-                }
-            });
-            if (has_empty) {
+            if (is_frontier_stone(board, Position{row, col}, color)) {
                 ++count;
             }
         }
@@ -202,10 +232,37 @@ CandidateEvaluation evaluate_unchecked(const Board& board, Player side, Position
     f.opp_potential_mobility = count_empty_adjacent_to_color(after, own);
     f.potential_delta = static_cast<int>(f.own_potential_mobility) - static_cast<int>(f.opp_potential_mobility);
 
-    // frontier: 増えると不利になる自分の frontier の増加数
+    // frontier: 増えると不利になる自分の frontier の増加数（前後の値と、板面積で正規化した値も持つ）
+    f.board_area = board.size() * board.size();
     f.own_frontier = count_frontier(after, own);
     f.opp_frontier = count_frontier(after, enemy);
-    f.frontier_delta = static_cast<int>(f.own_frontier) - static_cast<int>(count_frontier(board, own));
+    f.own_frontier_before = count_frontier(board, own);
+    f.opp_frontier_before = count_frontier(board, enemy);
+    f.frontier_delta = static_cast<int>(f.own_frontier) - static_cast<int>(f.own_frontier_before);
+    f.opp_frontier_delta = static_cast<int>(f.opp_frontier) - static_cast<int>(f.opp_frontier_before);
+    const std::size_t own_discs = after.count(own);
+    f.frontier_ratio = own_discs == 0 ? 0.0 : static_cast<double>(f.own_frontier) / static_cast<double>(own_discs);
+    const std::size_t frontier_total = f.own_frontier + f.opp_frontier;
+    f.frontier_normalized_difference =
+        frontier_total == 0 ? 0.0
+                            : (static_cast<double>(f.own_frontier) - static_cast<double>(f.opp_frontier)) /
+                                  static_cast<double>(frontier_total);
+    f.frontier_delta_normalized = normalize_by_board_area(static_cast<double>(f.frontier_delta), board.size());
+
+    // 新規露出: 着手後に自分の frontier で、着手前は自分の frontier でなかった石（返した石と置いた石を含む）
+    for (std::size_t row = 0; row < after.size(); ++row) {
+        for (std::size_t col = 0; col < after.size(); ++col) {
+            const Position position{row, col};
+            if (is_frontier_stone(after, position, own) && !is_frontier_stone(board, position, own)) {
+                ++f.exposed_new;
+            }
+        }
+    }
+    f.exposure_normalized = normalize_by_board_area(static_cast<double>(f.exposed_new), board.size());
+
+    // 大量返し × 露出の交互作用（返した石数と新規露出の積を板面積で正規化する。石数の加点ではない）
+    f.flip_cost = normalize_by_board_area(
+        static_cast<double>(f.flipped_count) * static_cast<double>(f.exposed_new), board.size());
 
     // 1 応答分析（相手の各合法手の後の解放度の最小値）。無効または相手が打てない時は空
     if (config.enable_reply_openness && f.opp_mobility > 0) {
@@ -279,6 +336,9 @@ CandidateEvaluation evaluate_unchecked(const Board& board, Player side, Position
     c.quiet = f.is_zero_openness ? w.quiet : 0.0;
     c.disc_gain = w.disc_gain * static_cast<double>(f.disc_gain);
     c.disc_difference = w.disc_difference * static_cast<double>(f.disc_difference);
+    c.frontier_normalized = -w.frontier_normalized * f.frontier_normalized_difference;
+    c.exposure = -w.exposure * f.exposure_normalized;
+    c.flip_cost = -w.flip_cost * f.flip_cost;
 
     evaluation.mid_score = c.total();
     if (!std::isfinite(evaluation.mid_score)) {
@@ -305,7 +365,7 @@ CandidateEvaluation evaluate_unchecked(const Board& board, Player side, Position
 double CandidateContributions::total() const noexcept {
     return openness + opp_mobility + pass_pressure + reply_openness + potential + frontier + corner +
            corner_concession + x_risk + c_risk + edge + stable + forced_pressure + quiet + disc_gain +
-           disc_difference;
+           disc_difference + frontier_normalized + exposure + flip_cost;
 }
 
 /*
@@ -337,10 +397,11 @@ void validate_midgame_config(const MidgameConfig& config) {
     }
 
     const MidgameWeights& w = config.weights;
-    const std::array<double, 16> weights{
+    const std::array<double, 19> weights{
         w.openness,   w.opp_mobility, w.pass_pressure, w.reply_openness, w.potential,  w.frontier,
         w.corner,     w.corner_concession, w.x_risk,    w.c_risk,         w.edge,       w.stable,
-        w.forced_pressure, w.quiet,   w.disc_gain,     w.disc_difference,
+        w.forced_pressure, w.quiet,   w.disc_gain,     w.disc_difference, w.frontier_normalized,
+        w.exposure,   w.flip_cost,
     };
     for (const double value : weights) {
         if (!std::isfinite(value)) {
@@ -369,6 +430,31 @@ void validate_midgame_board(const Board& board) {
             }
         }
     }
+}
+
+/*
+{
+  "責務": { "normalize_by_board_area": "値を板面積（一辺の 2 乗）で割り、盤面の大きさに依らない比にする" },
+  "処理": [
+    "板面積 board_size * board_size を求める",
+    "value を板面積で割って返す"
+  ],
+  "引数": {
+    "value": "正規化する値（負の値も可）",
+    "board_size": "一辺のマス数（1 以上）"
+  },
+  "戻り値": { "double": "value / (board_size * board_size)" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "board_size が 0 の時" },
+  "補足": ["評価本体は 8x8 専用だが、正規化の式は 6・8・10 など任意の一辺で同じに働く"]
+}
+*/
+double normalize_by_board_area(double value, std::size_t board_size) {
+    if (board_size == 0) {
+        throw std::invalid_argument("midgame: board size must be 1 or more");
+    }
+    const auto area = static_cast<double>(board_size * board_size);
+    return value / area;
 }
 
 /*
@@ -552,6 +638,18 @@ std::vector<std::pair<std::string, double>> midgame_diagnostic_fields(
         {"midgame.raw.stable_delta", static_cast<double>(f.stable_delta)},
         {"midgame.raw.forced_pressure", f.forced_pressure ? 1.0 : 0.0},
         {"midgame.raw.disc_difference", static_cast<double>(f.disc_difference)},
+        {"midgame.raw.own_frontier", static_cast<double>(f.own_frontier)},
+        {"midgame.raw.opp_frontier", static_cast<double>(f.opp_frontier)},
+        {"midgame.raw.own_frontier_before", static_cast<double>(f.own_frontier_before)},
+        {"midgame.raw.opp_frontier_before", static_cast<double>(f.opp_frontier_before)},
+        {"midgame.raw.opp_frontier_delta", static_cast<double>(f.opp_frontier_delta)},
+        {"midgame.raw.frontier_ratio", f.frontier_ratio},
+        {"midgame.raw.frontier_normalized_difference", f.frontier_normalized_difference},
+        {"midgame.raw.frontier_delta_normalized", f.frontier_delta_normalized},
+        {"midgame.raw.exposed_new", static_cast<double>(f.exposed_new)},
+        {"midgame.raw.exposure_normalized", f.exposure_normalized},
+        {"midgame.raw.flip_cost", f.flip_cost},
+        {"midgame.raw.board_area", static_cast<double>(f.board_area)},
     };
     if (f.openness_sum_pre) {
         fields.emplace_back("midgame.raw.openness_sum_pre", static_cast<double>(*f.openness_sum_pre));
@@ -577,6 +675,9 @@ std::vector<std::pair<std::string, double>> midgame_diagnostic_fields(
         {"midgame.contribution.quiet", c.quiet},
         {"midgame.contribution.disc_gain", c.disc_gain},
         {"midgame.contribution.disc_difference", c.disc_difference},
+        {"midgame.contribution.frontier_normalized", c.frontier_normalized},
+        {"midgame.contribution.exposure", c.exposure},
+        {"midgame.contribution.flip_cost", c.flip_cost},
         {"midgame.mid_score", evaluation.mid_score},
     });
     return fields;

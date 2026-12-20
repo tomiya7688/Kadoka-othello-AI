@@ -135,6 +135,194 @@ Board standard_start() {
 /*
 {
   "責務": {
+    "transposed": "盤面を対角線で反転する（行と列を入れ替える。対称性の検査用）"
+  }
+}
+*/
+Board transposed(const Board& board) {
+    Board result(8);
+    for (std::size_t row = 0; row < 8; ++row) {
+        for (std::size_t col = 0; col < 8; ++col) {
+            result.set(Position{col, row}, board.at(Position{row, col}));
+        }
+    }
+    return result;
+}
+
+/*
+{
+  "責務": {
+    "expect_same_frontier_features": "2 つの候補の frontier・露出・交互作用の raw feature が全て一致することを検査する"
+  }
+}
+*/
+void expect_same_frontier_features(const CandidateFeatures& a, const CandidateFeatures& b) {
+    KADOKA_REQUIRE(a.own_frontier == b.own_frontier);
+    KADOKA_REQUIRE(a.opp_frontier == b.opp_frontier);
+    KADOKA_REQUIRE(a.own_frontier_before == b.own_frontier_before);
+    KADOKA_REQUIRE(a.opp_frontier_before == b.opp_frontier_before);
+    KADOKA_REQUIRE(a.opp_frontier_delta == b.opp_frontier_delta);
+    KADOKA_REQUIRE(a.frontier_delta == b.frontier_delta);
+    KADOKA_REQUIRE(a.frontier_ratio == b.frontier_ratio);
+    KADOKA_REQUIRE(a.frontier_normalized_difference == b.frontier_normalized_difference);
+    KADOKA_REQUIRE(a.exposed_new == b.exposed_new);
+    KADOKA_REQUIRE(a.flip_cost == b.flip_cost);
+    KADOKA_REQUIRE(a.flipped_count == b.flipped_count);
+}
+
+/*
+{
+  "責務": {
+    "test_frontier_zero_on_full_board": "前線の石が 0 になる局面（全マス埋まる手）で、frontier 系の値が 0 と正規化の 0 になることを確かめる"
+  }
+}
+*/
+void test_frontier_zero_on_full_board() {
+    // 白の (0,0) への手だけが合法。黒の (0,1) を返すと盤面が全部埋まり、前線の石は残らない
+    const Board board = board_from_rows({
+        ".BWWWWWW",
+        "WWWWWWWW",
+        "WWWWWWWW",
+        "WWWWWWWW",
+        "WWWWWWWW",
+        "WWWWWWWW",
+        "WWWWWWWW",
+        "WWWWWWWW",
+    });
+    const auto candidates = evaluate_midgame(board, Player::White, MidgameConfig{});
+    KADOKA_REQUIRE(candidates.size() == 1);
+    const CandidateFeatures& f = candidates.front().features;
+    KADOKA_REQUIRE(f.own_frontier == 0);
+    KADOKA_REQUIRE(f.opp_frontier == 0);
+    // 白の (1,0) と (1,1) は (0,0) の空きに接するため、着手前は 2 つ。着手後は全マスが埋まり 0
+    KADOKA_REQUIRE(f.own_frontier_before == 2);
+    KADOKA_REQUIRE(f.frontier_delta == -2);
+    KADOKA_REQUIRE(f.opp_frontier_before == 1);
+    KADOKA_REQUIRE(f.opp_frontier_delta == -1);
+    KADOKA_REQUIRE(f.frontier_ratio == 0.0);
+    KADOKA_REQUIRE(f.frontier_normalized_difference == 0.0);
+    KADOKA_REQUIRE(std::fabs(f.frontier_delta_normalized + 2.0 / 64.0) < 1e-12);
+    KADOKA_REQUIRE(f.exposed_new == 0);
+    KADOKA_REQUIRE(f.flip_cost == 0.0);
+    KADOKA_REQUIRE(f.board_area == 64);
+}
+
+/*
+{
+  "責務": {
+    "test_frontier_and_exposure_invariants": "標準局面の全候補で、前後の差・正規化・露出・交互作用の関係が成り立つことを確かめる"
+  }
+}
+*/
+void test_frontier_and_exposure_invariants() {
+    const Board start = standard_start();
+    const auto candidates = evaluate_midgame(start, Player::Black, MidgameConfig{});
+    KADOKA_REQUIRE(!candidates.empty());
+    for (const CandidateEvaluation& candidate : candidates) {
+        const CandidateFeatures& f = candidate.features;
+        // 前後の値と delta の一致
+        KADOKA_REQUIRE(static_cast<int>(f.own_frontier) - static_cast<int>(f.own_frontier_before) == f.frontier_delta);
+        KADOKA_REQUIRE(static_cast<int>(f.opp_frontier) - static_cast<int>(f.opp_frontier_before) == f.opp_frontier_delta);
+        // 露出は gross の数なので、純増（delta）より小さくならない（失った frontier を引いた分だけ小さい）
+        KADOKA_REQUIRE(f.frontier_delta <= static_cast<int>(f.exposed_new));
+        // 正規化の値は盤面の面積で割った値
+        KADOKA_REQUIRE(std::fabs(f.frontier_delta_normalized - f.frontier_delta / 64.0) < 1e-12);
+        KADOKA_REQUIRE(std::fabs(f.exposure_normalized - static_cast<double>(f.exposed_new) / 64.0) < 1e-12);
+        KADOKA_REQUIRE(std::fabs(f.flip_cost - static_cast<double>(f.flipped_count * f.exposed_new) / 64.0) < 1e-12);
+        // 正規化した差は -1 以上 1 以下、割合は 0 以上 1 以下
+        KADOKA_REQUIRE(f.frontier_normalized_difference >= -1.0 && f.frontier_normalized_difference <= 1.0);
+        KADOKA_REQUIRE(f.frontier_ratio >= 0.0 && f.frontier_ratio <= 1.0);
+        KADOKA_REQUIRE(f.board_area == 64);
+    }
+}
+
+/*
+{
+  "責務": {
+    "test_frontier_and_exposure_symmetry": "盤面の転置と色の反転で、候補ごとの frontier・露出・交互作用の値が変わらないことを確かめる"
+  }
+}
+*/
+void test_frontier_and_exposure_symmetry() {
+    // 標準局面から数手進めた、前線の差がある局面を使う
+    Board board = standard_start();
+    KADOKA_REQUIRE(rules::apply_move(board, Position{2, 3}, Player::Black));
+    const std::vector<Position> white_moves = rules::legal_moves(board, Player::White);
+    KADOKA_REQUIRE(!white_moves.empty());
+    KADOKA_REQUIRE(rules::apply_move(board, white_moves.front(), Player::White));
+
+    const auto original = evaluate_midgame(board, Player::Black, MidgameConfig{});
+    KADOKA_REQUIRE(!original.empty());
+
+    // 転置: 行と列を入れ替えた盤面と手で、同じ値になる
+    const Board flipped = transposed(board);
+    for (const CandidateEvaluation& candidate : original) {
+        const Position move = candidate.features.move;
+        const CandidateEvaluation mirrored =
+            evaluate_midgame_candidate(flipped, Player::Black, Position{move.col, move.row}, MidgameConfig{});
+        expect_same_frontier_features(candidate.features, mirrored.features);
+    }
+
+    // 色の反転: 黒白を入れ替え、手番も入れ替えると同じ値になる
+    const Board colored = inverted(board);
+    const auto swapped = evaluate_midgame(colored, Player::White, MidgameConfig{});
+    KADOKA_REQUIRE(swapped.size() == original.size());
+    for (std::size_t i = 0; i < original.size(); ++i) {
+        expect_same_frontier_features(original[i].features, swapped[i].features);
+    }
+}
+
+/*
+{
+  "責務": {
+    "test_exposure_and_flip_cost_weights": "露出と大量返しの weight は既定では観測だけに使い、weight を与えた時だけ mid_score を変えることを確かめる"
+  }
+}
+*/
+void test_exposure_and_flip_cost_weights() {
+    const Board start = standard_start();
+    const auto observed = evaluate_midgame(start, Player::Black, MidgameConfig{});
+    KADOKA_REQUIRE(!observed.empty());
+    for (const CandidateEvaluation& candidate : observed) {
+        // 既定の weight は 0 なので、寄与は 0 で mid_score を変えない
+        KADOKA_REQUIRE(candidate.contributions.frontier_normalized == 0.0);
+        KADOKA_REQUIRE(candidate.contributions.exposure == 0.0);
+        KADOKA_REQUIRE(candidate.contributions.flip_cost == 0.0);
+    }
+
+    MidgameConfig config;
+    config.weights.frontier_normalized = 2.0;
+    config.weights.exposure = 3.0;
+    config.weights.flip_cost = 5.0;
+    const auto weighted = evaluate_midgame(start, Player::Black, config);
+    KADOKA_REQUIRE(weighted.size() == observed.size());
+    for (std::size_t i = 0; i < weighted.size(); ++i) {
+        const CandidateFeatures& f = weighted[i].features;
+        const double expected_delta = -(2.0 * f.frontier_normalized_difference + 3.0 * f.exposure_normalized +
+                                        5.0 * f.flip_cost);
+        KADOKA_REQUIRE(std::fabs(weighted[i].mid_score - observed[i].mid_score - expected_delta) < 1e-9);
+        KADOKA_REQUIRE(std::fabs(weighted[i].contributions.total() - weighted[i].mid_score) < 1e-9);
+    }
+}
+
+/*
+{
+  "責務": {
+    "test_board_area_normalization_three_sizes": "板面積による正規化が 6・8・10 の一辺で同じ比になり、一辺 0 を拒否することを確かめる"
+  }
+}
+*/
+void test_board_area_normalization_three_sizes() {
+    KADOKA_REQUIRE(std::fabs(normalize_by_board_area(9.0, 6) - 0.25) < 1e-12);
+    KADOKA_REQUIRE(std::fabs(normalize_by_board_area(16.0, 8) - 0.25) < 1e-12);
+    KADOKA_REQUIRE(std::fabs(normalize_by_board_area(25.0, 10) - 0.25) < 1e-12);
+    KADOKA_REQUIRE(std::fabs(normalize_by_board_area(-4.0, 4) + 0.25) < 1e-12);
+    require_throws<std::invalid_argument>([] { (void)normalize_by_board_area(1.0, 0); });
+}
+
+/*
+{
+  "責務": {
     "test_unique_and_sum_pre_metrics_differ": "標準の unique 数と互換の sum_pre が別の値になることを、手で数えた値と照合する"
   }
 }
@@ -613,6 +801,11 @@ void test_invariants_over_played_positions() {
 
 int main() {
     const std::vector<std::pair<std::string, std::function<void()>>> tests{
+        {"frontier_zero_on_full_board", test_frontier_zero_on_full_board},
+        {"frontier_and_exposure_invariants", test_frontier_and_exposure_invariants},
+        {"frontier_and_exposure_symmetry", test_frontier_and_exposure_symmetry},
+        {"exposure_and_flip_cost_weights", test_exposure_and_flip_cost_weights},
+        {"board_area_normalization_three_sizes", test_board_area_normalization_three_sizes},
         {"unique_and_sum_pre_metrics_differ", test_unique_and_sum_pre_metrics_differ},
         {"quiet_move_with_pass_pressure", test_quiet_move_with_pass_pressure},
         {"low_openness_preferred_when_only_openness_weighs", test_low_openness_preferred_when_only_openness_weighs},
