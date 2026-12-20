@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -2110,6 +2111,88 @@ void test_time_profile_matches_enforced_time_control(const std::string& manifest
         run_registry_schedule(registry, 6, {{0, 3}}, run_config).games.size() == 2);
 }
 
+/*
+{
+  "責務": { "test_runtime_artifacts_change_participant_identity": "推論の実行コードの内容が変わると参加者 ID が変わり、場所や無関係なファイルでは変わらないことを確かめる（#48）" },
+  "処理": [
+    "python の entry を持つ package を一時フォルダに作り、ID を取る",
+    "entry の内容を変えると ID が変わり、元に戻すと元の ID に戻る",
+    "同じ内容を別のフォルダへ置いても ID は変わらない（配置場所に依らない）",
+    "推論に関係しないファイルを足しても ID は変わらない",
+    "script evaluator asset が参照する script の内容が変わると ID が変わる"
+  ],
+  "補足": ["一時フォルダは最後に削除する"]
+}
+*/
+void test_runtime_artifacts_change_participant_identity() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "kadoka_league_runtime_artifact_test";
+    fs::remove_all(root);
+
+    // ファイルを内容つきで書く
+    const auto write_file = [](const fs::path& path, const std::string& text) {
+        fs::create_directories(path.parent_path());
+        std::ofstream out(path, std::ios::binary);
+        out << text;
+    };
+    // 参加者 ID を、その manifest から作る
+    const auto id_of = [](const fs::path& manifest_dir) {
+        LeagueParticipantConfig config;
+        config.manifest_path = (manifest_dir / "manifest.json").string();
+        config.board_size = 6;
+        config.seed = 4801;
+        config.config_hash = "runtime-artifact";
+        return load_league_participant(config).participant_id;
+    };
+    const std::string manifest_text =
+        "{\"id\":\"kadoka.runtime_test\",\"name\":\"Runtime test\",\"version\":\"0.1.0\","
+        "\"protocol_version\":1,\"board_sizes\":[6,8,10],\"interface\":\"python\","
+        "\"entry\":\"agent.py\",\"capabilities\":[\"move\"]}";
+
+    const fs::path a = root / "a";
+    write_file(a / "manifest.json", manifest_text);
+    write_file(a / "agent.py", "def move():\n    return 1\n");
+    const std::string base = id_of(a);
+
+    // entry の内容が変わると ID が変わる（pathだけ同じでも検出する）
+    write_file(a / "agent.py", "def move():\n    return 2\n");
+    KADOKA_REQUIRE(id_of(a) != base);
+    // 元に戻せば元の ID に戻る
+    write_file(a / "agent.py", "def move():\n    return 1\n");
+    KADOKA_REQUIRE(id_of(a) == base);
+
+    // 同じ内容を別の場所へ置いても ID は変わらない
+    const fs::path b = root / "b";
+    write_file(b / "manifest.json", manifest_text);
+    write_file(b / "agent.py", "def move():\n    return 1\n");
+    KADOKA_REQUIRE(id_of(b) == base);
+
+    // 推論に関係しないファイルを足しても ID は変わらない
+    write_file(a / "notes.txt", "memo\n");
+    KADOKA_REQUIRE(id_of(a) == base);
+
+    // script evaluator の参照先（script）の内容が変わると ID が変わる
+    const fs::path c = root / "c";
+    write_file(c / "manifest.json",
+        "{\"id\":\"kadoka.runtime_test\",\"name\":\"Runtime test\",\"version\":\"0.1.0\","
+        "\"protocol_version\":1,\"board_sizes\":[6,8,10],\"interface\":\"python\","
+        "\"entry\":\"agent.py\",\"model\":\"model.json\",\"capabilities\":[\"move\"]}");
+    write_file(c / "agent.py", "def move():\n    return 1\n");
+    write_file(c / "model.json",
+        "{\"format\":\"kadoka.model.v1\",\"model_id\":\"kadoka.runtime_test\","
+        "\"model_kind\":\"test\",\"engine\":\"external\",\"assets\":["
+        "{\"id\":\"script\",\"type\":\"kadoka.script_evaluator.v1\","
+        "\"path\":\"script_evaluator.json\",\"required\":true}]}");
+    write_file(c / "script_evaluator.json",
+        "{\"runtime\":\"python_process\",\"script\":\"evaluator.py\"}");
+    write_file(c / "evaluator.py", "print(1)\n");
+    const std::string script_base = id_of(c);
+    write_file(c / "evaluator.py", "print(2)\n");
+    KADOKA_REQUIRE(id_of(c) != script_base);
+
+    fs::remove_all(root);
+}
+
 int main(int argc, char** argv) {
     KADOKA_REQUIRE(argc == 2);
     const std::string manifest_path = argv[1];
@@ -2134,5 +2217,6 @@ int main(int argc, char** argv) {
     test_champion_hall_of_fame_regression(manifest_path);
     test_league_enforces_manifest_time_control(manifest_path);
     test_time_profile_matches_enforced_time_control(manifest_path);
+    test_runtime_artifacts_change_participant_identity();
     return 0;
 }

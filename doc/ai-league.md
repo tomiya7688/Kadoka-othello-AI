@@ -41,10 +41,28 @@ League participantはAI表示名だけでは識別しません。v2（#447）で
 
 `LeagueParticipantFingerprints`（同一性の内訳）:
 
-- `package`: package ID / version / interface / entry / model、manifest と model asset の内容。配置場所には依らない
+- `package`: package ID / version / interface / entry / model、manifest と model asset の内容。配置場所には依らない。推論の実行コードも内容で含める（#48、下記「推論の実行コード」）
 - `effective_config`: 既定値を適用した後の宣言（`effective_manifest_identity`。[ai-package.md](ai-package.md) 参照）
 - `league_config`: board size・seed・`config_hash`・RatingPoolKey
 - `participant`: 上の3つと package ID / version から作る。participant ID の末尾に使う
+
+### 推論の実行コード（#48）
+
+`package` の内容には、manifest と model asset に加えて、推論に使う実行コードの内容を含めます。含めるのは次のものです。
+
+- `interface` が `external_process`・`python`・`dynamic_library` の時の `entry` ファイル（entry の内容が変わると ID が変わる）
+- `external_process` と `python` の `executable`。実ファイルならその内容、command 名（PATH 上の名前）なら文字列を含める。インタプリタ本体の内容は対象外
+- `kadoka.script_evaluator.v1` の model asset が参照する `script`・`program`・`library`（設定の `runtime` に応じた参照先）
+
+次のものは含めません。
+
+- `native`（`builtin:` の entry）: 宣言の外に実行コードが無いため、項目を混ぜない。既存の native 参加者の ID は変わらない
+- `network`: entry は外部の参照で、内容を手元で固定できない。immutable な version や digest を config として必須化する案は後続（残件）
+- 推論に関係しないファイル（README など）と、配置場所の文字列
+
+内容は長さ付きで混ぜ、大きなファイルは `hash_file` と同じく streaming で読みます。参照先が読めない時は、fingerprint を作らず例外にします（既存の model asset と同じく fail-closed）。
+
+この変更で、外部・python の参加者は package の fingerprint が変わり、参加者 ID も変わります。既存 registry の扱いは [v2 への移行](#v2-への移行447) と同じで、自動で書き換えず、登録し直します。registry の読み込みでは、再計算した ID と保存された ID を比べるため、実行コードが変わった参加者は不一致として拒否されます（fingerprint mismatch）。
 
 participant IDは次の形です。末尾の16桁は `participant` の fingerprint です。
 
@@ -561,6 +579,12 @@ v2 は記録の版と参加者 ID の計算を変えます。移行の扱いは�
 - 参加者 ID は fingerprint の内容が変わったため、既存の参加者の ID と一致しなくなる。registry は読み込み時に保存された ID と再計算した ID を比べるので、旧 ID の registry は読み込みで拒否される。自動では書き換えない（決定）。同じ manifest・seed・config_hash で参加者を登録し直せば、新しい ID が得られる。
 - 数値は JSON の double として読むため、2^53 を超える seed は v2 の reader でも正確に戻らない。
 - 既存の v1 ログを一括で変換する CLI は未実装。
+
+## 実行コードの fingerprint への追加の移行（#48）
+
+- `external_process`・`python`・`dynamic_library` の参加者は、entry・executable・script evaluator の参照先の内容が package の fingerprint に入るため、参加者 ID が変わる。既存の registry は上の v2 と同じく読み込みで拒否されるので、同じ manifest・seed・config_hash で登録し直す。
+- `native`（builtin）と model asset だけの参加者は、項目を追加しないため ID が変わらない。
+- 既存の registry を自動で書き換える処理は持たない（決定）。
 
 ## API
 
