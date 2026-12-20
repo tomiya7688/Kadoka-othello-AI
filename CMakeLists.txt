@@ -1754,11 +1754,6 @@ if(BUILD_TESTING)
     )
 
     add_test(
-        PRIVATE
-            kadoka_othello_runtime
-    )
-
-    add_test(
         NAME kadoka_search_regression_suite_tests
         COMMAND kadoka_search_regression_suite_tests
     )
