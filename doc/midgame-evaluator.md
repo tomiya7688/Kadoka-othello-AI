@@ -6,7 +6,7 @@
 
 - 目的: 有段者型AIの中盤（MIDGAME）の主評価器を定める。中心は解放度（openness）で、解放度を第一判断、mobility・潜在 mobility・frontier・位置の安全性を補助判断にする（Issue #328）。
 - 状態: 候補手ごとの raw feature、weight 付きの寄与、mid_score、診断項目を純粋関数として実装済み。深い探索は使わない（相手の応手は 1 手分だけ見る）。IAIEngine への接続と、#394 の stable primitive・#403 の最適化版は本リポジトリに無いため未接続。
-- 最終確認日: 2026-12-05
+- 最終確認日: 2026-12-20（Issue #180 の固定 fixture と metamorphic test を追加）
 - 関連文書: [Phase Profile](phase-profile.md)（中盤 weight を渡す側）、[ScoreValue](score-value.md)（score の意味と視点）、[定石 adapter](opening-book-adapter.md)（外れた後に midgame へ渡す側）、[Canonical Core API](core-api.md)。
 - 範囲: 8x8 盤面で、手番のプレイヤーの全合法手を評価し、候補ごとの raw feature・寄与・mid_score を返すこと。
 - 対象外: 探索（minimax・alpha-beta）、終盤の石数評価、偶数理論の評価（#329）、終盤（#330）、bitboard 等の最適化（#403 の後）、strategy asset への保存（#439）、IAIEngine としての接続。
@@ -151,6 +151,26 @@ board + side_to_move（候補手は受け取らない）
   - 1 応答分析が、相手の各合法手の後の解放度の最小値と一致すること（1 手分だけの応答）
   - 色の反転に対する対称性（盤面の色と手番を入れ替えると mid_score が一致する）
 
+### 固定 fixture と metamorphic test（Issue #180）
+
+`src/tests/evaluator_feature_fixture_tests.cpp`（CTest 名 `kadoka_evaluator_feature_fixture_tests`）で、feature の意味が最適化・refactor で壊れていないかを検査する。
+
+| fixture | 分類 | 固定する値 |
+| --- | --- | --- |
+| `standard_opening` | mobility / frontier | 標準の開始局面の 4 手。解放度 4・相手の合法手 3・`mid_score` -10.9 |
+| `x_square_corner_empty` | X/C / forced pressure | X 打ち（1,1）で `unsafe_x` 1・相手の合法手 1（強制圧力） |
+| `c_square_corner_empty` | X/C / edge | C 打ち（0,1）で `unsafe_c` 1・相手の合法手 0 |
+| `x_square_opponent_passes` | forced pass | 相手の合法手 0 で pass 圧力の寄与 6.0 |
+| `corner_grab` | corner access / stable | 隅取りで `corner_gain` 1・`stable_delta` 1 |
+
+- 対称性（metamorphic）: D4 の 8 通りの変換で盤面と候補手を同時に写すと、raw feature と `mid_score` が一致する。
+- 色の反転: 盤面の色と手番を同時に入れ替えると、同じ位置の候補の値が一致する。評価は手番側から見た値なので、符号は反転しない（同値になる）。
+- 成分の分離: 1 つの weight を 0 にすると、対象の寄与だけが消え、`mid_score` は元の値から対象の寄与を引いた値になる。他の寄与と raw feature は変わらない。
+- 寄与の合計: `contributions.total()` が `mid_score` と一致する。同じ入力を繰り返すと結果が完全に一致する。
+- 境界: 相手の合法手 0・1・2 以上で pass 圧力と強制圧力のフラグが切り替わる。手番に合法手が無い盤面は空の結果を返す。
+- 対局の corpus: 標準の開始局面から、各手で最初の合法手を打った最大 40 手の各局面で、上の不変条件を確かめる。
+- 盤面サイズ: 中盤評価は 8x8 だけを扱う。6x6 と 10x10 は `std::invalid_argument` で拒否する（fail closed）。6x6・10x10 の fixture は、この評価器に対象外のため置いていない。
+
 ## 判断記録
 
 | 判断 | 理由 |
@@ -166,6 +186,7 @@ board + side_to_move（候補手は受け取らない）
 ## 未解決事項
 
 - weight の最終値（#441 系の評価で決める）。既定値は初期値である
+- 6x6・10x10 の盤面の評価。本評価器は 8x8 の契約なので、対応するなら契約の拡張（別 Issue）として決める。現状は拒否の検査だけ持つ
 - IAIEngine への接続と、Phase Profile の blend への掛け方（#328 の接続は後続で決める）
 - #394 の proven stable primitive への置き換え（本リポジトリに無い。来た時に `stable_delta` の定義を差し替える）
 - #384 の score semantics の詳細（本リポジトリでは ScoreValue の既存の定義を使う）
