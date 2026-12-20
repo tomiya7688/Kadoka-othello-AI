@@ -582,6 +582,16 @@ hard reject の指標（`RiskHardMetrics`）は次を数えます。
 
 これらはsolver性能や計算環境に合わせて変更可能なparameterであり、Game ruleではない。
 
+### 設定の検証（#31）
+
+`ConfidenceBoardParameters` は、評価と選択の入口で次の条件を検証します。違反した時は `std::invalid_argument` を投げ、評価・選択・計画器は結果を返しません。
+
+- `depth_scale` / `nodes_scale` / `simulations_scale` / `candidate_gap_scale` / `value_disagreement_scale` / `eval_disagreement_scale` / `monte_carlo_variance_scale` は有限かつ0より大きい。priority の除算に使うため、0・負数・NaN・無限大を拒否する。
+- `high_confidence_threshold` と `high_confidence_audit_rate` は有限かつ0〜1。
+- `midgame_ply_begin` は `midgame_ply_end` 以下。
+
+検証は `BaselineConfidenceCalculator::evaluate()`、`select_reanalysis_samples()`、`ReanalysisStreamPlanner` の構築時に行い、有効な設定では `confidence`・`uncertainty`・`reanalysis_priority` が常に有限になります。
+
 ## Priority sampler
 
 `select_reanalysis_samples()` はbudget `max_samples` 内で再評価対象を選ぶ。

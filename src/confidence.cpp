@@ -230,6 +230,63 @@ double factor_or(
     return value ? *value : fallback;
 }
 
+// 有限かつ0より大きい値だけを受け付ける（盤面size別parameterのscale用）
+void require_scale_positive_finite(double value, const char* name) {
+    if (!std::isfinite(value) || value <= 0.0) {
+        throw std::invalid_argument(
+            std::string(name) + " must be positive and finite");
+    }
+}
+
+// 有限かつ0〜1の値だけを受け付ける（盤面size別parameterの閾値・監査率用）
+void require_parameter_unit_interval(double value, const char* name) {
+    if (!std::isfinite(value) || value < 0.0 || value > 1.0) {
+        throw std::invalid_argument(
+            std::string(name) + " must be finite and within [0, 1]");
+    }
+}
+
+// 盤面size別parameterの値域と順序を検証する
+/*
+{
+  "責務": { "validate_confidence_board_parameters": "盤面size別confidence parameterが評価に使える値域と順序を満たすかを検証する" },
+  "処理": [
+    "normalize scale と disagreement/variance/gap の scale が有限かつ0より大きいか検証する",
+    "閾値と監査率が有限かつ0〜1か検証する",
+    "midgame の開始plyが終了ply以下か検証する"
+  ],
+  "引数": { "parameters": "検証する盤面size別confidence parameter" },
+  "副作用": "なし",
+  "エラー": "std::invalid_argument: scale が0以下・非有限、閾値や監査率が0〜1外、midgame範囲が逆転している時"
+}
+*/
+void validate_confidence_board_parameters(
+    const ConfidenceBoardParameters& parameters) {
+    require_scale_positive_finite(parameters.depth_scale, "depth_scale");
+    require_scale_positive_finite(parameters.nodes_scale, "nodes_scale");
+    require_scale_positive_finite(
+        parameters.simulations_scale, "simulations_scale");
+    require_scale_positive_finite(
+        parameters.candidate_gap_scale, "candidate_gap_scale");
+    require_scale_positive_finite(
+        parameters.value_disagreement_scale, "value_disagreement_scale");
+    require_scale_positive_finite(
+        parameters.eval_disagreement_scale, "eval_disagreement_scale");
+    require_scale_positive_finite(
+        parameters.monte_carlo_variance_scale,
+        "monte_carlo_variance_scale");
+    require_parameter_unit_interval(
+        parameters.high_confidence_threshold,
+        "high_confidence_threshold");
+    require_parameter_unit_interval(
+        parameters.high_confidence_audit_rate,
+        "high_confidence_audit_rate");
+    if (parameters.midgame_ply_begin > parameters.midgame_ply_end) {
+        throw std::invalid_argument(
+            "midgame_ply_begin must not exceed midgame_ply_end");
+    }
+}
+
 }  // namespace
 
 void ConfidenceFactors::set(
@@ -290,6 +347,7 @@ ConfidenceEstimate BaselineConfidenceCalculator::evaluate(
         throw std::invalid_argument(
             "confidence sample/parameter board size mismatch");
     }
+    validate_confidence_board_parameters(parameters);
 
     double evidence_total = 0.0;
     std::size_t evidence_count = 0;
@@ -517,6 +575,9 @@ select_reanalysis_samples(
     const std::vector<ConfidenceBoardParameters>& parameters,
     std::size_t max_samples,
     std::uint64_t seed) {
+    for (const auto& item : parameters) {
+        validate_confidence_board_parameters(item);
+    }
     if (max_samples == 0 || samples.empty()) return {};
 
     struct Candidate {
@@ -1520,6 +1581,9 @@ ReanalysisStreamPlanner::ReanalysisStreamPlanner(
       seed_(seed == 0 ? 1 : seed),
       calculator_id_(calculator.id()) {
     validate_reanalysis_policy(policy_);
+    for (const auto& item : parameters_) {
+        validate_confidence_board_parameters(item);
+    }
     if (std::isnan(budget_.max_compute_cost) ||
         budget_.max_compute_cost <= 0.0) {
         throw std::invalid_argument(

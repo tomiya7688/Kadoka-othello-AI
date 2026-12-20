@@ -1276,6 +1276,82 @@ void test_reanalysis_stream_planner_is_order_independent() {
 }
 
 
+// 盤面size別parameterの不正値（0以下・非有限のscale、0〜1外の閾値、midgame範囲の逆転）を、評価・選択・計画器の入口で例外として拒否し、有効な設定では結果が有限であることを確かめる（#31）
+void test_confidence_board_parameters_reject_invalid_values() {
+    const ConfidenceBoardParameters valid =
+        find_confidence_board_parameters(
+            default_confidence_board_parameters(), 8);
+    BaselineConfidenceCalculator calculator;
+    const ConfidenceSample sample = make_low_confidence_sample();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    double ConfidenceBoardParameters::*const scales[] = {
+        &ConfidenceBoardParameters::depth_scale,
+        &ConfidenceBoardParameters::nodes_scale,
+        &ConfidenceBoardParameters::simulations_scale,
+        &ConfidenceBoardParameters::candidate_gap_scale,
+        &ConfidenceBoardParameters::value_disagreement_scale,
+        &ConfidenceBoardParameters::eval_disagreement_scale,
+        &ConfidenceBoardParameters::monte_carlo_variance_scale,
+    };
+    const double bad_scales[] = {0.0, -1.0, nan, inf};
+    for (const auto field : scales) {
+        for (const double value : bad_scales) {
+            ConfidenceBoardParameters broken = valid;
+            broken.*field = value;
+            KADOKA_REQUIRE(throws_invalid_argument([&] {
+                (void)calculator.evaluate(sample, broken);
+            }));
+        }
+    }
+
+    double ConfidenceBoardParameters::*const units[] = {
+        &ConfidenceBoardParameters::high_confidence_threshold,
+        &ConfidenceBoardParameters::high_confidence_audit_rate,
+    };
+    const double bad_units[] = {-0.1, 1.1, nan};
+    for (const auto field : units) {
+        for (const double value : bad_units) {
+            ConfidenceBoardParameters broken = valid;
+            broken.*field = value;
+            KADOKA_REQUIRE(throws_invalid_argument([&] {
+                (void)calculator.evaluate(sample, broken);
+            }));
+        }
+    }
+
+    ConfidenceBoardParameters reversed = valid;
+    reversed.midgame_ply_begin = reversed.midgame_ply_end + 1;
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        (void)calculator.evaluate(sample, reversed);
+    }));
+
+    // 選択と計画器も、候補を評価する前に同じ検証で拒否する
+    ConfidenceBoardParameters broken = valid;
+    broken.value_disagreement_scale = 0.0;
+    const std::vector<ConfidenceBoardParameters> broken_list{broken};
+    const std::vector<ConfidenceSample> samples{sample};
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        (void)select_reanalysis_samples(
+            samples, calculator, broken_list, 1, 1);
+    }));
+    ReanalysisBudget budget;
+    budget.max_samples = 1;
+    const ReanalysisPolicy policy;
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        ReanalysisStreamPlanner planner(
+            calculator, broken_list, policy, budget, 1);
+        (void)planner;
+    }));
+
+    // 有効な設定では、評価結果が常に有限
+    const ConfidenceEstimate estimate = calculator.evaluate(sample, valid);
+    KADOKA_REQUIRE(std::isfinite(estimate.confidence));
+    KADOKA_REQUIRE(std::isfinite(estimate.uncertainty));
+    KADOKA_REQUIRE(std::isfinite(estimate.reanalysis_priority));
+}
+
 int main() {
     test_factor_round_trip();
     test_raw_signal_schema_across_board_sizes();
@@ -1307,5 +1383,6 @@ int main() {
     test_reanalysis_audit_respects_source_quota();
     test_reanalysis_rejects_invalid_inputs();
     test_reanalysis_stream_planner_is_order_independent();
+    test_confidence_board_parameters_reject_invalid_values();
     return 0;
 }
