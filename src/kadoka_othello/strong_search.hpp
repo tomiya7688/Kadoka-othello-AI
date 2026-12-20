@@ -65,14 +65,26 @@ inline constexpr std::uint64_t kDeadlineCheckInterval = 64;
   "責務": { "StrongSearchOptions": "反復深化探索の打ち切り条件を保持する" },
   "フィールド": {
     "max_depth": "反復の最大の深さ（根の手を含む手数）。0 なら反復を1つも行わない",
-    "max_nodes": "探索全体のノード数の上限。0 なら最初の反復から直ちに打ち切る"
+    "max_nodes": "探索全体のノード数の上限。0 なら最初の反復から直ちに打ち切る",
+    "use_pvs": "真なら子を PVS（null-window と必要な時の再探索）で読む。根も窓つきで読み、値の境界を根の候補に書く",
+    "aspiration_window": "0 なら窓を使わない。正なら前に完了した反復の値の前後この幅の窓で根を読み、外れたら全窓で読み直す",
+    "deadline": "期限・キャンセルの状態。null なら見ない。期限切れ・キャンセルで止まった反復は完了として書かない（#181）",
+    "now_fn": "期限判定に使う現在時刻の関数。null なら steady_clock を使う（テストで偽の時計を渡す）"
   },
-  "補足": ["時間は使わない。深さと、ノード数の上限だけで止まる"]
+  "補足": [
+    "時間は使わない。深さと、ノード数の上限だけで止まる（deadline を渡した時だけ期限でも止まる）",
+    "use_pvs と aspiration_window は既定では無効。既定の探索は従来どおり、根の全候補の値を厳密に書く",
+    "use_pvs か aspiration_window が有効な時は、根の値のうち窓の外のものは境界（lower_bound・upper_bound）だけを書く。根の最善手と根の値は窓なしの探索と一致する"
+  ]
 }
 */
 struct StrongSearchOptions {
     std::uint32_t max_depth{8};
     std::uint64_t max_nodes{1000000};
+    bool use_pvs{false};
+    std::uint32_t aspiration_window{0};
+    const SearchDeadline* deadline{nullptr};
+    SearchDeadline::Clock::time_point (*now_fn)(){nullptr};
 };
 
 /*
@@ -134,9 +146,40 @@ struct StrongSearchOptions {
 
 /*
 {
+  "責務": { "negamax_pvs_fixed_depth": "negamax_fixed_depth と同じ値を、PVS（null-window と再探索）で求める" },
+  "処理": [
+    "最初の子は窓のまま読み、2つ目以降の子はまず null-window（alpha, alpha+1）で読む",
+    "null-window の結果が窓の内側で上がった時だけ、窓を広げて読み直す",
+    "それ以外は negamax_fixed_depth と同じ（置換表・PV・ノード上限・期限の扱いも同じ）"
+  ],
+  "引数": "negamax_fixed_depth と同じ",
+  "戻り値": { "optional<int>": "手番側視点の値。打ち切られた時は空" },
+  "副作用": "negamax_fixed_depth と同じ",
+  "補足": [
+    "窓の内側の値は厳密で、窓の外側は境界になる（fail-soft）。全窓の根の値は negamax_fixed_depth と一致する",
+    "PV は最善の手の筋で、窓の内側の値に対してだけ正確である"
+  ]
+}
+*/
+[[nodiscard]] std::optional<int> negamax_pvs_fixed_depth(
+    const Board& board,
+    Player side_to_move,
+    std::size_t depth,
+    int alpha,
+    int beta,
+    bool previous_pass,
+    SearchCounter& counter,
+    std::vector<Position>* pv,
+    TranspositionTable* table = nullptr);
+
+/*
+{
   "責務": { "run_iterative_deepening": "決定的な反復深化探索を深さ1から行い、深さごとの結果を StrongSearchTrace に書き出す" },
   "処理": [
-    "深さ d ごとに、根の全合法手を全窓で d 手まで読み、各手の厳密な値（その深さの値）と PV を求める",
+    "深さ d ごとに、根の全合法手を d 手まで読み、各手の値（その深さの値）と PV を求める。既定では全窓で厳密な値を求める",
+    "use_pvs か aspiration_window が有効なら、根も alpha-beta の窓で読む。窓の外の値は境界として書く",
+    "aspiration_window が有効で前の反復が完了していれば、前の値の周りの窓で読む。最善手の値が窓の外に出たら全窓で読み直す",
+    "期限（deadline）が切れた・キャンセルされた反復は完了として書かず、そこで止める",
     "最善手は値の最大の手。同点は反復の並びで先に出た手（前の反復の最善手を先頭にする）",
     "反復が最後まで終わったら completed を真にして書き、次の深さへ進む",
     "ノード上限に達した反復は completed を偽にして書き、そこで止める",
