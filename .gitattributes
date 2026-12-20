@@ -1,2 +1,4 @@
 # テストの fixture は行末を LF で固定する。Windows の autocrlf 付き checkout で CRLF になると、バイト単位の比較が一致しなくなるため（#502）
 src/tests/fixtures/** text eol=lf
+# AI package の manifest は内容の fingerprint（参加者 ID の :h 部分）に使うため、行末を LF で固定する（#502）
+official/packages/**/*.json text eol=lf

@@ -81,3 +81,9 @@ Random AI は他の character AI の比較基準（control）なので、strateg
 - この変更の後も、Linux のローカル ctest（218 件）は全件通過し、既存の fixture（`regression_10x10` の obake、`src/tests/fixtures/slime/strength-band-artifact-001.json`）は再生成していない。
 - Windows の差分が obake の乱数だったかは、Windows の CI で `kadoka_slime_band_matches_fixture` が通るかで確かめる。通らなければ原因は別にある。
 - 失敗時は `tools/compare_text_files.py` が fixture との差分を標準エラーに出す（Windows の CI で何が違うかを読むため）。
+
+## Windows の参加者 ID の差分（#502）
+
+- Windows の slime 帯の fixture の差分は、obake の乱数ではなく、参加者 ID の `:h` 部分（package の内容の fingerprint）だった。CI の差分では、kadoka.random を含む全参加者の `h` が変わり、勝敗・局数は同じだった。
+- 原因は、Windows の checkout で AI package の manifest（JSON）が CRLF になり、バイト列の FNV が変わること。`.gitattributes` で `official/packages/**/*.json` を LF に固定した。Linux の checkout は LF のままなので、Linux の ID は変わらない。
+- 外部 AI の応答上限のテストは、ヘルパーの標準出力を `_O_BINARY` にして、LF が CRLF にならないようにした（上限ちょうどの応答が超過扱いになっていた）。
