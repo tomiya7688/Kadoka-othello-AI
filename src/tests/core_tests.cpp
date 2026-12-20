@@ -248,6 +248,24 @@ public:
 };
 
 // 再試行の上限を超えた時、投了扱いで対局を終えて次へ進み、例外で止めないことを確認する（#443）
+/*
+{
+  "責務": { "test_standard_metric_parsing_is_strict": "標準AI metricの値域（符号なし整数・有限な非負の努力量）を検査し、不正値を拒否することを確認する（#450, #54）" },
+  "処理": [
+    "正しい値を受理して反映する",
+    "不正な符号なし整数・有限でない努力量・負の努力量を拒否し、値を変更しないことを確認する",
+    "エラーに key と value が含まれることを確認する",
+    "上限ちょうどの符号なし整数を受理することを確認する"
+  ],
+  "引数": {},
+  "戻り値": [],
+  "副作用": {},
+  "エラー": {},
+  "補足": [
+    "再試行の上限を超えた時、投了扱いで対局を終えて次へ進み、例外で止めないことは別のテストで確認する（#443）"
+  ]
+}
+*/
 // 標準の計測値は、数として完全に読めた時だけ受理することを確認する（#450）
 void test_standard_metric_parsing_is_strict() {
     AIOutput output;
@@ -256,7 +274,8 @@ void test_standard_metric_parsing_is_strict() {
     apply_standard_ai_metric(output, "search_effort", "1.5");
     KADOKA_REQUIRE(output.metrics.search_effort.has_value());
 
-    const char* bad_u64[] = {"-1", "+1", " 1", "12abc", "", "99999999999999999999999"};
+    // 符号なし整数の不正値（負数・接頭辞・空白・overflow）はすべて拒否し、値を変更しない
+    const char* bad_u64[] = {"-1", "+1", " 1", "12abc", "", "99999999999999999999999", "18446744073709551616"};
     for (const char* value : bad_u64) {
         AIOutput rejected;
         bool threw = false;
@@ -266,9 +285,11 @@ void test_standard_metric_parsing_is_strict() {
             threw = true;
         }
         KADOKA_REQUIRE(threw);
+        KADOKA_REQUIRE(!rejected.metrics.nodes.has_value());
     }
 
-    const char* bad_double[] = {"nan", "inf", "1.5x", "", "-1"};
+    // 有限でない値（nan・±inf）と負の努力量はすべて拒否する
+    const char* bad_double[] = {"nan", "inf", "-inf", "1.5x", "", "-1", " 1.5", "1e400"};
     for (const char* value : bad_double) {
         AIOutput rejected;
         bool threw = false;
@@ -278,7 +299,23 @@ void test_standard_metric_parsing_is_strict() {
             threw = true;
         }
         KADOKA_REQUIRE(threw);
+        KADOKA_REQUIRE(!rejected.metrics.search_effort.has_value());
     }
+
+    // エラーには key と value を含め、どの値が悪いかを追えるようにする
+    try {
+        AIOutput rejected;
+        apply_standard_ai_metric(rejected, "nodes", "-1");
+        KADOKA_REQUIRE(false);
+    } catch (const std::invalid_argument& error) {
+        const std::string message = error.what();
+        KADOKA_REQUIRE(message.find("nodes=-1") != std::string::npos);
+    }
+
+    // 上限ちょうどの符号なし整数は受理する（既存の値は互換のまま）
+    AIOutput max_output;
+    apply_standard_ai_metric(max_output, "nodes", "18446744073709551615");
+    KADOKA_REQUIRE(max_output.metrics.nodes == std::optional<std::uint64_t>(18446744073709551615ULL));
 }
 
 void test_headless_forfeit_policy() {

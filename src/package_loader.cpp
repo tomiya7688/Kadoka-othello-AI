@@ -500,7 +500,12 @@ private:
                 if (equals != std::string::npos) {
                     const std::string key = pair.substr(0, equals);
                     const std::string value = pair.substr(equals + 1);
-                    apply_standard_ai_metric(inspection.output, key, value);
+                    // 不正な標準 metric は、読み込み元の応答の違反として扱い、値を通さない
+                    try {
+                        apply_standard_ai_metric(inspection.output, key, value);
+                    } catch (const std::logic_error&) {
+                        throw std::runtime_error("legacy external AI response contains malformed metric: " + key);
+                    }
                     // think では診断の配列を作らない（#148）
                     if (collect_inspection) inspection.diagnostics.push_back({key, value});
                 }
