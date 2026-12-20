@@ -1,13 +1,16 @@
 #include "kadoka_othello/external_ai_session.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -65,10 +68,6 @@ std::string build_decision_frame(
 }
 
 namespace {
-
-// 応答の大きさの上限。壊れた AI が無限に行を送っても読み続けないための安全装置
-constexpr std::size_t kMaxResponseLines = 4096;
-constexpr std::size_t kMaxLineBytes = 64 * 1024;
 
 /*
 {
@@ -198,27 +197,101 @@ void expect_ack(const std::vector<std::string>& lines, std::size_t request_id) {
 
 /*
 {
+  "責務": { "parse_finite_number": "10進の数として読めるトークンを、有限の数に限って読む" },
+  "処理": [
+    "トークン全体が数として読めることを確かめる（前後の余剰文字・nan・inf・16進は受理しない）",
+    "読めた値が有限であることを確かめる"
+  ],
+  "引数": {
+    "token": "読む文字列（空白を含まない1語）",
+    "value": "読めた値の出力先"
+  },
+  "戻り値": { "bool": "有限の数として読めれば true" },
+  "副作用": "なし"
+}
+*/
+bool parse_finite_number(const std::string& token, double& value) {
+    std::istringstream number(token);
+    number >> value;
+    // 全体を読み切れていない（余剰文字がある）場合は数として扱わない
+    if (number.fail() || !number.eof()) return false;
+    return std::isfinite(value);
+}
+
+/*
+{
+  "責務": { "read_coordinate": "応答の行から、符号と小数を含まない10進の座標を1つ読む" },
+  "処理": [
+    "次のトークンが数字だけで書かれていることを確かめる（符号・小数・空は拒否する）",
+    "値が盤面の大きさより小さいことを確かめる（範囲外は拒否する）"
+  ],
+  "引数": {
+    "parser": "読んでいる行",
+    "board_size": "盤面の1辺の大きさ",
+    "value": "読めた座標の出力先"
+  },
+  "戻り値": { "bool": "規約どおりに読めれば true" },
+  "副作用": "parser の読み位置を1トークン進める"
+}
+*/
+bool read_coordinate(std::istringstream& parser, std::size_t board_size, std::size_t& value) {
+    std::string token;
+    if (!(parser >> token)) return false;
+    if (token.empty() || token.find_first_not_of("0123456789") != std::string::npos) return false;
+    const char* first = token.data();
+    const char* last = token.data() + token.size();
+    const auto result = std::from_chars(first, last, value, 10);
+    if (result.ec != std::errc{} || result.ptr != last) return false;
+    return value < board_size;
+}
+
+/*
+{
+  "責務": { "expect_no_more_fields": "行の末尾に余剰の項目が無いことを確かめる" },
+  "処理": ["読み位置より後に、まだトークンが残っていれば protocol error にする"],
+  "引数": {
+    "parser": "読み終えた行",
+    "message": "余剰の項目があった時のエラー文"
+  },
+  "例外": { "ExternalAIProtocolError": "余剰の項目がある場合" },
+  "副作用": "parser の読み位置を進める"
+}
+*/
+void expect_no_more_fields(std::istringstream& parser, const std::string& message) {
+    std::string extra;
+    if (parser >> extra) {
+        throw ExternalAIProtocolError(message);
+    }
+}
+
+/*
+{
   "責務": { "parse_response": "外部 AI の result 応答を AIInspection に読む。候補と診断を集めるかは呼び出しごとに決める（#148）" },
   "処理": [
-    "先頭行の request ID を確認する",
-    "判断は move・pass・error のどれか1つだけを許す",
+    "先頭行の request ID を確認し、余剰の項目を拒否する",
+    "判断は move・pass・error のどれか1つだけを許す（重複・判断の無い応答は拒否する）",
+    "move と candidate の座標は、10進の数字だけで盤面の範囲内のものを受理する",
+    "candidate は row col value policy を必須とし、末尾の q は省略または有限数1個だけを許す",
+    "diag は key=value の1項目だけを許し、key と value の空を拒否する",
     "標準の計測値は collect_inspection に関係なく output へ反映する",
     "候補と診断は collect_inspection が真の時だけ配列へ保持する。偽の時も構文と値は検証する"
   ],
   "引数": {
     "expected_request_id": "期待する要求の ID",
     "lines": "応答の行（先頭は result 行）",
-    "collect_inspection": "真なら候補と診断を保持する（inspect）、偽なら保持しない（think）"
+    "collect_inspection": "真なら候補と診断を保持する（inspect）、偽なら保持しない（think）",
+    "board_size": "盤面の1辺の大きさ（座標の範囲の検査に使う）"
   },
   "戻り値": { "AIInspection": "判断と計測値。collect_inspection が真の時だけ候補と診断を含む" },
-  "例外": "形式・ID・判断の数・候補の値が不正なら ExternalAIProtocolError",
+  "例外": "形式・ID・判断の数・座標・候補の値・余剰の項目が不正なら ExternalAIProtocolError",
   "副作用": "なし"
 }
 */
 AIInspection parse_response(
     std::size_t expected_request_id,
     const std::vector<std::string>& lines,
-    bool collect_inspection) {
+    bool collect_inspection,
+    std::size_t board_size) {
     if (lines.empty()) {
         throw ExternalAIProtocolError("external AI returned an empty response");
     }
@@ -231,6 +304,7 @@ AIInspection parse_response(
         if (kind != "result" || request_id != expected_request_id) {
             throw ExternalAIProtocolError("external AI response has invalid request id");
         }
+        expect_no_more_fields(first, "external AI response has extra fields in result");
     }
 
     AIInspection inspection;
@@ -251,26 +325,32 @@ AIInspection parse_response(
 
         if (kind == "move") {
             Position move{};
-            if (!(parser >> move.row >> move.col)) {
+            if (!read_coordinate(parser, board_size, move.row) ||
+                !read_coordinate(parser, board_size, move.col)) {
                 throw ExternalAIProtocolError("external AI response contains malformed move");
             }
+            expect_no_more_fields(parser, "external AI response contains extra fields in move");
             // 手は判断結果の Move として持つ
             set_decision(decision_from_move(move));
         } else if (kind == "pass") {
+            expect_no_more_fields(parser, "external AI response contains extra fields in pass");
             set_decision(decision_pass());
         } else if (kind == "error") {
             std::string code;
             if (!(parser >> code)) {
                 throw ExternalAIProtocolError("external AI response contains malformed error");
             }
+            expect_no_more_fields(parser, "external AI response contains extra fields in error");
             set_decision(decision_error(code, "external AI reported error: " + code));
         } else if (kind == "diag") {
             std::string pair;
             parser >> pair;
             const std::size_t equals = pair.find('=');
-            if (equals == std::string::npos) {
+            // key と value は空であってはならない（key=value の形だけを受理する）
+            if (equals == std::string::npos || equals == 0 || equals + 1 == pair.size()) {
                 throw ExternalAIProtocolError("external AI response contains malformed diagnostic");
             }
+            expect_no_more_fields(parser, "external AI response contains extra fields in diagnostic");
             const std::string key = pair.substr(0, equals);
             const std::string value = pair.substr(equals + 1);
             // 標準の計測値の値が不正なら、応答の内容の違反として扱う（未知の診断は保持するだけ）
@@ -285,11 +365,26 @@ AIInspection parse_response(
             }
         } else if (kind == "candidate") {
             AICandidate candidate;
-            if (!(parser >> candidate.move.row >> candidate.move.col >> candidate.value >> candidate.policy)) {
+            if (!read_coordinate(parser, board_size, candidate.move.row) ||
+                !read_coordinate(parser, board_size, candidate.move.col)) {
                 throw ExternalAIProtocolError("external AI response contains malformed candidate");
             }
-            double q = 0.0;
-            if (parser >> q) candidate.q = q;
+            std::string value_token;
+            std::string policy_token;
+            if (!(parser >> value_token) || !parse_finite_number(value_token, candidate.value) ||
+                !(parser >> policy_token) || !parse_finite_number(policy_token, candidate.policy)) {
+                throw ExternalAIProtocolError("external AI response contains malformed candidate");
+            }
+            // q は省略できるが、書いた時は有限の数1個だけを許す
+            std::string q_token;
+            if (parser >> q_token) {
+                double q = 0.0;
+                if (!parse_finite_number(q_token, q)) {
+                    throw ExternalAIProtocolError("external AI response contains malformed candidate q");
+                }
+                candidate.q = q;
+                expect_no_more_fields(parser, "external AI response contains extra fields in candidate");
+            }
             if (!validate_ai_candidate(candidate)) {
                 throw ExternalAIProtocolError("external AI response contains invalid candidate score");
             }
@@ -386,7 +481,19 @@ public:
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
 
+    /*
+    {
+      "責務": { "write_request": "要求の frame を子プロセスの stdin へ送る。上限超過で止めた子プロセスへは送らない" },
+      "引数": { "request": "送る frame の全文" },
+      "副作用": "子プロセスの stdin へ書き込む",
+      "エラー": { "ExternalAIProcessExitError": "上限超過で子プロセスを止めた後の要求" }
+    }
+    */
     void write_request(const std::string& request) {
+        // 上限超過で止めた子プロセスには書かない（閉じた fd への書き込みと区別して伝える）
+        if (child_stopped_) {
+            throw ExternalAIProcessExitError("external AI process was stopped after exceeding a response limit");
+        }
         write_all(request);
     }
 
@@ -424,14 +531,16 @@ public:
         std::chrono::milliseconds wait) {
         std::vector<std::string> lines;
         std::size_t discarded_lines = 0;
+        // この応答で読んだバイト数を数え直す（前の応答の分を含めない）
+        response_bytes_ = 0;
         // 応答全体の締切（応答の冒頭で1回だけ決める。行ごとに数え直さない）
         const auto deadline = std::chrono::steady_clock::now() + wait;
         std::string first = read_line(deadline);
         while (is_stale_header(first, request_id)) {
             // 遅れた応答を end まで読み捨てる（行数は上限で数える）
             while (read_line(deadline) != "end") {
-                if (++discarded_lines > kMaxResponseLines) {
-                    throw ExternalAIProtocolError("external AI stale response has too many lines");
+                if (++discarded_lines > kExternalAIMaxResponseLines) {
+                    fail_limit("external AI stale response exceeds line limit");
                 }
             }
             first = read_line(deadline);
@@ -444,8 +553,8 @@ public:
         while (true) {
             const std::string line = read_line(deadline);
             if (line == "end") break;
-            if (lines.size() >= kMaxResponseLines) {
-                throw ExternalAIProtocolError("external AI response has too many lines");
+            if (lines.size() >= kExternalAIMaxResponseLines) {
+                fail_limit("external AI response exceeds line limit");
             }
             lines.push_back(line);
         }
@@ -591,6 +700,80 @@ private:
 #endif
     }
 
+#ifndef _WIN32
+    /*
+    {
+      "責務": { "wait_child_for": "子プロセスの終了を制限時間まで確かめ、終了して回収できたら true を返す（POSIX）" },
+      "処理": [
+        "waitpid(WNOHANG) で終了を確かめ、終了していれば回収して pid_ を -1 にし true を返す",
+        "まだ終了していなければ 10ms 待って確かめ直し、制限時間を過ぎたら false を返す"
+      ],
+      "引数": {
+        "limit": "子プロセスの終了を待つ最大の時間。0 以下なら1回だけ確かめる"
+      },
+      "戻り値": { "bool": "子が終了して回収できた時 true。制限時間内に終わらなかった時 false（回収はしない）" },
+      "副作用": "終了して回収できた時だけ pid_ を -1 にする",
+      "補足": [
+        "waitpid が ECHILD（既に回収済み）を返した時は回収済みとみなして true を返す",
+        "EINTR で失敗した時は次の確認で再試行する",
+        "制限時間の精度は 10ms 程度"
+      ]
+    }
+    */
+    bool wait_child_for(std::chrono::milliseconds limit) noexcept {
+        const auto deadline = std::chrono::steady_clock::now() + limit;
+        while (true) {
+            int status = 0;
+            const pid_t result = ::waitpid(pid_, &status, WNOHANG);
+            if (result == pid_ || (result < 0 && errno == ECHILD)) {
+                pid_ = -1;
+                return true;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
+    /*
+    {
+      "責務": { "reap_child_blocking": "SIGKILL 後の子プロセスを終了まで待って回収する（POSIX）" },
+      "処理": [
+        "waitpid(pid_, 0) を、EINTR 以外で戻るまで繰り返す",
+        "戻ったら pid_ を -1 にする"
+      ],
+      "副作用": "子プロセスを回収し、zombie を残さない。pid_ を -1 にする",
+      "補足": [
+        "SIGKILL で終わらせた後にだけ呼ぶ。SIGKILL は無視できないので、この待ちは有限時間で戻る"
+      ]
+    }
+    */
+    void reap_child_blocking() noexcept {
+        int status = 0;
+        while (::waitpid(pid_, &status, 0) < 0 && errno == EINTR) {
+        }
+        pid_ = -1;
+    }
+#endif
+
+    /*
+    {
+      "責務": { "fail_limit": "応答の上限を超えたことを伝える。子プロセスを止めてから ExternalAIProtocolError を送出する" },
+      "処理": [
+        "stop で子プロセスを止めて回収する（stdin を閉じ、通常終了を待ち、必要なら SIGTERM・SIGKILL で止める。待ちは有限）",
+        "child_stopped_ を真にし、以後の要求を受け付けないようにする",
+        "ExternalAIProtocolError を送出する"
+      ],
+      "引数": { "message": "上限超過の理由（ExternalAIProtocolError の文言）" },
+      "副作用": "子プロセスを止め、stdin と stdout を閉じる。child_stopped_ を真にする",
+      "エラー": { "ExternalAIProtocolError": "常に送出する" }
+    }
+    */
+    [[noreturn]] void fail_limit(const char* message) {
+        stop();
+        child_stopped_ = true;
+        throw ExternalAIProtocolError(message);
+    }
+
     void stop() noexcept {
 #ifdef _WIN32
         if (stdin_write_ != nullptr) {
@@ -615,19 +798,13 @@ private:
             stdin_fd_ = -1;
         }
         if (pid_ > 0) {
-            int status = 0;
-            for (int attempt = 0; attempt < 10; ++attempt) {
-                const pid_t result = ::waitpid(pid_, &status, WNOHANG);
-                if (result == pid_ || (result < 0 && errno == ECHILD)) {
-                    pid_ = -1;
-                    break;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            if (pid_ > 0) {
+            // 通常終了を短く待ち、終わらなければ SIGTERM、それでも終わらなければ SIGKILL で必ず回収する
+            if (!wait_child_for(kStopNormalGrace)) {
                 ::kill(pid_, SIGTERM);
-                (void)::waitpid(pid_, &status, 0);
-                pid_ = -1;
+                if (!wait_child_for(kStopTerminateGrace)) {
+                    ::kill(pid_, SIGKILL);
+                    reap_child_blocking();
+                }
             }
         }
         if (stdout_fd_ >= 0) {
@@ -680,7 +857,7 @@ private:
       "例外": {
         "ExternalAITimeoutError": "締切までに改行が届かなかった場合、または締切の時点で既に残り時間が無い場合",
         "ExternalAIProcessExitError": "読み切る前に子プロセスの stdout が閉じた場合",
-        "ExternalAIProtocolError": "改行の無い行が上限（kMaxLineBytes）を超えた場合"
+        "ExternalAIProtocolError": "1行の長さ（改行を除く）または応答全体のバイト数（改行を含む）が上限を超えた場合。子プロセスは止める"
       },
       "補足": [
         "締切は呼び出し元（read_response）が応答の冒頭で決める。ここでは残り時間を計算するだけで、締切を延ばさない",
@@ -696,6 +873,15 @@ private:
         while (true) {
             const std::size_t newline = read_buffer_.find('\n');
             if (newline != std::string::npos) {
+                // 1行の長さ（改行を除く）が上限を超えたら、壊れた応答として子プロセスを止める
+                if (newline > kExternalAIMaxLineBytes) {
+                    fail_limit("external AI response line exceeds length limit");
+                }
+                // 応答全体のバイト数（改行を含む）が上限を超えるなら、この行を返さずに止める
+                if (response_bytes_ + newline + 1 > kExternalAIMaxResponseBytes) {
+                    fail_limit("external AI response exceeds byte limit");
+                }
+                response_bytes_ += newline + 1;
                 std::string line = read_buffer_.substr(0, newline);
                 read_buffer_.erase(0, newline + 1);
                 if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -703,8 +889,8 @@ private:
             }
 
             // 改行の無い行が大きくなりすぎたら、壊れた応答として打ち切る
-            if (read_buffer_.size() > kMaxLineBytes) {
-                throw ExternalAIProtocolError("external AI response line is too long");
+            if (read_buffer_.size() > kExternalAIMaxLineBytes) {
+                fail_limit("external AI response line exceeds length limit");
             }
             const auto now = std::chrono::steady_clock::now();
             if (now >= deadline) {
@@ -760,11 +946,31 @@ private:
 
     ExternalAISessionConfig config_;
     std::string read_buffer_;
+    // 今の応答で読んだバイト数（改行を含む）。read_response が応答の冒頭で0に戻す
+    std::size_t response_bytes_{0};
+    // 上限超過で子プロセスを止めたか。真の間は要求を送らない
+    bool child_stopped_{false};
 #ifdef _WIN32
     HANDLE process_{nullptr};
     HANDLE stdin_write_{nullptr};
     HANDLE stdout_read_{nullptr};
 #else
+    /*
+    {
+      "責務": { "kStopNormalGrace": "stop() で子が stdin の EOF 後に自分で終わるのを待つ時間（POSIX）。Windows の WaitForSingleObject(100) と同じ" },
+      "補足": ["doc/external-ai-session.md の「子プロセスの停止時間」を正とする"]
+    }
+    */
+    static constexpr std::chrono::milliseconds kStopNormalGrace{100};
+
+    /*
+    {
+      "責務": { "kStopTerminateGrace": "SIGTERM（Windows は TerminateProcess）の後に終了を待つ上限（POSIX）。超えたら SIGKILL で強制終了して回収する" },
+      "補足": ["Windows の WaitForSingleObject(1000) と同じ。doc/external-ai-session.md の「子プロセスの停止時間」を正とする"]
+    }
+    */
+    static constexpr std::chrono::milliseconds kStopTerminateGrace{1000};
+
     pid_t pid_{-1};
     int stdin_fd_{-1};
     int stdout_fd_{-1};
@@ -840,7 +1046,8 @@ AIInspection ExternalAISession::exchange_v1(const AIInput& input, bool collect_i
     return parse_response(
         request_id,
         impl_->read_response("result " + std::to_string(request_id), request_id, impl_->response_timeout()),
-        collect_inspection);
+        collect_inspection,
+        input.board == nullptr ? 0 : input.board->size());
 }
 
 AIInspection ExternalAISession::exchange_v2(
@@ -857,7 +1064,8 @@ AIInspection ExternalAISession::exchange_v2(
     return parse_response(
         request_id,
         impl_->read_response("result " + std::to_string(request_id), request_id, response_wait),
-        command == "inspect");
+        command == "inspect",
+        input.board == nullptr ? 0 : input.board->size());
 }
 
 std::optional<std::chrono::milliseconds> external_decision_deadline_ms(

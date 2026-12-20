@@ -1,4 +1,5 @@
 #include "kadoka_othello/league.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -284,22 +285,6 @@ LeagueParticipantFingerprints participant_fingerprints(
     return fingerprints;
 }
 
-std::string escape_json(std::string_view value) {
-    std::string escaped;
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\': escaped += "\\\\"; break;
-            case '"': escaped += "\\\""; break;
-            case '\n': escaped += "\\n"; break;
-            case '\r': escaped += "\\r"; break;
-            case '\t': escaped += "\\t"; break;
-            default: escaped += ch; break;
-        }
-    }
-    return escaped;
-}
-
 std::uint64_t mix64(std::uint64_t value) noexcept {
     value += 0x9e3779b97f4a7c15ULL;
     value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9ULL;
@@ -471,11 +456,11 @@ void write_game_log(std::ostream& output, const LeagueGameRecord& record) {
         throw std::invalid_argument("league game record rating must be finite");
     }
     output << "{\"format\":\"kadoka.league_game.v2\""
-           << ",\"game_id\":\"" << escape_json(record.game_id) << "\""
+           << ",\"game_id\":\"" << json_escape_string(record.game_id) << "\""
            << ",\"reproducibility_key\":\""
-           << escape_json(record.reproducibility_key) << "\""
-           << ",\"black\":\"" << escape_json(record.black_participant_id) << "\""
-           << ",\"white\":\"" << escape_json(record.white_participant_id) << "\""
+           << json_escape_string(record.reproducibility_key) << "\""
+           << ",\"black\":\"" << json_escape_string(record.black_participant_id) << "\""
+           << ",\"white\":\"" << json_escape_string(record.white_participant_id) << "\""
            << ",\"board_size\":" << record.board_size
            << ",\"black_seed\":" << record.black_seed
            << ",\"white_seed\":" << record.white_seed
@@ -514,20 +499,20 @@ void write_game_log(std::ostream& output, const LeagueGameRecord& record) {
            << ",\"rules_version\":" << record.rating_pool.rules_version;
     // 時間制御は未指定の時は書かない。既存の記録の形式を変えないため（#195）
     if (!record.rating_pool.time_profile.empty()) {
-        output << ",\"rating_time_profile\":\"" << escape_json(record.rating_pool.time_profile) << "\"";
+        output << ",\"rating_time_profile\":\"" << json_escape_string(record.rating_pool.time_profile) << "\"";
     }
-    output << ",\"black_participant_fingerprint\":\"" << escape_json(record.black_participant_fingerprint) << "\""
-           << ",\"white_participant_fingerprint\":\"" << escape_json(record.white_participant_fingerprint) << "\""
-           << ",\"time_profile_fingerprint\":\"" << escape_json(record.time_profile_fingerprint) << "\""
-           << ",\"opening_set_fingerprint\":\"" << escape_json(record.opening_set_fingerprint) << "\""
-           << ",\"execution_environment_fingerprint\":\"" << escape_json(record.execution_environment_fingerprint)
+    output << ",\"black_participant_fingerprint\":\"" << json_escape_string(record.black_participant_fingerprint) << "\""
+           << ",\"white_participant_fingerprint\":\"" << json_escape_string(record.white_participant_fingerprint) << "\""
+           << ",\"time_profile_fingerprint\":\"" << json_escape_string(record.time_profile_fingerprint) << "\""
+           << ",\"opening_set_fingerprint\":\"" << json_escape_string(record.opening_set_fingerprint) << "\""
+           << ",\"execution_environment_fingerprint\":\"" << json_escape_string(record.execution_environment_fingerprint)
            << "\"" << ",\"failure_reason\":\"" << league_failure_reason_name(record.failure_reason) << "\"";
     if (record.metrics_ref.has_value()) {
         const ArtifactRef& ref = *record.metrics_ref;
         output << ",\"metrics_ref\":{\"type\":\"" << artifact_type_name(ref.type)
-               << "\",\"fingerprint\":\"" << escape_json(ref.fingerprint) << "\"";
+               << "\",\"fingerprint\":\"" << json_escape_string(ref.fingerprint) << "\"";
         if (ref.locator.has_value()) {
-            output << ",\"locator\":\"" << escape_json(*ref.locator) << "\"";
+            output << ",\"locator\":\"" << json_escape_string(*ref.locator) << "\"";
         }
         output << "}";
     } else {
@@ -545,9 +530,9 @@ void write_position_dataset(
     while (std::getline(lines, snapshot)) {
         if (snapshot.empty()) continue;
         output << "{\"format\":\"kadoka.league_position.v1\""
-               << ",\"game_id\":\"" << escape_json(record.game_id) << "\""
-               << ",\"black\":\"" << escape_json(record.black_participant_id) << "\""
-               << ",\"white\":\"" << escape_json(record.white_participant_id) << "\""
+               << ",\"game_id\":\"" << json_escape_string(record.game_id) << "\""
+               << ",\"black\":\"" << json_escape_string(record.black_participant_id) << "\""
+               << ",\"white\":\"" << json_escape_string(record.white_participant_id) << "\""
                << ",\"board_size\":" << record.board_size
                << ",\"snapshot\":" << snapshot
                << "}\n";

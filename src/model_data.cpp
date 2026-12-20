@@ -1,4 +1,5 @@
 #include "kadoka_othello/model_data.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <cmath>
 #include <iomanip>
@@ -11,29 +12,6 @@
 
 namespace kadoka::othello {
 namespace {
-
-/*
-{
-  "責務": { "escape_json": "文字列を JSON の文字列の中身として安全な形にする" },
-  "引数": { "value": "エスケープする文字列" },
-  "戻り値": { "string": "引用符を除いたエスケープ済みの文字列" }
-}
-*/
-std::string escape_json(const std::string& value) {
-    std::string result;
-    result.reserve(value.size());
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\': result += "\\\\"; break;
-            case '"': result += "\\\""; break;
-            case '\n': result += "\\n"; break;
-            case '\r': result += "\\r"; break;
-            case '\t': result += "\\t"; break;
-            default: result += ch; break;
-        }
-    }
-    return result;
-}
 
 /*
 {
@@ -84,7 +62,7 @@ void write_score(std::ostream& output, const ScoreValue& score) {
            << ",\"semantic\":\"" << to_string(score.semantic) << '"'
            << ",\"perspective\":\"" << to_string(score.perspective) << '"'
            << ",\"certainty\":\"" << to_string(score.certainty) << '"'
-           << ",\"scale_id\":\"" << escape_json(score.scale_id) << "\"}";
+           << ",\"scale_id\":\"" << json_escape_string(score.scale_id) << "\"}";
 }
 
 /*
@@ -99,7 +77,7 @@ void write_fingerprint(std::ostream& output, const std::string& fingerprint) {
         output << "null";
         return;
     }
-    output << '"' << escape_json(fingerprint) << '"';
+    output << '"' << json_escape_string(fingerprint) << '"';
 }
 
 /*
@@ -120,8 +98,8 @@ void write_decision(std::ostream& output, const AIDecision& decision) {
         write_position(output, *decision.move);
     }
     if (decision.kind == AIDecisionKind::Error && decision.error) {
-        output << ",\"error\":{\"code\":\"" << escape_json(decision.error->code)
-               << "\",\"message\":\"" << escape_json(decision.error->message) << "\"}";
+        output << ",\"error\":{\"code\":\"" << json_escape_string(decision.error->code)
+               << "\",\"message\":\"" << json_escape_string(decision.error->message) << "\"}";
     }
     output << '}';
 }
@@ -497,9 +475,9 @@ void KadokaJsonlCodec::write(std::ostream& output, const ModelRecord& record) co
     check_record_for_write(record);
 
     output << '{';
-    output << "\"format_version\":\"" << escape_json(std::string(kModelRecordV2)) << "\",";
-    output << "\"model_id\":\"" << escape_json(record.model_id) << "\",";
-    output << "\"game_id\":\"" << escape_json(record.game_id) << "\",";
+    output << "\"format_version\":\"" << json_escape_string(std::string(kModelRecordV2)) << "\",";
+    output << "\"model_id\":\"" << json_escape_string(record.model_id) << "\",";
+    output << "\"game_id\":\"" << json_escape_string(record.game_id) << "\",";
     output << "\"ply\":" << record.ply << ',';
     output << "\"board_size\":" << record.board_size << ',';
     output << "\"player\":\"" << player_name(record.player) << "\",";
@@ -554,16 +532,16 @@ void KadokaJsonlCodec::write(std::ostream& output, const ModelRecord& record) co
     write_fingerprint(output, record.identity.config_fingerprint);
     output << ",\"feature_fingerprint\":";
     write_fingerprint(output, record.identity.feature_fingerprint);
-    output << ",\"input_contract\":\"" << escape_json(record.identity.input_contract) << "\"";
-    output << ",\"move_encoding\":\"" << escape_json(record.identity.move_encoding) << "\"";
+    output << ",\"input_contract\":\"" << json_escape_string(record.identity.input_contract) << "\"";
+    output << ",\"move_encoding\":\"" << json_escape_string(record.identity.move_encoding) << "\"";
     output << "},";
 
     output << "\"diagnostics_schema_version\":" << record.diagnostics_schema_version << ',';
     output << "\"diagnostics\":{";
     for (std::size_t i = 0; i < record.diagnostics.size(); ++i) {
         if (i != 0) output << ',';
-        output << '"' << escape_json(record.diagnostics[i].key) << "\":\""
-               << escape_json(record.diagnostics[i].value) << '"';
+        output << '"' << json_escape_string(record.diagnostics[i].key) << "\":\""
+               << json_escape_string(record.diagnostics[i].value) << '"';
     }
     output << "}}\n";
 }

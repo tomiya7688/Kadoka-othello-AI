@@ -442,6 +442,50 @@ void test_session_mode_is_declared_and_checked() {
     KADOKA_REQUIRE(effective_manifest_identity(parse_ai_manifest(v2, "")) != effective_manifest_identity(plain));
 }
 
+/*
+{
+  "責務": { "test_required_fields_are_enforced": "必須項目（protocol_version・interface・entry・v1 の board_sizes）の欠落を拒否することを確かめる" },
+  "処理": ["各必須項目を1つずつ取り除いた宣言を読み、拒否されることを確かめる"],
+  "引数": {},
+  "戻り値": [],
+  "エラー": { "KADOKA_REQUIRE": "拒否されなかった時" }
+}
+*/
+void test_required_fields_are_enforced() {
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"protocol_version\": 1,", ""), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"interface\": \"native\",", ""), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"entry\": \"builtin:kadoka.random\",", ""), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"board_sizes\": [6, 8, 10],", ""), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV2Sample, "\"protocol_version\": 1,", ""), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV2Sample, "\"entry\": \"run.sh\",", ""), ""); });
+}
+
+/*
+{
+  "責務": { "test_protocol_version_and_board_sizes_are_validated": "protocol_version の未知の版と型不正、board_sizes の空と型不正、interface・entry の不正を拒否し、版 2 は受け入れることを確かめる" },
+  "処理": ["不正な値を1つずつ入れた宣言が拒否されること、版 2 の宣言が読めることを確かめる"],
+  "引数": {},
+  "戻り値": [],
+  "エラー": { "KADOKA_REQUIRE": "期待どおりに拒否・受理されなかった時" }
+}
+*/
+void test_protocol_version_and_board_sizes_are_validated() {
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"protocol_version\": 1,", "\"protocol_version\": 0,"), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"protocol_version\": 1,", "\"protocol_version\": 3,"), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"protocol_version\": 1,", "\"protocol_version\": \"1\","), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"protocol_version\": 1,", "\"protocol_version\": 1.5,"), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"board_sizes\": [6, 8, 10],", "\"board_sizes\": [],"), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"board_sizes\": [6, 8, 10],", "\"board_sizes\": [6, \"8\", 10],"), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"interface\": \"native\",", "\"interface\": \"carrier_pigeon\","), ""); });
+    expect_rejected([] { (void)parse_ai_manifest(replace_once(kV1Random, "\"entry\": \"builtin:kadoka.random\",", "\"entry\": \"\","), ""); });
+
+    // 対応する版 2 は受け入れ、宣言どおりに読む
+    const AIPackageManifest v2_protocol = parse_ai_manifest(
+        replace_once(kV1Random, "\"protocol_version\": 1,", "\"protocol_version\": 2,"), "");
+    KADOKA_REQUIRE(v2_protocol.protocol_version == 2);
+    KADOKA_REQUIRE(v2_protocol.board_sizes == (std::vector<std::size_t>{6, 8, 10}));
+}
+
 int main() {
     try {
         test_v1_is_migrated_to_standard_all_roles();
@@ -463,6 +507,8 @@ int main() {
         test_artifact_refs_are_validated();
         test_effective_identity_follows_declared_behavior();
         test_session_mode_is_declared_and_checked();
+        test_required_fields_are_enforced();
+        test_protocol_version_and_board_sizes_are_validated();
         test_time_control_is_read();
         test_time_control_is_validated();
     } catch (const std::exception& error) {

@@ -54,6 +54,7 @@ add_library(kadoka_othello_runtime
     src/artifact_generation.cpp
     src/core_state.cpp
     src/game_record.cpp
+    src/kadoka_othello/json_escape.cpp
     src/ai.cpp
     src/playout.cpp
     src/pure_monte_carlo.cpp
@@ -559,6 +560,20 @@ if(BUILD_TESTING)
         COMMAND kadoka_capability_tests
     )
 
+    add_executable(kadoka_json_escape_tests
+        src/tests/json_escape_tests.cpp
+    )
+
+    target_link_libraries(kadoka_json_escape_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_json_escape_tests
+        COMMAND kadoka_json_escape_tests
+    )
+
     add_executable(kadoka_artifact_generation_tests
         src/tests/artifact_generation_tests.cpp
     )
@@ -642,6 +657,22 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_promotion_profile_tests
         COMMAND kadoka_promotion_profile_tests
+    )
+
+    # 世代と League の役割の整合性（Champion/Candidate で同じ participant を共有させない・#42）
+    add_executable(kadoka_promotion_generation_tests
+        src/tests/promotion_generation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_promotion_generation_tests
+        PRIVATE
+            kadoka_othello_league_support
+    )
+
+    add_test(
+        NAME kadoka_promotion_generation_tests
+        COMMAND kadoka_promotion_generation_tests
+            "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
     )
 
     add_executable(kadoka_benchmark_corpus_tests
@@ -1904,9 +1935,9 @@ if(BUILD_TESTING)
 
     # マニフェストの time_control（#454）。正常な値は対局まで走り、不正な値は対局前に非 0 で終わる
     file(WRITE "${CMAKE_BINARY_DIR}/tc_manifest_ok.json"
-        "{\"id\":\"kadoka.random\",\"name\":\"TC OK\",\"version\":\"0.1.0\",\"board_sizes\":[6,8,10],\"interface\":\"native\",\"entry\":\"builtin:kadoka.random\",\"time_control\":{\"move_ms\":600000,\"on_timeout\":\"auto_move\"}}")
+        "{\"id\":\"kadoka.random\",\"name\":\"TC OK\",\"version\":\"0.1.0\",\"protocol_version\":1,\"board_sizes\":[6,8,10],\"interface\":\"native\",\"entry\":\"builtin:kadoka.random\",\"time_control\":{\"move_ms\":600000,\"on_timeout\":\"auto_move\"}}")
     file(WRITE "${CMAKE_BINARY_DIR}/tc_manifest_bad.json"
-        "{\"id\":\"kadoka.random\",\"name\":\"TC BAD\",\"version\":\"0.1.0\",\"board_sizes\":[6,8,10],\"interface\":\"native\",\"entry\":\"builtin:kadoka.random\",\"time_control\":{\"move_ms\":5,\"bank_ms\":5}}")
+        "{\"id\":\"kadoka.random\",\"name\":\"TC BAD\",\"version\":\"0.1.0\",\"protocol_version\":1,\"board_sizes\":[6,8,10],\"interface\":\"native\",\"entry\":\"builtin:kadoka.random\",\"time_control\":{\"move_ms\":5,\"bank_ms\":5}}")
     add_test(
         NAME kadoka_headless_cli_manifest_time_control_accepts
         COMMAND kadoka_othello_headless 1 8 - 1 ${CMAKE_BINARY_DIR}/tc_manifest_ok.json ${CMAKE_BINARY_DIR}/tc_manifest_ok.json - - player -

@@ -1,6 +1,7 @@
 #include "kadoka_othello/external_ai_session.hpp"
 
 #include <chrono>
+#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -294,6 +295,97 @@ int main(int argc, char** argv) {
         session.end_game();
     }
 
+    // 応答の上限（Issue #34）: 総バイト数・行数・1行の長さは、ちょうどの上限なら成功し、1つ超えると
+    // ExternalAIProtocolError にして子プロセスを止める。止めた後の要求は ExternalAIProcessExitError になる
+    {
+        const std::vector<std::pair<std::string, bool>> cases = {
+            {"bytes-exact", true},
+            {"bytes-over", false},
+            {"lines-exact", true},
+            {"lines-over", false},
+            {"line-exact", true},
+            {"line-over", false},
+        };
+        for (const auto& [mode, expect_ok] : cases) {
+            Game game(8);
+            ExternalAISession session(make_config(helper, mode));
+            bool protocol_error = false;
+            bool limit_message = false;
+            try {
+                (void)session.inspect(input_for(game));
+            } catch (const ExternalAIProtocolError& error) {
+                protocol_error = true;
+                limit_message = std::string(error.what()).find("limit") != std::string::npos;
+            }
+            KADOKA_REQUIRE(protocol_error == !expect_ok);
+            if (expect_ok) continue;
+
+            KADOKA_REQUIRE(limit_message);
+            // 上限超過の後は子プロセスが止まっているので、次の要求は送られずに終了の例外になる
+            bool stopped = false;
+            try {
+                (void)session.inspect(input_for(game));
+            } catch (const ExternalAIProcessExitError&) {
+                stopped = true;
+            }
+            KADOKA_REQUIRE(stopped);
+        }
+    }
+
+    // 応答の形が不正（重複・余剰の項目・不正な数値・範囲外・空の診断）なら、どれも ExternalAIProtocolError にする
+    {
+        const std::vector<std::string> bad_bodies = {
+            "move 2 3|move 2 4",
+            "move 2 3 9",
+            "move 2 3|pass",
+            "move +2 3",
+            "move 2 8",
+            "move 2.0 3",
+            "pass extra",
+            "error model_unavailable extra",
+            "move 2 3|candidate 2 3 0.5 0.5 0.1 0.2",
+            "move 2 3|candidate 2 3 0.5 0.5 nan",
+            "move 2 3|candidate 2 3 nan 0.5",
+            "move 2 3|candidate 2 3 0.5 inf",
+            "move 2 3|candidate 2 3 0.5 0.5 0.1junk",
+            "move 2 3|candidate 2 3 0.5",
+            "move 2 3|candidate 2 3 0.5 1.5",
+            "move 2 3|candidate 2 9 0.5 0.5",
+            "move 2 3|diag =1",
+            "move 2 3|diag nodes=",
+            "move 2 3|diag",
+            "move 2 3|diag a=b c",
+        };
+        for (const std::string& body : bad_bodies) {
+            Game game(8);
+            ExternalAISessionConfig config = make_config(helper);
+            config.arguments.push_back("--kadoka-raw=" + body);
+            ExternalAISession session(std::move(config));
+            bool protocol_error = false;
+            try {
+                (void)session.inspect(input_for(game));
+            } catch (const ExternalAIProtocolError&) {
+                protocol_error = true;
+            }
+            if (!protocol_error) {
+                std::cerr << "accepted malformed response: " << body << '\n';
+            }
+            KADOKA_REQUIRE(protocol_error);
+        }
+
+        // 正しい応答は受理する（q の省略と指定、diag の既知と未知の key）
+        Game game(8);
+        ExternalAISessionConfig config = make_config(helper);
+        config.arguments.push_back("--kadoka-raw=move 2 3|candidate 2 3 0.5 0.5|candidate 2 4 0.1 0.2 0.3|diag nodes=5|diag custom=x");
+        ExternalAISession session(std::move(config));
+        const AIInspection accepted = session.inspect(input_for(game));
+        KADOKA_REQUIRE(accepted.candidates.size() == 2);
+        KADOKA_REQUIRE(!accepted.candidates[0].q.has_value());
+        KADOKA_REQUIRE(accepted.candidates[1].q.has_value());
+        KADOKA_REQUIRE(accepted.output.metrics.nodes == 5);
+        KADOKA_REQUIRE(accepted.diagnostics.size() == 2);
+    }
+
     // v2 の応答: pass は判断結果の Pass、error は安定したコードの Error になる
     {
         Game game(8);
@@ -469,6 +561,30 @@ int main(int argc, char** argv) {
             ExternalMatchScope scope(session, "match-scope-3");
             scope.close();
         }
+    }
+
+    // 停止の上限（Issue #29）: SIGTERM を無視し EOF でも終わらない子は、有限時間で SIGKILL されて回収される
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto started = Clock::now();
+        {
+            ExternalAISession session(make_config(helper, "stubborn"));
+        }
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
+        // 通常終了の待ち（100ms）と SIGTERM 後の待ち（1000ms）を経てから回収する。上限の 5 秒より前に戻る
+        KADOKA_REQUIRE(elapsed >= std::chrono::milliseconds(1000));
+        KADOKA_REQUIRE(elapsed < std::chrono::milliseconds(5000));
+    }
+
+    // 正常終了の子は SIGTERM を待たず、通常終了の待ち（100ms）の内に回収される
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto started = Clock::now();
+        {
+            ExternalAISession session(make_config(helper));
+        }
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
+        KADOKA_REQUIRE(elapsed < std::chrono::milliseconds(1000));
     }
 
     return 0;

@@ -1,4 +1,5 @@
 #include "kadoka_othello/league_registry.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -13,22 +14,6 @@
 
 namespace kadoka::othello {
 namespace {
-
-std::string escape_json(std::string_view value) {
-    std::string escaped;
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\': escaped += "\\\\"; break;
-            case '"': escaped += "\\\""; break;
-            case '\n': escaped += "\\n"; break;
-            case '\r': escaped += "\\r"; break;
-            case '\t': escaped += "\\t"; break;
-            default: escaped += ch; break;
-        }
-    }
-    return escaped;
-}
 
 std::size_t find_value_start(
     std::string_view json,
@@ -382,23 +367,23 @@ std::string league_registry_entry_to_json(
     std::ostringstream out;
     out << "{\"format\":\"" << kLeagueRegistryFormat << "\""
         << ",\"participant_id\":\""
-        << escape_json(entry.participant.participant_id) << "\""
+        << json_escape_string(entry.participant.participant_id) << "\""
         << ",\"role\":\""
         << league_participant_role_name(entry.role) << "\""
         << ",\"checkpoint_id\":\""
-        << escape_json(entry.checkpoint_id) << "\""
+        << json_escape_string(entry.checkpoint_id) << "\""
         << ",\"manifest_path\":\""
-        << escape_json(entry.participant.config.manifest_path) << "\""
+        << json_escape_string(entry.participant.config.manifest_path) << "\""
         << ",\"board_size\":"
         << entry.participant.config.board_size
         << ",\"seed\":"
         << entry.participant.config.seed
         << ",\"config_hash\":\""
-        << escape_json(entry.participant.config.config_hash) << "\"";
+        << json_escape_string(entry.participant.config.config_hash) << "\"";
     // 未指定の時は項目を書かない（既存の registry の形式と同じ）
     if (!entry.participant.config.time_profile.empty()) {
         out << ",\"time_profile\":\""
-            << escape_json(entry.participant.config.time_profile) << "\"";
+            << json_escape_string(entry.participant.config.time_profile) << "\"";
     }
     out << ",\"rating\":" << std::setprecision(17)
         << entry.rating.rating

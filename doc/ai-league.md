@@ -719,3 +719,13 @@ Game Record
   - 時間・速度（`max_average_think_us`・`min_nodes_per_second`・`min_simulations_per_second`）: 有限かつ 0 以上。
   - 率・精度・スコア（`min_opening_out_score`・`min_difficult_midgame_score`・`min_exact_endgame_accuracy`・`max_major_blunder_rate`）: 有限かつ 0〜1。
 - 未設定の閾値は判定に使われないため検証しません。境界値（0 と 1）は受理します。
+
+## 世代と League の役割の整合性（#42）
+
+- 有効な世代（Champion・Candidate）の participant は、League Registry の役割を1つしか持てないため、世代同士で重ねません。同じ participant を Champion と Candidate に同時に置くと、役割が上書きされ、評価が自己対局になるためです。
+- `ChampionRegistry::register_candidate` と `bootstrap_champion` は、登録する世代の participant が、現在の Champion・active な Candidate（プロファイルは問わない）と重なる時に `invalid_argument` で拒否します。
+- 検査は役割を変える前に終えます。拒否された時は League Registry の役割も世代の一覧も変わりません。
+- `evaluate_candidate_generation` は、Champion と Candidate に同じ participant があれば、対局を始める前に拒否します。
+- 役割の変更は `LeagueRegistry::set_role` を通します（#58）。
+- 検証は `kadoka_promotion_generation_tests` で固定します。Candidate の拒否・Champion の役割維持・自己対局の拒否・棄却後の役割（Standard）を確かめます。
+- 未確定: 過去に Retired・Rejected になった participant を、後から別の Candidate として登録することは拒否していません。その participant の役割は Candidate に変わります。

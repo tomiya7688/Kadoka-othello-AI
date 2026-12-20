@@ -1,4 +1,5 @@
 #include "kadoka_othello/calibration_eval.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -224,53 +225,6 @@ std::optional<double> compute_auroc(std::vector<std::pair<double, bool>> ranked)
 void write_number(std::ostringstream& out, double value) {
     out.precision(17);
     out << value;
-}
-
-/*
-{
-  "責務": {
-    "escape_json": "文字列をJSONの文字列として安全な形へエスケープする"
-  },
-  "引数": {
-    "value": "エスケープする文字列"
-  },
-  "戻り値": {
-    "escaped": "エスケープ後の文字列"
-  }
-}
-*/
-std::string escape_json(std::string_view value) {
-    std::string escaped;
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-        case '\\':
-            escaped += "\\\\";
-            break;
-        case '"':
-            escaped += "\\\"";
-            break;
-        case '\n':
-            escaped += "\\n";
-            break;
-        case '\r':
-            escaped += "\\r";
-            break;
-        case '\t':
-            escaped += "\\t";
-            break;
-        default:
-            if (static_cast<unsigned char>(ch) < 0x20) {
-                char buffer[8];
-                std::snprintf(buffer, sizeof(buffer), "\\u%04x",
-                              static_cast<unsigned int>(static_cast<unsigned char>(ch)));
-                escaped += buffer;
-            } else {
-                escaped += ch;
-            }
-        }
-    }
-    return escaped;
 }
 
 /*
@@ -618,9 +572,9 @@ CalibrationGateResult compare_calibration_reports(const CalibrationEvalReport& c
 std::string calibration_report_to_json(const CalibrationEvalReport& report) {
     std::ostringstream out;
     out << "{\"format\":\"" << kCalibrationReportFormat << "\"" << ",\"calibrator_id\":\""
-        << escape_json(report.calibrator_id) << "\"" << ",\"calibrator_version\":\""
-        << escape_json(report.calibrator_version) << "\"" << ",\"dataset_version\":\""
-        << escape_json(report.dataset_version) << "\"" << ",\"min_teacher_level\":\""
+        << json_escape_string(report.calibrator_id) << "\"" << ",\"calibrator_version\":\""
+        << json_escape_string(report.calibrator_version) << "\"" << ",\"dataset_version\":\""
+        << json_escape_string(report.dataset_version) << "\"" << ",\"min_teacher_level\":\""
         << teacher_level_name(report.min_teacher_level) << "\""
         << ",\"options\":{\"bin_count\":" << report.options.bin_count << ",\"high_confidence_threshold\":";
     write_number(out, report.options.high_confidence_threshold);
@@ -635,7 +589,7 @@ std::string calibration_report_to_json(const CalibrationEvalReport& report) {
         if (!first)
             out << ',';
         first = false;
-        out << "\"" << escape_json(key) << "\":";
+        out << "\"" << json_escape_string(key) << "\":";
         write_metrics(out, metrics);
     }
     out << "}}";

@@ -158,7 +158,17 @@ end
 
 1 candidate / 1 processにせず1 batch単位で実行する。
 
-`native_in_process` もlogical `ScriptEvaluatorCase/Result` contractは同じ。
+出力の検証（#26）:
+
+- 空行は無視する。それ以外の行は `result` / `value` / `diag` / `end` のいずれかで、未知の record は拒否する。
+- 順序は `result`（`value` と `diag` を0個以上）→ `end` の繰り返し。`result` の外の `value` / `diag` / `end`、`end` のない `result`、読み終わり時点で閉じていない `result` は拒否する。
+- `result` の id は非負の10進整数だけを受ける。負号・小数・範囲外は拒否する。
+- `value` は key と有限な数（nan・inf・範囲外は拒否）を1行に1つだけ持つ。余分な token は拒否する。
+- `diag` は `key=value` の1 token を持つ。`=` が無い行は拒否する。
+- 結果の id は候補 id の集合と一致し、重複させない（重複・欠落・未知 id は拒否）。
+- 上記は `python_process` / `native_process` で共通の `parse_process_output` と `validate_script_evaluator_results` が行い、テストは `script_evaluator_lifecycle_tests` の `test_process_output_contract_is_strict` で両 runtime を確かめる。
+
+`native_in_process` もlogical `ScriptEvaluatorCase/Result` contractは同じ。ID契約（集合一致・重複拒否）は `validate_script_evaluator_results` を共有する。
 
 ### 外部プロセスの起動（#27）
 

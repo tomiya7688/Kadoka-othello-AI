@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -164,6 +165,106 @@ ScriptEvaluatorRuntime parse_runtime(const std::string& value) {
     throw std::runtime_error("unsupported script evaluator runtime: " + value);
 }
 
+/*
+{
+  "責務": { "parse_process_output": "評価器の出力を契約どおりの result 列へ読む（python_process / native_process 共通）" },
+  "処理": [
+    "空行を除く各行を record として読み、result・value・diag・end の順序を状態機械で検査する",
+    "result の id は非負の10進整数だけを受け、value の数値は有限数だけを受ける",
+    "未知の record、result の外の value・diag・end、end のない result、余分な token を拒否する",
+    "読み終わった時に開いた result が残っていれば終端欠落として拒否する"
+  ],
+  "引数": {
+    "source_name": "エラーメッセージに出す評価器の種別名",
+    "input": "評価器が書いた出力の入力ストリーム"
+  },
+  "戻り値": { "results": "契約を満たした result の列（出力の順）" },
+  "エラー": "契約違反があれば行番号を含めた std::runtime_error を投げる",
+  "副作用": "input を最後まで読む"
+}
+*/
+std::vector<ScriptEvaluatorResult> parse_process_output(
+    const std::string& source_name,
+    std::istream& input) {
+    std::vector<ScriptEvaluatorResult> results;
+    ScriptEvaluatorResult current;
+    bool active = false;
+    std::string line;
+    std::size_t line_number = 0;
+
+    // 契約違反を行番号つきの std::runtime_error として投げる
+    const auto reject = [&](const std::string& reason) {
+        throw std::runtime_error(
+            source_name + " returned a malformed output at line " +
+            std::to_string(line_number) + ": " + reason);
+    };
+    // 行の末尾に余分な token が残っていないことを確かめる
+    const auto expect_line_end = [&](std::istringstream& parser) {
+        std::string extra;
+        if (parser >> extra) reject("unexpected token " + extra);
+    };
+
+    while (std::getline(input, line)) {
+        ++line_number;
+        std::istringstream parser(line);
+        std::string kind;
+        if (!(parser >> kind)) continue;  // 空行は record ではないので読み飛ばす
+
+        if (kind == "result") {
+            if (active) reject("result started before the previous result ended");
+            std::string id_text;
+            if (!(parser >> id_text)) reject("result has no id");
+            // 負号や小数点を含む id を size_t へ丸めないよう、数字だけを受ける
+            if (id_text.find_first_not_of("0123456789") != std::string::npos) {
+                reject("result id is not a non-negative integer: " + id_text);
+            }
+            std::size_t id = 0;
+            const char* const first = id_text.data();
+            const char* const last = first + id_text.size();
+            const auto parsed = std::from_chars(first, last, id);
+            if (parsed.ec != std::errc{} || parsed.ptr != last) {
+                reject("result id is out of range: " + id_text);
+            }
+            expect_line_end(parser);
+            current = ScriptEvaluatorResult{};
+            current.id = id;
+            active = true;
+        } else if (kind == "value") {
+            if (!active) reject("value appears outside a result");
+            ScriptEvaluatorValue value;
+            if (!(parser >> value.key)) reject("value has no key");
+            if (!(parser >> value.value)) reject("value " + value.key + " is not a number");
+            // nan・inf・範囲外の値は有限数ではないので拒否する
+            if (!std::isfinite(value.value)) reject("value " + value.key + " is not finite");
+            expect_line_end(parser);
+            current.values.push_back(std::move(value));
+        } else if (kind == "diag") {
+            if (!active) reject("diag appears outside a result");
+            std::string pair;
+            if (!(parser >> pair)) reject("diag has no key=value");
+            const std::size_t equals = pair.find('=');
+            if (equals == std::string::npos || equals == 0) {
+                reject("diag is not key=value: " + pair);
+            }
+            expect_line_end(parser);
+            current.diagnostics.push_back({pair.substr(0, equals), pair.substr(equals + 1)});
+        } else if (kind == "end") {
+            if (!active) reject("end appears outside a result");
+            expect_line_end(parser);
+            results.push_back(std::move(current));
+            current = ScriptEvaluatorResult{};
+            active = false;
+        } else {
+            reject("unknown record " + kind);
+        }
+    }
+    if (active) {
+        throw std::runtime_error(
+            source_name + " returned an unterminated result (missing end)");
+    }
+    return results;
+}
+
 }  // namespace
 
 double ScriptEvaluatorResult::value_or(
@@ -282,41 +383,10 @@ std::vector<ScriptEvaluatorResult> ScriptEvaluator::evaluate_batch(
         throw std::runtime_error("script evaluator did not create output");
     }
 
-    std::vector<ScriptEvaluatorResult> results;
-    ScriptEvaluatorResult current;
-    bool active = false;
-    std::string line;
-    while (std::getline(input, line)) {
-        std::istringstream parser(line);
-        std::string kind;
-        parser >> kind;
-        if (kind == "result") {
-            if (active) results.push_back(std::move(current));
-            current = ScriptEvaluatorResult{};
-            parser >> current.id;
-            active = true;
-        } else if (kind == "value" && active) {
-            ScriptEvaluatorValue value;
-            parser >> value.key >> value.value;
-            // 数値として読めない行（nan・inf を含む）は契約違反として拒否する
-            if (parser.fail()) {
-                throw std::runtime_error("script evaluator returned a malformed value line");
-            }
-            current.values.push_back(std::move(value));
-        } else if (kind == "diag" && active) {
-            std::string pair;
-            parser >> pair;
-            const std::size_t equals = pair.find('=');
-            if (equals != std::string::npos) {
-                current.diagnostics.push_back({pair.substr(0, equals), pair.substr(equals + 1)});
-            }
-        } else if (kind == "end" && active) {
-            results.push_back(std::move(current));
-            current = ScriptEvaluatorResult{};
-            active = false;
-        }
-    }
-    if (active) results.push_back(std::move(current));
+    // 出力の形式違い（未知の record・end のない result など）は parse_process_output が拒否する
+    std::vector<ScriptEvaluatorResult> results = parse_process_output(
+        script_evaluator_runtime_name(config_.runtime),
+        input);
 
     // Windows does not allow deleting a file while this stream still owns an
     // open handle. Close the stream here; the temporary files are removed by
@@ -333,7 +403,7 @@ std::vector<ScriptEvaluatorResult> ScriptEvaluator::evaluate_batch(
 /*
 {
   "責務": { "validate_script_evaluator_results": "評価器の結果が契約どおりか検査する（process と native in-process で共通）" },
-  "処理": ["結果の数と id 集合が候補と一致するか確かめる", "各 value が有限数か確かめる", "同じ result 内で value key が重複していないか確かめる"],
+  "処理": ["結果の数と id 集合が候補と一致するか確かめる", "結果の id が重複していないか確かめる", "各 value が有限数か確かめる", "同じ result 内で value key が重複していないか確かめる"],
   "引数": {
     "source_name": "エラーメッセージに出す評価器の種別名",
     "cases": "評価に渡した候補",
@@ -349,6 +419,16 @@ void validate_script_evaluator_results(
     const std::vector<ScriptEvaluatorResult>& results) {
     if (results.size() != cases.size()) {
         throw std::runtime_error(source_name + " returned unexpected result count");
+    }
+
+    // 同じ id の result が2つあると候補の応答が欠けるので、重複を先に拒否する
+    std::unordered_set<std::size_t> seen_ids;
+    seen_ids.reserve(results.size());
+    for (const auto& result : results) {
+        if (!seen_ids.insert(result.id).second) {
+            throw std::runtime_error(
+                source_name + " returned a duplicate result id " + std::to_string(result.id));
+        }
     }
 
     // 候補 id と結果 id の集合が一致することを確かめる（順序は問わない）

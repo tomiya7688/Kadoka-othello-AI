@@ -244,6 +244,45 @@ TimeControl read_time_control(const JsonValue& value) {
     return make_time_control(move_ms, bank_ms, policy);
 }
 
+/*
+{
+  "責務": { "read_protocol_version": "manifest の protocol_version を読み、現在対応する版だけを受け入れる" },
+  "処理": [
+    "整数（非負・整数値）として読む。文字列や小数は型エラーにする",
+    "対応する版（1 と 2）以外は拒否する。0 や将来の版は未知として扱う"
+  ],
+  "引数": { "value": "protocol_version の JSON 値" },
+  "戻り値": { "size_t": "検証済みの protocol_version" },
+  "エラー": { "invalid_argument": "型が不正、または未知の版の時" }
+}
+*/
+std::size_t read_protocol_version(const JsonValue& value) {
+    const std::size_t version = read_size(value, "protocol_version");
+    // 現在対応する版は 1（従来の外部プロセス）と 2（lifecycle を持つ）だけ
+    if (version != 1 && version != 2) {
+        throw std::invalid_argument("unsupported protocol_version: " + std::to_string(version));
+    }
+    return version;
+}
+
+/*
+{
+  "責務": { "parse_common": "v1・v2 に共通の必須項目と任意項目を読み、manifest へ写す" },
+  "処理": [
+    "id・name・version・protocol_version・interface・entry を必須として読む（欠落・型不正は拒否する）",
+    "protocol_version は対応する版だけを受け入れる",
+    "entry は空文字を拒否する",
+    "任意項目（model・metadata・transport 等）は、書かれていた時だけ型を確かめて読む"
+  ],
+  "引数": {
+    "root": "パース済みの manifest のトップレベル",
+    "manifest": "読んだ値を書き込む宣言"
+  },
+  "副作用": { "manifest": "必須・任意の項目を書き込む" },
+  "エラー": { "invalid_argument": "必須項目の欠落・型不正・未知の protocol_version・空の id/name/version/entry の時" },
+  "補足": ["欠落を既定値で埋めて成功扱いにしない（fail closed）"]
+}
+*/
 void parse_common(const JsonValue& root, AIPackageManifest& manifest) {
     manifest.id = read_string(require_member(root, "id"), "id");
     manifest.name = read_string(require_member(root, "name"), "name");
@@ -252,14 +291,11 @@ void parse_common(const JsonValue& root, AIPackageManifest& manifest) {
         throw std::invalid_argument("AI manifest requires id, name and version");
     }
 
-    if (const JsonValue* value = root.find("protocol_version")) {
-        manifest.protocol_version = read_size(*value, "protocol_version");
-    }
-    if (const JsonValue* value = root.find("interface")) {
-        manifest.interface_type = parse_interface(read_string(*value, "interface"));
-    }
-    if (const JsonValue* value = root.find("entry")) {
-        manifest.entry = read_string(*value, "entry");
+    manifest.protocol_version = read_protocol_version(require_member(root, "protocol_version"));
+    manifest.interface_type = parse_interface(read_string(require_member(root, "interface"), "interface"));
+    manifest.entry = read_string(require_member(root, "entry"), "entry");
+    if (manifest.entry.empty()) {
+        throw std::invalid_argument("AI manifest requires a non-empty entry");
     }
     if (const JsonValue* value = root.find("model")) {
         manifest.model = read_string(*value, "model");
@@ -303,10 +339,26 @@ void parse_common(const JsonValue& root, AIPackageManifest& manifest) {
     }
 }
 
+/*
+{
+  "責務": { "parse_v1": "v1 の board_sizes を必須として読み、v2 の宣言へ移行して検証する" },
+  "処理": [
+    "board_sizes を必須にし、欠落・型不正・重複・空を拒否する（盤面の宣言が無い AI を任意の盤面で使わせない）",
+    "board_sizes を v2 の対応規則へ移行し、宣言として検証する"
+  ],
+  "引数": {
+    "root": "パース済みの manifest のトップレベル",
+    "manifest": "読んだ値を書き込む宣言"
+  },
+  "副作用": { "manifest": "schema_version・board_sizes・capability を書き込む" },
+  "エラー": { "invalid_argument": "board_sizes が欠落・空・型不正・許容外の盤面を含む時" }
+}
+*/
 void parse_v1(const JsonValue& root, AIPackageManifest& manifest) {
     manifest.schema_version = 1;
-    if (const JsonValue* value = root.find("board_sizes")) {
-        manifest.board_sizes = read_size_array(*value, "board_sizes");
+    manifest.board_sizes = read_size_array(require_member(root, "board_sizes"), "board_sizes");
+    if (manifest.board_sizes.empty()) {
+        throw std::invalid_argument("board_sizes must declare at least one board size");
     }
     manifest.capability = migrate_v1_capability(manifest.id, manifest.board_sizes);
     validate_capability(manifest.capability);

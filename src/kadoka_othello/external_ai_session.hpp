@@ -14,6 +14,14 @@
 
 namespace kadoka::othello {
 
+// 応答1回（最初の行から end まで）の上限。超えたら ExternalAIProtocolError にして子プロセスを止める（Issue #34）
+// 総バイト数は改行を含み、end と遅れた応答の読み捨てた行も数える
+inline constexpr std::size_t kExternalAIMaxResponseBytes = 1024 * 1024;
+// 応答の行数の上限（end を除く。ヘッダも数える）
+inline constexpr std::size_t kExternalAIMaxResponseLines = 4096;
+// 1行の長さの上限（改行を除く）
+inline constexpr std::size_t kExternalAIMaxLineBytes = 64 * 1024;
+
 /*
 {
   "責務": { "build_decision_frame": "V2 の think または inspect の frame を作る" },

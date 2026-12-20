@@ -186,6 +186,78 @@ void test_core_state_json_round_trip() {
     }
 }
 
+/*
+{
+  "責務": { "test_core_state_json_reader_is_structural": "core state の読み取りが文字列の中身やネストした同名キーに惑わされず、不正な JSON を拒否することを確かめる" },
+  "処理": [
+    "文字列内の escape された引用符と波括弧が構造として扱われないことを確かめる",
+    "ネストした同名キーがルートのフィールドとして読まれないことを確かめる",
+    "不正な区切り・末尾の余分な文字・重複キー・型の誤りを拒否することを確かめる"
+  ],
+  "副作用": { "テスト出力": "失敗時は KADOKA_REQUIRE が例外を投げる" }
+}
+*/
+void test_core_state_json_reader_is_structural() {
+    const std::string cells = "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0";
+    const std::string tail =
+        "\"side_to_move\":\"black\",\"time\":{\"black_remaining_ms\":null,"
+        "\"white_remaining_ms\":null,\"move_limit_ms\":null}}";
+
+    // 文字列の中の escape された引用符と波括弧は、構造として数えない
+    const std::string escaped =
+        "{\"note\":\"a \\\"format\\\":\\\"x\\\" } {\",\"format\":\"kadoka.core_state.v1\","
+        "\"board_size\":4,\"cells\":[" + cells + "]," + tail;
+    const CoreState escaped_state = parse_core_state_json(escaped);
+    KADOKA_REQUIRE(escaped_state.board_size == 4);
+    KADOKA_REQUIRE(escaped_state.side_to_move == Player::Black);
+
+    // 入れ子の同名キーは、ルートのフィールドとして読まれない
+    const std::string nested =
+        "{\"meta\":{\"board_size\":6,\"side_to_move\":\"white\",\"cells\":[1]},"
+        "\"format\":\"kadoka.core_state.v1\",\"board_size\":4,\"cells\":[" + cells + "],"
+        + tail;
+    const CoreState nested_state = parse_core_state_json(nested);
+    KADOKA_REQUIRE(nested_state.board_size == 4);
+    KADOKA_REQUIRE(nested_state.cells.size() == 16);
+    KADOKA_REQUIRE(nested_state.side_to_move == Player::Black);
+
+    const std::string valid =
+        "{\"format\":\"kadoka.core_state.v1\",\"board_size\":4,\"cells\":[" + cells + "]," + tail;
+    const std::string rejected[] = {
+        // 配列の区切りが無い（0 0 は不正）
+        "{\"format\":\"kadoka.core_state.v1\",\"board_size\":4,\"cells\":[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]," + tail,
+        // 末尾のカンマ
+        "{\"format\":\"kadoka.core_state.v1\",\"board_size\":4,\"cells\":[" + cells + ",]," + tail,
+        // 余分な文字（ルートの後ろ）
+        valid + "x",
+        // 同じキーの重複
+        valid.substr(0, valid.size() - 1) + ",\"format\":\"kadoka.core_state.v1\"}",
+        // 石の値の範囲外
+        "{\"format\":\"kadoka.core_state.v1\",\"board_size\":4,\"cells\":[3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]," + tail,
+        // 整数でない board_size
+        "{\"format\":\"kadoka.core_state.v1\",\"board_size\":4.5,\"cells\":[" + cells + "]," + tail,
+        // 文字列でない format
+        "{\"format\":1,\"board_size\":4,\"cells\":[" + cells + "]," + tail,
+        // 配列でない cells
+        "{\"format\":\"kadoka.core_state.v1\",\"board_size\":4,\"cells\":\"0000\"," + tail,
+        // ルートがオブジェクトでない
+        "[1,2,3]",
+        // 未閉じの文字列
+        "{\"format\":\"kadoka.core_state.v1},\"board_size\":4",
+        // 要素数が board_size と合わない
+        "{\"format\":\"kadoka.core_state.v1\",\"board_size\":6,\"cells\":[" + cells + "]," + tail,
+    };
+    for (const std::string& json : rejected) {
+        bool threw = false;
+        try {
+            static_cast<void>(parse_core_state_json(json));
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        KADOKA_REQUIRE(threw);
+    }
+}
+
 void test_random_ai_protocol() {
     Game game(8);
     const auto legal_moves = game.legal_moves();
@@ -755,6 +827,7 @@ int main() {
     test_listener_added_during_dispatch_receives_next_event_only();
     test_listener_order_and_exception_isolation();
     test_core_state_json_round_trip();
+    test_core_state_json_reader_is_structural();
     test_random_ai_protocol();
     test_obake_kadoka_protocol();
     test_headless_runner();

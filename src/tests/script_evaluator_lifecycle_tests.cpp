@@ -162,6 +162,109 @@ void test_timeout_is_loaded_from_config() {
     fs::remove_all(work);
 }
 
+/*
+{
+  "責務": { "test_process_output_contract_is_strict": "process 出力の形式・ID・数値の検証が python_process と native_process で同じく働くことを確かめる（#26）" },
+  "処理": [
+    "出力本文を環境変数で渡し、出力ファイルへそのまま書くシェルの評価器を両 runtime で動かす",
+    "契約どおりの出力は受理し、value の数値と diag を読めることを確かめる",
+    "不正な id・数値・欠落・余分な token・未知 record・終端欠落・重複 id などは例外で拒否されることを確かめる"
+  ],
+  "補足": ["python_process は /bin/sh をインタプリタにして同じ評価器スクリプトを動かす"]
+}
+*/
+void test_process_output_contract_is_strict() {
+    const fs::path work = kadoka::othello::test::temp_root() / "kadoka_script_eval_output_contract_test";
+    fs::remove_all(work);
+    fs::create_directories(work);
+    const fs::path emitter = work / "emit.sh";
+    write_script(
+        emitter,
+        "out=\"\"\n"
+        "while [ $# -gt 0 ]; do\n"
+        "  if [ \"$1\" = \"--kadoka-eval-output\" ]; then out=\"$2\"; fi\n"
+        "  shift\n"
+        "done\n"
+        "printf '%b' \"$KADOKA_TEST_BODY\" > \"$out\"\n");
+
+    const std::vector<kadoka::othello::ScriptEvaluatorCase> cases{{0, {}}, {1, {}}};
+
+    struct Sample {
+        std::string name;
+        std::string body;
+        bool accepted;
+    };
+    const std::vector<Sample> samples{
+        {"valid", "result 0\nvalue score 1.5\nend\nresult 1\nvalue score -2\nend\n", true},
+        {"valid crlf and blank lines",
+         "result 0\r\n\nvalue score 1.5\r\ndiag runtime=x\r\nend\r\n"
+         "result 1\r\nvalue score 2\r\nend\r\n", true},
+        {"negative id", "result -1\nvalue score 1\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"non-integer id", "result 0.5\nvalue score 1\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"id out of range",
+         "result 99999999999999999999999999\nvalue score 1\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"duplicate result id",
+         "result 0\nvalue score 1\nend\nresult 0\nvalue score 2\nend\n", false},
+        {"unknown result id", "result 0\nvalue score 1\nend\nresult 5\nvalue score 1\nend\n", false},
+        {"nan value", "result 0\nvalue score nan\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"inf value", "result 0\nvalue score inf\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"overflowing value", "result 0\nvalue score 1e400\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"value with trailing garbage",
+         "result 0\nvalue score 1.5x\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"value without number", "result 0\nvalue score\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"value without key", "result 0\nvalue\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"duplicate value key",
+         "result 0\nvalue score 1\nvalue score 2\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"diag without equals",
+         "result 0\nvalue score 1\ndiag nokey\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"missing end",
+         "result 0\nvalue score 1\nresult 1\nvalue score 1\nend\n", false},
+        {"truncated output", "result 0\nvalue score 1\nend\nresult 1\nvalue sc", false},
+        {"unknown record", "result 0\nvalue score 1\nfoo bar\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"value outside result", "value score 1\nresult 0\nvalue score 1\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"end outside result", "end\nresult 0\nvalue score 1\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"extra token on result", "result 0 7\nvalue score 1\nend\nresult 1\nvalue score 1\nend\n", false},
+        {"missing result", "result 0\nvalue score 1\nend\n", false},
+    };
+
+    kadoka::othello::ScriptEvaluatorConfig base;
+    base.timeout = std::chrono::seconds(10);
+    base.executable = "/bin/sh";
+    base.entry_path = emitter.string();
+    const std::vector<kadoka::othello::ScriptEvaluatorRuntime> runtimes{
+        kadoka::othello::ScriptEvaluatorRuntime::PythonProcess,
+        kadoka::othello::ScriptEvaluatorRuntime::NativeProcess};
+
+    for (const auto runtime : runtimes) {
+        for (const auto& sample : samples) {
+            ::setenv("KADOKA_TEST_BODY", sample.body.c_str(), 1);
+            auto config = base;
+            config.runtime = runtime;
+            const kadoka::othello::ScriptEvaluator evaluator(config);
+
+            bool accepted = true;
+            std::vector<kadoka::othello::ScriptEvaluatorResult> results;
+            try {
+                results = evaluator.evaluate_batch(cases);
+            } catch (const std::runtime_error& error) {
+                accepted = false;
+                if (sample.accepted) std::cerr << sample.name << ": " << error.what() << '\n';
+            }
+            if (accepted != sample.accepted) {
+                std::cerr << "unexpected outcome for " << sample.name << '\n';
+            }
+            KADOKA_REQUIRE(accepted == sample.accepted);
+            if (sample.accepted) {
+                KADOKA_REQUIRE(results.size() == 2);
+                KADOKA_REQUIRE(results[0].value_or("score") == 1.5);
+                KADOKA_REQUIRE(results[1].value_or("score") == -2.0 || results[1].value_or("score") == 2.0);
+            }
+        }
+    }
+    ::unsetenv("KADOKA_TEST_BODY");
+    fs::remove_all(work);
+}
+
 #endif
 
 }  // namespace
@@ -180,6 +283,7 @@ int main() {
     try {
         test_temp_files_are_removed_on_success_error_and_timeout();
         test_timeout_is_loaded_from_config();
+        test_process_output_contract_is_strict();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

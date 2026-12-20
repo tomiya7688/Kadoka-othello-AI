@@ -1,4 +1,5 @@
 #include "kadoka_othello/dataset_pool.hpp"
+#include "kadoka_othello/json_escape.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -18,22 +19,6 @@
 
 namespace kadoka::othello {
 namespace {
-
-std::string escape_json(std::string_view value) {
-    std::string escaped;
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\': escaped += "\\\\"; break;
-            case '"': escaped += "\\\""; break;
-            case '\n': escaped += "\\n"; break;
-            case '\r': escaped += "\\r"; break;
-            case '\t': escaped += "\\t"; break;
-            default: escaped += ch; break;
-        }
-    }
-    return escaped;
-}
 
 std::optional<std::size_t> find_value_start_optional(
     std::string_view json,
@@ -261,7 +246,7 @@ void write_string_array(
     out << '[';
     for (std::size_t i = 0; i < values.size(); ++i) {
         if (i) out << ',';
-        out << "\"" << escape_json(values[i]) << "\"";
+        out << "\"" << json_escape_string(values[i]) << "\"";
     }
     out << ']';
 }
@@ -273,8 +258,8 @@ void write_model_ref(
         out << "null";
         return;
     }
-    out << "{\"model_id\":\"" << escape_json(model->model_id)
-        << "\",\"model_version\":\"" << escape_json(model->model_version)
+    out << "{\"model_id\":\"" << json_escape_string(model->model_id)
+        << "\",\"model_version\":\"" << json_escape_string(model->model_version)
         << "\"}";
 }
 
@@ -717,10 +702,10 @@ std::string dataset_entry_to_json(const DatasetEntry& entry) {
 
     std::ostringstream out;
     out << "{\"format\":\"" << kDatasetEntryFormat << "\""
-        << ",\"dataset_id\":\"" << escape_json(entry.dataset_id) << "\""
+        << ",\"dataset_id\":\"" << json_escape_string(entry.dataset_id) << "\""
         << ",\"usage\":\"" << dataset_usage_name(entry.usage) << "\""
         << ",\"source_type\":\""
-        << escape_json(entry.provenance.source_type) << "\""
+        << json_escape_string(entry.provenance.source_type) << "\""
         << ",\"board_size\":" << entry.provenance.board_size
         << ",\"generator_model\":";
     write_model_ref(out, entry.provenance.generator_model);
@@ -728,18 +713,18 @@ std::string dataset_entry_to_json(const DatasetEntry& entry) {
     write_model_ref(out, entry.provenance.opponent_model);
     out << ",\"parent_dataset\":";
     if (entry.provenance.parent_dataset) {
-        out << "\"" << escape_json(*entry.provenance.parent_dataset) << "\"";
+        out << "\"" << json_escape_string(*entry.provenance.parent_dataset) << "\"";
     } else {
         out << "null";
     }
     out << ",\"search_config\":\""
-        << escape_json(entry.provenance.search_config) << "\""
+        << json_escape_string(entry.provenance.search_config) << "\""
         << ",\"relabel_history\":";
     write_string_array(out, entry.provenance.relabel_history);
     out << ",\"created_at\":\""
-        << escape_json(entry.provenance.created_at) << "\""
+        << json_escape_string(entry.provenance.created_at) << "\""
         << ",\"license\":\""
-        << escape_json(entry.provenance.license) << "\""
+        << json_escape_string(entry.provenance.license) << "\""
         << ",\"game_ids\":";
     write_string_array(out, entry.provenance.game_ids);
     out << ",\"tags\":";
@@ -789,14 +774,14 @@ std::string dataset_recipe_to_json(const DatasetRecipe& recipe) {
 
     std::ostringstream out;
     out << "{\"format\":\"" << kDatasetRecipeFormat << "\""
-        << ",\"recipe_id\":\"" << escape_json(recipe.recipe_id) << "\""
-        << ",\"model_id\":\"" << escape_json(recipe.model_id) << "\""
+        << ",\"recipe_id\":\"" << json_escape_string(recipe.recipe_id) << "\""
+        << ",\"model_id\":\"" << json_escape_string(recipe.model_id) << "\""
         << ",\"usage\":\"" << dataset_usage_name(recipe.usage) << "\""
         << ",\"datasets\":[";
     for (std::size_t i = 0; i < recipe.datasets.size(); ++i) {
         if (i) out << ',';
         out << "{\"dataset_id\":\""
-            << escape_json(recipe.datasets[i].dataset_id)
+            << json_escape_string(recipe.datasets[i].dataset_id)
             << "\",\"ratio\":"
             << std::setprecision(17)
             << recipe.datasets[i].ratio << '}';

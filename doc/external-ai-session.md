@@ -4,8 +4,25 @@
 
 external/script AI を、子プロセスの stdin/stdout で長く再利用する session として扱います。応答待ちの上限は応答全体（最初の行から `end` まで）の合計時間です。上限を超えたら `ExternalAITimeoutError` を送出します。行を少しずつ送り続けても、上限を超えて待ち続けません（#454）。
 
-- 状態: 実装済み（応答全体の合計時間の上限）。
-- 最終確認日: 2026-12-16
+応答の大きさにも上限があります（Issue #34）。上限を超えた応答は `ExternalAIProtocolError` にし、子プロセスを `stop()` で止めて回収します。止めた後の要求は `ExternalAIProcessExitError` になります。
+
+## 応答の上限
+
+応答1回（最初の行から `end` まで）に次の上限を置きます。値は `kadoka_othello/external_ai_session.hpp` の定数です。
+
+| 項目 | 既定値 | 数え方 | 定数 |
+| --- | --- | --- | --- |
+| 総バイト数 | 1 MiB（1,048,576 バイト） | 改行を含む。`end` と、読み捨てた遅れた応答の行も数える | `kExternalAIMaxResponseBytes` |
+| 行数 | 4096 行 | `end` を除く。ヘッダも数える。読み捨てた遅れた応答の行も上限で数える | `kExternalAIMaxResponseLines` |
+| 1行の長さ | 64 KiB（65,536 バイト） | 改行を除く。改行が届く前の未完成の行も同じ上限で打ち切る | `kExternalAIMaxLineBytes` |
+
+- 上限ちょうどの応答は成功します。1つでも超えたら、その時点で読むのを止めます。
+- 超過は `ExternalAIProtocolError`（文言に `limit` を含む）で伝えます。子プロセスは上の「子プロセスの停止時間」の経路（`stop()`）で止めて回収します。
+- 止めた session へ次の要求を送ると、`ExternalAIProcessExitError` を送出します（送らずに失敗するので、閉じた fd への書き込みと区別できます）。
+- 上限内の正常な応答は変わりません。
+
+- 状態: 実装済み（応答全体の合計時間の上限。応答の大きさの上限は Issue #34）。
+- 最終確認日: 2026-12-20
 - 関連文書: `doc/external-ai-protocol.md`、`doc/match-time-control.md`
 
 ## 目的
@@ -91,6 +108,24 @@ childはstdinを読み続ける。package/session破棄時のstdin EOFがnormal 
 EOF後も終了しないchildはRuntimeがterminateできる。
 
 crash済みchildへshutdown commandを書き込む方式は使わない。
+
+## 子プロセスの停止時間（#29）
+
+`stop()`（session 破棄・`close_child` の共通経路）は、子プロセスを有限時間で必ず停止し、回収（zombie を残さない）します。既定値は次のとおりです。
+
+| 段階 | POSIX | Windows | 既定値 |
+| --- | --- | --- | --- |
+| 1. 通常終了を待つ（stdin の EOF で自分で終わる） | `waitpid(WNOHANG)` を 10ms 間隔で確かめる | `WaitForSingleObject` | 100ms |
+| 2. 終わらなければ強制終了を要求する | `SIGTERM` | `TerminateProcess` | — |
+| 3. 強制終了後の待ち | `SIGTERM` の後に 10ms 間隔で確かめる（上限を超えたら `SIGKILL`） | `WaitForSingleObject` | 1000ms |
+| 4. 回収 | `SIGKILL` 後に `waitpid` で回収する（SIGKILL は無視できないため有限時間で戻る） | ハンドルを閉じる | — |
+
+- 停止時間の方針は POSIX と Windows で共通にします（通常終了 100ms、強制終了後 1000ms）。
+- SIGTERM を無視し、stdin が閉じても終わらない子でも、`stop()` と破棄は約 1.1 秒で戻ります。
+- 正常終了（stdin の EOF で子が終わる）の経路は、従来どおり 100ms 以内の確認で回収し、SIGTERM を送りません。
+- POSIX の数値は `ExternalAISession::Impl` の `kStopNormalGrace`・`kStopTerminateGrace` に置きます。Windows の `stop()` は同じ値（100・1000）を直接の引数として使います。
+- 制限時間の超過は、子の停止と回収の内部処理であり、呼び出し元への例外は送出しません（`stop()` は `noexcept`）。
+- 検証: `src/tests/external_ai_session_test.cpp` が、SIGTERM を無視する子（`--mode=stubborn`）の破棄が 1 秒以上 5 秒未満で戻ることと、正常終了の子が 1 秒未満で戻ることを確かめます。
 
 ## Request
 
@@ -203,5 +238,6 @@ Dataset workerごとに独立package/sessionを持たせ、simulation hot path�
 - malformed response reject
 - process exit検出
 - timeout検出
+- 応答の上限の境界値（`bytes-exact` / `bytes-over`、`lines-exact` / `lines-over`、`line-exact` / `line-over`）。ちょうどの上限は成功し、超過は `ExternalAIProtocolError` になって、以後の要求が `ExternalAIProcessExitError` になる
 
 helper: `kadoka_external_ai_session_helper`
