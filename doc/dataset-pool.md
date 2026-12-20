@@ -159,6 +159,8 @@ Registry全体の `validate()` は以下も検査する。
 - parent存在
 - parent/child board size一致
 - child game_idがparent game setのsubset
+  - 検査は親ごとにgame_id集合を1回作り、子のgame_idを O(1) 平均で照合する（子×親の二乗走査はしない）。全体は O(親のgame数 + 子のgame数) で、10万件以上でも線形に終わる。未知のgame_idの拒否理由と判定順は従来どおり。
+  - 集合はvalidate()の1回の呼び出しの中だけで作り、Registryへはキャッシュしない。追加メモリは一時的な `string_view` 集合（親1件分、game_idの文字列コピーなし）。`resolve()` は毎回 `validate()` を呼ぶため、その都度この線形コストが掛かる。
 - parent chain cycleなし
 
 派生Datasetは親artifactを参照するvirtual selectionとして使える。実際に別binary/tensorを生成する処理はDataset conversion層で行う。

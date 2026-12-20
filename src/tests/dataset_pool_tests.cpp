@@ -160,6 +160,75 @@ void test_provenance_parent_validation() {
     }));
 }
 
+void test_large_subset_validation_is_linear() {
+    // 10万件規模でも子ごとの親線形走査をしないことを、完走時間で確かめる
+    constexpr std::size_t kGameCount = 100000;
+    std::vector<std::string> parent_games;
+    parent_games.reserve(kGameCount);
+    for (std::size_t i = 0; i < kGameCount; ++i) {
+        parent_games.push_back("game-" + std::to_string(i));
+    }
+
+    DatasetRegistry registry;
+    registry.register_dataset(make_entry(
+        "large-raw",
+        DatasetUsage::Training,
+        8,
+        parent_games));
+
+    // 全件を子へ入れても、親の部分集合として受理される
+    DatasetEntry child = make_entry(
+        "large-child",
+        DatasetUsage::Training,
+        8,
+        parent_games);
+    child.provenance.source_type = "derived";
+    child.provenance.parent_dataset = "large-raw";
+    registry.register_dataset(child);
+    registry.validate();
+
+    const DatasetEntry derived = derive_dataset(
+        registry.entries().front(),
+        "large-derived",
+        "large_subset",
+        DatasetUsage::Training,
+        "2026-09-20T03:00:00Z",
+        parent_games);
+    KADOKA_REQUIRE(derived.provenance.game_ids.size() == kGameCount);
+
+    // 末尾に親に無いgame_idを1件混ぜると、従来どおり拒否される
+    DatasetRegistry rejected;
+    rejected.register_dataset(make_entry(
+        "large-raw",
+        DatasetUsage::Training,
+        8,
+        parent_games));
+    DatasetEntry bad_child = make_entry(
+        "large-bad-child",
+        DatasetUsage::Training,
+        8,
+        parent_games);
+    bad_child.provenance.game_ids.back() = "game-unknown";
+    bad_child.provenance.source_type = "derived";
+    bad_child.provenance.parent_dataset = "large-raw";
+    rejected.register_dataset(bad_child);
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        rejected.validate();
+    }));
+
+    std::vector<std::string> bad_ids = parent_games;
+    bad_ids.back() = "game-unknown";
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        static_cast<void>(derive_dataset(
+            registry.entries().front(),
+            "large-bad-derived",
+            "large_subset",
+            DatasetUsage::Training,
+            "2026-09-20T04:00:00Z",
+            bad_ids));
+    }));
+}
+
 void test_recipe_dedup_and_usage_separation() {
     DatasetRegistry registry;
     const DatasetEntry raw = make_entry(
@@ -298,6 +367,7 @@ int main() {
     test_registry_round_trip_and_board_sizes();
     test_derived_dataset();
     test_provenance_parent_validation();
+    test_large_subset_validation_is_linear();
     test_recipe_dedup_and_usage_separation();
     test_recipe_round_trip_and_model_metadata();
     test_entry_json_unknown_optional_field();
