@@ -175,6 +175,18 @@ native / native_in_process
 
 native AIをこのprotocolへ迂回させない。
 
+## Think と Inspect の境界（#148）
+
+通常対局（Headless / League / self-play）の `think` は、手の提案に必要な処理だけを行います。候補（`candidate`）の配列と診断（`diag`）の配列は作りません。`inspect` だけが候補と診断を集めて返します。
+
+- `think`: 判断（選んだ手・Pass・Error）と標準の計測値（nodes・simulations・depth・search_effort）を返す。`inspect` を呼ばない。
+- `inspect`: 上記に加えて候補と診断を返す（Creator・分析用の明示的な経路）。
+- 構文と値の検証は `think` と `inspect` で同じく行う。不正な `candidate`・計測値・座標は、どちらでも専用の型で拒否する。
+- 対象: persistent（V2）・V1 の `request` 応答・legacy oneshot。いずれも `think` は候補と診断を保持しない。
+- 同じ原則の EvaluatorAI 側（`think` で `inspect` を呼ばない）は #44 の範囲です。
+
+確認: `kadoka_external_ai_session_test` が V1 と V2 の `think` で不正応答の拒否と、`inspect` との手の一致を確かめます。`kadoka_legacy_oneshot_tests` が legacy の `think` の検証を確かめます。
+
 ## Parallel Dataset generation
 
 `ExternalAISession` は1 child processを所有し、global shared sessionにしない。
