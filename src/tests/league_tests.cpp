@@ -14,6 +14,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -46,6 +47,30 @@ namespace {
   "戻り値": "読み込んだ参加者と役割を持つ Registry エントリ"
 }
 */
+/*
+{
+  "責務": { "set_test_rating": "テスト用に、登録簿の添字の参加者の rating の値だけを検査付きで変える（#58）" },
+  "処理": [
+    "添字の参加者の Rating を複製し、rating の値だけ書き換える",
+    "LeagueRegistry::set_rating で反映する（検査は set_rating に任せる）"
+  ],
+  "引数": {
+    "registry": "変える登録簿",
+    "index": "登録簿の添字",
+    "rating": "新しい rating の値"
+  },
+  "副作用": { "registry": "対象参加者の rating を書き換える" },
+  "エラー": { "std::invalid_argument": "set_rating の検査に通らない時" }
+}
+*/
+void set_test_rating(LeagueRegistry& registry, std::size_t index, double rating) {
+    LeagueRating updated = registry.entries()[index].rating;
+    updated.rating = rating;
+    registry.set_rating(
+        registry.entries()[index].participant.participant_id,
+        updated);
+}
+
 LeagueRegistryEntry make_entry(
     const std::string& manifest_path,
     std::uint64_t seed,
@@ -169,10 +194,11 @@ void test_registry_schedulers_and_persistence(
 
     KADOKA_REQUIRE(registry.entries().size() == 4);
 
-    registry.entries()[0].rating.rating = 1500.0;
-    registry.entries()[1].rating.rating = 1510.0;
-    registry.entries()[2].rating.rating = 1800.0;
-    registry.entries()[3].rating.rating = 1200.0;
+    // Rating の変更は検査付きの set_rating を通す（#58）
+    set_test_rating(registry, 0, 1500.0);
+    set_test_rating(registry, 1, 1510.0);
+    set_test_rating(registry, 2, 1800.0);
+    set_test_rating(registry, 3, 1200.0);
 
     const auto round_robin =
         schedule_round_robin(registry, 6);
@@ -283,6 +309,84 @@ void test_registry_schedulers_and_persistence(
         restored_candidate.role ==
         LeagueParticipantRole::Candidate);
     KADOKA_REQUIRE(restored_candidate.rating.games == 2);
+}
+
+/*
+{
+  "責務": { "test_registry_mutation_goes_through_checked_api": "登録簿の内部を読み取り専用に保ち、役割と Rating は検査付きの関数だけで変えられることを確かめる（#58）" },
+  "処理": [
+    "entries と find の戻り値が const であることを型で固定する",
+    "set_role で役割を変え、set_rating で検査に通る Rating を反映する",
+    "検査に通らない Rating と、登録簿にない参加者は例外になり、登録簿が変わらないことを確かめる"
+  ],
+  "引数": { "manifest_path": "テスト用の manifest のパス" },
+  "エラー": { "KADOKA_REQUIRE": "いずれかの確認が外れた時は失敗する" }
+}
+*/
+void test_registry_mutation_goes_through_checked_api(const std::string& manifest_path) {
+    // 外から内部の vector を可変で取れないことを、型で固定する
+    static_assert(std::is_same_v<
+        decltype(std::declval<LeagueRegistry&>().entries()),
+        const std::vector<LeagueRegistryEntry>&>);
+    static_assert(std::is_same_v<
+        decltype(std::declval<LeagueRegistry&>().find(std::declval<const std::string&>())),
+        const LeagueRegistryEntry*>);
+
+    LeagueRegistry registry;
+    registry.register_entry(make_entry(
+        manifest_path, 3001, "checkpoint-a", LeagueParticipantRole::Standard));
+    registry.register_entry(make_entry(
+        manifest_path, 3002, "checkpoint-b", LeagueParticipantRole::Standard));
+    const std::string id =
+        registry.entries()[0].participant.participant_id;
+    const std::string other =
+        registry.entries()[1].participant.participant_id;
+
+    // 役割の変更は set_role だけで行える
+    registry.set_role(id, LeagueParticipantRole::Champion);
+    KADOKA_REQUIRE(registry.find(id)->role == LeagueParticipantRole::Champion);
+    KADOKA_REQUIRE(registry.find(other)->role == LeagueParticipantRole::Standard);
+
+    // 検査に通る Rating は反映される
+    LeagueRating good = registry.find(id)->rating;
+    good.rating = 1600.0;
+    good.games = 2;
+    good.wins = 2;
+    registry.set_rating(id, good);
+    KADOKA_REQUIRE(registry.find(id)->rating.rating == 1600.0);
+
+    // 検査に通らない Rating は拒否され、登録簿は元のまま
+    LeagueRating mismatched = good;
+    mismatched.games = 5;  // W/L/D の合計と一致しない
+    bool rejected = false;
+    try {
+        registry.set_rating(id, mismatched);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+    KADOKA_REQUIRE(registry.find(id)->rating.games == 2);
+
+    LeagueRating zero_deviation = good;
+    zero_deviation.deviation = 0.0;  // RD は正の値のみ
+    rejected = false;
+    try {
+        registry.set_rating(id, zero_deviation);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+    KADOKA_REQUIRE(registry.find(id)->rating.deviation == good.deviation);
+
+    // 登録簿にない参加者は、役割も Rating も変えられない
+    rejected = false;
+    try {
+        registry.set_role("missing-participant", LeagueParticipantRole::Candidate);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+    KADOKA_REQUIRE(registry.entries().size() == 2);
 }
 
 // 宣言が役割を許さない AI は、対局の前にリーグから拒否される（#456）
@@ -879,11 +983,10 @@ void test_schedule_board_sizes_duplicates_and_balance(
         KADOKA_REQUIRE(!same_schedule(random_schedule, other_seed));
 
         // rating 差が 20 以下なのは Champion と Candidate だけ（0 と 1）
-        auto& entries = registry.entries();
-        entries[offset + 0].rating.rating = 1500.0;
-        entries[offset + 1].rating.rating = 1510.0;
-        entries[offset + 2].rating.rating = 1800.0;
-        entries[offset + 3].rating.rating = 1200.0;
+        set_test_rating(registry, offset + 0, 1500.0);
+        set_test_rating(registry, offset + 1, 1510.0);
+        set_test_rating(registry, offset + 2, 1800.0);
+        set_test_rating(registry, offset + 3, 1200.0);
         const auto band =
             schedule_rating_band(registry, board_size, 3, 20.0, 9876);
         KADOKA_REQUIRE(band.size() == 3);
@@ -1922,9 +2025,9 @@ void test_time_profile_rating_pool(const std::string& manifest_path) {
     registry.register_entry(make_timed_entry(manifest_path, 7103, "1min", LeagueParticipantRole::Candidate, 6));
     registry.register_entry(make_timed_entry(manifest_path, 7104, "", LeagueParticipantRole::Candidate, 6));
     registry.register_entry(make_timed_entry(manifest_path, 7105, "5sec", LeagueParticipantRole::Candidate, 8));
-    registry.entries()[0].rating.rating = 1600.0;
-    registry.entries()[1].rating.rating = 1500.0;
-    registry.entries()[4].rating.rating = 1450.0;
+    set_test_rating(registry, 0, 1600.0);
+    set_test_rating(registry, 1, 1500.0);
+    set_test_rating(registry, 4, 1450.0);
 
     const std::vector<LeagueRatingView> views = league_rating_views(registry);
     KADOKA_REQUIRE(views.size() == 4);
@@ -2319,6 +2422,7 @@ int main(int argc, char** argv) {
     test_glicko2_reference_and_properties();
     test_league_replay_and_pool_separation(manifest_path);
     test_registry_rating_versioning(manifest_path);
+    test_registry_mutation_goes_through_checked_api(manifest_path);
     test_league_metrics_aggregation();
     test_league_metrics_detail();
     test_league_metrics_end_to_end(manifest_path);

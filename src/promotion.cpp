@@ -510,14 +510,8 @@ void set_league_roles(
     const std::vector<std::string>& participant_ids,
     LeagueParticipantRole role) {
     for (const auto& participant_id : participant_ids) {
-        LeagueRegistryEntry* entry =
-            league_registry.find(participant_id);
-        if (entry == nullptr) {
-            throw std::invalid_argument(
-                "participant missing while changing League role: " +
-                participant_id);
-        }
-        entry->role = role;
+        // 役割の変更は Registry の検査付き関数を通す（#58）
+        league_registry.set_role(participant_id, role);
     }
 }
 

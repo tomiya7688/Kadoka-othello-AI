@@ -251,7 +251,19 @@ const LeagueRegistryEntry* LeagueRegistry::find(
     return nullptr;
 }
 
-LeagueRegistryEntry* LeagueRegistry::find(
+/*
+{
+  "責務": { "find_entry": "内部の登録簿から参加者を探し、変更可能な参照を返す。外へは出さない（#58）" },
+  "処理": [
+    "participant_id が一致する最初のエントリを線形に探す",
+    "見つからなければ nullptr を返す"
+  ],
+  "引数": { "participant_id": "探す参加者 ID" },
+  "戻り値": "見つかったエントリへの参照。無ければ nullptr",
+  "副作用": { "entries_": "返した参照を通してのみ変更されうる。呼び出し元は本クラスのメンバ関数に限る" }
+}
+*/
+LeagueRegistryEntry* LeagueRegistry::find_entry(
     const std::string& participant_id) noexcept {
     for (auto& entry : entries_) {
         if (entry.participant.participant_id ==
@@ -262,27 +274,104 @@ LeagueRegistryEntry* LeagueRegistry::find(
     return nullptr;
 }
 
+/*
+{
+  "責務": { "entries": "登録順の参加者の一覧を読み取り専用で返す。変更は set_role・set_rating などの関数に限る（#58）" },
+  "処理": ["内部の登録簿への const 参照を返す"],
+  "戻り値": "登録簿への const 参照。挿入・削除・並べ替えはできない",
+  "補足": ["例外を投げない"]
+}
+*/
 const std::vector<LeagueRegistryEntry>&
 LeagueRegistry::entries() const noexcept {
     return entries_;
 }
 
-std::vector<LeagueRegistryEntry>&
-LeagueRegistry::entries() noexcept {
-    return entries_;
+/*
+{
+  "責務": { "set_role": "登録済みの参加者の役割を検査付きで変える（#58）" },
+  "処理": [
+    "participant_id に一致する参加者を探し、無ければ例外にする",
+    "役割を書き換える。役割には他の不変条件が無いため、検査は存在確認だけ"
+  ],
+  "引数": {
+    "participant_id": "役割を変える参加者 ID",
+    "role": "新しい役割"
+  },
+  "副作用": { "entries_": "対象参加者の role を書き換える" },
+  "エラー": { "std::invalid_argument": "participant_id の参加者が登録簿に無い" },
+  "補足": ["Champion の役割の一括変更は、呼び出し側が既存の set_league_roles で行う"]
+}
+*/
+void LeagueRegistry::set_role(
+    const std::string& participant_id,
+    LeagueParticipantRole role) {
+    LeagueRegistryEntry* entry = find_entry(participant_id);
+    if (entry == nullptr) {
+        throw std::invalid_argument(
+            "participant missing while changing League role: " +
+            participant_id);
+    }
+    entry->role = role;
 }
 
+/*
+{
+  "責務": { "set_rating": "登録済みの参加者の Rating を、登録と同じ検査を通して変える（#58）" },
+  "処理": [
+    "participant_id に一致する参加者を探し、無ければ例外にする",
+    "複製を作り、新しい Rating を入れて validate_entry で検査する",
+    "検査が通った時だけ、登録簿の参加者に反映する"
+  ],
+  "引数": {
+    "participant_id": "Rating を変える参加者 ID",
+    "rating": "新しい Rating（rating・RD・volatility・対局数・勝ち・負け・引き分け）"
+  },
+  "副作用": { "entries_": "検査が通った時だけ対象参加者の rating を書き換える" },
+  "エラー": {
+    "std::invalid_argument": "参加者が無い、または Rating が検査に通らない（RD・volatility が正の有限値でない、W/L/D と games が一致しない）"
+  },
+  "補足": ["検査に通らない時は何も変えない（失敗時も登録簿は元のまま）"]
+}
+*/
+void LeagueRegistry::set_rating(
+    const std::string& participant_id,
+    const LeagueRating& rating) {
+    LeagueRegistryEntry* entry = find_entry(participant_id);
+    if (entry == nullptr) {
+        throw std::invalid_argument(
+            "participant missing while changing League rating: " +
+            participant_id);
+    }
+    // 検査は複製に対して行い、通った時だけ反映する
+    LeagueRegistryEntry candidate = *entry;
+    candidate.rating = rating;
+    validate_entry(candidate);
+    entry->rating = rating;
+}
+
+/*
+{
+  "責務": { "apply_run_result": "対局結果の各参加者の Rating を登録簿へ反映する（#195）" },
+  "処理": [
+    "結果の表の各参加者が登録簿にあるかを先に確認する",
+    "ある参加者の Rating を set_rating で検査付きに書き換える"
+  ],
+  "引数": { "result": "対局の結果。表に参加者ごとの Rating を持つ" },
+  "副作用": { "entries_": "表の参加者の rating を書き換える" },
+  "エラー": { "std::invalid_argument": "表に登録簿に無い参加者がある。また Rating が検査に通らない" }
+}
+*/
 void LeagueRegistry::apply_run_result(
     const LeagueRunResult& result) {
     for (const auto& table_entry : result.table) {
-        LeagueRegistryEntry* entry =
-            find(table_entry.participant.participant_id);
-        if (entry == nullptr) {
+        if (find(table_entry.participant.participant_id) == nullptr) {
             throw std::invalid_argument(
                 "league result contains participant missing from registry: " +
                 table_entry.participant.participant_id);
         }
-        entry->rating = table_entry.rating;
+        set_rating(table_entry.participant.participant_id,
+                   table_entry.rating);
     }
 }
 

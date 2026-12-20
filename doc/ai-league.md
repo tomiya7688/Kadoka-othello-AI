@@ -139,6 +139,14 @@ Rating の値は、境界ごとに有限値であることを確かめます（#
 - `updated_glicko` の結果: 更新後の値が有限であることを確かめ、次の対局へ NaN を渡さない
 - `write_game_log`: Rating が有限でない記録は書かずに拒否する（JSON に `nan` を出さない）
 
+登録後の変更も検査付きの関数だけを通す（#58）。`LeagueRegistry` の内部 `vector` は外へ可変で渡さない:
+
+- `entries()` は `const` 参照のみ。挿入・削除・並べ替えは外からできない
+- `find()` は `const` のみ。既存の参加者を書き換えるための可変な参照は返さない
+- 役割の変更は `set_role(participant_id, role)`。存在しない参加者は拒否する
+- Rating の変更は `set_rating(participant_id, rating)`。登録時と同じ検査（RD・volatility が正の有限値、W/L/D と games の一致）を複製に対して行い、通った時だけ反映する。拒否時は登録簿を変えない
+- 対局結果の反映 `apply_run_result` は `set_rating` を通す
+
 同一性の確認（`src/tests/league_tests.cpp` の `test_identity_registry_validation_and_round_trip`、#192）:
 
 - 同じ入力を二回読み込むと、participant_id と participant fingerprint が一致する
