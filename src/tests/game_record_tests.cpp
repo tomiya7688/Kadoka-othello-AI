@@ -44,13 +44,11 @@ void test_record_events_and_round_trip() {
     KADOKA_REQUIRE(!game.play({0, 0}));
     KADOKA_REQUIRE(game.ply() == 0);
     KADOKA_REQUIRE(recorder.record().board_states.size() == 1);
-    KADOKA_REQUIRE(recorder.record().aux_events.size() == 2);
+    // 1回の違法な着手は1件の記録だけにする（#151）
+    KADOKA_REQUIRE(recorder.record().aux_events.size() == 1);
     KADOKA_REQUIRE(recorder.record().aux_events[0].event_type == "illegal_move");
     KADOKA_REQUIRE(recorder.record().aux_events[0].ply == 0);
-    KADOKA_REQUIRE(recorder.record().aux_events[1].event_type == "invalid_move_notification");
-    KADOKA_REQUIRE(recorder.record().aux_events[1].ply == 0);
     KADOKA_REQUIRE(recorder.record().aux_events[0].event_index == 0);
-    KADOKA_REQUIRE(recorder.record().aux_events[1].event_index == 1);
 
     const std::vector<Position> sequence{
         {0, 1}, {0, 0}, {1, 0}, {0, 2},
@@ -136,8 +134,175 @@ void test_board_sizes() {
     }
 }
 
+/*
+{
+  "責務": { "make_finished_record": "標準の8x8対局を最後まで進め、検査に使う Game Record を作る" },
+  "処理": ["合法手の先頭を選び、pass が可能なら pass しながら終局まで進める"],
+  "戻り値": { "GameRecord": "終局まで記録した Game Record" },
+  "副作用": "なし"
+}
+*/
+GameRecord make_finished_record() {
+    Game game(8);
+    GameRecordRecorder recorder(game, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    static_cast<void>(game.play({0, 0}));
+    while (game.status() == GameStatus::Playing) {
+        if (game.can_pass()) {
+            KADOKA_REQUIRE(game.pass());
+            continue;
+        }
+        const auto legal = game.legal_moves();
+        KADOKA_REQUIRE(!legal.empty());
+        KADOKA_REQUIRE(game.play(legal.front()));
+    }
+    return recorder.record();
+}
+
+/*
+{
+  "責務": { "reindex_aux_events": "GameAux の event_index を並びの順に 0 から振り直す" },
+  "引数": { "record": "振り直す Game Record（書き換え）" },
+  "副作用": "record.aux_events の event_index を書き換える"
+}
+*/
+void reindex_aux_events(GameRecord& record) {
+    for (std::size_t index = 0; index < record.aux_events.size(); ++index) {
+        record.aux_events[index].event_index = index;
+    }
+}
+
+/*
+{
+  "責務": { "reads_as_invalid": "検査しない JSONL 直列化で書いた記録を読み、拒否されるかを返す（#149）" },
+  "処理": [
+    "BoardState と GameAux を検査なしの1行ずつの JSON に直す",
+    "read_game_record_jsonl で読み、invalid_argument なら拒否とする"
+  ],
+  "引数": { "record": "書き出す Game Record（不正な内容を含んでよい）" },
+  "戻り値": { "bool": "読み込みが invalid_argument で拒否されたら真" },
+  "副作用": "なし"
+}
+*/
+bool reads_as_invalid(const GameRecord& record) {
+    std::ostringstream board_jsonl;
+    std::ostringstream aux_jsonl;
+    for (const auto& state : record.board_states) {
+        board_jsonl << board_state_record_to_json(state) << '\n';
+    }
+    for (const auto& event : record.aux_events) {
+        aux_jsonl << game_aux_record_to_json(event) << '\n';
+    }
+    std::istringstream board_input(board_jsonl.str());
+    std::istringstream aux_input(aux_jsonl.str());
+    try {
+        static_cast<void>(read_game_record_jsonl(board_input, aux_input));
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+// 壊れた対局履歴（JSON として読めるが時系列が不正）を読み込みで拒否することを確認する（#149）
+void test_corrupt_game_records_are_rejected_on_read() {
+    const GameRecord valid = make_finished_record();
+    KADOKA_REQUIRE(validate_game_record(valid));
+    KADOKA_REQUIRE(!reads_as_invalid(valid));
+
+    // initial BoardState（ply=0）が無い
+    {
+        GameRecord record = valid;
+        record.board_states.erase(record.board_states.begin());
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // BoardState の ply が重複する
+    {
+        GameRecord record = valid;
+        record.board_states[2].ply = record.board_states[1].ply;
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // BoardState の並びが逆順
+    {
+        GameRecord record = valid;
+        std::swap(record.board_states[1], record.board_states[2]);
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // BoardState の ply が飛ぶ（途中の局面が無い）
+    {
+        GameRecord record = valid;
+        record.board_states.erase(record.board_states.begin() + 2);
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // 1つの局面の board_size が途中で変わる
+    {
+        GameRecord record = valid;
+        record.board_states[1].state.board_size = 6;
+        record.board_states[1].state.cells.resize(36);
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // event_index が重複する
+    {
+        GameRecord record = valid;
+        record.aux_events[1].event_index = record.aux_events[0].event_index;
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // terminal が2件ある
+    {
+        GameRecord record = valid;
+        record.aux_events.push_back(record.aux_events.back());
+        reindex_aux_events(record);
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // terminal の後に指し手が続く
+    {
+        GameRecord record = valid;
+        GameAuxRecord action = record.aux_events[1];
+        record.aux_events.push_back(action);
+        reindex_aux_events(record);
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // terminal の ply が最終局面と一致しない
+    {
+        GameRecord record = valid;
+        record.aux_events.back().ply = record.aux_events.back().ply - 1;
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // 指し手の ply が現在の ply の次になっていない
+    {
+        GameRecord record = valid;
+        record.aux_events[1].ply = record.aux_events[1].ply + 1;
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // 違法手の ply が現在の ply と一致しない
+    {
+        GameRecord record = valid;
+        GameAuxRecord illegal = record.aux_events.front();
+        illegal.event_type = "illegal_move";
+        illegal.ply = 1;
+        record.aux_events.insert(record.aux_events.begin() + 1, illegal);
+        reindex_aux_events(record);
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+    // 未知の理由コードは拒否する
+    {
+        GameRecord record = valid;
+        record.aux_events.front().result->reason = "unknown_reason";
+        KADOKA_REQUIRE(reads_as_invalid(record));
+    }
+}
+
+// 有効な v1 の記録は、違法手を含んでも読み込みと検査を通ることを確認する（#149・#151）
+void test_valid_game_record_with_illegal_attempt_is_accepted() {
+    Game game(8);
+    GameRecordRecorder recorder(game, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    KADOKA_REQUIRE(!game.play({0, 0}));
+    KADOKA_REQUIRE(game.play({2, 3}));
+    KADOKA_REQUIRE(validate_game_record(recorder.record()));
+    KADOKA_REQUIRE(!reads_as_invalid(recorder.record()));
+}
+
 }  // namespace
 
+// Game Record の不変条件検査（#149）
 // ミゼールの BoardState を Game Record v1 として書き出せないことを確認する（#442）
 void test_misere_board_state_is_rejected_in_v1() {
     Board board(6);
@@ -281,5 +446,7 @@ int main() {
     test_board_sizes();
     test_runner_events_and_forfeit_round_trip();
     test_v1_aux_without_detail_still_parses();
+    test_corrupt_game_records_are_rejected_on_read();
+    test_valid_game_record_with_illegal_attempt_is_accepted();
     return 0;
 }

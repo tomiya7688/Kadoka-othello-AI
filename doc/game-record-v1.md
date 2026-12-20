@@ -75,14 +75,18 @@ accepted move例:
 }
 ```
 
-illegal proposalは同じplyで2 Aux recordを生成する。
+illegal proposalは1回につき1 Aux recordだけを書く（#151）。
 
-```text
-illegal_move
-invalid_move_notification
+```json
+{
+  "event_type": "illegal_move",
+  "ply": 0,
+  "action": {"type": "move", "row": 0, "col": 0},
+  "result": {"status": "illegal", "reason": "illegal_move"}
+}
 ```
 
-1つ目はrejectされたproposal、2つ目はGUI/Headless/character/loggerが購読できるCore notification。
+Core の `InvalidMove` 通知は Runtime の event 通知であり、対局履歴へ別の record として複製しない。`invalid_move_notification` は書かない。以前の v1 記録に残っていても、読む側は通常の出来事として扱い、指し手の数には数えない。
 
 いずれもBoardStateを追加しない。
 
@@ -147,7 +151,15 @@ Core の出来事（`accepted_move`・`illegal_move`・`pass`・`terminal`）と
 - 理由コードは既知の値だけを使う。
 - `ai_decision` は `result` を持つ。
 
-書き出し（`write_game_record_jsonl`）は、不変条件を満たさない記録を拒否する。
+以下は #149 で追加した時系列の検査である。JSON として読めても、対局履歴として不正な記録は読み込みで拒否する（`read_game_records_jsonl` は game ごとに検査する）。
+
+- BoardState の並びは ply 順で、ply は 0 から 1 ずつ増える。初期局面は `ply=0`。
+- 1局の BoardState の `board_size` は全件で同じ。
+- 指し手（`accepted_move`・`move`・`pass`）は現在の ply の次の ply を持つ。それ以外の出来事（`illegal_move`・`ai_decision`・`forfeit`・`terminal`）は現在の ply を持つ。
+- 指し手と pass は、それぞれ BoardState に1対1で対応する。最後の BoardState の ply は、指し手と pass の数と一致する。
+- `terminal` は最後の記録で、最終局面の ply を持つ。
+
+書き出し（`write_game_record_jsonl`）も同じ検査で、不変条件を満たさない記録を拒否する。
 
 ## Index rule
 

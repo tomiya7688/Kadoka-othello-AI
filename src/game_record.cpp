@@ -3,9 +3,11 @@
 #include <array>
 #include <chrono>
 #include <cctype>
+#include <optional>
 #include <cstdint>
 #include <random>
 #include <sstream>
+#include <string>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
@@ -583,46 +585,102 @@ bool is_move_event_type(std::string_view event_type) noexcept {
     return event_type == "accepted_move" || event_type == "move";
 }
 
-bool validate_game_record(const GameRecord& record) {
-    if (record.game_id.empty()) return false;
+namespace {
 
-    std::size_t last_ply = 0;
-    for (const auto& state : record.board_states) {
-        if (state.game_id != record.game_id) return false;
-        if (state.ply < last_ply) return false;
-        last_ply = state.ply;
+/*
+{
+  "責務": { "find_game_record_violation": "1 game 分の Game Record の時系列と整合性の違反を1つ探し、説明を返す（#149）" },
+  "処理": [
+    "BoardState は並びが ply 順で、ply が 0 から 1 ずつ増える（初期局面は ply=0）",
+    "BoardState の board_size は全件で同じ",
+    "指し手（accepted_move・move・pass）は現在の ply の次の ply を持ち、それ以外の出来事は現在の ply を持つ",
+    "指し手の ply はそれぞれ BoardState に対応し、最後の BoardState の ply と一致する（GameAux の ply は全て join できる）",
+    "GameAux の event_index は 0 から 1 ずつ増え、game_id は全件で同じ",
+    "terminal は高々1件で、最後の記録かつ最終局面の ply を持つ",
+    "forfeit の直後には terminal が続く",
+    "理由コードは既知の値だけ、ai_decision は result を持ち、auto_move は指し手の出来事だけに付く"
+  ],
+  "引数": { "record": "検査する Game Record（1 game 分）" },
+  "戻り値": { "optional<string>": "違反の説明。整合していれば空" },
+  "副作用": "なし",
+  "補足": "JSON として読めることとは別に、有効な対局履歴であることを検査する（#149）"
+}
+*/
+std::optional<std::string> find_game_record_violation(const GameRecord& record) {
+    if (record.game_id.empty()) return "game_id is empty";
+    if (record.board_states.empty()) return "BoardState records are missing";
+
+    // BoardState は 0 から順に1ずつ増える。局面の盤面サイズは対局の途中で変えない
+    const std::size_t board_size = record.board_states.front().state.board_size;
+    for (std::size_t index = 0; index < record.board_states.size(); ++index) {
+        const BoardStateRecord& state = record.board_states[index];
+        if (state.game_id != record.game_id) return "BoardState game_id differs";
+        if (state.ply != index) return "BoardState ply must start at 0 and increase by 1";
+        if (state.state.board_size != board_size) return "board_size changes within the game";
     }
+    const std::size_t final_ply = record.board_states.back().ply;
 
-    last_ply = 0;
+    // 指し手と pass は ply を1つ進める。それ以外の出来事は進めた後の現在の ply を持つ
+    std::size_t current_ply = 0;
     std::size_t terminal_count = 0;
     for (std::size_t index = 0; index < record.aux_events.size(); ++index) {
         const GameAuxRecord& event = record.aux_events[index];
-        if (event.game_id != record.game_id) return false;
-        if (event.event_index != index) return false;
-        if (event.ply < last_ply) return false;
-        last_ply = event.ply;
+        if (event.game_id != record.game_id) return "GameAux game_id differs";
+        if (event.event_index != index) return "event_index must start at 0 and increase by 1";
+
+        const bool advances = is_move_event_type(event.event_type) || event.event_type == "pass";
+        if (advances) {
+            if (event.ply != current_ply + 1) return "move or pass ply must follow the previous ply";
+            if (event.ply > final_ply) return "move or pass has no BoardState for its ply";
+            current_ply = event.ply;
+        } else if (event.ply != current_ply) {
+            return "event ply must equal the current ply";
+        }
 
         if (event.result && event.result->reason &&
             !is_known_game_aux_reason(*event.result->reason)) {
-            return false;
+            return "unknown reason code";
         }
-        if (event.event_type == "ai_decision" && !event.result) return false;
+        if (event.event_type == "ai_decision" && !event.result) return "ai_decision requires result";
         // auto_move の印は指し手の出来事だけが持てる
-        if (event.auto_move && !is_move_event_type(event.event_type)) return false;
+        if (event.auto_move && !is_move_event_type(event.event_type)) {
+            return "auto_move is set on a non-move event";
+        }
 
         if (event.event_type == "terminal") {
-            // 終局は高々1件で、最後の記録でなければならない
+            // 終局は高々1件で、最後の記録で、最終局面の ply を共有する
             ++terminal_count;
-            if (terminal_count > 1) return false;
-            if (index + 1 != record.aux_events.size()) return false;
+            if (terminal_count > 1) return "terminal appears more than once";
+            if (index + 1 != record.aux_events.size()) return "terminal must be the last record";
+            if (event.ply != final_ply) return "terminal ply must equal the final position";
         }
         if (event.event_type == "forfeit") {
             // 投了の直後には、必ず終局（terminal）が続く
-            if (index + 1 >= record.aux_events.size()) return false;
-            if (record.aux_events[index + 1].event_type != "terminal") return false;
+            if (index + 1 >= record.aux_events.size()) return "forfeit must be followed by terminal";
+            if (record.aux_events[index + 1].event_type != "terminal") {
+                return "forfeit must be followed by terminal";
+            }
         }
     }
-    return true;
+
+    // 最後の BoardState は、ちょうど対応する指し手・pass の数だけ進んだ局面である
+    if (current_ply != final_ply) return "BoardState has no matching move or pass";
+    return std::nullopt;
+}
+
+}  // namespace
+
+/*
+{
+  "責務": { "validate_game_record": "1 game 分の Game Record が有効な対局履歴かを判定する" },
+  "処理": ["find_game_record_violation が違反を返さなければ有効とする"],
+  "引数": { "record": "検査する Game Record" },
+  "戻り値": { "bool": "有効なら真" },
+  "副作用": "なし"
+}
+*/
+bool validate_game_record(const GameRecord& record) {
+    return !find_game_record_violation(record).has_value();
 }
 
 void write_game_record_jsonl(
@@ -674,6 +732,10 @@ std::vector<GameRecord> read_game_records_jsonl(
         if (record.board_states.empty()) {
             throw std::invalid_argument(
                 "GameAux stream contains game_id without BoardState records");
+        }
+        // JSON として読めても、対局履歴として不正な記録は取り込まない（#149）
+        if (const auto violation = find_game_record_violation(record)) {
+            throw std::invalid_argument("Game Record is invalid: " + *violation);
         }
     }
     return records;
@@ -844,19 +906,13 @@ void GameRecordRecorder::on_event(const GameEvent& event) {
             if (!event.action) {
                 throw std::logic_error("invalid move event is missing action");
             }
+            // 1回の違法な指し手は1件の記録にする。通知は Runtime の event 通知であり、履歴には別に書かない（#151）
             append_aux(
                 event.ply,
                 "illegal_move",
                 event.actor,
                 move_action(*event.action),
                 status_result("illegal", "illegal_move"),
-                std::nullopt);
-            append_aux(
-                event.ply,
-                "invalid_move_notification",
-                event.actor,
-                std::nullopt,
-                status_result("notified", "illegal_move"),
                 std::nullopt);
             break;
 
