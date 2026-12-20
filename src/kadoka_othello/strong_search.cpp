@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/zobrist.hpp"
 
 namespace kadoka::othello::strong_search {
 
@@ -144,13 +145,15 @@ int weighted_static_evaluation(const Board& board, Player perspective) {
     "beta": "上限の窓",
     "previous_pass": "直前の手がパスだったか",
     "counter": "ノード数と上限。上限に達すると打ち切りを記録する",
-    "pv": "主要変化の書き出し先。null なら書かない。パスは含まない"
+    "pv": "主要変化の書き出し先。null なら書かない。パスは含まない",
+    "table": "置換表。null なら置換表を使わない。使う時は残り深さが一致する件だけで値を打ち切る"
   },
   "戻り値": { "optional<int>": "手番側視点の値。打ち切られた時は空" },
-  "副作用": { "counter": "ノード数が増え、上限に達したら exhausted が真になる", "pv": "呼ぶたびに内容を置き換える" },
+  "副作用": { "counter": "ノード数が増え、上限に達したら exhausted が真になる", "pv": "呼ぶたびに内容を置き換える", "table": "結果を格納し、統計を増やす（打ち切られた節は格納しない）" },
   "補足": [
     "窓を全窓（kFullLow・kFullHigh）にした根の値は、その深さの厳密な値になる",
-    "pv は枝刈りの後の最善の筋で、窓の内側の値に対してだけ正確である"
+    "pv は枝刈りの後の最善の筋で、窓の内側の値に対してだけ正確である",
+    "置換表で打ち切った節の pv は、その節の最善手1手だけになる（節の続きは格納していない）"
   ]
 }
 */
@@ -162,7 +165,8 @@ std::optional<int> negamax_fixed_depth(
     int beta,
     bool previous_pass,
     SearchCounter& counter,
-    std::vector<Position>* pv) {
+    std::vector<Position>* pv,
+    TranspositionTable* table) {
     // 上限に達していれば、このノードを読まずに打ち切りを記録する
     if (counter.nodes >= counter.max_nodes) {
         counter.exhausted = true;
@@ -185,7 +189,8 @@ std::optional<int> negamax_fixed_depth(
             -alpha,
             true,
             counter,
-            pv);
+            pv,
+            table);
         if (!passed) return std::nullopt;
         return -*passed;
     }
@@ -193,9 +198,44 @@ std::optional<int> negamax_fixed_depth(
         return weighted_static_evaluation(board, side_to_move);
     }
 
+    // 置換表を使う時は、同じ局面の件を探してから、件の最善手を先頭に置いて読む
+    std::uint64_t key = 0;
+    std::optional<Position> table_move;
+    std::vector<Position> ordered = legal;
+    const int original_alpha = alpha;
+    if (table) {
+        key = zobrist::zobrist_hash(board, side_to_move, previous_pass);
+        const auto found = table->probe(key, board.size(), static_cast<std::uint32_t>(depth));
+        if (found) {
+            // 残り深さが一致する件だけ値で打ち切る。浅い件・深い件の値は、この節の値とは違う
+            if (found->depth == depth) {
+                const int stored = found->score;
+                const bool cut = found->bound == TranspositionBound::Exact ||
+                    (found->bound == TranspositionBound::Lower && stored >= beta) ||
+                    (found->bound == TranspositionBound::Upper && stored <= alpha);
+                if (cut) {
+                    table->record_cutoff();
+                    if (pv) {
+                        pv->clear();
+                        // 件の最善手が合法手にある時だけ pv に書く（衝突した件の手は採用しない）
+                        if (found->best_move && std::find(legal.begin(), legal.end(), *found->best_move) != legal.end()) {
+                            pv->push_back(*found->best_move);
+                        }
+                    }
+                    return stored;
+                }
+            }
+            if (found->best_move && std::find(legal.begin(), legal.end(), *found->best_move) != legal.end()) {
+                table_move = found->best_move;
+                ordered = ordered_root_moves(legal, table_move);
+            }
+        }
+    }
+
     int best = std::numeric_limits<int>::min() / 2;
+    std::optional<Position> best_move;
     std::vector<Position> best_line;
-    for (const Position move : legal) {
+    for (const Position move : ordered) {
         Board child = board;
         if (!rules::apply_move(child, move, side_to_move)) {
             throw std::logic_error("strong search received an illegal generated move");
@@ -209,11 +249,13 @@ std::optional<int> negamax_fixed_depth(
             -alpha,
             false,
             counter,
-            pv ? &child_line : nullptr);
+            pv ? &child_line : nullptr,
+            table);
         if (!child_value) return std::nullopt;
         const int value = -*child_value;
         if (value > best) {
             best = value;
+            best_move = move;
             if (pv) {
                 best_line.clear();
                 best_line.push_back(move);
@@ -226,6 +268,24 @@ std::optional<int> negamax_fixed_depth(
         }
     }
     if (pv) *pv = std::move(best_line);
+
+    if (table) {
+        // 窓の外に出た結果は境界として格納する。窓の内側の結果だけが正確な値になる
+        TranspositionEntry entry;
+        entry.key = key;
+        entry.board_size = board.size();
+        entry.depth = static_cast<std::uint32_t>(depth);
+        entry.score = best;
+        if (best <= original_alpha) {
+            entry.bound = TranspositionBound::Upper;
+        } else if (best >= beta) {
+            entry.bound = TranspositionBound::Lower;
+        } else {
+            entry.bound = TranspositionBound::Exact;
+        }
+        entry.best_move = best_move ? best_move : table_move;
+        table->store(entry);
+    }
     return best;
 }
 
@@ -241,26 +301,32 @@ std::optional<int> negamax_fixed_depth(
   ],
   "引数": {
     "state": "根の局面（手番側が指す）",
-    "options": "打ち切り条件（最大の深さ・ノード上限）"
+    "options": "打ち切り条件（最大の深さ・ノード上限）",
+    "table": "置換表。null なら使わない。使う時は探索の開始時に世代を進め、結果は値を変えずに探索量だけを減らす"
   },
   "戻り値": { "StrongSearchTrace": "開始した順（浅い順）の反復の記録。根に合法手が無い時は反復を書かない" },
   "副作用": "なし",
   "補足": [
     "根の値は手番側視点の重み付き評価（kWeightedScaleId）で、境界は下限・上限とも値そのものにする",
-    "置換表などの枝刈りの高速化は持たない（結果は決定的だが、深さに比べて探索は遅い）",
+    "table が null の時は置換表を使わない。使う時も根の値・根の最善手は使わない時と同じになる（置換表は探索量だけを変える）",
     "完了した反復は StrongSearchRecord へ変換して judge_strong_search に渡せる"
   ]
 }
 */
 StrongSearchTrace run_iterative_deepening(
     const CoreState& state,
-    const StrongSearchOptions& options) {
+    const StrongSearchOptions& options,
+    TranspositionTable* table) {
     StrongSearchTrace trace;
     const Board root = board_from_core_state(state);
     const Player side = state.side_to_move;
     const auto legal = rules::legal_moves(root, side);
     if (legal.empty()) {
         return trace;
+    }
+    if (table) {
+        // 探索1回ごとに世代を進め、前の探索の件を置き換えやすくする
+        table->new_generation();
     }
 
     SearchCounter counter{options.max_nodes, 0, false};
@@ -289,7 +355,8 @@ StrongSearchTrace run_iterative_deepening(
                 kFullHigh,
                 false,
                 counter,
-                &line);
+                &line,
+                table);
             if (!child_value) {
                 complete = false;
                 break;

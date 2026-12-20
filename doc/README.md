@@ -79,6 +79,7 @@
 | [Script Evaluator Runtime](script-evaluator-runtime.md) | （要約なし） |
 | [Script Evaluator](script-evaluator.md) | （要約なし） |
 | [SearchBudget / SearchDeadline](search-budget.md) | （要約なし） |
+| [置換表（Zobrist hash と Transposition Table）](transposition-table.md) | 反復深化探索で同じ局面の結果を再利用する置換表の設計と計測（Issue #182） |
 | [SeedContext と Seed 導出](seed-context.md) | （要約なし） |
 | [兄弟プロジェクト連携方針](sibling-project-alignment.md) | 兄弟プロジェクト間で共有する思想・境界・手法と、共有しない固有部分の方針。Issue #13 の実装原則と相互導入レビューの手順を定める。 |
 | [兄弟手法の移植履歴](sibling-method-provenance.md) | 兄弟プロジェクト由来の手法・設計を採用・検討した経緯と状態を記録する。 |
