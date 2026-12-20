@@ -179,6 +179,16 @@ Linux CIは同一inputでbenchmark値をlogへ出す。
 
 hosted runner noiseがあるためtiming thresholdでcorrectness failureにはしない。
 
+記録済みの参考値（Issue #8 完了時、Linux CI / Ubuntu 24.04 / Release / 1 case / repeat=20）:
+
+| runtime | average_us |
+| --- | --- |
+| `python_process` | 25457.7 |
+| `native_process` | 1910.7 |
+| `native_in_process` | 0.53055 |
+
+この値はCI上の小さいreference evaluatorでの測定であり、絶対性能ではない。process起動とtemp-file I/Oのオーダー差を確認するための値として扱う。
+
 ## Runtime / Creator
 
 model-required Script EvaluationはRuntime。

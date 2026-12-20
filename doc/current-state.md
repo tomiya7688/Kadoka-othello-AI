@@ -49,6 +49,7 @@
 - CMakeでnative in-process sample moduleとrunnable configを生成する。
 - CTestにnative in-process smokeがある。
 - evaluator probeはrepeat実行に対応する。
+- `python_process` / `native_process` / `native_in_process` の同一入力比較benchmarkは実装済み。CTest `kadoka_script_evaluator_runtime_benchmark` と Linux CI の `Script Evaluator runtime benchmark` step で毎回実行し、値をlogへ出す（閾値では判定しない）。Issue #8 の完了時に Linux CI の実測値を記録済み（[設計](script-evaluator-runtime.md#benchmark)）。
 
 ### Character AI
 
@@ -149,7 +150,6 @@
 ## Open / Pending
 
 - production character AIが `native_in_process` Script Evaluator assetを実際に必要とする構成への接続。
-- `python_process` / `native_process` / `native_in_process` の同一入力比較performance measurement。
 - WASM Script Evaluator runtime。
 - Windows developer artifactを正式distributionと呼ぶ前のportable distribution境界定義。
 - false positiveが少ない範囲でのrule checker追加。
