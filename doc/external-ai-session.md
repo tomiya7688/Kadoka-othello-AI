@@ -5,7 +5,7 @@
 external/script AI を、子プロセスの stdin/stdout で長く再利用する session として扱います。応答待ちの上限は応答全体（最初の行から `end` まで）の合計時間です。上限を超えたら `ExternalAITimeoutError` を送出します。行を少しずつ送り続けても、上限を超えて待ち続けません（#454）。
 
 - 状態: 実装済み（応答全体の合計時間の上限）。
-- 最終確認日: 2026-12-16
+- 最終確認日: 2026-12-20
 - 関連文書: `doc/external-ai-protocol.md`、`doc/match-time-control.md`
 
 ## 目的
@@ -91,6 +91,24 @@ childはstdinを読み続ける。package/session破棄時のstdin EOFがnormal 
 EOF後も終了しないchildはRuntimeがterminateできる。
 
 crash済みchildへshutdown commandを書き込む方式は使わない。
+
+## 子プロセスの停止時間（#29）
+
+`stop()`（session 破棄・`close_child` の共通経路）は、子プロセスを有限時間で必ず停止し、回収（zombie を残さない）します。既定値は次のとおりです。
+
+| 段階 | POSIX | Windows | 既定値 |
+| --- | --- | --- | --- |
+| 1. 通常終了を待つ（stdin の EOF で自分で終わる） | `waitpid(WNOHANG)` を 10ms 間隔で確かめる | `WaitForSingleObject` | 100ms |
+| 2. 終わらなければ強制終了を要求する | `SIGTERM` | `TerminateProcess` | — |
+| 3. 強制終了後の待ち | `SIGTERM` の後に 10ms 間隔で確かめる（上限を超えたら `SIGKILL`） | `WaitForSingleObject` | 1000ms |
+| 4. 回収 | `SIGKILL` 後に `waitpid` で回収する（SIGKILL は無視できないため有限時間で戻る） | ハンドルを閉じる | — |
+
+- 停止時間の方針は POSIX と Windows で共通にします（通常終了 100ms、強制終了後 1000ms）。
+- SIGTERM を無視し、stdin が閉じても終わらない子でも、`stop()` と破棄は約 1.1 秒で戻ります。
+- 正常終了（stdin の EOF で子が終わる）の経路は、従来どおり 100ms 以内の確認で回収し、SIGTERM を送りません。
+- POSIX の数値は `ExternalAISession::Impl` の `kStopNormalGrace`・`kStopTerminateGrace` に置きます。Windows の `stop()` は同じ値（100・1000）を直接の引数として使います。
+- 制限時間の超過は、子の停止と回収の内部処理であり、呼び出し元への例外は送出しません（`stop()` は `noexcept`）。
+- 検証: `src/tests/external_ai_session_test.cpp` が、SIGTERM を無視する子（`--mode=stubborn`）の破棄が 1 秒以上 5 秒未満で戻ることと、正常終了の子が 1 秒未満で戻ることを確かめます。
 
 ## Request
 

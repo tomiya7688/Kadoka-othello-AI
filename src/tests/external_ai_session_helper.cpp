@@ -1,4 +1,5 @@
 #include <chrono>
+#include <csignal>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -22,6 +23,7 @@ enum class Mode {
     NoAck,
     Late,
     Drip,
+    Stubborn,
 };
 
 Mode parse_mode(int argc, char** argv) {
@@ -38,6 +40,7 @@ Mode parse_mode(int argc, char** argv) {
         if (arg == "--mode=noack") return Mode::NoAck;
         if (arg == "--mode=late") return Mode::Late;
         if (arg == "--mode=drip") return Mode::Drip;
+        if (arg == "--mode=stubborn") return Mode::Stubborn;
     }
     return Mode::Normal;
 }
@@ -48,6 +51,8 @@ int main(int argc, char** argv) {
     using namespace kadoka::othello;
 
     const Mode mode = parse_mode(argc, argv);
+    // Stubborn は SIGTERM を無視し、stdin が閉じても終わらない（停止時の強制終了の検査用）
+    if (mode == Mode::Stubborn) std::signal(SIGTERM, SIG_IGN);
     std::size_t request_count = 0;
     std::string line;
 
@@ -139,6 +144,11 @@ int main(int argc, char** argv) {
         std::cout << "diag depth=7\n";
         std::cout << "diag search_effort=1.5\n";
         std::cout << "end\n" << std::flush;
+    }
+
+    // Stubborn は stdin の EOF の後も終わらず、SIGTERM も無視する（SIGKILL でしか止まらない）
+    if (mode == Mode::Stubborn) {
+        while (true) std::this_thread::sleep_for(std::chrono::seconds(1));
     }
 
     return 0;

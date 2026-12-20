@@ -591,6 +591,61 @@ private:
 #endif
     }
 
+#ifndef _WIN32
+    /*
+    {
+      "責務": { "wait_child_for": "子プロセスの終了を制限時間まで確かめ、終了して回収できたら true を返す（POSIX）" },
+      "処理": [
+        "waitpid(WNOHANG) で終了を確かめ、終了していれば回収して pid_ を -1 にし true を返す",
+        "まだ終了していなければ 10ms 待って確かめ直し、制限時間を過ぎたら false を返す"
+      ],
+      "引数": {
+        "limit": "子プロセスの終了を待つ最大の時間。0 以下なら1回だけ確かめる"
+      },
+      "戻り値": { "bool": "子が終了して回収できた時 true。制限時間内に終わらなかった時 false（回収はしない）" },
+      "副作用": "終了して回収できた時だけ pid_ を -1 にする",
+      "補足": [
+        "waitpid が ECHILD（既に回収済み）を返した時は回収済みとみなして true を返す",
+        "EINTR で失敗した時は次の確認で再試行する",
+        "制限時間の精度は 10ms 程度"
+      ]
+    }
+    */
+    bool wait_child_for(std::chrono::milliseconds limit) noexcept {
+        const auto deadline = std::chrono::steady_clock::now() + limit;
+        while (true) {
+            int status = 0;
+            const pid_t result = ::waitpid(pid_, &status, WNOHANG);
+            if (result == pid_ || (result < 0 && errno == ECHILD)) {
+                pid_ = -1;
+                return true;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
+    /*
+    {
+      "責務": { "reap_child_blocking": "SIGKILL 後の子プロセスを終了まで待って回収する（POSIX）" },
+      "処理": [
+        "waitpid(pid_, 0) を、EINTR 以外で戻るまで繰り返す",
+        "戻ったら pid_ を -1 にする"
+      ],
+      "副作用": "子プロセスを回収し、zombie を残さない。pid_ を -1 にする",
+      "補足": [
+        "SIGKILL で終わらせた後にだけ呼ぶ。SIGKILL は無視できないので、この待ちは有限時間で戻る"
+      ]
+    }
+    */
+    void reap_child_blocking() noexcept {
+        int status = 0;
+        while (::waitpid(pid_, &status, 0) < 0 && errno == EINTR) {
+        }
+        pid_ = -1;
+    }
+#endif
+
     void stop() noexcept {
 #ifdef _WIN32
         if (stdin_write_ != nullptr) {
@@ -615,19 +670,13 @@ private:
             stdin_fd_ = -1;
         }
         if (pid_ > 0) {
-            int status = 0;
-            for (int attempt = 0; attempt < 10; ++attempt) {
-                const pid_t result = ::waitpid(pid_, &status, WNOHANG);
-                if (result == pid_ || (result < 0 && errno == ECHILD)) {
-                    pid_ = -1;
-                    break;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            if (pid_ > 0) {
+            // 通常終了を短く待ち、終わらなければ SIGTERM、それでも終わらなければ SIGKILL で必ず回収する
+            if (!wait_child_for(kStopNormalGrace)) {
                 ::kill(pid_, SIGTERM);
-                (void)::waitpid(pid_, &status, 0);
-                pid_ = -1;
+                if (!wait_child_for(kStopTerminateGrace)) {
+                    ::kill(pid_, SIGKILL);
+                    reap_child_blocking();
+                }
             }
         }
         if (stdout_fd_ >= 0) {
@@ -765,6 +814,22 @@ private:
     HANDLE stdin_write_{nullptr};
     HANDLE stdout_read_{nullptr};
 #else
+    /*
+    {
+      "責務": { "kStopNormalGrace": "stop() で子が stdin の EOF 後に自分で終わるのを待つ時間（POSIX）。Windows の WaitForSingleObject(100) と同じ" },
+      "補足": ["doc/external-ai-session.md の「子プロセスの停止時間」を正とする"]
+    }
+    */
+    static constexpr std::chrono::milliseconds kStopNormalGrace{100};
+
+    /*
+    {
+      "責務": { "kStopTerminateGrace": "SIGTERM（Windows は TerminateProcess）の後に終了を待つ上限（POSIX）。超えたら SIGKILL で強制終了して回収する" },
+      "補足": ["Windows の WaitForSingleObject(1000) と同じ。doc/external-ai-session.md の「子プロセスの停止時間」を正とする"]
+    }
+    */
+    static constexpr std::chrono::milliseconds kStopTerminateGrace{1000};
+
     pid_t pid_{-1};
     int stdin_fd_{-1};
     int stdout_fd_{-1};

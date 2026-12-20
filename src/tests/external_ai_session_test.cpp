@@ -471,5 +471,29 @@ int main(int argc, char** argv) {
         }
     }
 
+    // 停止の上限（Issue #29）: SIGTERM を無視し EOF でも終わらない子は、有限時間で SIGKILL されて回収される
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto started = Clock::now();
+        {
+            ExternalAISession session(make_config(helper, "stubborn"));
+        }
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
+        // 通常終了の待ち（100ms）と SIGTERM 後の待ち（1000ms）を経てから回収する。上限の 5 秒より前に戻る
+        KADOKA_REQUIRE(elapsed >= std::chrono::milliseconds(1000));
+        KADOKA_REQUIRE(elapsed < std::chrono::milliseconds(5000));
+    }
+
+    // 正常終了の子は SIGTERM を待たず、通常終了の待ち（100ms）の内に回収される
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto started = Clock::now();
+        {
+            ExternalAISession session(make_config(helper));
+        }
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
+        KADOKA_REQUIRE(elapsed < std::chrono::milliseconds(1000));
+    }
+
     return 0;
 }
