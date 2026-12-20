@@ -1920,9 +1920,9 @@ if(BUILD_TESTING)
 
     # マニフェストの time_control（#454）。正常な値は対局まで走り、不正な値は対局前に非 0 で終わる
     file(WRITE "${CMAKE_BINARY_DIR}/tc_manifest_ok.json"
-        "{\"id\":\"kadoka.random\",\"name\":\"TC OK\",\"version\":\"0.1.0\",\"board_sizes\":[6,8,10],\"interface\":\"native\",\"entry\":\"builtin:kadoka.random\",\"time_control\":{\"move_ms\":600000,\"on_timeout\":\"auto_move\"}}")
+        "{\"id\":\"kadoka.random\",\"name\":\"TC OK\",\"version\":\"0.1.0\",\"protocol_version\":1,\"board_sizes\":[6,8,10],\"interface\":\"native\",\"entry\":\"builtin:kadoka.random\",\"time_control\":{\"move_ms\":600000,\"on_timeout\":\"auto_move\"}}")
     file(WRITE "${CMAKE_BINARY_DIR}/tc_manifest_bad.json"
-        "{\"id\":\"kadoka.random\",\"name\":\"TC BAD\",\"version\":\"0.1.0\",\"board_sizes\":[6,8,10],\"interface\":\"native\",\"entry\":\"builtin:kadoka.random\",\"time_control\":{\"move_ms\":5,\"bank_ms\":5}}")
+        "{\"id\":\"kadoka.random\",\"name\":\"TC BAD\",\"version\":\"0.1.0\",\"protocol_version\":1,\"board_sizes\":[6,8,10],\"interface\":\"native\",\"entry\":\"builtin:kadoka.random\",\"time_control\":{\"move_ms\":5,\"bank_ms\":5}}")
     add_test(
         NAME kadoka_headless_cli_manifest_time_control_accepts
         COMMAND kadoka_othello_headless 1 8 - 1 ${CMAKE_BINARY_DIR}/tc_manifest_ok.json ${CMAKE_BINARY_DIR}/tc_manifest_ok.json - - player -
