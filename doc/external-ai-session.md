@@ -4,7 +4,24 @@
 
 external/script AI を、子プロセスの stdin/stdout で長く再利用する session として扱います。応答待ちの上限は応答全体（最初の行から `end` まで）の合計時間です。上限を超えたら `ExternalAITimeoutError` を送出します。行を少しずつ送り続けても、上限を超えて待ち続けません（#454）。
 
-- 状態: 実装済み（応答全体の合計時間の上限）。
+応答の大きさにも上限があります（Issue #34）。上限を超えた応答は `ExternalAIProtocolError` にし、子プロセスを `stop()` で止めて回収します。止めた後の要求は `ExternalAIProcessExitError` になります。
+
+## 応答の上限
+
+応答1回（最初の行から `end` まで）に次の上限を置きます。値は `kadoka_othello/external_ai_session.hpp` の定数です。
+
+| 項目 | 既定値 | 数え方 | 定数 |
+| --- | --- | --- | --- |
+| 総バイト数 | 1 MiB（1,048,576 バイト） | 改行を含む。`end` と、読み捨てた遅れた応答の行も数える | `kExternalAIMaxResponseBytes` |
+| 行数 | 4096 行 | `end` を除く。ヘッダも数える。読み捨てた遅れた応答の行も上限で数える | `kExternalAIMaxResponseLines` |
+| 1行の長さ | 64 KiB（65,536 バイト） | 改行を除く。改行が届く前の未完成の行も同じ上限で打ち切る | `kExternalAIMaxLineBytes` |
+
+- 上限ちょうどの応答は成功します。1つでも超えたら、その時点で読むのを止めます。
+- 超過は `ExternalAIProtocolError`（文言に `limit` を含む）で伝えます。子プロセスは上の「子プロセスの停止時間」の経路（`stop()`）で止めて回収します。
+- 止めた session へ次の要求を送ると、`ExternalAIProcessExitError` を送出します（送らずに失敗するので、閉じた fd への書き込みと区別できます）。
+- 上限内の正常な応答は変わりません。
+
+- 状態: 実装済み（応答全体の合計時間の上限。応答の大きさの上限は Issue #34）。
 - 最終確認日: 2026-12-20
 - 関連文書: `doc/external-ai-protocol.md`、`doc/match-time-control.md`
 
@@ -221,5 +238,6 @@ Dataset workerごとに独立package/sessionを持たせ、simulation hot path�
 - malformed response reject
 - process exit検出
 - timeout検出
+- 応答の上限の境界値（`bytes-exact` / `bytes-over`、`lines-exact` / `lines-over`、`line-exact` / `line-over`）。ちょうどの上限は成功し、超過は `ExternalAIProtocolError` になって、以後の要求が `ExternalAIProcessExitError` になる
 
 helper: `kadoka_external_ai_session_helper`

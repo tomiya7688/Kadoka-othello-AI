@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <iostream>
@@ -6,6 +7,7 @@
 #include <thread>
 
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/external_ai_session.hpp"
 #include "kadoka_othello/rules.hpp"
 
 namespace {
@@ -24,6 +26,12 @@ enum class Mode {
     Late,
     Drip,
     Stubborn,
+    BytesExact,
+    BytesOver,
+    LinesExact,
+    LinesOver,
+    LineExact,
+    LineOver,
 };
 
 Mode parse_mode(int argc, char** argv) {
@@ -41,6 +49,12 @@ Mode parse_mode(int argc, char** argv) {
         if (arg == "--mode=late") return Mode::Late;
         if (arg == "--mode=drip") return Mode::Drip;
         if (arg == "--mode=stubborn") return Mode::Stubborn;
+        if (arg == "--mode=bytes-exact") return Mode::BytesExact;
+        if (arg == "--mode=bytes-over") return Mode::BytesOver;
+        if (arg == "--mode=lines-exact") return Mode::LinesExact;
+        if (arg == "--mode=lines-over") return Mode::LinesOver;
+        if (arg == "--mode=line-exact") return Mode::LineExact;
+        if (arg == "--mode=line-over") return Mode::LineOver;
     }
     return Mode::Normal;
 }
@@ -109,6 +123,43 @@ int main(int argc, char** argv) {
                 std::cout << "diag drip=" << i << '\n' << std::flush;
             }
             std::cout << "end\n" << std::flush;
+            continue;
+        }
+        // 上限の境界値の検査: 応答の総バイト数・行数・1行の長さを、ちょうどの上限か上限超過にする
+        const bool limit_mode = mode == Mode::BytesExact || mode == Mode::BytesOver ||
+                                mode == Mode::LinesExact || mode == Mode::LinesOver ||
+                                mode == Mode::LineExact || mode == Mode::LineOver;
+        if (limit_mode) {
+            const auto first_move = legal_moves.front();
+            const std::string prefix = "result " + std::to_string(request_id) + "\nmove " +
+                                       std::to_string(first_move.row) + " " +
+                                       std::to_string(first_move.col) + "\n";
+            const std::string suffix = "end\n";
+            std::string out = prefix;
+            if (mode == Mode::BytesExact || mode == Mode::BytesOver) {
+                // 改行を含めた総バイト数を、上限（超過は +1）に合わせて diag の行で埋める
+                const std::size_t total = kExternalAIMaxResponseBytes + (mode == Mode::BytesOver ? 1 : 0);
+                std::size_t remaining = total - prefix.size() - suffix.size();
+                while (remaining > 0) {
+                    std::size_t chunk = std::min<std::size_t>(remaining, 4096);
+                    // 残りが 10 バイト未満になる行は作れないので、この行を 10 バイト減らす
+                    if (remaining > chunk && remaining - chunk < 10) chunk -= 10;
+                    out += "diag pad=" + std::string(chunk - 10, 'x') + "\n";
+                    remaining -= chunk;
+                }
+            } else if (mode == Mode::LinesExact || mode == Mode::LinesOver) {
+                // header と move を数えた行数が上限ちょうど（超過は +1）になるよう diag を並べる
+                const std::size_t data_lines = kExternalAIMaxResponseLines - 2 + (mode == Mode::LinesOver ? 1 : 0);
+                for (std::size_t i = 0; i < data_lines; ++i) {
+                    out += "diag n=" + std::to_string(i) + "\n";
+                }
+            } else {
+                // 1行の長さ（改行を除く）が上限ちょうど（超過は +1）の diag 行
+                const std::size_t content = kExternalAIMaxLineBytes + (mode == Mode::LineOver ? 1 : 0);
+                out += "diag pad=" + std::string(content - 9, 'x') + "\n";
+            }
+            out += suffix;
+            std::cout << out << std::flush;
             continue;
         }
         std::cout << "result " << request_id << '\n';

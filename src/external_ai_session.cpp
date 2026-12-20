@@ -66,10 +66,6 @@ std::string build_decision_frame(
 
 namespace {
 
-// 応答の大きさの上限。壊れた AI が無限に行を送っても読み続けないための安全装置
-constexpr std::size_t kMaxResponseLines = 4096;
-constexpr std::size_t kMaxLineBytes = 64 * 1024;
-
 /*
 {
   "責務": { "validate_game_id": "対局の識別子が frame に載せられる形かを検査する" },
@@ -386,7 +382,19 @@ public:
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
 
+    /*
+    {
+      "責務": { "write_request": "要求の frame を子プロセスの stdin へ送る。上限超過で止めた子プロセスへは送らない" },
+      "引数": { "request": "送る frame の全文" },
+      "副作用": "子プロセスの stdin へ書き込む",
+      "エラー": { "ExternalAIProcessExitError": "上限超過で子プロセスを止めた後の要求" }
+    }
+    */
     void write_request(const std::string& request) {
+        // 上限超過で止めた子プロセスには書かない（閉じた fd への書き込みと区別して伝える）
+        if (child_stopped_) {
+            throw ExternalAIProcessExitError("external AI process was stopped after exceeding a response limit");
+        }
         write_all(request);
     }
 
@@ -424,14 +432,16 @@ public:
         std::chrono::milliseconds wait) {
         std::vector<std::string> lines;
         std::size_t discarded_lines = 0;
+        // この応答で読んだバイト数を数え直す（前の応答の分を含めない）
+        response_bytes_ = 0;
         // 応答全体の締切（応答の冒頭で1回だけ決める。行ごとに数え直さない）
         const auto deadline = std::chrono::steady_clock::now() + wait;
         std::string first = read_line(deadline);
         while (is_stale_header(first, request_id)) {
             // 遅れた応答を end まで読み捨てる（行数は上限で数える）
             while (read_line(deadline) != "end") {
-                if (++discarded_lines > kMaxResponseLines) {
-                    throw ExternalAIProtocolError("external AI stale response has too many lines");
+                if (++discarded_lines > kExternalAIMaxResponseLines) {
+                    fail_limit("external AI stale response exceeds line limit");
                 }
             }
             first = read_line(deadline);
@@ -444,8 +454,8 @@ public:
         while (true) {
             const std::string line = read_line(deadline);
             if (line == "end") break;
-            if (lines.size() >= kMaxResponseLines) {
-                throw ExternalAIProtocolError("external AI response has too many lines");
+            if (lines.size() >= kExternalAIMaxResponseLines) {
+                fail_limit("external AI response exceeds line limit");
             }
             lines.push_back(line);
         }
@@ -646,6 +656,25 @@ private:
     }
 #endif
 
+    /*
+    {
+      "責務": { "fail_limit": "応答の上限を超えたことを伝える。子プロセスを止めてから ExternalAIProtocolError を送出する" },
+      "処理": [
+        "stop で子プロセスを止めて回収する（stdin を閉じ、通常終了を待ち、必要なら SIGTERM・SIGKILL で止める。待ちは有限）",
+        "child_stopped_ を真にし、以後の要求を受け付けないようにする",
+        "ExternalAIProtocolError を送出する"
+      ],
+      "引数": { "message": "上限超過の理由（ExternalAIProtocolError の文言）" },
+      "副作用": "子プロセスを止め、stdin と stdout を閉じる。child_stopped_ を真にする",
+      "エラー": { "ExternalAIProtocolError": "常に送出する" }
+    }
+    */
+    [[noreturn]] void fail_limit(const char* message) {
+        stop();
+        child_stopped_ = true;
+        throw ExternalAIProtocolError(message);
+    }
+
     void stop() noexcept {
 #ifdef _WIN32
         if (stdin_write_ != nullptr) {
@@ -729,7 +758,7 @@ private:
       "例外": {
         "ExternalAITimeoutError": "締切までに改行が届かなかった場合、または締切の時点で既に残り時間が無い場合",
         "ExternalAIProcessExitError": "読み切る前に子プロセスの stdout が閉じた場合",
-        "ExternalAIProtocolError": "改行の無い行が上限（kMaxLineBytes）を超えた場合"
+        "ExternalAIProtocolError": "1行の長さ（改行を除く）または応答全体のバイト数（改行を含む）が上限を超えた場合。子プロセスは止める"
       },
       "補足": [
         "締切は呼び出し元（read_response）が応答の冒頭で決める。ここでは残り時間を計算するだけで、締切を延ばさない",
@@ -745,6 +774,15 @@ private:
         while (true) {
             const std::size_t newline = read_buffer_.find('\n');
             if (newline != std::string::npos) {
+                // 1行の長さ（改行を除く）が上限を超えたら、壊れた応答として子プロセスを止める
+                if (newline > kExternalAIMaxLineBytes) {
+                    fail_limit("external AI response line exceeds length limit");
+                }
+                // 応答全体のバイト数（改行を含む）が上限を超えるなら、この行を返さずに止める
+                if (response_bytes_ + newline + 1 > kExternalAIMaxResponseBytes) {
+                    fail_limit("external AI response exceeds byte limit");
+                }
+                response_bytes_ += newline + 1;
                 std::string line = read_buffer_.substr(0, newline);
                 read_buffer_.erase(0, newline + 1);
                 if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -752,8 +790,8 @@ private:
             }
 
             // 改行の無い行が大きくなりすぎたら、壊れた応答として打ち切る
-            if (read_buffer_.size() > kMaxLineBytes) {
-                throw ExternalAIProtocolError("external AI response line is too long");
+            if (read_buffer_.size() > kExternalAIMaxLineBytes) {
+                fail_limit("external AI response line exceeds length limit");
             }
             const auto now = std::chrono::steady_clock::now();
             if (now >= deadline) {
@@ -809,6 +847,10 @@ private:
 
     ExternalAISessionConfig config_;
     std::string read_buffer_;
+    // 今の応答で読んだバイト数（改行を含む）。read_response が応答の冒頭で0に戻す
+    std::size_t response_bytes_{0};
+    // 上限超過で子プロセスを止めたか。真の間は要求を送らない
+    bool child_stopped_{false};
 #ifdef _WIN32
     HANDLE process_{nullptr};
     HANDLE stdin_write_{nullptr};

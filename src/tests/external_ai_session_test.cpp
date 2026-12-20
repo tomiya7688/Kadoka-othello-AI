@@ -294,6 +294,43 @@ int main(int argc, char** argv) {
         session.end_game();
     }
 
+    // 応答の上限（Issue #34）: 総バイト数・行数・1行の長さは、ちょうどの上限なら成功し、1つ超えると
+    // ExternalAIProtocolError にして子プロセスを止める。止めた後の要求は ExternalAIProcessExitError になる
+    {
+        const std::vector<std::pair<std::string, bool>> cases = {
+            {"bytes-exact", true},
+            {"bytes-over", false},
+            {"lines-exact", true},
+            {"lines-over", false},
+            {"line-exact", true},
+            {"line-over", false},
+        };
+        for (const auto& [mode, expect_ok] : cases) {
+            Game game(8);
+            ExternalAISession session(make_config(helper, mode));
+            bool protocol_error = false;
+            bool limit_message = false;
+            try {
+                (void)session.inspect(input_for(game));
+            } catch (const ExternalAIProtocolError& error) {
+                protocol_error = true;
+                limit_message = std::string(error.what()).find("limit") != std::string::npos;
+            }
+            KADOKA_REQUIRE(protocol_error == !expect_ok);
+            if (expect_ok) continue;
+
+            KADOKA_REQUIRE(limit_message);
+            // 上限超過の後は子プロセスが止まっているので、次の要求は送られずに終了の例外になる
+            bool stopped = false;
+            try {
+                (void)session.inspect(input_for(game));
+            } catch (const ExternalAIProcessExitError&) {
+                stopped = true;
+            }
+            KADOKA_REQUIRE(stopped);
+        }
+    }
+
     // v2 の応答: pass は判断結果の Pass、error は安定したコードの Error になる
     {
         Game game(8);

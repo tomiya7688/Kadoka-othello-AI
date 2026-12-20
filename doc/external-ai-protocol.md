@@ -161,7 +161,7 @@ end
 - 応答が `response_timeout` までに届かなければ Timeout として返す。Timeout を返した要求の応答は、子プロセスがあとから書くことがある。
 - 次の要求の応答を読む時、先頭の行が**より小さい要求 ID の `result` / `ack`** なら、時間切れで捨てた要求の遅れた応答とみなして `end` まで読み捨てる。読み捨てた後で、期待する要求の応答を読む。
 - 要求 ID が一致しない行のうち、遅れた応答とみなせないもの（ID が大きい、ID が数でない、ヘッダが違う）は protocol error（`invalid_response`）にする。
-- 読み捨てる行も `kMaxResponseLines` の上限で数える。際限なく遅れた応答が届く子プロセスは、上限で止める。
+- 読み捨てる行も `kExternalAIMaxResponseLines` の上限で数える。際限なく遅れた応答が届く子プロセスは、上限で止める（応答の上限は `doc/external-ai-session.md` の「応答の上限」）。
 - 遅れた応答を捨てた後も、`reusable_with_reset` の session は同じ子プロセスで続けて使える。
 
 ### v1 互換の方針
