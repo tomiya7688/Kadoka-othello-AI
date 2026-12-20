@@ -161,4 +161,42 @@ struct ExactSearchOptions {
 */
 [[nodiscard]] CompletionStatus exact_completion_status(const BitboardExactResult& result);
 
+/*
+{
+  "責務": { "kSmallEmptiesMaxEmpties": "小さい完全読み（solve_small_root）が扱う空きマスの上限" },
+  "補足": ["上限を超える局面は solve_small_root が std::invalid_argument で拒否する。通常の solve_root は対象外にしない"]
+}
+*/
+inline constexpr std::size_t kSmallEmptiesMaxEmpties = 4;
+
+/*
+{
+  "責務": { "solve_small_root": "空きマスが 4 以下の局面を、置換表・枝刈り・並べ替えなしで全て読み、全合法手の厳密な石差を求める（#185）" },
+  "処理": [
+    "盤を手番側と相手のビットに直し、合法手を盤のマス順に読む",
+    "各合法手について、指した後の局面を枝刈りなしの全探索で読む。両者とも打てなければ終局（石差は空きを数えない）",
+    "片側だけ打てる時は pass として相手番で読み、符号を反転する",
+    "訪れた局面数の合計が max_nodes に達したら打ち切り、completed を偽にする"
+  ],
+  "引数": {
+    "board": "根の盤面（一辺は 8 以下、空きマスは 4 以下）",
+    "side": "根の手番（この側が指す）",
+    "max_nodes": "訪れた局面数の合計上限。0 なら直ちに打ち切る"
+  },
+  "戻り値": { "BitboardExactResult": "solve_root と同じ意味の厳密値の結果。nodes は訪れた局面数の合計" },
+  "エラー": {
+    "std::invalid_argument": "盤の一辺が 8 を超える、または空きマスが kSmallEmptiesMaxEmpties を超える"
+  },
+  "副作用": "なし（同じ入力なら結果は再現する）",
+  "補足": [
+    "探索の順序と枝刈りが solve_root と違うため、ノード数は一致しない。値・手の並び・completed が一致することを solve_root との比較テストで確かめる",
+    "合法手が無い根は completed を真にし moves を空にする（solve_root と同じ）"
+  ]
+}
+*/
+[[nodiscard]] BitboardExactResult solve_small_root(
+    const Board& board,
+    Player side,
+    std::uint64_t max_nodes);
+
 }  // namespace kadoka::othello::bitboard_exact

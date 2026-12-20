@@ -4,7 +4,7 @@
 
 ## 要約
 
-standard Othello の完全読み（exact solver）の入力・出力・値の意味を、1 つの共通契約として定めます。実装は `src/kadoka_othello/exact_solver.hpp`・`exact_solver.cpp` にあり、既存の `bitboard_exact::solve_root` を包むアダプタ `BitboardExactSolver`（一辺 8 以下）を 1 つ用意しました（Issue #382）。状態は「契約と標準 8x8 以下のアダプタを実装済み、#207 の `holdout::solve_exact_root`（一辺 8 以下）はアダプタ経由に切替済み、#185・#274・#163 の consumer は未実装」です。一辺 10 以上は standard 契約の対象外と確定し、配列参照実装 `solve_exact_root_reference` を一辺 9 以上の経路として残します。`solve_exact_root` がそれへ振り分けることをテストで確かめます（#382）。切替では根が pass・終局の局面だけ従来の処理を残し、結果は切替前と一致することをテストで確かめました。#163 で、ビットボード版の完全読みに確定石による枝刈りと、奇数の空き領域を先に読む並べ替えを加えました（後述「枝刈りと並べ替え（#163）」）。最終確認日は 2026-12-20 です。関連文書は `doc/score-value.md`、`doc/search-budget.md`、`doc/teacher-label.md`、`doc/misere-ai.md` です。
+standard Othello の完全読み（exact solver）の入力・出力・値の意味を、1 つの共通契約として定めます。実装は `src/kadoka_othello/exact_solver.hpp`・`exact_solver.cpp` にあり、既存の `bitboard_exact::solve_root` を包むアダプタ `BitboardExactSolver`（一辺 8 以下）を 1 つ用意しました（Issue #382）。状態は「契約と標準 8x8 以下のアダプタを実装済み、#207 の `holdout::solve_exact_root`（一辺 8 以下）はアダプタ経由に切替済み、#185・#274・#163 の consumer は未実装」です。一辺 10 以上は standard 契約の対象外と確定し、配列参照実装 `solve_exact_root_reference` を一辺 9 以上の経路として残します。`solve_exact_root` がそれへ振り分けることをテストで確かめます（#382）。切替では根が pass・終局の局面だけ従来の処理を残し、結果は切替前と一致することをテストで確かめました。#163 で、ビットボード版の完全読みに確定石による枝刈りと、奇数の空き領域を先に読む並べ替えを加えました（後述「枝刈りと並べ替え（#163）」）。空きマス 4 以下の局面には、置換表なしの小さい完全読み `solve_small_root` を加えました（#185、後述「空き 4 以下の小さい完全読み（#185）」）。最終確認日は 2026-12-20 です。関連文書は `doc/score-value.md`、`doc/search-budget.md`、`doc/teacher-label.md`、`doc/misere-ai.md` です。
 
 ## 目的
 
@@ -70,9 +70,25 @@ misère は終局の効用が standard と逆です。そのため `standard_exa
 
 区間の境界は、確定石が反転しないことだけに依存します。相手の確定石は最終的に相手の石のまま残るので、手番側の最終石数は `盤のマス数 - 相手の確定石数` 以下になります。
 
+## 空き 4 以下の小さい完全読み（#185）
+
+空きマスが 4 以下の局面は、`bitboard_exact::solve_small_root` で読みます。置換表・枝刈り・並べ替えを使わず、合法手ごとに枝刈りなしの全探索で最終石差を求めます。空きが少ないので、全探索でも木が小さく済みます。
+
+| 項目 | 規約 |
+| --- | --- |
+| 対象 | 一辺 8 以下、空きマス 4 以下（`kSmallEmptiesMaxEmpties`）。超えると `std::invalid_argument` を投げます |
+| 値 | `solve_root` と同じ（手番側視点の石差。空きは数えない） |
+| pass・終局 | 片側だけ打てる時は pass として相手番で読み、符号を反転します。両者とも打てなければ石数の差で終局です |
+| 根の合法手が無い | `solve_root` と同じく `completed` を真にし、`moves` を空にします。`nodes` は 0 です |
+| ノード上限 | 訪れた局面数の合計が上限に達したら打ち切り、`budget_exhausted` を真にし `moves` を空にします。上限 0 は直ちに打ち切ります |
+| 結果の一致 | `solve_root` と、完了・手の並び・各手の石差が一致することを、4x4・6x6・8x8 の空き 1〜4 の固定 seed の局面で確かめます（`test_small_root_matches_root_on_few_empties`）。ノード数は一致しません |
+
+`solve_root` の経路には組み込んでいません。既存の結果とノード数を変えないためです。呼び出し元は `solve_small_root` を直接使います。
+
 ## 未実装
 
-- #163 の残り（small-empties 専用 solver、NWS・置換表の lower/upper の拡張、動的な exact 閾値、10x10 の正しさ）は未実装です。今回は枝刈りと並べ替えだけを対象にしました。
+- #163 の残り（NWS・置換表の lower/upper の拡張、動的な exact 閾値、10x10 の正しさ）は未実装です。small-empties 専用 solver は #185 で `solve_small_root` として追加しました（上記）。
+- #185 の残り: nodes/sec の記録は未実装です（時間を使う測定で、決定的なテストに入れないため）。
 
 - #185・#274・#163 の consumer を本契約へ切り替えること（#207 は一辺 8 以下を切替済み）。
 - 一辺 10 以上は対象外と確定（#382）。配列参照実装は一辺 9 以上の経路として残す（上記「対象と対象外」）。

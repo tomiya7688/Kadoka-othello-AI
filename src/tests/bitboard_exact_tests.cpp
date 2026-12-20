@@ -410,6 +410,141 @@ void test_pruning_keeps_values_and_reduces_nodes() {
     KADOKA_REQUIRE(!bitboard::ExactSearchOptions{}.parity_ordering);
 }
 
+/*
+{
+  "責務": { "expect_small_matches_root": "同じ局面を solve_small_root と solve_root で読み、完了・手の並び・各手の石差が一致することを確かめる" },
+  "引数": {
+    "board": "盤面（空きマスは 4 以下）",
+    "side": "手番"
+  },
+  "エラー": { "KADOKA_REQUIRE": "どれかが一致しない時に失敗させる" }
+}
+*/
+void expect_small_matches_root(const Board& board, Player side) {
+    const bitboard::BitboardExactResult small = bitboard::solve_small_root(board, side, kReferenceBudget);
+    const bitboard::BitboardExactResult full = bitboard::solve_root(board, side, kReferenceBudget);
+    KADOKA_REQUIRE(small.completed);
+    KADOKA_REQUIRE(!small.budget_exhausted);
+    KADOKA_REQUIRE(full.completed);
+    KADOKA_REQUIRE(small.moves.size() == full.moves.size());
+    for (std::size_t i = 0; i < small.moves.size(); ++i) {
+        KADOKA_REQUIRE(small.moves[i].move == full.moves[i].move);
+        KADOKA_REQUIRE(small.moves[i].disc_difference == full.moves[i].disc_difference);
+    }
+}
+
+/*
+{
+  "責務": { "test_small_root_matches_root_on_few_empties": "空き 1 から 4 の固定 seed の局面で、小さい完全読みが solve_root と一致することを確かめる" },
+  "処理": ["4x4・6x6・8x8 で、空き 1 から 4 の局面を seed を変えて作り、全合法手の石差を比べる"]
+}
+*/
+void test_small_root_matches_root_on_few_empties() {
+    std::size_t compared = 0;
+    for (const std::size_t size : {std::size_t{4}, std::size_t{6}, std::size_t{8}}) {
+        for (std::uint32_t seed = 401; seed <= 430; ++seed) {
+            for (const std::size_t empties : {std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{4}}) {
+                Player side = Player::Black;
+                const Board board = random_position(size, empties, seed, side);
+                if (board.count(Cell::Empty) != empties || rules::legal_moves(board, side).empty()) {
+                    continue;
+                }
+                expect_small_matches_root(board, side);
+                ++compared;
+            }
+        }
+    }
+    // 3 つの盤サイズ・4 通りの空き数で、十分な数の局面を比べたことを確かめる
+    KADOKA_REQUIRE(compared >= 100);
+}
+
+/*
+{
+  "責務": { "test_small_root_handles_no_move_root": "根の手番に合法手が無い局面の扱いを確かめる（solve_root と同じ規約）" },
+  "処理": [
+    "空きマスを 1 つだけ残し、両者とも打てない盤を作る。根は completed で moves 空、nodes は 0",
+    "空きマスが無い盤も、合法手が無いので completed かつ moves 空になることを確かめる"
+  ]
+}
+*/
+void test_small_root_handles_no_move_root() {
+    // 4x4 の盤で、空きマスを 1 つだけ残す。全て黒なので、白も黒も挟めず打てない
+    Board board(4);
+    board.reset();
+    std::size_t compared = 0;
+    for (std::size_t row = 0; row < 4; ++row) {
+        for (std::size_t col = 0; col < 4; ++col) {
+            board.set(Position{row, col}, Cell::Black);
+        }
+    }
+    board.set(Position{3, 3}, Cell::Empty);
+    // 白に合法手が無いので、根は完了し moves は空（石差は終局の値として計算しない）
+    const bitboard::BitboardExactResult terminal = bitboard::solve_small_root(board, Player::White, kReferenceBudget);
+    KADOKA_REQUIRE(terminal.completed);
+    KADOKA_REQUIRE(terminal.moves.empty());
+    KADOKA_REQUIRE(terminal.nodes == 0);
+    ++compared;
+
+    // 空きマスが無い盤（終局）も、合法手が無いので completed になる
+    Board full(4);
+    full.reset();
+    for (std::size_t row = 0; row < 4; ++row) {
+        for (std::size_t col = 0; col < 4; ++col) {
+            full.set(Position{row, col}, Cell::Black);
+        }
+    }
+    const bitboard::BitboardExactResult no_empty = bitboard::solve_small_root(full, Player::Black, kReferenceBudget);
+    KADOKA_REQUIRE(no_empty.completed);
+    KADOKA_REQUIRE(no_empty.moves.empty());
+    ++compared;
+    KADOKA_REQUIRE(compared == 2);
+}
+
+/*
+{
+  "責務": { "test_small_root_limits_and_budget": "空きマスの上限・盤の大きさ・ノード上限の扱いを確かめる" },
+  "処理": [
+    "空き 5 の局面は std::invalid_argument で拒否する",
+    "一辺 10 の盤は拒否する",
+    "ノード上限 0 は打ち切りになり、上限が小さい時は未完了で手を空にする"
+  ]
+}
+*/
+void test_small_root_limits_and_budget() {
+    Player side = Player::Black;
+    const Board five = random_position(6, 5, 501, side);
+    KADOKA_REQUIRE(five.count(Cell::Empty) == 5);
+    bool rejected = false;
+    try {
+        (void)bitboard::solve_small_root(five, side, kReferenceBudget);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+
+    const Board big = Board(10);
+    rejected = false;
+    try {
+        (void)bitboard::solve_small_root(big, Player::Black, kReferenceBudget);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+
+    const Board four = random_position(6, 4, 502, side);
+    KADOKA_REQUIRE(four.count(Cell::Empty) == 4);
+    const bitboard::BitboardExactResult zero = bitboard::solve_small_root(four, side, 0);
+    KADOKA_REQUIRE(!zero.completed);
+    KADOKA_REQUIRE(zero.budget_exhausted);
+    KADOKA_REQUIRE(zero.moves.empty());
+
+    const bitboard::BitboardExactResult tight = bitboard::solve_small_root(four, side, 2);
+    KADOKA_REQUIRE(!tight.completed);
+    KADOKA_REQUIRE(tight.budget_exhausted);
+    KADOKA_REQUIRE(tight.moves.empty());
+    KADOKA_REQUIRE(bitboard::kSmallEmptiesMaxEmpties == 4);
+}
+
 }  // namespace
 
 int main() {
@@ -422,5 +557,8 @@ int main() {
     test_6x6_midgame_matches_reference();
     test_stable_discs_match_reference();
     test_pruning_keeps_values_and_reduces_nodes();
+    test_small_root_matches_root_on_few_empties();
+    test_small_root_handles_no_move_root();
+    test_small_root_limits_and_budget();
     return 0;
 }
