@@ -29,6 +29,8 @@ CompletionStatus status_from_counter(const strong_search::SearchCounter& counter
     return CompletionStatus::NodeLimit;
 }
 
+}  // namespace
+
 /*
 {
   "責務": { "make_counter": "SearchContext から、探索の再帰が使う計数を作る" },
@@ -58,8 +60,6 @@ strong_search::SearchCounter make_counter(const SearchContext& context, SearchDe
     counter.now_fn = context.now_fn;
     return counter;
 }
-
-}  // namespace
 
 /*
 {
