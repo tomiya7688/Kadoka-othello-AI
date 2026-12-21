@@ -1424,6 +1424,13 @@ if(BUILD_TESTING)
         COMMAND kadoka_bitboard_exact_tests
     )
 
+    # サニタイザー付きビルドでは実行時間が通常の数倍になる（ASan CI で既定の 1500 秒を超えた）。
+    # テストは削らず、この検査だけ上限を延ばす。通常ビルドの上限は変えない（#502）
+    string(FIND "${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}" "-fsanitize=" KADOKA_SANITIZER_POS)
+    if(NOT KADOKA_SANITIZER_POS EQUAL -1)
+        set_tests_properties(kadoka_bitboard_exact_tests PROPERTIES TIMEOUT 3000)
+    endif()
+
     # 検証用 exact book と teacher dataset への取り込み（Issue #172）。教師ラベルの部品を使うので創作支援ライブラリに依存する
     add_executable(kadoka_weak_solved_import_tests
         src/tests/weak_solved_import_tests.cpp
@@ -3054,6 +3061,13 @@ if(BUILD_TESTING)
                     "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
                     "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_bounded_memory"
             )
+            # サニタイザー付きでは ASan の quarantine（既定 256MB）が RSS に乗り、局面数に依らない増分が出る。
+            # この検査の実行だけ quarantine を 1MB にして、RSS が CLI 自身のヒープを反映するようにする。
+            # 閾値とアサーションは変えない。他のテストには設定を入れない（UAF 検出を弱めないため）（#502）
+            if(NOT KADOKA_SANITIZER_POS EQUAL -1)
+                set_tests_properties(kadoka_relabel_bounded_memory PROPERTIES
+                    ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1:quarantine_size_mb=1")
+            endif()
         endif()
 
         add_test(

@@ -81,7 +81,7 @@ ctest --test-dir build-safety -C Debug --output-on-failure
 
 clang++で行う場合は `-DCMAKE_CXX_COMPILER=clang++` に変え、ビルド先を `build-safety-clang` などに分ける。clang++のサニタイザーはclang用のASanランタイム（Ubuntuでは `libclang-rt-18-dev` 等）が必要。
 
-- CI の `C++ memory safety`（ASan/LSan/UBSan、g++・clang++）は、テストを `ctest -j4` で並列に実行し、job の上限は 60 分とする（#502）。サニタイザー付き Debug では `kadoka_bitboard_exact_tests` だけで 20 分を超えるため、上限 30 分では cancel され、結果が得られなかった。テストは削らず、時間の上限を延ばして全件を実行する。
+- CI の `C++ memory safety`（ASan/LSan/UBSan、g++・clang++）は、テストを `ctest -j4` で並列に実行し、job の上限は 90 分とする（#502）。サニタイザー付き Debug では `kadoka_bitboard_exact_tests` だけで既定の 1500 秒（25 分）を超えるため、テスト単位の上限をサニタイザー付きビルドだけ 3000 秒に延ばす（下の「サニタイザー付きテストの調整」を参照）。テストは削らず、時間の上限を延ばして全件を実行する。
 - 生成したビルドディレクトリ（`build*/`）は追跡しない。`.gitignore` で除外している。
 - LeakSanitizerの既定終了コードはコンパイラ・ランタイムの版で変わる（Ubuntu 24.04のg++ 13.3では既定1）。CIのLeakSanitizer probeは `ASAN_OPTIONS=exitcode=23` を明示して終了コード23を期待するため、ランタイムの既定値に依存しない。ローカルで probe を再現する場合も同じ指定を付ける。
 
@@ -155,6 +155,19 @@ ASAN_OPTIONS="exitcode=23" ./probe; echo $?
 ```
 
 `clang++` の場合は `libclang-rt-18-dev` が必要になる。
+
+## CI: サニタイザー付きテストの調整（#502）
+
+ASan/LSan/UBSan 付きビルドで `ctest` が失敗する原因と、その対応を記します。テストを skip や除外にする対応は使わず、測定条件だけを変えます。
+
+| テスト | 原因 | 対応 |
+| --- | --- | --- |
+| `kadoka_bitboard_exact_tests` | サニタイザー付き Debug では実行時間が通常ビルド（約 513 秒）の数倍になり、既定の 1500 秒を超えた | CMake で `-fsanitize=` を含むビルドのときだけ、このテストの `TIMEOUT` を 3000 秒にする。通常ビルドの上限は変えない |
+| `kadoka_relabel_bounded_memory` | ASan の quarantine（既定 256MB）と shadow メモリが `ru_maxrss` に乗り、局面数 500 と 20000 の差が約 300MB になって、上限 8MB を超えた | サニタイザー付きビルドのときだけ、このテストの実行に `ASAN_OPTIONS` の `quarantine_size_mb=1` を付ける。RSS は CLI 自身のヒープを反映する。閾値（`MAX_GROWTH_KB`）とアサーションは変えない |
+
+- 設定はテスト単位に限る。CI の job 全体の `ASAN_OPTIONS` に quarantine を入れると、他のテストで解放直後のメモリを使う不具合（use-after-free）の検出が弱くなるため。
+- 判定の条件は `string(FIND ... "-fsanitize=")` で、`CMAKE_CXX_FLAGS` か `CMAKE_EXE_LINKER_FLAGS` に `-fsanitize=` があるときを「サニタイザー付き」とみなす。
+- 検証: Ubuntu 24.04 の g++ 13.3 で、quarantine を付けない場合は増分 312728 KB で失敗し、付けた場合は増分が約 0 KB（上限 8192 KB 以内）で通ることを確かめた。
 
 ## Windows CI のテスト差分（テスト側の対応）
 
