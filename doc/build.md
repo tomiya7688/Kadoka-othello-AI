@@ -81,6 +81,7 @@ ctest --test-dir build-safety -C Debug --output-on-failure
 
 clang++で行う場合は `-DCMAKE_CXX_COMPILER=clang++` に変え、ビルド先を `build-safety-clang` などに分ける。clang++のサニタイザーはclang用のASanランタイム（Ubuntuでは `libclang-rt-18-dev` 等）が必要。
 
+- CI の `C++ memory safety`（ASan/LSan/UBSan、g++・clang++）は、テストを `ctest -j4` で並列に実行し、job の上限は 90 分とする（#502）。サニタイザー付き Debug では `kadoka_bitboard_exact_tests` だけで既定の 1500 秒（25 分）を超えるため、テスト単位の上限をサニタイザー付きビルドだけ 3000 秒に延ばす（下の「サニタイザー付きテストの調整」を参照）。テストは削らず、時間の上限を延ばして全件を実行する。
 - 生成したビルドディレクトリ（`build*/`）は追跡しない。`.gitignore` で除外している。
 - LeakSanitizerの既定終了コードはコンパイラ・ランタイムの版で変わる（Ubuntu 24.04のg++ 13.3では既定1）。CIのLeakSanitizer probeは `ASAN_OPTIONS=exitcode=23` を明示して終了コード23を期待するため、ランタイムの既定値に依存しない。ローカルで probe を再現する場合も同じ指定を付ける。
 
@@ -154,3 +155,42 @@ ASAN_OPTIONS="exitcode=23" ./probe; echo $?
 ```
 
 `clang++` の場合は `libclang-rt-18-dev` が必要になる。
+
+## CI: サニタイザー付きテストの調整（#502）
+
+ASan/LSan/UBSan 付きビルドで `ctest` が失敗する原因と、その対応を記します。テストを skip や除外にする対応は使わず、測定条件だけを変えます。
+
+| テスト | 原因 | 対応 |
+| --- | --- | --- |
+| `kadoka_bitboard_exact_tests` | サニタイザー付き Debug では実行時間が通常ビルド（約 513 秒）の数倍になり、既定の 1500 秒を超えた | CMake で `-fsanitize=` を含むビルドのときだけ、このテストの `TIMEOUT` を 3000 秒にする。通常ビルドの上限は変えない |
+| `kadoka_relabel_bounded_memory` | ASan の quarantine（既定 256MB）と shadow メモリが `ru_maxrss` に乗り、局面数 500 と 20000 の差が約 300MB になって、上限 8MB を超えた | サニタイザー付きビルドのときだけ、このテストの実行に `ASAN_OPTIONS` の `quarantine_size_mb=1` を付ける。RSS は CLI 自身のヒープを反映する。閾値（`MAX_GROWTH_KB`）とアサーションは変えない |
+
+- 設定はテスト単位に限る。CI の job 全体の `ASAN_OPTIONS` に quarantine を入れると、他のテストで解放直後のメモリを使う不具合（use-after-free）の検出が弱くなるため。
+- 判定の条件は `string(FIND ... "-fsanitize=")` で、`CMAKE_CXX_FLAGS` か `CMAKE_EXE_LINKER_FLAGS` に `-fsanitize=` があるときを「サニタイザー付き」とみなす。
+- 検証: Ubuntu 24.04 の g++ 13.3 で、quarantine を付けない場合は増分 312728 KB で失敗し、付けた場合は増分が約 0 KB（上限 8192 KB 以内）で通ることを確かめた。
+
+## Windows CI のテスト差分（テスト側の対応）
+
+Windows の `build` ジョブ（MSVC、autocrlf 付き checkout）で、テストを Windows でも通すための対応を記す。テストを skip する対応は使わず、原因を直す。Random AI と League の対局順は、処理系の乱数分布に依らないよう変えた（下の `kadoka_slime_band_matches_fixture` の行。POSIX の League 結果も変わるため、その fixture を再生成した）。
+
+| テスト | 原因 | 対応 |
+|---|---|---|
+| `model_pack_release_selftest` / `model_pack_standard_source_has_no_weights` | Python の既定出力が cp1252 で日本語を出せない（UnicodeEncodeError） | CMake で `PYTHONUTF8=1` と `PYTHONIOENCODING=utf-8` を Windows のみ付与 |
+| `kadoka_benchmark_corpus_tests` | 固定 corpus が CRLF の checkout になり、LF の生成結果と比べて不一致 | テスト側で CRLF を LF に揃えてから比べる（POSIX は LF のままで変化なし） |
+| `kadoka_evaluator_core_tests` | `__FILE__` の区切りが `\` で、`tests/` の位置を探せない | 区切りを `/` に揃えてから探す |
+| `kadoka_regression_10x10_tests` | immutable 書き出しの `"wx"` がテキストモードで CRLF を書く | `"wbx"`（バイナリ）で書く。上書き禁止の動作は同じ |
+| `kadoka_league_regression_run_a` / `_b`（`_reproducible` は依存で Not Run） | 読み込み用の `ifstream` を開いたまま registry を置き換え、Windows で `Access is denied` | 読み終えてから閉じ、その後で保存する |
+| `kadoka_regression_10x10_tests`（`test_behavior_fixture`） | 固定 fixture が autocrlf 付き checkout で CRLF になり、`read_text`（バイナリ読み）の結果が生成値（LF）と一致しない。生成値の振る舞い trace は Windows の CI ログでも fixture と一致していた | `.gitattributes` で `src/tests/fixtures/**` を `text eol=lf` に固定する。比較は POSIX と同じ厳密比較 |
+| `kadoka_slime_band_matches_fixture` | League の対局順（`std::shuffle`）と Random AI の手（`std::uniform_int_distribution`）が処理系の分布実装に依存し、MSVC と libstdc++ で対局結果が違う。`--ignore-eol` では解消しなかった（CRLF ではなく内容の差） | 両方を `std::mt19937_64` の値の剰余で決める（mt19937_64 の出力は規格で決まる）。Fisher-Yates で対局順を並べる。POSIX の League 結果が変わるため、`src/tests/fixtures/slime/strength-band-artifact-001.json` を `tools/check_slime_band.py` の出力で再生成した。比較は厳密のまま |
+| `kadoka_relabel_bounded_memory` | `os.fork` と POSIX の rusage に依存する検査（`tools/relabel_bounded_memory_check.py`） | Windows では登録しない（意図的な除外）。Linux CI では従来どおり実行 |
+
+### `kadoka_external_ai_session_test`（Windows の 0xc0000409）
+
+- 原因: 子プロセスが応答の途中で終わったとき（`--mode=exit`）、POSIX では `read == 0` を `ExternalAIProcessExitError` にしていた。Windows では `PeekNamedPipe` / `ReadFile` が `ERROR_BROKEN_PIPE` で失敗し、汎用の `std::runtime_error` になっていた。テストは `ExternalAIProcessExitError` だけを捕捉するため、例外が `main` の外へ出て `std::terminate` → `abort` となり、Windows では 0xc0000409 で終わる。`PeekNamedPipe` が `WaitForSingleObject` より先に失敗する競合があるため、結果も不安定になりうる。
+- 対応: `src/external_ai_session.cpp` の `#ifdef _WIN32` 側で、`ERROR_BROKEN_PIPE`（読み込み・Peek）と `ERROR_BROKEN_PIPE` / `ERROR_NO_DATA`（書き込み）を `ExternalAIProcessExitError` にする。`ReadFile` が 0 バイトを返した場合も POSIX と同じく終了扱いにする。POSIX の挙動は変えていない。
+- CMake: Windows でも `kadoka_external_ai_session_test` を登録する（skip はしない）。
+- 検証: Windows 実機は無いため、CI の `build` ジョブの結果で確認する。
+
+### 未解決の項目
+
+- 現時点で、この PR の範囲に未解決の項目は無い（`kadoka_relabel_bounded_memory` の Windows 除外は上の表のとおり、`os.fork` と POSIX の rusage に依存するための意図的な除外）。

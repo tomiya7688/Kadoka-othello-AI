@@ -1046,8 +1046,8 @@ std::string regression_report_json(const RegressionReport& report, bool include_
 
 void write_regression_report_immutable(const std::string& path, const RegressionReport& report) {
     const std::string text = regression_report_json(report, true);
-    // "wx" は既存のファイルがあれば失敗する（上書きしない）
-    std::FILE* file = std::fopen(path.c_str(), "wx");
+    // "wbx" は既存のファイルがあれば失敗する（上書きしない）。b を付けて Windows でも LF のまま書く
+    std::FILE* file = std::fopen(path.c_str(), "wbx");
     if (file == nullptr) {
         throw std::runtime_error("regression report already exists or cannot be created: " + path);
     }

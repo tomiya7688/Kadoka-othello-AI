@@ -2,6 +2,7 @@
 
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -119,7 +120,7 @@ void test_invalid_samples_are_rejected() {
     samples[0].sample_weight = 0.0;
     expect_throw<std::invalid_argument>([&] { validate_samples(samples); });
     samples = make_samples(2, 2);
-    samples[0].value_label = 1.0 / 0.0;
+    samples[0].value_label = std::numeric_limits<double>::infinity();
     expect_throw<std::invalid_argument>([&] { validate_samples(samples); });
 }
 

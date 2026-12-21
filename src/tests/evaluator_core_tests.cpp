@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <fstream>
@@ -549,7 +550,9 @@ void test_diagnostics() {
 
 // 非学習: 基盤の実装が学習済みデータ・モデルへ依存する include を持たない
 void test_no_learned_dependency() {
-    const std::string here = __FILE__;
+    // Windows の __FILE__ は区切りが \ なので、/ に揃えてから tests/ の位置を探す
+    std::string here = __FILE__;
+    std::replace(here.begin(), here.end(), '\\', '/');
     const std::string dir = here.substr(0, here.rfind("/tests/")) + "/kadoka_othello/";
     for (const std::string file : {"evaluator_core.hpp", "evaluator_core.cpp"}) {
         std::ifstream stream(dir + file);

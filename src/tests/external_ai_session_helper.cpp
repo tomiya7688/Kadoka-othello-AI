@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <csignal>
+#include <cstdio>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -9,6 +10,11 @@
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/external_ai_session.hpp"
 #include "kadoka_othello/rules.hpp"
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 namespace {
 
@@ -63,6 +69,11 @@ Mode parse_mode(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     using namespace kadoka::othello;
+
+#ifdef _WIN32
+    // 標準出力をバイナリにする。テキストモードだと LF が CRLF になり、応答のバイト数の上限の検査がずれる（#502）
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
 
     const Mode mode = parse_mode(argc, argv);
     // Stubborn は SIGTERM を無視し、stdin が閉じても終わらない（停止時の強制終了の検査用）

@@ -189,14 +189,36 @@ void ObakeMaruAI::infer_last_result(std::uint64_t current_hash) noexcept {
     last_rejected_ = last_board_hash_ == current_hash;
 }
 
+/*
+{
+  "責務": { "choose": "候補の重みに比例した確率で一手を選ぶ" },
+  "処理": [
+    "重みの合計を求める",
+    "mt19937_64 の出力の上位 53bit を 2^-53 倍して [0, 1) の一様な値を作り、合計を掛けて区間の位置にする",
+    "候補を順に引いていき、位置が 0 以下になった候補を返す"
+  ],
+  "引数": {
+    "candidates": "候補の手と重み（先頭 count 個を使う）",
+    "count": "使う候補の数"
+  },
+  "戻り値": { "Position": "選ばれた手。位置が浮動小数の誤差で残った時は最後の候補" },
+  "副作用": "rng_ の状態を一つ進める",
+  "補足": [
+    "std::uniform_real_distribution は処理系で結果が違うため使わない（Windows と POSIX で League の対局が食い違う）",
+    "Linux の regression_10x10 の obake fixture は、この式に変えても一致したまま（再生成していない）"
+  ]
+}
+*/
 Position ObakeMaruAI::choose(
     const std::array<Candidate, 100>& candidates,
     std::size_t count) {
     double total = 0.0;
     for (std::size_t i = 0; i < count; ++i) total += candidates[i].weight;
 
-    std::uniform_real_distribution<double> pick(0.0, total);
-    double cursor = pick(rng_);
+    // 2^-53。53bit の整数を [0, 1) の double に変える係数（処理系に依らず同じ値になる）
+    constexpr double kUnitScale = 1.0 / 9007199254740992.0;
+    const double unit = static_cast<double>(rng_() >> 11) * kUnitScale;
+    double cursor = unit * total;
     for (std::size_t i = 0; i < count; ++i) {
         cursor -= candidates[i].weight;
         if (cursor <= 0.0) return candidates[i].move;

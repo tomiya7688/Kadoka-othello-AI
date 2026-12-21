@@ -125,3 +125,5 @@ Maru は「Kadoka より弱い weak-character」です。帯の判定は [target
 ## 10x10 の regression（#317）
 
 10x10 の suite（[regression-10x10.md](regression-10x10.md)）で、固定 seed（4242）の振る舞い（16 局面 × 12 回）を `src/tests/fixtures/regression_10x10/obake_behavior_maru.json` に固定した。実測（256 対 × 総当たり）では、Maru の rating は Random から 80.9 の距離で Random 近傍の範囲（±120、暫定）に入り、diversity 0.9167、1 呼び出しあたりの不正な試行 0.632、投了率 0。Kadoka との直接対戦では Maru の方が上回る（Maru < Kadoka の順序は不合格）。
+
+- 重み付き選択は処理系に依らない式で行う（`rng() >> 11` を 2^-53 倍する。理由と検証は `doc/random-ai.md` の「処理系に依らない乱数（#502）」）。
