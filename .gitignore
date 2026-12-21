@@ -17,3 +17,10 @@ __pycache__/
 
 # サブエージェントの作業用 worktree（入れ子の git 管理。コミットしない）
 .claude/worktrees/
+
+# ローカル検証の作業ログ・一時ファイル（コミットしない）
+.claude/*.log
+.claude/*.md
+.claude/cfg-plain/
+.claude/cfg-san/
+.claude/scratch_*/
