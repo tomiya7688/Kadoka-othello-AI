@@ -81,6 +81,7 @@ ctest --test-dir build-safety -C Debug --output-on-failure
 
 clang++で行う場合は `-DCMAKE_CXX_COMPILER=clang++` に変え、ビルド先を `build-safety-clang` などに分ける。clang++のサニタイザーはclang用のASanランタイム（Ubuntuでは `libclang-rt-18-dev` 等）が必要。
 
+- CI の `C++ memory safety`（ASan/LSan/UBSan、g++・clang++）は、テストを `ctest -j4` で並列に実行し、job の上限は 60 分とする（#502）。サニタイザー付き Debug では `kadoka_bitboard_exact_tests` だけで 20 分を超えるため、上限 30 分では cancel され、結果が得られなかった。テストは削らず、時間の上限を延ばして全件を実行する。
 - 生成したビルドディレクトリ（`build*/`）は追跡しない。`.gitignore` で除外している。
 - LeakSanitizerの既定終了コードはコンパイラ・ランタイムの版で変わる（Ubuntu 24.04のg++ 13.3では既定1）。CIのLeakSanitizer probeは `ASAN_OPTIONS=exitcode=23` を明示して終了コード23を期待するため、ランタイムの既定値に依存しない。ローカルで probe を再現する場合も同じ指定を付ける。
 
