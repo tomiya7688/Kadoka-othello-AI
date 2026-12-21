@@ -1428,7 +1428,7 @@ if(BUILD_TESTING)
     # テストは削らず、この検査だけ上限を延ばす。通常ビルドの上限は変えない（#502）
     string(FIND "${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}" "-fsanitize=" KADOKA_SANITIZER_POS)
     if(NOT KADOKA_SANITIZER_POS EQUAL -1)
-        set_tests_properties(kadoka_bitboard_exact_tests PROPERTIES TIMEOUT 3000)
+        set_tests_properties(kadoka_bitboard_exact_tests PROPERTIES TIMEOUT 5400)
     endif()
 
     # 検証用 exact book と teacher dataset への取り込み（Issue #172）。教師ラベルの部品を使うので創作支援ライブラリに依存する
