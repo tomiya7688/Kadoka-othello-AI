@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <iostream>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -589,11 +591,93 @@ AblationReport run_ablation(
         impact.latency_us_per_eval = pair_count == 0 ? 0.0 : micros / static_cast<double>(pair_count);
         report.variants.push_back(std::move(impact));
     }
+    apply_evidence_thresholds(report, EvidenceThresholds{});
     return report;
 }
 
 AblationReport run_handcrafted_ablation(const AblationOptions& options) {
     return run_ablation(options, build_handcrafted_baseline_config(), build_handcrafted_features());
+}
+
+namespace {
+
+/*
+{
+  "責務": { "check_evidence_thresholds": "採否の根拠の閾値が使える値か検査する" },
+  "処理": [
+    "min_mean_abs_delta は 0 より大きく有限であること",
+    "min_sign_flip_rate は 0 より大きく 1 以下であること"
+  ],
+  "引数": { "thresholds": "検査する閾値" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "どちらかが範囲外の時" }
+}
+*/
+void check_evidence_thresholds(const EvidenceThresholds& thresholds) {
+    // 閾値は 0 より大きく有限であること。0 以下や NaN では、効果が無い設定まで区分が崩れるため拒否する
+    if (!std::isfinite(thresholds.min_mean_abs_delta) || thresholds.min_mean_abs_delta <= 0.0) {
+        throw std::invalid_argument("min_mean_abs_delta は 0 より大きく有限である必要がある");
+    }
+    if (!std::isfinite(thresholds.min_sign_flip_rate) || thresholds.min_sign_flip_rate <= 0.0 ||
+        thresholds.min_sign_flip_rate > 1.0) {
+        throw std::invalid_argument("min_sign_flip_rate は 0 より大きく 1 以下である必要がある");
+    }
+}
+
+}  // namespace
+
+void apply_evidence_thresholds(AblationReport& report, const EvidenceThresholds& thresholds) {
+    check_evidence_thresholds(thresholds);
+    report.thresholds = thresholds;
+    for (VariantImpact& impact : report.variants) {
+        // 区分は採否ではない。baseline と feature_only には根拠の区分を付けない
+        if (impact.kind != "feature_off" && impact.kind != "interaction_off") {
+            impact.evidence = "none";
+            continue;
+        }
+        const bool material = impact.mean_abs_delta >= thresholds.min_mean_abs_delta ||
+                              impact.sign_flip_rate >= thresholds.min_sign_flip_rate;
+        impact.evidence = material ? "material" : "negligible";
+    }
+}
+
+std::string ablation_report_to_markdown(const AblationReport& report) {
+    std::ostringstream out;
+    out << "# handcrafted feature ablation 要約\n\n";
+    out << "- schema: " << report.schema_version << "\n";
+    out << "- 評価器: " << report.evaluator_version << "\n";
+    out << "- baseline hash: `" << report.baseline_config_hash << "`\n";
+    out << "- 条件: 盤面サイズ ";
+    for (std::size_t i = 0; i < report.options.board_sizes.size(); ++i) {
+        out << (i == 0 ? "" : ",") << report.options.board_sizes[i];
+    }
+    out << "、seed " << report.options.seed << "、対局 " << report.options.games_per_size << "/サイズ、局面 "
+        << report.options.samples_per_game << "/対局、feature_only "
+        << (report.options.include_feature_only ? "あり" : "なし") << "\n";
+    out << "- 局面数（盤面サイズ合計）: " << report.position_count << "\n";
+    out << "- 閾値: min_mean_abs_delta " << format_double(report.thresholds.min_mean_abs_delta)
+        << "、min_sign_flip_rate " << format_double(report.thresholds.min_sign_flip_rate) << "\n\n";
+    out << "| 設定 | 種類 | 対象 | config hash | mean abs delta（全体） |";
+    for (const std::size_t size : report.options.board_sizes) {
+        out << " mean abs delta（" << size << "） |";
+    }
+    out << " 符号変化率 | verdict | evidence |\n";
+    out << "| --- | --- | --- | --- | ---: |";
+    for (std::size_t i = 0; i < report.options.board_sizes.size(); ++i) {
+        out << " ---: |";
+    }
+    out << " ---: | --- | --- |\n";
+    for (const VariantImpact& impact : report.variants) {
+        out << "| " << impact.name << " | " << impact.kind << " | " << impact.target << " | `" << impact.config_hash
+            << "` | " << format_double(impact.mean_abs_delta);
+        for (const SizeImpact& row : impact.per_size) {
+            out << " | " << format_double(row.mean_abs_delta);
+        }
+        out << " | " << format_double(impact.sign_flip_rate) << " | " << impact.verdict << " | " << impact.evidence
+            << " |\n";
+    }
+    out << "\n> evidence は閾値に対する根拠の区分であり、採否ではない。残す・外す・weight を変えるかは人が決める。\n";
+    return out.str();
 }
 
 std::string ablation_report_to_json(const AblationReport& report, bool include_timing) {
@@ -607,7 +691,9 @@ std::string ablation_report_to_json(const AblationReport& report, bool include_t
     out << "],\"seed\":" << report.options.seed << ",\"games_per_size\":" << report.options.games_per_size
         << ",\"samples_per_game\":" << report.options.samples_per_game << ",\"include_feature_only\":"
         << (report.options.include_feature_only ? "true" : "false") << "},\"position_count\":"
-        << report.position_count << ",\"variants\":[";
+        << report.position_count << ",\"thresholds\":{\"min_mean_abs_delta\":"
+        << format_double(report.thresholds.min_mean_abs_delta) << ",\"min_sign_flip_rate\":"
+        << format_double(report.thresholds.min_sign_flip_rate) << "},\"variants\":[";
     for (std::size_t vi = 0; vi < report.variants.size(); ++vi) {
         const VariantImpact& impact = report.variants[vi];
         out << (vi == 0 ? "" : ",") << "{\"name\":\"" << json_escape(impact.name) << "\",\"kind\":\""
@@ -615,7 +701,7 @@ std::string ablation_report_to_json(const AblationReport& report, bool include_t
             << "\",\"config_hash\":\"" << json_escape(impact.config_hash) << "\",\"mean_abs_delta\":"
             << format_double(impact.mean_abs_delta) << ",\"sign_flip_rate\":"
             << format_double(impact.sign_flip_rate) << ",\"verdict\":\"" << json_escape(impact.verdict)
-            << "\",\"per_size\":[";
+            << "\",\"evidence\":\"" << json_escape(impact.evidence) << "\",\"per_size\":[";
         for (std::size_t i = 0; i < impact.per_size.size(); ++i) {
             out << (i == 0 ? "" : ",") << size_impact_json(impact.per_size[i]);
         }
@@ -650,6 +736,118 @@ std::string ablation_report_to_text(const AblationReport& report) {
         out << line;
     }
     return out.str();
+}
+
+namespace {
+
+/*
+{
+  "責務": { "parse_cli_number": "CLI の数値の引数を double にする（全ての文字が数値として読めること）" },
+  "引数": { "key": "引数の名前（エラー表示用）", "text": "引数の値" },
+  "戻り値": { "double": "読めた値" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "数値として読めない時" }
+}
+*/
+double parse_cli_number(const std::string& key, const std::string& text) {
+    std::size_t consumed = 0;
+    double value = 0.0;
+    try {
+        value = std::stod(text, &consumed);
+    } catch (const std::exception&) {
+        throw std::invalid_argument(key + " の値が数値ではない: " + text);
+    }
+    if (consumed != text.size()) {
+        throw std::invalid_argument(key + " の値が数値ではない: " + text);
+    }
+    return value;
+}
+
+/*
+{
+  "責務": { "write_text_file": "文字列をファイルへ書く（失敗を err に説明する）" },
+  "処理": ["バイナリで開いて書き、閉じた後に状態を確かめる"],
+  "引数": { "path": "出力先", "text": "書く内容", "err": "失敗の説明の出力先" },
+  "戻り値": { "bool": "書けたら true" },
+  "副作用": "ファイルを作る。失敗時は err に書く"
+}
+*/
+bool write_text_file(const std::string& path, const std::string& text, std::ostream& err) {
+    std::ofstream file(path, std::ios::binary);
+    file << text;
+    file.close();
+    if (!file) {
+        err << "出力に失敗: " << path << "\n";
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+AblationCliOptions parse_ablation_cli_args(const std::vector<std::string>& args) {
+    AblationCliOptions options;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string& key = args[i];
+        if (key == "--with-feature-only") {
+            options.include_feature_only = true;
+            continue;
+        }
+        const bool takes_value = key == "--out" || key == "--summary" || key == "--min-mean-abs-delta" ||
+                                 key == "--min-sign-flip-rate";
+        if (!takes_value) {
+            throw std::invalid_argument("未知の引数: " + key);
+        }
+        if (i + 1 >= args.size() || args[i + 1].empty()) {
+            throw std::invalid_argument(key + " の値が無い");
+        }
+        const std::string& value = args[++i];
+        if (key == "--out") {
+            options.json_path = value;
+        } else if (key == "--summary") {
+            options.markdown_path = value;
+        } else if (key == "--min-mean-abs-delta") {
+            options.thresholds.min_mean_abs_delta = parse_cli_number(key, value);
+        } else {
+            options.thresholds.min_sign_flip_rate = parse_cli_number(key, value);
+        }
+    }
+    check_evidence_thresholds(options.thresholds);
+    return options;
+}
+
+int run_ablation_cli(const std::vector<std::string>& args, std::ostream& out, std::ostream& err) {
+    AblationCliOptions cli;
+    try {
+        cli = parse_ablation_cli_args(args);
+    } catch (const std::invalid_argument& error) {
+        err << "引数の誤り: " << error.what() << "\n"
+            << "使い方: kadoka_feature_ablation_tool [--out <json>] [--summary <md>] "
+            << "[--min-mean-abs-delta <x>] [--min-sign-flip-rate <x>] [--with-feature-only]\n";
+        return 2;
+    }
+
+    AblationReport report;
+    try {
+        AblationOptions options;
+        options.include_feature_only = cli.include_feature_only;
+        report = run_handcrafted_ablation(options);
+        apply_evidence_thresholds(report, cli.thresholds);
+    } catch (const std::exception& error) {
+        err << "ablation の実行に失敗: " << error.what() << "\n";
+        return 1;
+    }
+
+    const std::string json = ablation_report_to_json(report, false);
+    if (cli.json_path.empty()) {
+        out << json << "\n";
+    } else if (!write_text_file(cli.json_path, json + "\n", err)) {
+        return 1;
+    }
+    if (!cli.markdown_path.empty() && !write_text_file(cli.markdown_path, ablation_report_to_markdown(report), err)) {
+        return 1;
+    }
+    return 0;
 }
 
 }  // namespace kadoka::othello::ablation
