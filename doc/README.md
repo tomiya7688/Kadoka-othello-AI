@@ -70,6 +70,7 @@
 | [隅・X/C・辺の評価器（edge-corner evaluator）](edge-corner-evaluator.md) | 隅のアクセス（取得・譲渡・拒否・脅し）、文脈付き X/C の安全性、辺の連結・空き・危険な石を、人間の定義した区分だけで候補ごとに数える評価器を定める（Issue #177）。weight の最終値と midgame・parity への組み込みは後続。 |
 | [終盤評価器（late evaluator）](late-evaluator.md) | 有段者型AIの最終盤だけで石差・確定石・parity・強制列と終局の exact 結果を加える軽量評価器を、候補ごとの raw feature・寄与・診断・ScoreValue として定める（Issue #330）。確定石は #394 の正式版、score semantics は #384、weight の最終値は #333 へ委ねる。 |
 | [mobility 評価（相手の選択肢・pass 強制）](mobility-features.md) | 合法手数・潜在 mobility・着手後の相手の選択肢・pass 強制・強制手の圧力を、盤面から派生する純粋関数で raw と正規化値として求める（Issue #175）。重み付けと score breakdown は #174 へ委ね、未接続。 |
+| [Hyper Fast の差分盤面 runtime（incremental board と合法手キャッシュ）](hyper-fast-runtime.md) | 着手と取り消しを固定長バッファで差分更新し、合法手キャッシュを変わったマス周りだけ直す runtime の設計、rules との一致検証、割り当て 0 回の確認、1手読みの直接選択（Issue #98）。探索・評価への接続と速度改善は後続。 |
 | [前線石・露出の評価（frontier features）](frontier-features.md) | 前線石（空きマスに接する石）の差・割合の差・手番側の露出を、盤面から派生する非学習 feature として evaluator_core に接続する（Issue #176）。 |
 | [非学習 Evaluator の共通基盤（feature I/F・phase・weight schema・score breakdown）](evaluator-core.md) | 手書き評価 feature の共通 I/F、空きマス数 phase と weight の線形補間、盤面サイズ別 profile、interaction、設定の round-trip・検査・hash、候補ごとの score 内訳を定める（Issue #174）。個別 feature の接続は各 Issue で行う。 |
 | [安定石評価（stable evaluator: 確定石・角から連なる辺・推定安定石）](stable-evaluator.md) | 確定石と安定辺を、証明済み（exact）と推定（heuristic）に分けて数え、石数差と正規化 score・診断を純粋関数で出す（Issue #178）。#174 の共通 I/F と #177 の角評価への接続は未接続。 |
