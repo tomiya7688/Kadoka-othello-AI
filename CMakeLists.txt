@@ -1123,6 +1123,16 @@ if(BUILD_TESTING)
         COMMAND kadoka_feature_ablation_tests
     )
 
+    # CI・定期実行から呼ぶ feature ablation の CLI（Issue #188）
+    add_executable(kadoka_feature_ablation_tool
+        src/tools/feature_ablation_tool.cpp
+    )
+
+    target_link_libraries(kadoka_feature_ablation_tool
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
     add_executable(kadoka_evaluator_feature_fixture_tests
         src/tests/evaluator_feature_fixture_tests.cpp
     )

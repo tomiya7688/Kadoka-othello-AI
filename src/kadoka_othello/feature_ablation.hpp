@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -110,6 +111,7 @@ struct SizeImpact {
     "mean_abs_delta": "全盤面サイズ合計の平均の絶対差",
     "sign_flip_rate": "全盤面サイズ合計の符号変化の割合",
     "verdict": "feature_off・interaction_off の判定。no_effect（baseline と全局面で total が一致）か affects_score。baseline・feature_only は none",
+    "evidence": "採否の根拠の区分（apply_evidence_thresholds の閾値で決まる）。feature_off・interaction_off は material（閾値以上）か negligible（閾値未満）、baseline・feature_only は none。採否そのものではない",
     "latency_us_per_eval": "1 回の評価の平均時間（マイクロ秒。環境依存のため判定には使わない）"
   }
 }
@@ -123,7 +125,23 @@ struct VariantImpact {
     double mean_abs_delta{0.0};
     double sign_flip_rate{0.0};
     std::string verdict;
+    std::string evidence;
     double latency_us_per_eval{0.0};
+};
+
+/*
+{
+  "責務": { "EvidenceThresholds": "採否の根拠の区分（material か negligible）を決める閾値を保持する。採否そのものは決めない" },
+  "フィールド": {
+    "min_mean_abs_delta": "平均の絶対差がこの値以上なら material（0 より大きく有限）",
+    "min_sign_flip_rate": "符号変化の割合がこの値以上なら material（0 より大きく 1 以下）"
+  },
+  "補足": "どちらか一方でも閾値以上なら material。両方とも閾値未満なら negligible"
+}
+*/
+struct EvidenceThresholds {
+    double min_mean_abs_delta{0.001};
+    double min_sign_flip_rate{0.01};
 };
 
 /*
@@ -135,7 +153,8 @@ struct VariantImpact {
     "baseline_config_hash": "baseline の設定 hash",
     "options": "評価に使った条件",
     "position_count": "局面数（盤面サイズ合計）",
-    "variants": "設定ごとの影響（baseline を先頭にし、以降は設定の順）"
+    "variants": "設定ごとの影響（baseline を先頭にし、以降は設定の順）",
+    "thresholds": "採否の根拠の区分に使った閾値（apply_evidence_thresholds で設定する。既定は EvidenceThresholds の既定値）"
   }
 }
 */
@@ -146,6 +165,7 @@ struct AblationReport {
     AblationOptions options;
     std::size_t position_count{0};
     std::vector<VariantImpact> variants;
+    EvidenceThresholds thresholds;
 };
 
 /*
@@ -281,5 +301,84 @@ void validate_ablation_options(const AblationOptions& options);
 }
 */
 [[nodiscard]] std::string ablation_report_to_text(const AblationReport& report);
+
+/*
+{
+  "責務": { "apply_evidence_thresholds": "report の各設定に採否の根拠の区分（evidence）を付け、閾値を report に記録する" },
+  "処理": [
+    "閾値が 0 より大きく有限であることを確かめる",
+    "feature_off・interaction_off は、平均の絶対差が min_mean_abs_delta 以上、または符号変化の割合が min_sign_flip_rate 以上なら material、それ以外は negligible",
+    "baseline・feature_only は none。verdict は変えない"
+  ],
+  "引数": { "report": "付与対象の report（書き換える）", "thresholds": "閾値" },
+  "副作用": "report の evidence と thresholds を書き換える",
+  "エラー": { "std::invalid_argument": "閾値が 0 以下・非有限・1 を超える符号変化の閾値の時" }
+}
+*/
+void apply_evidence_thresholds(AblationReport& report, const EvidenceThresholds& thresholds);
+
+/*
+{
+  "責務": { "ablation_report_to_markdown": "report を採否の根拠を残す Markdown の要約にする（人が読むための出力）" },
+  "処理": [
+    "条件・baseline の hash・閾値を先頭に書く",
+    "設定ごとに、盤面サイズ別の平均の絶対差・全体の符号変化の割合・verdict・evidence を表にする",
+    "末尾に、採否は人が決めること、evidence は根拠の区分であることを書く"
+  ],
+  "引数": { "report": "report" },
+  "戻り値": { "string": "Markdown 文字列" },
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] std::string ablation_report_to_markdown(const AblationReport& report);
+
+/*
+{
+  "責務": { "AblationCliOptions": "ablation CLI の引数を保持する" },
+  "フィールド": {
+    "json_path": "JSON の出力先ファイル（空なら標準出力）",
+    "markdown_path": "Markdown 要約の出力先ファイル（空なら書かない）",
+    "thresholds": "採否の根拠の閾値",
+    "include_feature_only": "one-feature-only の設定も評価するか"
+  }
+}
+*/
+struct AblationCliOptions {
+    std::string json_path;
+    std::string markdown_path;
+    EvidenceThresholds thresholds;
+    bool include_feature_only{false};
+};
+
+/*
+{
+  "責務": { "parse_ablation_cli_args": "CLI の引数（--out・--summary・--min-mean-abs-delta・--min-sign-flip-rate・--with-feature-only）を解釈する" },
+  "処理": [
+    "値を取る引数は次の要素を値として読む。値が無い・数値として読めない・閾値が範囲外なら例外にする",
+    "未知の引数は例外にする"
+  ],
+  "引数": { "args": "引数の一覧（プログラム名を除く）" },
+  "戻り値": { "AblationCliOptions": "解釈した引数" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "引数が不正な時" }
+}
+*/
+[[nodiscard]] AblationCliOptions parse_ablation_cli_args(const std::vector<std::string>& args);
+
+/*
+{
+  "責務": { "run_ablation_cli": "handcrafted ablation を既定の条件で実行し、JSON と Markdown 要約を出力する（CI・定期実行から呼ぶ入口）" },
+  "処理": [
+    "引数を解釈する。不正なら使い方を err に書いて 2 を返す",
+    "既定の条件（盤面サイズ 6・8・10、seed 1、対局 4、局面 4）で run_handcrafted_ablation を行い、閾値で evidence を付ける",
+    "JSON を json_path（空なら out）へ書き、markdown_path が空でなければ Markdown を書く",
+    "実行中の例外・出力の失敗は err に書いて 1 を返す"
+  ],
+  "引数": { "args": "引数の一覧（プログラム名を除く）", "out": "標準出力", "err": "標準エラー出力" },
+  "戻り値": { "int": "0: 成功、1: 実行時の失敗（内訳の不整合・書き込み失敗）、2: 引数の誤り" },
+  "副作用": "出力先のファイルを作る、または out へ書く。err へ書く"
+}
+*/
+[[nodiscard]] int run_ablation_cli(const std::vector<std::string>& args, std::ostream& out, std::ostream& err);
 
 }  // namespace kadoka::othello::ablation

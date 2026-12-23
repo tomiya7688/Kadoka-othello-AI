@@ -1,9 +1,12 @@
 #include <cmath>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -299,6 +302,136 @@ void test_invalid_options() {
     expect_invalid([&] { validate_ablation_options(too_many_samples); }, "局面数 9 が通った");
 }
 
+/*
+{
+  "責務": { "make_variant": "採否の根拠の区分を確かめる合成の設定の影響を作る" },
+  "引数": { "name": "設定名", "kind": "設定の種類", "mean": "平均の絶対差", "flip": "符号変化の割合" },
+  "戻り値": { "VariantImpact": "合成の影響（盤面サイズ別の値は空）" },
+  "副作用": "なし"
+}
+*/
+VariantImpact make_variant(const std::string& name, const std::string& kind, double mean, double flip) {
+    VariantImpact impact;
+    impact.name = name;
+    impact.kind = kind;
+    impact.mean_abs_delta = mean;
+    impact.sign_flip_rate = flip;
+    return impact;
+}
+
+void test_evidence_thresholds_boundary() {
+    AblationReport report;
+    report.variants = {
+        make_variant("baseline", "baseline", 0.0, 0.0),
+        make_variant("at_mean", "feature_off", 0.002, 0.0),
+        make_variant("below_mean", "feature_off", 0.00199999, 0.0099),
+        make_variant("flip_only", "interaction_off", 0.0, 0.01),
+        make_variant("no_effect", "feature_off", 0.0, 0.0),
+        make_variant("feature_only", "feature_only", 0.5, 0.5),
+    };
+    EvidenceThresholds thresholds;
+    thresholds.min_mean_abs_delta = 0.002;
+    thresholds.min_sign_flip_rate = 0.01;
+    apply_evidence_thresholds(report, thresholds);
+
+    require(report.variants[0].evidence == "none", "baseline に区分が付いた");
+    require(report.variants[1].evidence == "material", "平均差が閾値と等しい時は material ではない");
+    require(report.variants[2].evidence == "negligible", "閾値未満なのに material になった");
+    require(report.variants[3].evidence == "material", "符号変化が閾値と等しい時は material ではない");
+    require(report.variants[4].evidence == "negligible", "効果が 0 の設定が negligible ではない");
+    require(report.variants[5].evidence == "none", "feature_only に区分が付いた");
+    require(report.thresholds.min_mean_abs_delta == 0.002, "閾値が report に記録されていない");
+
+    EvidenceThresholds zero_mean = thresholds;
+    zero_mean.min_mean_abs_delta = 0.0;
+    expect_invalid([&] { apply_evidence_thresholds(report, zero_mean); }, "平均差の閾値 0 が通った");
+    EvidenceThresholds negative = thresholds;
+    negative.min_mean_abs_delta = -1.0;
+    expect_invalid([&] { apply_evidence_thresholds(report, negative); }, "負の平均差の閾値が通った");
+    EvidenceThresholds nan_mean = thresholds;
+    nan_mean.min_mean_abs_delta = std::nan("");
+    expect_invalid([&] { apply_evidence_thresholds(report, nan_mean); }, "NaN の閾値が通った");
+    EvidenceThresholds zero_flip = thresholds;
+    zero_flip.min_sign_flip_rate = 0.0;
+    expect_invalid([&] { apply_evidence_thresholds(report, zero_flip); }, "符号変化の閾値 0 が通った");
+    EvidenceThresholds over_flip = thresholds;
+    over_flip.min_sign_flip_rate = 1.5;
+    expect_invalid([&] { apply_evidence_thresholds(report, over_flip); }, "1 を超える符号変化の閾値が通った");
+}
+
+void test_markdown_output_is_stable() {
+    AblationReport first = run_handcrafted_ablation(small_options());
+    apply_evidence_thresholds(first, EvidenceThresholds{});
+    const AblationReport second = run_handcrafted_ablation(small_options());
+    AblationReport second_applied = second;
+    apply_evidence_thresholds(second_applied, EvidenceThresholds{});
+
+    const std::string markdown = ablation_report_to_markdown(first);
+    require(markdown == ablation_report_to_markdown(second_applied), "同じ条件で Markdown が変わった");
+    require(markdown.find("| feature_off:mobility |") != std::string::npos, "Markdown に feature_off が無い");
+    require(markdown.find("| 設定 | 種類 |") != std::string::npos, "Markdown の表見出しが無い");
+    require(markdown.find("採否ではない") != std::string::npos, "採否は人が決めることが書かれていない");
+
+    const std::string json = ablation_report_to_json(first, false);
+    require(json.find("\"evidence\":\"material\"") != std::string::npos ||
+                json.find("\"evidence\":\"negligible\"") != std::string::npos,
+            "JSON に feature_off の evidence が無い");
+    require(json.find("\"thresholds\":{\"min_mean_abs_delta\":") != std::string::npos, "JSON に閾値が無い");
+}
+
+void test_cli_argument_parsing() {
+    const AblationCliOptions parsed = parse_ablation_cli_args(
+        {"--with-feature-only", "--out", "a.json", "--summary", "b.md", "--min-mean-abs-delta", "0.5",
+         "--min-sign-flip-rate", "0.25"});
+    require(parsed.include_feature_only, "--with-feature-only が効いていない");
+    require(parsed.json_path == "a.json", "--out が効いていない");
+    require(parsed.markdown_path == "b.md", "--summary が効いていない");
+    require(parsed.thresholds.min_mean_abs_delta == 0.5, "--min-mean-abs-delta が効いていない");
+    require(parsed.thresholds.min_sign_flip_rate == 0.25, "--min-sign-flip-rate が効いていない");
+
+    const AblationCliOptions defaults = parse_ablation_cli_args({});
+    require(!defaults.include_feature_only && defaults.json_path.empty() && defaults.markdown_path.empty(),
+            "既定の引数が違う");
+    require(defaults.thresholds.min_mean_abs_delta == EvidenceThresholds{}.min_mean_abs_delta,
+            "既定の閾値が違う");
+
+    expect_invalid([&] { static_cast<void>(parse_ablation_cli_args({"--unknown"})); }, "未知の引数が通った");
+    expect_invalid([&] { static_cast<void>(parse_ablation_cli_args({"--out"})); }, "値の無い --out が通った");
+    expect_invalid([&] { static_cast<void>(parse_ablation_cli_args({"--min-mean-abs-delta", "0.1x"})); }, "数値の後ろの余りが通った");
+    expect_invalid([&] { static_cast<void>(parse_ablation_cli_args({"--min-sign-flip-rate", "2"})); }, "範囲外の閾値が通った");
+}
+
+void test_cli_exit_codes() {
+    std::ostringstream out;
+    std::ostringstream err;
+    require(run_ablation_cli({"--unknown"}, out, err) == 2, "未知の引数の終了コードが 2 ではない");
+    require(run_ablation_cli({"--min-mean-abs-delta", "0"}, out, err) == 2, "閾値 0 の終了コードが 2 ではない");
+    require(!err.str().empty(), "引数の誤りの説明が出ていない");
+
+    std::ostringstream ok_out;
+    std::ostringstream ok_err;
+    require(run_ablation_cli({}, ok_out, ok_err) == 0, "既定の実行の終了コードが 0 ではない");
+    require(ok_out.str().find("\"schema_version\":1") != std::string::npos, "標準出力に JSON が無い");
+    require(ok_err.str().empty(), "成功時に標準エラーへ出力された");
+
+    std::ostringstream fail_out;
+    std::ostringstream fail_err;
+    require(run_ablation_cli({"--summary", "/nonexistent-kadoka-188-dir/summary.md"}, fail_out, fail_err) == 1,
+            "書けない出力先の終了コードが 1 ではない");
+    require(fail_err.str().find("出力に失敗") != std::string::npos, "書き込み失敗の説明が無い");
+
+    const std::filesystem::path json_path = std::filesystem::temp_directory_path() / "kadoka_feature_ablation_test.json";
+    std::ostringstream file_out;
+    std::ostringstream file_err;
+    require(run_ablation_cli({"--out", json_path.string()}, file_out, file_err) == 0, "ファイルへの出力が失敗した");
+    require(file_out.str().empty(), "--out 指定時に標準出力へ書いた");
+    std::ifstream written(json_path);
+    std::stringstream content;
+    content << written.rdbuf();
+    std::filesystem::remove(json_path);
+    require(content.str().find("\"variants\":[") != std::string::npos, "出力ファイルに JSON が無い");
+}
+
 }  // namespace
 
 int main() {
@@ -310,6 +443,10 @@ int main() {
         {"report_outputs_are_stable", test_report_outputs_are_stable},
         {"three_board_sizes", test_three_board_sizes},
         {"invalid_options", test_invalid_options},
+        {"evidence_thresholds_boundary", test_evidence_thresholds_boundary},
+        {"markdown_output_is_stable", test_markdown_output_is_stable},
+        {"cli_argument_parsing", test_cli_argument_parsing},
+        {"cli_exit_codes", test_cli_exit_codes},
     };
     int failures = 0;
     for (const auto& [name, test] : tests) {
