@@ -5,8 +5,8 @@
 ## 要約
 
 - 目的: 反復深化探索（`strong_search`）の alpha-beta で、良い手を先に読んで枝刈りを早く効かせ、読むノード数を減らす。並べ替えは学習済みの値を使わず、盤面と手番だけから決める。
-- 状態: 実装済み（置換表の最善手・前の反復の PV・角・相手のパス・相手の合法手数の少なさ、設定の切り替え、統計、テスト）。既定は無効。探索の値・根の最善手は有効・無効で変わらない。history・killer heuristic と X/C の文脈判定は未実装。
-- 最終確認日: 2026-12-20
+- 状態: 実装済み（置換表の最善手・前の反復の PV・角・相手のパス・相手の合法手数の少なさ・history heuristic・killer heuristic（どちらも既定は無効の optional）、設定の切り替え、統計、テスト）。並べ替え全体の既定は無効。探索の値・根の最善手は有効・無効、history・killer の有無で変わらない。X/C の文脈判定は未実装。
+- 最終確認日: 2026-12-23
 - 親ページ: [設計書の目次](README.md)
 - 関連機能・ADR: [置換表](transposition-table.md)、[mobility 特徴量](mobility-features.md)、[強い教師（反復深化探索）](teacher-label.md)。Issue #184（親 #93・根 #76）
 
@@ -14,7 +14,7 @@
 
 - 解決する問題: alpha-beta は、最初に読んだ手で枝刈りが起きるほど速い。手の並びが悪いと、枝刈りまでに多くの手を読んでしまう。
 - 対象: `strong_search` の固定深さ alpha-beta（`negamax_fixed_depth`）の内側のノード（根の手の並びは変えない）。盤面の一辺が 6・8・10 の盤面。
-- 対象外: history heuristic・killer heuristic（optional。未実装）、X/C マスの文脈判定、学習済みの重み、`EvaluatorAI` への接続、時間制御との統合。
+- 対象外: X/C マスの文脈判定、学習済みの重み、`EvaluatorAI` への接続、時間制御との統合。
 
 ## 要件
 
@@ -24,6 +24,8 @@
   - 置換表の最善手、無ければ前の反復の PV の手を、合法手にある時だけ先頭に置く（衝突・古い件の手は使わない）。
   - 残りの手は、角・相手のパス・着手後の相手の合法手の少なさの点数で、高い順に読む。同点は生成順。
   - 枝刈りの統計（枝刈りの回数・最初の手での枝刈り・読んだ順の番号の合計）と、並べ替えの計算量（点数を求めた手の数）を取れる。
+  - history heuristic と killer heuristic を、既定無効の optional として切り替えられる（`use_history`・`use_killer`）。どちらも並べ替え全体の `enabled` が真の時だけ効く。
+  - history・killer の状態は1回の探索の中だけで持つ。永続的な学習 parameter は作らない。
 - 品質要件・制約:
   - 永続的な学習 parameter を作らない。並べ替えの点数は局面評価の値（`weighted_static_evaluation`）と別物にする。
   - 並べ替えは探索量だけを変える。根の値・根の最善手は変えない（根の並びは従来のまま）。
@@ -51,6 +53,17 @@
 - 相手の合法手数は `mobility::move_mobility`（`mobility_features`）から得る。定義を重複させない。
 - 同点は生成順（安定な順序）。並べ替えは同じ入力に対して同じ結果になる。
 
+### history・killer heuristic（optional、既定は無効）
+
+- 状態 `SearchHeuristics`（`strong_search::SearchCounter::heuristics` に持つ）。1回の探索（1つの worker・根の手ごと）の中だけで使い、他のスレッドと共有しない。
+- 更新（枝刈りを起こした手に対して、`record_cutoff_heuristics`）:
+  - history: その手のマスの履歴点に、残り深さの2乗を足す。履歴点が `kHistoryLimit`（4096）を超えたら、全マスの履歴点を半分にする（固定の上限で減衰）。整数だけで計算する。
+  - killer: 残り深さごとに直近2個を覚える（`kMaxKillerDepth` = 64 未満の深さだけ）。先頭と同じ手なら変えず、違えば先頭を2番目へ送って、この手を先頭にする。
+- 加点（残りの手の点数に足す。先頭の手〔置換表・PV〕は変えない）:
+  - history（`use_history`）: 履歴点 / 8。最大 512。
+  - killer（`use_killer`）: 同じ残り深さの killer の手なら +3000。角（+10000）・相手のパス（+5000）より小さい。
+- 有効にしても根の値・根の最善手は変わらない（並べ替えは探索量だけを変える）。`enabled` が偽の時は、`use_history`・`use_killer` を真にしても従来と同じノード数になる。
+
 ### PV の受け渡し
 
 - 前の反復（深さ d-1）の PV を `previous_pv` として保持する。
@@ -67,9 +80,11 @@
 ## インターフェース
 
 ```cpp
-struct MoveOrderingConfig { bool enabled; bool use_tt_move; bool use_pv_move; bool use_corner; bool use_forced_pass; bool use_mobility; };
+struct MoveOrderingConfig { bool enabled; bool use_tt_move; bool use_pv_move; bool use_corner; bool use_forced_pass; bool use_mobility; bool use_history; bool use_killer; };
 struct OrderingStats { uint64_t scored_moves, ordered_nodes, cutoff_nodes, first_move_cutoffs, cutoff_index_sum; };
-std::vector<Position> order_moves(board, side, legal, config, tt_move, pv_move, stats*);
+struct SearchHeuristics { size_t board_size; vector<long long> history; vector<array<optional<Position>, 2>> killers; };
+std::vector<Position> order_moves(board, side, legal, config, tt_move, pv_move, stats*, const SearchHeuristics* heuristics = nullptr, size_t depth = 0);
+void record_cutoff_heuristics(SearchHeuristics* heuristics, board, move, depth);
 strong_search::StrongSearchOptions::ordering   // 既定は無効
 strong_search::run_iterative_deepening(state, options, table*, ordering_stats*);
 ```
@@ -97,6 +112,20 @@ strong_search::run_iterative_deepening(state, options, table*, ordering_stats*);
 | 4 | あり | 有効 | 13567 | 71.3%（1189/1667） | 0.65 | 25458 | 184.1 |
 
 - ノード数の削減: 深さ 3 で 19%（置換表なし）・15%（あり）、深さ 4 で 25%（なし）・11%（あり）。
+- history・killer（置換表なし。並べ替えの有効（enabled）を基準にした増減。合成局面 6 局、seed 11〜16、40 手目まで）:
+
+| 深さ | 並べ替え | 総ノード数 | 並べ替え（enabled のみ）比 | 並べ替えなし比 |
+|---|---|---|---|---|
+| 3 | 有効（既定の要素） | 3413 | 基準 | -19.4% |
+| 3 | + history | 3351 | -1.8% | -20.9% |
+| 3 | + killer | 3158 | -7.5% | -25.5% |
+| 3 | + history + killer | 3132 | -8.2% | -26.1% |
+| 4 | 有効（既定の要素） | 17621 | 基準 | -24.8% |
+| 4 | + history | 17054 | -3.2% | -27.2% |
+| 4 | + killer | 16287 | -7.6% | -30.5% |
+| 4 | + history + killer | 15748 | -10.6% | -32.8% |
+
+- history・killer を足しても、各深さの根の値（全根の手の値）は並べ替えなしと一致した。この測定の数値は期待値ではなく、局面と深さでの記録である。時間は測っていない（点数計算の分だけ増える）。
 - 時間は並べ替えの点数計算（各ノードで着手後の相手の合法手数を求める）の分だけ増える。並べ替えは既定で無効のため、既存の探索の速度は変わらない。点数計算の軽量化は未解決事項。
 
 ## 検証
@@ -109,6 +138,9 @@ strong_search::run_iterative_deepening(state, options, table*, ordering_stats*);
   - 並べ替えの有無で、各反復の最善手と根の全手の値が一致する（置換表あり・なし）。
   - 並べ替えありの合計ノード数が並べ替えなし以下で、統計が記録される。
   - 無効の設定は既定と同じノード数・最善手になる。
+  - killer は同じ深さの時だけ先頭に来る。history は記録した手が先頭になり、状態が無い時は生成順のまま。履歴点は上限を超えず、同じ記録の列は同じ状態になる。
+  - history・killer を有効にしても、各深さの根の値・根の最善手が変わらない（置換表あり・なし）。
+  - history・killer の設定を付けても `enabled` が偽なら、既定と同じノード数・最善手になる。
 
 ## 失敗時・運用
 
@@ -117,7 +149,6 @@ strong_search::run_iterative_deepening(state, options, table*, ordering_stats*);
 
 ## 未解決事項
 
-- history heuristic・killer heuristic（optional）。
 - X/C マスの文脈判定（角の占有状況に応じた危険度）。
 - 点数計算の軽量化（着手ごとの相手の合法手数の計算をまとめる、または葉に近い節では省く）。
 - 並べ替えを既定で有効にするかどうか（時間の比較を見てから決める）。

@@ -488,6 +488,7 @@ std::optional<int> negamax_impl(
         // 前の反復の PV の手は、この節の合法手にある時だけ使う
         std::optional<Position> pv_move;
         if (pv_hint && !pv_hint->empty()) pv_move = pv_hint->front();
+        // history・killer は探索中の状態を使う（設定で無効なら加点されない）
         ordered = move_ordering::order_moves(
             board,
             side_to_move,
@@ -495,7 +496,9 @@ std::optional<int> negamax_impl(
             *counter.ordering,
             table_move,
             pv_move,
-            counter.ordering_stats);
+            counter.ordering_stats,
+            &counter.heuristics,
+            depth);
     }
 
     int best = std::numeric_limits<int>::min() / 2;
@@ -574,6 +577,11 @@ std::optional<int> negamax_impl(
         if (alpha >= beta) {
             // 枝刈りの統計（読んだ順の番号）を書く。並べ替えの有無に関わらず数える
             move_ordering::record_cutoff(counter.ordering_stats, index);
+            // 枝刈りを起こした手を history・killer へ記録する（並べ替えが有効で、その要素を使う時だけ）
+            if (counter.ordering && counter.ordering->enabled &&
+                (counter.ordering->use_history || counter.ordering->use_killer)) {
+                move_ordering::record_cutoff_heuristics(&counter.heuristics, board, move, depth);
+            }
             break;
         }
     }

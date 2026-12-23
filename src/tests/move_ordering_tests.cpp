@@ -359,6 +359,202 @@ void test_disabled_config_matches_default() {
     }
 }
 
+/*
+{
+  "責務": { "test_killer_first_at_same_depth": "killer の手は、同じ深さでだけ先頭に来ることを確かめる" },
+  "処理": [
+    "乱数の局面で、末尾の合法手を深さ3の killer として記録する",
+    "killer だけを有効にした設定で、深さ3では先頭がその手になることを確かめる",
+    "深さ2では加点されないので、先頭は killer の手にならないことを確かめる（合法手が2手以上ある時）"
+  ],
+  "引数": {},
+  "戻り値": { "void": "なし（失敗時は例外）" }
+}
+*/
+void test_killer_first_at_same_depth() {
+    mo::MoveOrderingConfig config;
+    config.enabled = true;
+    config.use_tt_move = false;
+    config.use_pv_move = false;
+    config.use_corner = false;
+    config.use_forced_pass = false;
+    config.use_mobility = false;
+    config.use_killer = true;
+    std::size_t checked = 0;
+    for (std::uint32_t seed = 1; seed <= 10; ++seed) {
+        const auto [board, side] = midgame(seed, 24);
+        const auto legal = rules::legal_moves(board, side);
+        if (legal.size() < 2) continue;
+        mo::SearchHeuristics heuristics;
+        mo::record_cutoff_heuristics(&heuristics, board, legal.back(), 3);
+
+        const auto at_depth3 = mo::order_moves(board, side, legal, config, std::nullopt, std::nullopt, nullptr, &heuristics, 3);
+        KADOKA_REQUIRE(is_permutation_of(at_depth3, legal));
+        KADOKA_REQUIRE(at_depth3.front() == legal.back());
+
+        const auto at_depth2 = mo::order_moves(board, side, legal, config, std::nullopt, std::nullopt, nullptr, &heuristics, 2);
+        KADOKA_REQUIRE(is_permutation_of(at_depth2, legal));
+        KADOKA_REQUIRE(at_depth2 == legal);
+        ++checked;
+    }
+    KADOKA_REQUIRE(checked > 0);
+}
+
+/*
+{
+  "責務": { "test_history_orders_recorded_move_first": "履歴だけを有効にした時、履歴を記録した手が先頭になり、状態が無い時は生成順のままになることを確かめる" },
+  "処理": [
+    "乱数の局面で、末尾の合法手を深さ4で1回記録する（加点は 16 / 8 = 2）",
+    "履歴だけを有効にした設定で、先頭がその手になることを確かめる",
+    "状態を渡さない場合は、履歴の設定があっても生成順（他の要素が無い時の並び）と同じになることを確かめる"
+  ],
+  "引数": {},
+  "戻り値": { "void": "なし（失敗時は例外）" }
+}
+*/
+void test_history_orders_recorded_move_first() {
+    mo::MoveOrderingConfig config;
+    config.enabled = true;
+    config.use_tt_move = false;
+    config.use_pv_move = false;
+    config.use_corner = false;
+    config.use_forced_pass = false;
+    config.use_mobility = false;
+    config.use_history = true;
+    std::size_t checked = 0;
+    for (std::uint32_t seed = 1; seed <= 10; ++seed) {
+        const auto [board, side] = midgame(seed, 24);
+        const auto legal = rules::legal_moves(board, side);
+        if (legal.size() < 2) continue;
+        mo::SearchHeuristics heuristics;
+        mo::record_cutoff_heuristics(&heuristics, board, legal.back(), 4);
+        const auto ordered = mo::order_moves(board, side, legal, config, std::nullopt, std::nullopt, nullptr, &heuristics, 4);
+        KADOKA_REQUIRE(is_permutation_of(ordered, legal));
+        KADOKA_REQUIRE(ordered.front() == legal.back());
+
+        const auto without_state = mo::order_moves(board, side, legal, config, std::nullopt, std::nullopt, nullptr);
+        KADOKA_REQUIRE(without_state == legal);
+        ++checked;
+    }
+    KADOKA_REQUIRE(checked > 0);
+}
+
+/*
+{
+  "責務": { "test_history_decay_is_bounded_and_deterministic": "履歴点が固定の上限で減衰し、同じ入力の記録は同じ状態になることを確かめる" },
+  "処理": [
+    "同じ手を深さ8で1000回記録し、履歴点が kHistoryLimit を超えないことを確かめる",
+    "別の同じ記録の列を2回作り、状態（履歴点と killer）が一致することを確かめる"
+  ],
+  "引数": {},
+  "戻り値": { "void": "なし（失敗時は例外）" }
+}
+*/
+void test_history_decay_is_bounded_and_deterministic() {
+    const auto [board, side] = midgame(3, 20);
+    const auto legal = rules::legal_moves(board, side);
+    if (legal.empty()) return;
+    const std::size_t index = legal.front().row * board.size() + legal.front().col;
+
+    mo::SearchHeuristics first;
+    mo::SearchHeuristics second;
+    for (int i = 0; i < 1000; ++i) {
+        mo::record_cutoff_heuristics(&first, board, legal.front(), 8);
+        mo::record_cutoff_heuristics(&second, board, legal.front(), 8);
+        KADOKA_REQUIRE(first.history[index] <= mo::kHistoryLimit);
+        KADOKA_REQUIRE(first.history[index] > 0);
+    }
+    KADOKA_REQUIRE(first.history == second.history);
+    KADOKA_REQUIRE(first.killers.size() == second.killers.size());
+    KADOKA_REQUIRE(first.killers[8][0] == second.killers[8][0]);
+}
+
+/*
+{
+  "責務": { "test_search_values_unchanged_by_history_and_killer": "履歴と killer を有効にしても、各深さの根の値・根の最善手が変わらないことを確かめる（置換表あり・なし）" },
+  "処理": [
+    "乱数の局面を数個作り、深さ3まで、並べ替えなし・履歴と killer を有効にした並べ替えで反復深化する",
+    "各反復の最善手と、根の全手の値が一致することを確かめる",
+    "置換表を使う場合も同じ値になることを確かめる"
+  ],
+  "引数": {},
+  "戻り値": { "void": "なし（失敗時は例外）" }
+}
+*/
+void test_search_values_unchanged_by_history_and_killer() {
+    for (std::uint32_t seed = 11; seed <= 16; ++seed) {
+        const auto [board, side] = midgame(seed, 40);
+        if (rules::legal_moves(board, side).empty()) continue;
+        const CoreState state = make_state(board, side);
+
+        strong::StrongSearchOptions off;
+        off.max_depth = 3;
+        strong::StrongSearchOptions on = off;
+        on.ordering.enabled = true;
+        on.ordering.use_history = true;
+        on.ordering.use_killer = true;
+
+        const auto plain = strong::run_iterative_deepening(state, off);
+        const auto ordered = strong::run_iterative_deepening(state, on);
+        KADOKA_REQUIRE(plain.iterations.size() == ordered.iterations.size());
+        for (std::size_t i = 0; i < plain.iterations.size(); ++i) {
+            const auto& a = plain.iterations[i];
+            const auto& b = ordered.iterations[i];
+            KADOKA_REQUIRE(a.completed == b.completed);
+            KADOKA_REQUIRE(a.best_move == b.best_move);
+            KADOKA_REQUIRE(a.root_values.size() == b.root_values.size());
+            for (std::size_t j = 0; j < a.root_values.size(); ++j) {
+                KADOKA_REQUIRE(a.root_values[j].move == b.root_values[j].move);
+                KADOKA_REQUIRE(a.root_values[j].value.value == b.root_values[j].value.value);
+            }
+        }
+
+        TranspositionTable table_off(1 << 16);
+        TranspositionTable table_on(1 << 16);
+        const auto table_plain = strong::run_iterative_deepening(state, off, &table_off);
+        const auto table_ordered = strong::run_iterative_deepening(state, on, &table_on);
+        KADOKA_REQUIRE(table_plain.iterations.size() == table_ordered.iterations.size());
+        for (std::size_t i = 0; i < table_plain.iterations.size(); ++i) {
+            KADOKA_REQUIRE(table_plain.iterations[i].best_move == table_ordered.iterations[i].best_move);
+            KADOKA_REQUIRE(table_plain.iterations[i].root_values.size() ==
+                           table_ordered.iterations[i].root_values.size());
+            for (std::size_t j = 0; j < table_plain.iterations[i].root_values.size(); ++j) {
+                KADOKA_REQUIRE(table_plain.iterations[i].root_values[j].value.value ==
+                               table_ordered.iterations[i].root_values[j].value.value);
+            }
+        }
+    }
+}
+
+/*
+{
+  "責務": { "test_history_killer_disabled_matches_default": "履歴と killer の設定を付けても、並べ替えが無効なら既定の探索とノード数・最善手が同じことを確かめる" },
+  "処理": [
+    "既定の探索と、history・killer を真にしたが enabled を偽にした探索のノード数と最善手を比べる"
+  ],
+  "引数": {},
+  "戻り値": { "void": "なし（失敗時は例外）" }
+}
+*/
+void test_history_killer_disabled_matches_default() {
+    const auto [board, side] = midgame(21, 40);
+    if (rules::legal_moves(board, side).empty()) return;
+    const CoreState state = make_state(board, side);
+    strong::StrongSearchOptions base;
+    base.max_depth = 3;
+    strong::StrongSearchOptions disabled = base;
+    disabled.ordering.enabled = false;
+    disabled.ordering.use_history = true;
+    disabled.ordering.use_killer = true;
+    const auto a = strong::run_iterative_deepening(state, base);
+    const auto b = strong::run_iterative_deepening(state, disabled);
+    KADOKA_REQUIRE(a.iterations.size() == b.iterations.size());
+    for (std::size_t i = 0; i < a.iterations.size(); ++i) {
+        KADOKA_REQUIRE(a.iterations[i].nodes == b.iterations[i].nodes);
+        KADOKA_REQUIRE(a.iterations[i].best_move == b.iterations[i].best_move);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -369,5 +565,10 @@ int main() {
     test_search_values_unchanged_by_ordering();
     test_ordering_reduces_nodes_and_records_metrics();
     test_disabled_config_matches_default();
+    test_killer_first_at_same_depth();
+    test_history_orders_recorded_move_first();
+    test_history_decay_is_bounded_and_deterministic();
+    test_search_values_unchanged_by_history_and_killer();
+    test_history_killer_disabled_matches_default();
     return 0;
 }

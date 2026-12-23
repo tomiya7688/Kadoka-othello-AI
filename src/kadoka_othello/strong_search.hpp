@@ -42,7 +42,8 @@ inline constexpr const char* kWeightedScaleId = "kadoka.weighted_disc.v1";
     "deadline_hit": "打ち切りの原因が期限だったか",
     "cancel_hit": "打ち切りの原因がキャンセルだったか",
     "ordering": "非学習の手の並べ替えの設定。null や無効なら従来の並び",
-    "probcut": "校正済み MPC の設定。null や無効なら切りを試さない（既定、#162）",
+    "heuristics": "探索中の history・killer の状態（1回の探索の中だけで持つ。既定は空で、設定が有効な時だけ使う）",
+    "probcut":"校正済み MPC の設定。null や無効なら切りを試さない（既定、#162）",
     "probcut_stats": "MPC の試行・採用・監査の件数の書き出し先。null なら書かない"
   },
   "補足": [
@@ -61,6 +62,8 @@ struct SearchCounter {
     // 非学習の手の並べ替えの設定と統計（null や無効なら従来の並び）
     const move_ordering::MoveOrderingConfig* ordering{nullptr};
     move_ordering::OrderingStats* ordering_stats{nullptr};
+    // 探索中の history・killer の状態（並べ替えが有効で、その設定を使う時だけ更新する）
+    move_ordering::SearchHeuristics heuristics{};
     // 校正済み MPC の設定と統計（null や無効なら従来の探索と同じ。#162）
     const probcut::ProbCutConfig* probcut{nullptr};
     probcut::ProbCutStats* probcut_stats{nullptr};
