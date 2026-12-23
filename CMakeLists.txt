@@ -132,6 +132,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/exact_solver.cpp
     src/kadoka_othello/benchmark_corpus.cpp
     src/kadoka_othello/hot_path_benchmark.cpp
+    src/kadoka_othello/hot_path_latency.cpp
     src/kadoka_othello/move_ordering.cpp
     src/kadoka_othello/strong_search.cpp
     src/kadoka_othello/search_core.cpp
@@ -1190,6 +1191,8 @@ if(BUILD_TESTING)
             kadoka_othello_runtime
     )
 
+    add_dependencies(kadoka_hot_path_benchmark_tests kadoka_hot_path_latency_tool)
+
     target_compile_definitions(kadoka_hot_path_benchmark_tests
         PRIVATE
             KADOKA_REPO_ROOT="${CMAKE_SOURCE_DIR}"
@@ -1197,7 +1200,16 @@ if(BUILD_TESTING)
 
     add_test(
         NAME kadoka_hot_path_benchmark_tests
-        COMMAND kadoka_hot_path_benchmark_tests $<TARGET_FILE:kadoka_hot_path_benchmark_tool>
+        COMMAND kadoka_hot_path_benchmark_tests $<TARGET_FILE:kadoka_hot_path_benchmark_tool> $<TARGET_FILE:kadoka_hot_path_latency_tool>
+    )
+
+    add_executable(kadoka_hot_path_latency_tool
+        src/tools/hot_path_latency_tool.cpp
+    )
+
+    target_link_libraries(kadoka_hot_path_latency_tool
+        PRIVATE
+            kadoka_othello_runtime
     )
 
     add_executable(kadoka_parity_evaluator_tests
