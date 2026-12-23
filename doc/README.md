@@ -83,6 +83,7 @@
 | [外部棋譜（PGN）の取り込み](external-game-import.md) | PGN の棋譜を、合法性を確かめながら GameRecord に変換する。未終局は既定で捨て、件数を集計する。実データ約13.9万局の集計（非合法 0・未終局 413）を記録する。 |
 | [Random AI](random-ai.md) | Random AI（`kadoka.random`）を、合法手の一様 sampler として固定し、他の character AI と比べる基準（control）にする（Paren |
 | [Pure Monte Carlo AI](pure-monte-carlo.md) | 評価関数・定石・通常探索を使わず、一様ランダム playout の勝率だけで着手を決める純粋モンテカルロ AI（`kadoka.pure_monte_carlo`）と、後続 Monte Carlo 系が再利用する共通 playout 基盤を定める（#139）。 |
+| [Selective Monte Carlo](selective-monte-carlo.md) | 全合法手への初期均等 sampling の後、TopK か ConfidenceBound の policy で候補を段階的に絞る選択的 Monte Carlo（既定無効・#89）。 |
 | [AI Runtime / AI Creator境界](runtime-creator-boundary.md) | （要約なし） |
 | [ScoreValue](score-value.md) | （要約なし） |
 | [Script Evaluator Runtime](script-evaluator-runtime.md) | （要約なし） |

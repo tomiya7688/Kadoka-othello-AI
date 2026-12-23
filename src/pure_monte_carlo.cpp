@@ -2,13 +2,16 @@
 
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 
 #include "kadoka_othello/gumbel_allocation.hpp"
 #include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/selective_allocation.hpp"
 #include "kadoka_othello/search_budget.hpp"
 #include "kadoka_othello/time_control.hpp"
 
@@ -163,6 +166,18 @@ PureMonteCarloAI::PureMonteCarloAI(PureMonteCarloConfig config)
     if (config_.allocation == PureMonteCarloAllocation::GumbelSequentialHalving && config_.gumbel_top_k < 2) {
         throw std::invalid_argument("PureMonteCarloAI gumbel_top_k must be at least 2");
     }
+    if (config_.allocation == PureMonteCarloAllocation::SelectiveNarrowing) {
+        // Selective 配分の設定を検査する（#89）。信頼区間の係数は負や非有限だと意味を失う
+        if (config_.selective_initial_visits == 0) {
+            throw std::invalid_argument("PureMonteCarloAI selective_initial_visits must be positive");
+        }
+        if (config_.selective_min_survivors == 0) {
+            throw std::invalid_argument("PureMonteCarloAI selective_min_survivors must be positive");
+        }
+        if (!std::isfinite(config_.selective_confidence_z) || config_.selective_confidence_z < 0.0) {
+            throw std::invalid_argument("PureMonteCarloAI selective_confidence_z must be finite and non-negative");
+        }
+    }
 }
 
 /*
@@ -220,6 +235,21 @@ AIInspection PureMonteCarloAI::inspect(const AIInput& input) {
     inspection.diagnostics.push_back({"legal_move_count", std::to_string(result.candidates.size())});
     inspection.diagnostics.push_back({"simulations", std::to_string(result.total_playouts)});
     inspection.diagnostics.push_back({"fallback", result.fallback ? "true" : "false"});
+    if (config_.allocation == PureMonteCarloAllocation::SelectiveNarrowing) {
+        // Selective 配分の時だけ追加する（既定の round-robin の診断は変えない）#89
+        inspection.diagnostics.push_back({
+            "allocation",
+            result.selective_final_candidates >= 1 ? "selective_narrowing" : "round_robin_fallback",
+        });
+        inspection.diagnostics.push_back({
+            "selective_policy",
+            config_.selective_policy == selective_allocation::SurvivorPolicy::TopK ? "top_k" : "confidence_bound",
+        });
+        inspection.diagnostics.push_back({"selective_initial_visits", std::to_string(config_.selective_initial_visits)});
+        inspection.diagnostics.push_back({"selective_min_survivors", std::to_string(config_.selective_min_survivors)});
+        inspection.diagnostics.push_back({"selective_stages", std::to_string(result.selective_stages)});
+        inspection.diagnostics.push_back({"selective_final_candidates", std::to_string(result.selective_final_candidates)});
+    }
     if (config_.allocation == PureMonteCarloAllocation::GumbelSequentialHalving) {
         // Gumbel 配分の時だけ追加する（既定の round-robin の診断は変えない）
         inspection.diagnostics.push_back({
@@ -264,7 +294,8 @@ AIInspection PureMonteCarloAI::inspect(const AIInput& input) {
     "期限は設定の制限時間と input.time_control の判断期限の早い方にする",
     "期限を過ぎていなければ、候補を順に1回ずつ playout して次の round へ進む",
     "配分が round-robin の時は、候補を順に1回ずつ playout する。GumbelSequentialHalving の時は Gumbel Top-k と Sequential Halving で候補を絞りながら playout する（#166）",
-        "期限切れか playout 上限で止め、select_best_candidate で手を選ぶ（Gumbel の時は生き残った候補の中から選ぶ）",
+        "SelectiveNarrowing の時は、全合法手へ initial_visits 回ずつ初期均等 sampling してから、段階ごとに policy で候補を絞る（#89）。試行上限が候補数未満なら round-robin へ戻す",
+    "期限切れか playout 上限で止め、select_best_candidate で手を選ぶ（Gumbel と Selective の時は生き残った候補の中から選ぶ）",
     "playout を1回も完了できなければ、先頭の合法手を fallback として返す"
   ],
   "引数": { "input": "盤面・手番・時間の情報" },
@@ -331,6 +362,9 @@ PureMonteCarloSearchResult PureMonteCarloAI::search(const AIInput& input) {
         ? gumbel_allocation::gumbel_candidate_count(legal.size(), config_.gumbel_top_k, config_.max_simulations)
         : 0;
     const bool use_gumbel = gumbel_m >= 2;
+    // Selective 配分は、試行上限が候補数以上の時だけ使う。全合法手を最低1回観測するため、足りない時は round-robin へ戻す（#89）
+    const bool use_selective = config_.allocation == PureMonteCarloAllocation::SelectiveNarrowing &&
+        (!config_.max_simulations || *config_.max_simulations >= legal.size());
 
     // Gumbel 配分で最後まで残る候補の添字（昇順）。round-robin の時は使わない
     std::vector<std::size_t> survivors;
@@ -365,6 +399,60 @@ PureMonteCarloSearchResult PureMonteCarloAI::search(const AIInput& input) {
                 ++result.halving_rounds;
             }
         }
+    } else if (use_selective) {
+        // Selective MC：初期均等 sampling の後、段階ごとに残った候補へ追加の playout を与えて policy で絞る（#89）
+        survivors.resize(legal.size());
+        std::iota(survivors.begin(), survivors.end(), std::size_t{0});
+        bool spent = false;
+        // 初期均等 sampling：全候補を round-robin で initial_visits 回ずつ打つ（期限が早ければ途中で止まる）
+        for (std::uint64_t round = 0; round < config_.selective_initial_visits && !spent; ++round) {
+            for (PureMonteCarloCandidateStats& candidate : result.candidates) {
+                if (budget_spent()) {
+                    spent = true;
+                    break;
+                }
+                play_once(candidate);
+            }
+        }
+        // 絞り込み：残った候補へ段階ごとに initial_visits 回ずつ追加し、policy で残す候補を減らす。下限に達したら止める
+        while (!spent && survivors.size() > config_.selective_min_survivors) {
+            for (const std::size_t index : survivors) {
+                for (std::uint64_t visit = 0; visit < config_.selective_initial_visits && !spent; ++visit) {
+                    if (budget_spent()) {
+                        spent = true;
+                        break;
+                    }
+                    play_once(result.candidates[index]);
+                }
+                if (spent) break;
+            }
+            if (spent) break;
+            std::vector<playout::PlayoutStats> stats;
+            stats.reserve(result.candidates.size());
+            for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
+                stats.push_back(candidate.stats);
+            }
+            std::vector<std::size_t> next = selective_allocation::narrow_survivors(
+                stats,
+                survivors,
+                config_.selective_policy,
+                config_.selective_min_survivors,
+                config_.selective_confidence_z);
+            // 絞れた段階だけ数える（絞れない段階は、残りの候補へ追加の観測を与えて次の段階で再挑戦する）
+            if (next.size() < survivors.size()) ++result.selective_stages;
+            survivors = std::move(next);
+        }
+        // 最後まで残った候補で、残りの予算（期限か試行上限）を使い切る
+        while (!spent) {
+            for (const std::size_t index : survivors) {
+                if (budget_spent()) {
+                    spent = true;
+                    break;
+                }
+                play_once(result.candidates[index]);
+            }
+        }
+        result.selective_final_candidates = survivors.size();
     } else {
         // round-robin：候補を順に1回ずつ playout し、期限か上限まで round を繰り返す
         bool stop = false;
@@ -387,7 +475,7 @@ PureMonteCarloSearchResult PureMonteCarloAI::search(const AIInput& input) {
     }
 
     std::optional<std::size_t> best;
-    if (use_gumbel) {
+    if (use_gumbel || use_selective) {
         // 生き残った候補の中から、round-robin と同じ選択規則で選ぶ（survivors は昇順なので添字の順も保たれる）
         std::vector<PureMonteCarloCandidateStats> finalists;
         finalists.reserve(survivors.size());
