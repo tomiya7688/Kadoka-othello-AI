@@ -223,6 +223,43 @@ native AIをこのprotocolへ迂回させない。
 
 確認: `kadoka_external_ai_session_test` が V1 と V2 の `think` で不正応答の拒否と、`inspect` との手の一致を確かめます。`kadoka_legacy_oneshot_tests` が legacy の `think` の検証を確かめます。
 
+## Headless benchmark での計測（#148）
+
+`kadoka_headless_benchmark` は manifest の `transport` で経路を選びます。CLI の引数は増やしていません（既定の挙動は変えていません）。
+
+- `"transport": "legacy_oneshot"` の manifest: 1 手ごとに外部プロセスを起動する経路（legacy）を計測します。
+- `"transport": "persistent"` の manifest: 子プロセスを 1 回だけ起動して再利用する経路（persistent）を計測します。
+
+どちらの経路も、出力に次の値が出ます。
+
+| 出力 | 意味 |
+| --- | --- |
+| `ai_calls` | 思考の呼び出し回数 |
+| `average_think_us` / `max_think_us` | 1 手あたりの平均・最大の時間（マイクロ秒） |
+| `invalid_attempts` / `turns_with_invalid_attempts` | invalid な提案の件数・それを含んだ手番の件数 |
+| `average_invalid_per_turn` / `max_invalid_per_turn` | 1 手あたりの invalid の平均・最大 |
+| `invalid_histogram` | 手番ごとの invalid 件数の分布（`件数:手番数`、無ければ `none`） |
+
+確認: `tools/headless_benchmark_transport_check.sh`（CTest の `kadoka_headless_benchmark_transports`）が、合成の `/bin/sh` スクリプト（legacy）と `kadoka_external_ai_session_helper`（persistent）で 1 局ずつ計測し、上の出力の形式と件数を検査します。時間の値は環境依存のため期待値にしません。persistent の helper は合法手だけを返すので、`invalid_attempts=0` を検査します。
+
+## Runtime hot-path 原則の範囲（#44 との対応）
+
+「通常対局は move proposal に必要な処理だけを行い、候補と診断の収集は `inspect` の明示時だけに行う」という原則は、外部 AI（#148）と EvaluatorAI（#44）の両方に当てはめます。実装の事実は次のとおりです。
+
+| 項目 | 外部 AI（persistent・legacy） | EvaluatorAI（#44） |
+| --- | --- | --- |
+| `think` が `inspect` を呼ぶか | 呼ばない（`exchange_v2("think")`、`run_oneshot(input, false)`） | 呼ばない（`evaluate(input, false)`） |
+| 候補の配列 | `think` では作らない（応答の parse で保持しない。値の検証は行う） | `think` では作らない（`materialize_candidates = false`。値の検証は行う） |
+| 診断の配列 | `think` では作らない（parse で保持しない） | `think` でも作る（`engine`・`evaluator_runtime`・`candidate_count` と選んだ候補の診断を、`inspect` と同じく追加する） |
+| 手の選択・計測値 | `think` と `inspect` で同じ手・同じ標準の計測値 | `think` と `inspect` で同じ手 |
+| 残っている通常経路の処理 | 応答の構文の読み取り・検証（bytes・lines の上限を含む） | legal move の作成、評価の case の作成、結果の照合用 `unordered_map` の構築、全 candidate の検証 |
+
+- 同じ点: 通常の `think` は候補の配列を作らず、明示の `inspect` だけが候補を返します。手の一致は両方で検査します。
+- 違う点: 外部 AI は応答の parse 側で保持を止めています。EvaluatorAI は候補の配列だけを止めています。評価の処理（`unordered_map` の構築を含む）と診断の文字列の組み立ては `think` でも行います。そのため、EvaluatorAI の `think` の hot path には #44 の残りとして、評価の case・照合 map・診断の構築を `think` では減らす余地があります。
+- 今回の変更の範囲: 既存の振る舞いを変えないため、EvaluatorAI の評価処理は変えていません。#44 の残りは未了です。
+
+確認: `kadoka_headless_benchmark_transports` が両経路の計測出力を検査します。EvaluatorAI の `think` と `inspect` の手の一致は `kadoka_evaluator_ai_tests` の `test_think_and_inspect_agree` が確かめます。
+
 ## Parallel Dataset generation
 
 `ExternalAISession` は1 child processを所有し、global shared sessionにしない。

@@ -3223,6 +3223,17 @@ if(BUILD_TESTING)
         )
     endif()
 
+    # Headless benchmark で legacy_oneshot と persistent の計測出力（時間・invalid の件数）を検査する（#148）。
+    # 合成の /bin/sh スクリプトを使うため POSIX だけ
+    if(NOT WIN32)
+        add_test(
+            NAME kadoka_headless_benchmark_transports
+            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless_benchmark_transport_check.sh
+                $<TARGET_FILE:kadoka_headless_benchmark>
+                $<TARGET_FILE:kadoka_external_ai_session_helper>
+        )
+    endif()
+
     if(NOT WIN32)
         add_library(kadoka_test_script_evaluator_module MODULE
             src/tests/script_evaluator_test_module.cpp
