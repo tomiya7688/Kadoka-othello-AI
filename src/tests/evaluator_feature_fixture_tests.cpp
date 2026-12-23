@@ -9,7 +9,9 @@
 #include <vector>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/empty_region.hpp"
 #include "kadoka_othello/midgame_evaluator.hpp"
+#include "kadoka_othello/phase_profile.hpp"
 #include "kadoka_othello/position_identity.hpp"
 #include "kadoka_othello/rules.hpp"
 
@@ -151,6 +153,12 @@ std::vector<Fixture> fixtures() {
          Player::Black},
         {"corner_grab", "corner access / stable",
          {".WB.....", "........", "........", "........", "........", "........", "........", "........"},
+         Player::Black},
+        {"potential_mobility_line", "potential mobility / frontier",
+         {"........", "........", "........", "..BWW...", "........", "........", "........", "........"},
+         Player::Black},
+        {"late_disc_difference_multiflip", "late disc difference / interaction (flip_cost)",
+         {"........", "........", "........", "..BWWWW.", "........", "........", "........", "W......."},
          Player::Black},
     };
 }
@@ -637,6 +645,181 @@ void test_played_game_corpus() {
     }
 }
 
+/*
+{
+  "責務": {
+    "test_potential_and_interaction_golden": "潜在 mobility・frontier・後半の石差と、交互作用（flip_cost・露出）の raw feature が手で求めた値と一致することを確かめる"
+  },
+  "処理": [
+    "潜在 mobility の fixture（黒 1 手・白 2 石を 1 直線で返す）では、潜在 mobility の値・frontier の増加・寄与を確かめる",
+    "多返しの fixture（白 4 石を返す）では、石差・露出・flip_cost と正規化した frontier の差を確かめる"
+  ],
+  "副作用": "なし",
+  "エラー": { "テスト失敗": "手で求めた値と一致しない時" }
+}
+*/
+void test_potential_and_interaction_golden() {
+    const auto all = fixtures();
+    // 潜在 mobility: 黒の合法手は (3,5) の 1 手だけ。白 2 石を返し、白が 0 石になる
+    {
+        const auto& f = all[5];
+        const auto list = evaluate_midgame(board_from_rows(f.rows), f.side, MidgameConfig{});
+        KADOKA_REQUIRE(list.size() == 1);
+        const auto& candidate = list.front();
+        KADOKA_REQUIRE(candidate.features.move == (Position{3, 5}));
+        KADOKA_REQUIRE(candidate.features.flipped_count == 2);
+        KADOKA_REQUIRE(candidate.features.opp_mobility == 0);
+        // 白の石が無いので自分の潜在は 0。黒 4 石に接する空きは、行 2・4 の列 1〜6 の 12 マスと (3,1)(3,6) の 2 マス
+        KADOKA_REQUIRE(candidate.features.own_potential_mobility == 0);
+        KADOKA_REQUIRE(candidate.features.opp_potential_mobility == 14);
+        KADOKA_REQUIRE(candidate.features.potential_delta == -14);
+        KADOKA_REQUIRE(candidate.features.own_frontier == 4);
+        KADOKA_REQUIRE(candidate.features.own_frontier_before == 1);
+        KADOKA_REQUIRE(candidate.features.frontier_delta == 3);
+        KADOKA_REQUIRE(candidate.features.exposed_new == 3);
+        KADOKA_REQUIRE(near(candidate.contributions.potential, MidgameConfig{}.weights.potential * -14.0));
+        KADOKA_REQUIRE(near(candidate.contributions.total(), candidate.mid_score));
+    }
+    // 多返し: 黒の合法手は (3,7) の 1 手。白 4 石を返し、白は (7,0) の 1 石だけになる（後半の石差 6 - 1 = 5）
+    {
+        const auto& f = all[6];
+        const auto list = evaluate_midgame(board_from_rows(f.rows), f.side, MidgameConfig{});
+        KADOKA_REQUIRE(list.size() == 1);
+        const auto& candidate = list.front();
+        const auto& features = candidate.features;
+        KADOKA_REQUIRE(features.move == (Position{3, 7}));
+        KADOKA_REQUIRE(features.flipped_count == 4);
+        KADOKA_REQUIRE(features.disc_gain == 4);
+        KADOKA_REQUIRE(features.disc_difference == 5);
+        KADOKA_REQUIRE(features.opp_mobility == 0);
+        // 白 (7,0) に接する空きは 3 マス、黒 6 石に接する空きは行 2・4 の列 1〜7 の 14 マスと (3,1) の 1 マス
+        KADOKA_REQUIRE(features.own_potential_mobility == 3);
+        KADOKA_REQUIRE(features.opp_potential_mobility == 15);
+        KADOKA_REQUIRE(features.potential_delta == -12);
+        KADOKA_REQUIRE(features.own_frontier == 6);
+        KADOKA_REQUIRE(features.opp_frontier == 1);
+        KADOKA_REQUIRE(features.frontier_delta == 5);
+        // frontier の差は (6 - 1) / (6 + 1)
+        KADOKA_REQUIRE(near(features.frontier_normalized_difference, 5.0 / 7.0));
+        // 新規露出は返した 4 石と置いた 1 石の 5 個。板面積は 8x8 = 64
+        KADOKA_REQUIRE(features.board_area == 64);
+        KADOKA_REQUIRE(features.exposed_new == 5);
+        KADOKA_REQUIRE(near(features.exposure_normalized, 5.0 / 64.0));
+        // 交互作用: 返し数 × 露出 / 板面積 = 4 × 5 / 64
+        KADOKA_REQUIRE(near(features.flip_cost, 20.0 / 64.0));
+        KADOKA_REQUIRE(near(candidate.contributions.total(), candidate.mid_score));
+    }
+}
+
+/*
+{
+  "責務": {
+    "test_region_parity_fixture": "空き領域の偶奇の fixture（奇数の 3 マス領域と偶数の 2 マス領域）で、領域の数・大きさ・所属を手で数えた値と一致することを確かめる"
+  },
+  "処理": [
+    "盤面の上端に 3 マスの空き領域、右下に 2 マスの空き領域を作る（互いに隣接しない）",
+    "奇数領域と偶数領域がそれぞれ 1 つ、大きさの列が {2, 3} になることを確かめる",
+    "空きマスの所属が領域ごとに一致し、石の上は所属なし（負の id）になることを確かめる"
+  ],
+  "副作用": "なし",
+  "エラー": { "テスト失敗": "領域の数・偶奇・大きさ・所属が手で数えた値と一致しない時" }
+}
+*/
+void test_region_parity_fixture() {
+    const std::array<std::string, 8> rows{
+        "...WWWWW", "WWWWWWWW", "BBBBBBBB", "BBBBBBBB", "BBBBBBBB", "BBBBBBBB", "BBBBBB..", "BBBBBBBB",
+    };
+    const Board board = board_from_rows(rows);
+    const auto map = region::decompose_empty_regions(board);
+    KADOKA_REQUIRE(region::count_regions_by_parity(map, region::RegionParity::Odd) == 1);
+    KADOKA_REQUIRE(region::count_regions_by_parity(map, region::RegionParity::Even) == 1);
+    KADOKA_REQUIRE((region::sorted_region_sizes(map) == std::vector<std::size_t>{2, 3}));
+    const int odd_id = region::region_id_at(map, Position{0, 0});
+    KADOKA_REQUIRE(odd_id >= 0);
+    KADOKA_REQUIRE(region::region_id_at(map, Position{0, 2}) == odd_id);
+    const int even_id = region::region_id_at(map, Position{6, 6});
+    KADOKA_REQUIRE(even_id >= 0);
+    KADOKA_REQUIRE(even_id != odd_id);
+    KADOKA_REQUIRE(region::region_id_at(map, Position{6, 7}) == even_id);
+    // 石の上は空き領域に属さない
+    KADOKA_REQUIRE(region::region_id_at(map, Position{2, 2}) < 0);
+}
+
+/*
+{
+  "責務": {
+    "test_phase_boundary_blend": "中盤から終盤への境界（空きマス 18・14・10・6）で、評価 weight が連続に変わり、境界の両側で正しい値と代表 phase になることを確かめる"
+  },
+  "処理": [
+    "既定の phase profile で、空きマス 4 ～ 60 の全てについて weight の合計が 1 で各 weight が 0 以上 1 以下であることを確かめる",
+    "隣り合う空きマスの間で、各 weight の変化が smoothstep の最大傾き（1.5 / 区間幅 4）以下であることを確かめる（連続性）",
+    "境界の両側（18/17、15/14、10/9、7/6 など）の weight を、手で求めた値と比べる",
+    "境界の両側の代表 phase（MIDGAME・PARITY・LATE）を確かめる"
+  ],
+  "副作用": "なし",
+  "エラー": { "テスト失敗": "合計が 1 にならない時、変化が急な時、境界の値や代表 phase が違う時" }
+}
+*/
+void test_phase_boundary_blend() {
+    const phase::PhaseProfileConfig profile{};
+    const auto decision_at = [&profile](int empties) {
+        phase::PhaseInput input{};
+        input.empty_count = static_cast<std::size_t>(empties);
+        input.ply = static_cast<std::size_t>(phase::kMaxPly - static_cast<std::size_t>(empties));
+        input.book_enabled = false;
+        return phase::detect_phase(input, profile);
+    };
+    // smoothstep の最大傾きは 1.5（区間幅は parity・late とも 4 空き）。1 空きあたりの変化はこれ以下
+    const double max_step = 1.5 / 4.0 + 1e-9;
+    for (int empties = 4; empties <= 60; ++empties) {
+        const auto blend = decision_at(empties).blend;
+        KADOKA_REQUIRE(near(blend.opening_weight + blend.midgame_weight + blend.parity_weight + blend.late_weight, 1.0));
+        for (const double weight : {blend.midgame_weight, blend.parity_weight, blend.late_weight}) {
+            KADOKA_REQUIRE(weight >= 0.0 && weight <= 1.0);
+        }
+        KADOKA_REQUIRE(near(blend.opening_weight, 0.0));
+    }
+    for (int empties = 4; empties < 60; ++empties) {
+        const auto lower = decision_at(empties).blend;
+        const auto upper = decision_at(empties + 1).blend;
+        KADOKA_REQUIRE(std::fabs(lower.midgame_weight - upper.midgame_weight) <= max_step);
+        KADOKA_REQUIRE(std::fabs(lower.parity_weight - upper.parity_weight) <= max_step);
+        KADOKA_REQUIRE(std::fabs(lower.late_weight - upper.late_weight) <= max_step);
+    }
+    // 境界の両側の値（手で求めた値）
+    struct Expected {
+        int empties;
+        double midgame;
+        double parity;
+        double late;
+    };
+    const std::vector<Expected> expected{
+        {19, 1.0, 0.0, 0.0},
+        {18, 1.0, 0.0, 0.0},
+        {17, 0.84375, 0.15625, 0.0},
+        {15, 0.15625, 0.84375, 0.0},
+        {14, 0.0, 1.0, 0.0},
+        {10, 0.0, 1.0, 0.0},
+        {9, 0.0, 0.84375, 0.15625},
+        {7, 0.0, 0.15625, 0.84375},
+        {6, 0.0, 0.0, 1.0},
+        {5, 0.0, 0.0, 1.0},
+    };
+    for (const auto& row : expected) {
+        const auto blend = decision_at(row.empties).blend;
+        KADOKA_REQUIRE(near(blend.midgame_weight, row.midgame));
+        KADOKA_REQUIRE(near(blend.parity_weight, row.parity));
+        KADOKA_REQUIRE(near(blend.late_weight, row.late));
+    }
+    // 代表 phase: 中盤の側は MIDGAME、parity が勝つ区間は PARITY、late が勝つ区間は LATE
+    KADOKA_REQUIRE(decision_at(19).primary == phase::LogicalPhase::Midgame);
+    KADOKA_REQUIRE(decision_at(18).primary == phase::LogicalPhase::Midgame);
+    KADOKA_REQUIRE(decision_at(13).primary == phase::LogicalPhase::Parity);
+    KADOKA_REQUIRE(decision_at(9).primary == phase::LogicalPhase::Parity);
+    KADOKA_REQUIRE(decision_at(7).primary == phase::LogicalPhase::Late);
+    KADOKA_REQUIRE(decision_at(5).primary == phase::LogicalPhase::Late);
+}
+
 }  // namespace
 
 int main() {
@@ -650,6 +833,9 @@ int main() {
         {"no_legal_move_boundary", test_no_legal_move_boundary},
         {"board_size_scope", test_board_size_scope},
         {"played_game_corpus", test_played_game_corpus},
+        {"potential_and_interaction_golden", test_potential_and_interaction_golden},
+        {"region_parity_fixture", test_region_parity_fixture},
+        {"phase_boundary_blend", test_phase_boundary_blend},
     };
 
     int failures = 0;

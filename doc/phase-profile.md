@@ -167,6 +167,7 @@ opening_weight  = 0
 - 盤面からの入力（8x8 以外は拒否）
 - 設定の canonical 文字列の round-trip、fingerprint が内容で変わること、壊れた文字列の拒否
 - 同梱 profile の検索、診断の全キーと順序
+- 中盤から終盤への境界の連続性（`kadoka_evaluator_feature_fixture_tests` の `phase_boundary_blend`）: 空きマス 4 ～ 60 の全てで weight の合計が 1、隣り合う空きマスの変化が smoothstep の最大傾き以下、境界の両側（18/17・15/14・10/9・7/6）の値と代表 phase が手で求めた値と一致すること
 
 ## 判断記録
 
