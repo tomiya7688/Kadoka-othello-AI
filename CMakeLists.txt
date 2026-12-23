@@ -151,6 +151,7 @@ add_library(kadoka_othello_runtime
     src/simple_learning/training.cpp
     src/simple_learning/trainer.cpp
     src/simple_learning/path_heads.cpp
+    src/simple_learning/state_representation.cpp
     src/simple_learning/runtime.cpp
     src/simple_learning/simple_learning_ai.cpp
 )
@@ -2353,6 +2354,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_simple_learning_path_head_tests
         COMMAND kadoka_simple_learning_path_head_tests
+    )
+
+    # position-only / history-aware の状態表現 I/F（#101・#250）。既存の入力を変えないことを確かめる
+    add_executable(kadoka_simple_learning_state_representation_tests
+        src/tests/simple_learning_state_representation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_simple_learning_state_representation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_simple_learning_state_representation_tests
+        COMMAND kadoka_simple_learning_state_representation_tests
     )
 
     # Simple Learning の推論 Runtime（#315）。package の manifest と model を読むため、ソースの場所を渡す

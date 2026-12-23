@@ -6,8 +6,9 @@
 
 - 目的: 経路（履歴）を補助情報として使っても、同じ盤面・同じ手番の局面価値が経路ごとに食い違う過学習を防ぐ。Othello は完全情報・決定論的なので、同じ board と side-to-move の intrinsic value は到達経路に依存しない。
 - 状態: 実装済み（`src/simple_learning/path_heads.{hpp,cpp}`）。転置局面の群の検査、State 側（経路を入力に含めない value）と Path 側（経路の特徴から作る残差）の分離、Path 側だけの学習、経路の dropout と shuffle の対照を、合成データのテスト `kadoka_simple_learning_path_head_tests` で確かめる。artifact・学習 CLI・#103 ablation への接続は未対応（後述）。
+- 状態表現の I/F（#101・#250）: position-only（301 次元、既定、既存の入力と同じ）と history-aware（305 次元、経路の特徴を足す）を `encode_state_input` の同じ I/F で切り替える。テスト `kadoka_simple_learning_state_representation_tests`。
 - 親: [Simple Learning 10x10 軽量モデル（mlp10）](simple-learning.md)。関連: [D4 の正準形（canonical family）](ai-family-catalog.md)、[局面の同一性](position-identity.md)。
-- 最終確認日: 2026-12-20
+- 最終確認日: 2026-12-23
 
 ## 目的と範囲
 
@@ -67,6 +68,18 @@
   - 同じ入力・同じ seed の学習は重みがビット一致する。
   - 経路 dropout と shuffle の性質（多重集合の保存、盤面・目標の不変、seed の決定性）。
   - 不正な入力（空の例・学習率 0・epoch 0・負の罰則・範囲外の確率・長さの違う values）は `std::invalid_argument`。
+
+## 状態表現の I/F（position-only / history-aware）
+
+- 目的: 同じ盤面・同じ手番の局面を、経路を含まない表現（position-only）と、経路の補助特徴を足した表現（history-aware）のどちらでも、同じ関数で入力ベクトルにする（#101・#250）。
+- I/F: `encode_state_input(board, side, history, representation)` が `std::vector<float>` を返す。`representation` の既定は `kPositionOnly`、`history` の既定は空。次元は `state_input_size` で求める。
+- 次元: position-only は 301（既存の `encode_position` の入力そのもの）。history-aware は 305（301 の後ろに「経路の特徴」4 次元を足す）。
+- 既定の結果: position-only の入力は既存の入力と値が一致する。経路は読まない（どの経路でも同じベクトル）。
+- history-aware: 先頭 301 は position-only と同じ。空の経路は後ろの 4 次元が 0。経路がある時は `encode_path_features` の値が入る。
+- 版の識別子: `kadoka.simple_learning.state.position_only.v1` と `kadoka.simple_learning.state.history_aware.v1`。`parse_state_representation` で識別子から種類に戻せる。
+- 実装: `src/simple_learning/state_representation.{hpp,cpp}`。テスト: `src/tests/simple_learning_state_representation_tests.cpp`（`kadoka_simple_learning_state_representation_tests`）。
+- 制限: history-aware は #137 の 4 次元の経路特徴だけを使う。経路の全体（full history）や直近 N 手（last-N）の参照は含まない。そのため、直前の手と手数が同じ異なる経路は、history-aware でも同じ入力になる。全体の参照は #249（PathHistory の schema・serialization）で扱う。
+- 学習への接続: `TrainingExample` と `Network` は固定の 301 次元のまま。history-aware の 305 次元を学習に使うには、Network の入力次元を変える別の作業が要る（この I/F には含めない）。
 
 ## 未対応と残り
 
