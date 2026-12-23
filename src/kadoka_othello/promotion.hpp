@@ -198,6 +198,25 @@ private:
 [[nodiscard]] ModelGenerationStatus parse_model_generation_status(
     std::string_view value);
 
+/*
+{
+  "責務": { "score_confidence_interval": "候補の局ごとの score から Wilson score interval による信頼区間を求める（有限標本で幅 0 に退化しない・#40）" },
+  "処理": ["score の平均を求める", "Wilson の中心と半幅を求める", "下限と上限を 0 以上 1 以下に収める"],
+  "引数": {
+    "scores": "局ごとの候補の score（勝ち 1.0・引き分け 0.5・負け 0.0）",
+    "z": "区間の z 値（既定 1.96 は両側 95%）。0 の時は幅 0 の区間"
+  },
+  "戻り値": { "pair": "{下限, 上限}。標本が空なら {0.0, 1.0}" },
+  "補足": [
+    "有限 n の全勝・全敗・n = 1 でも幅 0 の区間にならない",
+    "引き分けは 0.5 の疑似的な成功として扱う近似（詳細は docs の昇格判定の節）"
+  ]
+}
+*/
+[[nodiscard]] std::pair<double, double> score_confidence_interval(
+    const std::vector<double>& scores,
+    double z);
+
 [[nodiscard]] std::string generate_generation_id();
 [[nodiscard]] std::string generate_promotion_decision_id();
 

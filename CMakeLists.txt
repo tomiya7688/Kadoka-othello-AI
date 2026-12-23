@@ -673,6 +673,21 @@ if(BUILD_TESTING)
         COMMAND kadoka_promotion_profile_tests
     )
 
+    # 昇格判定の信頼区間（有限標本で幅 0 に退化しない Wilson score interval・#40）
+    add_executable(kadoka_promotion_confidence_tests
+        src/tests/promotion_confidence_tests.cpp
+    )
+
+    target_link_libraries(kadoka_promotion_confidence_tests
+        PRIVATE
+            kadoka_othello_league_support
+    )
+
+    add_test(
+        NAME kadoka_promotion_confidence_tests
+        COMMAND kadoka_promotion_confidence_tests
+    )
+
     # 世代と League の役割の整合性（Champion/Candidate で同じ participant を共有させない・#42）
     add_executable(kadoka_promotion_generation_tests
         src/tests/promotion_generation_tests.cpp
