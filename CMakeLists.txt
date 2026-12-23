@@ -2720,6 +2720,21 @@ if(BUILD_TESTING)
             COMMAND kadoka_creator_position_tests
         )
 
+        # AI Creator の batch・benchmark が stateful AI の状態を局面の間で持ち越さないことを確かめる（#49）
+        add_executable(kadoka_creator_isolation_tests
+            src/tests/creator_isolation_tests.cpp
+        )
+
+        target_link_libraries(kadoka_creator_isolation_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_creator_isolation_tests
+            COMMAND kadoka_creator_isolation_tests
+        )
+
         # AI import の copy_source 両分岐で manifest entry が解決することを確かめる
         add_executable(kadoka_package_import_tests
             src/tests/package_import_tests.cpp

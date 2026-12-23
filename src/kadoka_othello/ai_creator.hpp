@@ -52,6 +52,34 @@ struct AIBenchmarkResult {
     double max_us{};
 };
 
+/*
+{
+  "責務": { "CreatorStateMode": "batch 解析で、AI の実体（記憶・乱数などの内部状態）を局面の間でどう扱うかを表す（#49）" },
+  "値": {
+    "IsolatedPosition": "局面ごとに新しい実体を作る。既定。局面の順序や他の局面に依らず、単体解析と同じ結果になる",
+    "Session": "1 つの実体を局面をまたいで使う。前の局面の状態が次の局面へ持ち越されるため、連続対局の再現にだけ使う"
+  }
+}
+*/
+enum class CreatorStateMode {
+    IsolatedPosition,
+    Session,
+};
+
+/*
+{
+  "責務": { "BenchmarkStateMode": "benchmark で、計測の反復の間に AI の内部状態を引き継ぐかを表す（#49）" },
+  "値": {
+    "ColdPerIteration": "反復ごとに新しい実体を作る。既定。前回の状態の影響を受けない（実体の作成時間は計測に含めない）",
+    "WarmSession": "1 つの実体を全反復で使い回す。記憶や乱数の進行を含む継続推論の時間を計る"
+  }
+}
+*/
+enum class BenchmarkStateMode {
+    ColdPerIteration,
+    WarmSession,
+};
+
 struct BatchAnalysisItem {
     std::string position_path;
     CreatorPosition position;
@@ -164,12 +192,17 @@ struct BatchAnalysisItem {
 
 /*
 {
-  "責務": { "benchmark_creator_ai": "同じ局面で AI の推論時間を繰り返し計る。実体は 1 つを使い回す（#444）" },
+  "責務": { "benchmark_creator_ai": "同じ局面で AI の推論時間を繰り返し計る。既定では反復ごとに新しい実体を作る（#444・#49）" },
+  "処理": [
+    "ColdPerIteration: 反復ごとに実体を作り、作成時間を除いて推論時間だけを計る。反復の結果は互いに独立",
+    "WarmSession: 実体は 1 つだけ作り、全反復で使い回す（記憶と乱数の進行を含む）"
+  ],
   "引数": {
     "package": "読み込み済みの AI package",
     "position": "計る局面",
     "iterations": "繰り返し数。0 は不可",
-    "seed": "実体に渡す seed"
+    "seed": "実体に渡す seed",
+    "mode": "状態の扱い。既定は ColdPerIteration"
   },
   "戻り値": { "AIBenchmarkResult": "平均・最小・最大の経過時間" }
 }
@@ -178,7 +211,8 @@ struct BatchAnalysisItem {
     const LoadedAIPackage& package,
     const CreatorPosition& position,
     std::size_t iterations,
-    std::uint64_t seed);
+    std::uint64_t seed,
+    BenchmarkStateMode mode = BenchmarkStateMode::ColdPerIteration);
 
 /*
 {
@@ -199,19 +233,47 @@ struct BatchAnalysisItem {
 
 /*
 {
-  "責務": { "run_batch_analysis": "複数の局面を 1 つの対局の実体で順に推論する（#444）" },
-  "処理": ["局面をまたいで実体を共有する。記憶を持つ AI は前の局面の影響を受けるため、実体は 1 回だけ作る"],
+  "責務": { "run_batch_analysis_positions": "読み込み済みの複数の局面を、指定の状態の扱いで順に推論する（#49）" },
+  "処理": [
+    "IsolatedPosition: 局面ごとに新しい実体を作り、どの局面にも同じ seed を渡す。結果は局面の順序に依らない",
+    "Session: 1 つの実体を全局面で使う。前の局面の状態が次の局面へ持ち越される"
+  ],
+  "引数": {
+    "package": "読み込み済みの AI package",
+    "positions": "推論する局面の一覧（順序どおり）",
+    "seed": "実体に渡す seed",
+    "mode": "状態の扱い。既定は IsolatedPosition"
+  },
+  "戻り値": { "vector<AICreatorRunResult>": "局面ごとの結果（positions と同じ順）" }
+}
+*/
+[[nodiscard]] std::vector<AICreatorRunResult> run_batch_analysis_positions(
+    const LoadedAIPackage& package,
+    const std::vector<CreatorPosition>& positions,
+    std::uint64_t seed,
+    CreatorStateMode mode = CreatorStateMode::IsolatedPosition);
+
+/*
+{
+  "責務": { "run_batch_analysis": "局面ファイルを読み、指定の状態の扱いで順に推論する（#444・#49）" },
+  "処理": [
+    "各 path を load_creator_position で読み、run_batch_analysis_positions へ渡す",
+    "既定の IsolatedPosition では、batch の結果は局面の並び順や他の局面に依らない"
+  ],
   "引数": {
     "package": "読み込み済みの AI package",
     "position_paths": "局面ファイルのパス一覧",
-    "seed": "実体に渡す seed"
+    "seed": "実体に渡す seed",
+    "mode": "状態の扱い。既定は IsolatedPosition"
   },
-  "戻り値": { "vector<BatchAnalysisItem>": "局面ごとの結果" }
+  "戻り値": { "vector<BatchAnalysisItem>": "局面ごとの結果" },
+  "副作用": "局面ファイルを読む"
 }
 */
 [[nodiscard]] std::vector<BatchAnalysisItem> run_batch_analysis(
     const LoadedAIPackage& package,
     const std::vector<std::string>& position_paths,
-    std::uint64_t seed);
+    std::uint64_t seed,
+    CreatorStateMode mode = CreatorStateMode::IsolatedPosition);
 
 }  // namespace kadoka::othello
