@@ -2,6 +2,8 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -65,6 +67,45 @@ Mode parse_mode(int argc, char** argv) {
     return Mode::Normal;
 }
 
+/*
+{
+  "責務": { "run_oneshot_fixture": "legacy_oneshot の応答（合法手の move 行 1 つ）を --kadoka-output へ書く（#148 の計測用）" },
+  "処理": [
+    "--kadoka-input の盤面を読み、合法手の先頭を選ぶ",
+    "--kadoka-output が無い・盤面に合法手が無い時は失敗の終了コードを返す"
+  ],
+  "引数": { "argc・argv": "main の引数。--kadoka-input と --kadoka-output を探す" },
+  "戻り値": { "int": "引数が無い時は -1（persistent の応答へ進む）。成功は 0、失敗は正の終了コード" },
+  "例外": "盤面の JSON が読めない時は parse_core_state_json の例外をそのまま送出する",
+  "副作用": "--kadoka-output のファイルを書く"
+}
+*/
+int run_oneshot_fixture(int argc, char** argv) {
+    using namespace kadoka::othello;
+    std::string input_path;
+    std::string output_path;
+    for (int i = 1; i + 1 < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--kadoka-input") input_path = argv[i + 1];
+        if (arg == "--kadoka-output") output_path = argv[i + 1];
+    }
+    if (input_path.empty() && output_path.empty()) return -1;
+    if (input_path.empty() || output_path.empty()) return 19;
+
+    std::ifstream input(input_path);
+    if (!input) return 21;
+    const std::string json((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    const CoreState state = parse_core_state_json(json);
+    const Board board = board_from_core_state(state);
+    const auto legal_moves = rules::legal_moves(board, state.side_to_move);
+    if (legal_moves.empty()) return 20;
+
+    std::ofstream output(output_path);
+    if (!output) return 22;
+    output << "move " << legal_moves.front().row << ' ' << legal_moves.front().col << '\n';
+    return output ? 0 : 23;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -74,6 +115,9 @@ int main(int argc, char** argv) {
     // 標準出力をバイナリにする。テキストモードだと LF が CRLF になり、応答のバイト数の上限の検査がずれる（#502）
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+
+    // legacy_oneshot の応答（--kadoka-input / --kadoka-output）は stdin を読まずに返して終わる（#148）
+    if (const int code = run_oneshot_fixture(argc, argv); code >= 0) return code;
 
     const Mode mode = parse_mode(argc, argv);
     // Stubborn は SIGTERM を無視し、stdin が閉じても終わらない（停止時の強制終了の検査用）
