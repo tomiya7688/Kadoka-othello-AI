@@ -729,3 +729,13 @@ Game Record
 - 役割の変更は `LeagueRegistry::set_role` を通します（#58）。
 - 検証は `kadoka_promotion_generation_tests` で固定します。Candidate の拒否・Champion の役割維持・自己対局の拒否・棄却後の役割（Standard）を確かめます。
 - 未確定: 過去に Retired・Rejected になった participant を、後から別の Candidate として登録することは拒否していません。その participant の役割は Candidate に変わります。
+
+## 昇格の判定を apply_decision で再検証する（#41）
+
+- `ChampionRegistry::apply_decision` は、渡された `PromotionDecision` の `promoted` を信頼せず、登録中の Profile で `decide_promotion` を呼び直して判定し直します。昇格するのは、現在の Profile の閾値を通過した判定だけです。
+- 手で `promoted=true` を組み立てても、評価が閾値未達なら昇格しません。逆に、閾値を通過する評価でも `promoted=false` を渡せば拒否します（渡された値と再判定の結果が一致しない時は `invalid_argument` で拒否し、状態を変えません）。
+- 判定の後に Profile の閾値を厳しくした場合、古い判定は現在の Profile で拒否されます。
+- Profile が登録されていない判定、Candidate・Champion の状態や Profile の不一致も、従来どおり `invalid_argument` で拒否します。
+- 戻り値は、現在の Profile で判定し直した `PromotionDecision` です。棄却の理由（`reasons`）を呼び出し側が受け取れます。
+- 検証は `kadoka_promotion_generation_tests` で固定します。閾値未達の手書き昇格の拒否・閾値通過の判定だけの昇格・`promoted` の向きの不一致の拒否・判定後の閾値変更の反映・棄却時の理由の返却を確かめます。
+- 関連: 閾値を通過した判定を作る経路は `decide_promotion` だけで、`evaluate_candidate_generation` の評価を入力にします。

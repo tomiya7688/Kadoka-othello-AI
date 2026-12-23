@@ -156,7 +156,35 @@ public:
     [[nodiscard]] const std::vector<ModelGeneration>& generations()
         const noexcept;
 
-    void apply_decision(
+    /*
+    {
+      "責務": { "apply_decision": "渡された判定を、現在登録されている Profile で判定し直し、その結果だけで世代の状態を変える（#41）" },
+      "処理": [
+        "decision.evaluation の Profile・Candidate・Champion を登録から探す",
+        "Candidate が Candidate、Champion が現行 Champion、Profile が一致することを確かめる",
+        "decide_promotion で Profile の閾値を評価し直す",
+        "渡された promoted と評価し直した結果が一致しなければ拒否する（状態は変えない）",
+        "一致した時だけ昇格（Candidate を Champion にし、旧 Champion を Retired にする）または棄却（Rejected）する"
+      ],
+      "引数": {
+        "decision": "昇格の入力となる判定。promoted の値は信頼せず、評価の再判定と一致する時だけ使う",
+        "league_registry": "役割を変える League Registry"
+      },
+      "戻り値": { "PromotionDecision": "現在の Profile で評価し直した判定（理由を含む）" },
+      "副作用": {
+        "世代の状態": "判定が一致した時だけ Candidate・Champion の status を変える",
+        "League の役割": "判定が一致した時だけ Champion・Standard・HallOfFame の役割を変える"
+      },
+      "エラー": {
+        "std::invalid_argument": "世代・Profile が見つからない、状態が想定と違う、Profile が一致しない、または渡された promoted が再判定と違う時"
+      },
+      "補足": [
+        "昇格は、現在の Profile の閾値を通過した判定だけで行う。手で組み立てた promoted=true は拒否する",
+        "拒否の検査は状態を変える前に終える"
+      ]
+    }
+    */
+    PromotionDecision apply_decision(
         const PromotionDecision& decision,
         LeagueRegistry& league_registry);
 
