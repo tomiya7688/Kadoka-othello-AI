@@ -723,6 +723,35 @@ void test_diagnostic_fields_cover_candidate() {
 /*
 {
   "責務": {
+    "test_openness_normalized_by_board_area": "標準解放度の正規化値が unique 数を板面積で割った値と一致し、診断項目にも同じ値が出ることを確かめる"
+  },
+  "処理": "開始局面の全候補について openness_normalized * 64 が openness_unique_post に等しく、0 以上 1 以下に収まることを検査する。診断項目 midgame.raw.openness_normalized も同じ値を持つ"
+}
+*/
+void test_openness_normalized_by_board_area() {
+    const Board start = standard_start();
+    const MidgameConfig config;
+    const auto candidates = evaluate_midgame(start, Player::Black, config);
+    KADOKA_REQUIRE(!candidates.empty());
+    const double area = 8.0 * 8.0;
+    for (const auto& candidate : candidates) {
+        const CandidateFeatures& f = candidate.features;
+        KADOKA_REQUIRE(std::fabs(f.openness_normalized - static_cast<double>(f.openness_unique_post) / area) < 1e-12);
+        KADOKA_REQUIRE(f.openness_normalized >= 0.0 && f.openness_normalized <= 1.0);
+        bool found = false;
+        for (const auto& [name, value] : midgame_diagnostic_fields(candidate)) {
+            if (name == "midgame.raw.openness_normalized") {
+                found = true;
+                KADOKA_REQUIRE(std::fabs(value - f.openness_normalized) < 1e-12);
+            }
+        }
+        KADOKA_REQUIRE(found);
+    }
+}
+
+/*
+{
+  "責務": {
     "test_invariants_over_played_positions": "決定的に進めた対局の各局面で、全候補の不変条件を確かめる"
   }
 }
@@ -819,6 +848,7 @@ int main() {
         {"evaluate_all_candidates_and_score_semantics", test_evaluate_all_candidates_and_score_semantics},
         {"invalid_inputs_are_errors", test_invalid_inputs_are_errors},
         {"diagnostic_fields_cover_candidate", test_diagnostic_fields_cover_candidate},
+        {"openness_normalized_by_board_area", test_openness_normalized_by_board_area},
         {"invariants_over_played_positions", test_invariants_over_played_positions},
     };
 

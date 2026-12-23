@@ -222,6 +222,8 @@ CandidateEvaluation evaluate_unchecked(const Board& board, Player side, Position
         f.openness_sum_pre = count_openness_sum_pre(board, flips);
     }
     f.is_zero_openness = f.openness_unique_post == 0;
+    // 正規化した解放度は板面積で割った値（盤の大きさに依らない観測値。判断の weight は既定で raw 側に掛ける）
+    f.openness_normalized = normalize_by_board_area(static_cast<double>(f.openness_unique_post), board.size());
 
     // 相手の合法手数（0 は pass 圧力、1 は強制圧力）
     f.opp_mobility = rules::legal_moves(after, opponent_player).size();
@@ -625,6 +627,7 @@ std::vector<std::pair<std::string, double>> midgame_diagnostic_fields(
     std::vector<std::pair<std::string, double>> fields{
         {"midgame.raw.flipped_count", static_cast<double>(f.flipped_count)},
         {"midgame.raw.openness_unique_post", static_cast<double>(f.openness_unique_post)},
+        {"midgame.raw.openness_normalized", f.openness_normalized},
         {"midgame.raw.is_zero_openness", f.is_zero_openness ? 1.0 : 0.0},
         {"midgame.raw.opp_mobility", static_cast<double>(f.opp_mobility)},
         {"midgame.raw.potential_delta", static_cast<double>(f.potential_delta)},
