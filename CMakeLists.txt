@@ -251,6 +251,9 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/defensive_selection.cpp
         src/pessimistic_search.cpp
         src/relabel.cpp
+        src/relabel_exact_solver.cpp
+        src/relabel_serialization.cpp
+        src/relabel_dataset_adapter.cpp
         src/teacher_label.cpp
         src/teacher_label_dataset.cpp
         src/kadoka_othello/weak_solved_import.cpp

@@ -610,6 +610,22 @@ relabel 記録から教師の品質（T0〜T4）・regret・policy 目標・rank
 
 詳細: `doc/teacher-label.md`
 
+## 実装の責務分割（Issue #56）
+
+`src/relabel.cpp` は公開 orchestration（候補選択・budget・checkpoint 再開・派生ラベル）を担当する。振る舞いは変えず、以下の責務を別の source に移した。公開 API（`kadoka_othello/relabel.hpp`）は変えない。
+
+| source | 責務 | 主な内容 |
+| --- | --- | --- |
+| `src/relabel.cpp` | 公開 orchestration | 候補選択・budget・checkpoint 再開・batch 実行 |
+| `src/relabel_exact_solver.cpp` | exact endgame | exact 探索（alpha-beta）・奇数空き領域・1局面の exact relabel |
+| `src/relabel_serialization.cpp` | JSON | checkpoint の work 結果の書き出し・読み戻し、relabel 記録の書き出し・読み戻し |
+| `src/relabel_dataset_adapter.cpp` | Dataset 接続 | relabel 結果から派生 Dataset Entry を作る |
+| `src/kadoka_othello/relabel_internal.hpp` | 内部宣言 | 上の source 間で共有する関数。外部へ公開しない（名前空間 `relabel_internal`） |
+
+- exact solver の内部は `free function` のまま。virtual や追加の allocation は入れない（hot path は変えない）。
+- 移動は機械的に行い、移動の前後で既存テストの結果が同じであることを確認する。既存テストの期待値は変えない。
+- 残課題: 候補の解析・filter（`relabel.cpp` の前半）と engine 実行の orchestration（`relabel_positions` / `relabel_selected_positions`）は `relabel.cpp` に残っている。これらは後続で `relabel_analysis` / `relabel_engine_runner` へ分ける。
+
 ## 設計原則
 
 **弱いAIの手を正解にはしない。しかし弱いAIが到達した局面そのものは捨てない。**
