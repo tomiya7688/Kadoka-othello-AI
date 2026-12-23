@@ -261,6 +261,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/teacher_label.cpp
         src/teacher_label_dataset.cpp
         src/kadoka_othello/weak_solved_import.cpp
+        src/kadoka_othello/training_sample.cpp
         src/kadoka_othello/candidate_coverage.cpp
         src/kadoka_othello/hard_negative.cpp
         src/kadoka_othello/family_label_merge.cpp
@@ -3049,6 +3050,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_model_record_tests
             COMMAND kadoka_model_record_tests
+        )
+
+        add_executable(kadoka_training_sample_tests
+            src/tests/training_sample_tests.cpp
+        )
+
+        target_link_libraries(kadoka_training_sample_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_training_sample_tests
+            COMMAND kadoka_training_sample_tests
         )
 
         add_executable(kadoka_teacher_label_tests

@@ -107,6 +107,7 @@
 | [Hot path の latency profile と p95 regression gate](hot-path-latency-profile.md) | hot path（position_mobility・frontier）の p50・p95・p99・max と throughput を、cold・warm を分けて固定 corpus で測る。基準 profile に対する warm p95 の相対比（上限比は引数、既定 1.5）で regression を判定する。games/sec は未実装（Issue #99）。 |
 | [校正済み Multi-ProbCut（selective pruning）](multi-probcut.md) | 浅い探索と深い探索の校正（合成局面の最小二乗と sigma）から、探索の一部を安全側の条件で切る MPC を既定無効で実装する。監査・根の比較実験の記録を含む。偽の切りが約18%のため採用は未了（Issue #162）。 |
 | [Teacher Label（教師品質・派生値・昇格履歴）](teacher-label.md) | relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。 |
+| [学習の例（TrainingSample）と教師の目標の契約](training-sample.md) | 教師ラベルから学習の1例を作る契約。目標の出所（exact / search / terminal）・policy と value の検査・盤面サイズ 6・8・10・JSON の往復（Issue #235）。 |
 
 ## 正本と更新ルール
 
