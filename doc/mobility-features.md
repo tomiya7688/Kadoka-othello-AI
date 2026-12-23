@@ -5,8 +5,8 @@
 ## 要約
 
 - 目的: 「相手へ選択肢を与えない」評価の中核として、合法手数（mobility）と潜在 mobility、pass 強制、強制手の圧力を、盤面から派生する純粋関数で求める（Issue #175）。
-- 状態: 局面の mobility・潜在 mobility の差、候補手ごとの着手後の相手の選択肢、pass 強制、強制手の圧力を raw 値と正規化値で実装済み。重み付けと score breakdown への接続は #174 の共通 I/F が本リポジトリに無いため未接続。hot path の計算コストは下の計測を参照（一時的な計測であり、継続的な benchmark は未整備）。
-- 最終確認日: 2026-12-20
+- 状態: 局面の mobility・潜在 mobility の差、候補手ごとの着手後の相手の選択肢、pass 強制、強制手の圧力を raw 値と正規化値で実装済み。重み付けと score breakdown への接続は #174 の共通 I/F が本リポジトリに無いため未接続。hot path の計算コストは下の「計測（hot path）」節を参照（環境依存の参考値で、期待値ではない）。
+- 最終確認日: 2026-12-23
 - 関連文書: [中盤評価器](midgame-evaluator.md)（同じ潜在 mobility の定義を使う）、[ScoreValue](score-value.md)、[Canonical Core API](core-api.md)。
 - 範囲: 一辺が 4 以上の偶数の正方盤（6x6・8x8・10x10 を検査）。手番側の合法手と、候補手を 1 手打った後の局面。
 - 対象外: 重みと総合 score（#174 の score breakdown で扱う）、探索、学習済みの値・統計、合法手一覧を入力として受け取る I/F。
@@ -78,7 +78,7 @@ board + side_to_move（候補手は受け取らない）
 ## 未接続・未完了
 
 - 重み付けと total score: #174 の共通 Evaluator I/F への接続は [evaluator_core 接続](#evaluator_core-への接続issue-175) で行った。weight の最終値と phase 別の調整は未実施。
-- benchmark: 自動化された benchmark は未整備。下の計測は 2026-12-20 に、合成の局面（初期配置から乱数で数手進めた局面、各盤サイズ 200 局面）で一時的に測ったもの。他のジョブと CPU を共有した環境の値であり、性能の比較基準ではない。
+- benchmark: 固定 corpus での計測は実装済み（下の「計測（hot path）」節）。時間は環境依存の参考値で、閾値にはしない。
 
 | 盤面 | `position_mobility`（1 局面） | `move_mobility`（候補手 1 手） |
 | --- | --- | --- |
@@ -87,6 +87,23 @@ board + side_to_move（候補手は受け取らない）
 | 10x10 | 約 63.6 µs | 約 53.1 µs |
 
 - 計算量は合法手の派生（盤面の全マスの走査）が支配的。盤のマス数に比例して増える。
+- 呼び出し経路（IAIEngine など）への接続は含まない。
+
+## 計測（hot path）
+
+`kadoka_hot_path_benchmark_tool`（`src/tools/hot_path_benchmark_tool.cpp`）が固定 corpus（`evaluation/benchmark-corpus/benchmark_corpus_v1.json`、88 局面）の各局面で `position_mobility` と frontier feature の評価を繰り返し、1 回あたりの時間を測る。
+
+- 実行: `kadoka_hot_path_benchmark_tool <corpus.json> <repeat> [output.json]`。出力は `kadoka.hot_path_benchmark` の JSON（局面ごとの値と時間の中央値、盤サイズ・評価対象ごとの p50・p95）。
+- 時間は実行環境に依存する。期待値や閾値にはしない。テストは件数（局面数と一致）と値の有限性だけを検査する（`kadoka_hot_path_benchmark_tests`）。
+- 計測（この環境、repeat 200、局面ごとの 1 回の時間の分布。単位はマイクロ秒）:
+
+| 盤面 | 局面数 | `position_mobility` p50 / p95 | frontier p50 / p95 |
+| --- | --- | --- | --- |
+| 6x6 | 30 | 2.13 / 3.79 | 0.33 / 0.61 |
+| 8x8 | 30 | 4.27 / 7.06 | 0.48 / 1.23 |
+| 10x10 | 28 | 6.67 / 10.72 | 0.79 / 1.83 |
+
+- 計算量は合法手の派生（盤面の全マスの走査）が支配的で、盤のマス数に比例して増える。frontier は盤の走査 1 回なので mobility より小さい。
 - 呼び出し経路（IAIEngine など）への接続は含まない。
 
 ## テスト
