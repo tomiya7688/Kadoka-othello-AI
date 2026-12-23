@@ -20,7 +20,7 @@ enum class StateRepresentation {
 // history-aware の入力次元（局面の 301 次元の後ろに経路の補助特徴 4 次元を足した 305）
 inline constexpr std::size_t kHistoryAwareInputSize = kInputSize + kPathFeatureSize;
 
-// 表現の版の識別子。artifact へ書く時の名前に使う（#249 の schema で確定する）
+// 表現の版の識別子。artifact へ書く時の名前に使う（経路の schema の版 kPathHistorySchemaV1 とは別の識別子）
 inline constexpr std::string_view kStateRepresentationPositionOnlyV1 = "kadoka.simple_learning.state.position_only.v1";
 inline constexpr std::string_view kStateRepresentationHistoryAwareV1 = "kadoka.simple_learning.state.history_aware.v1";
 

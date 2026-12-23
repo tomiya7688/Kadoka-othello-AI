@@ -155,6 +155,7 @@ add_library(kadoka_othello_runtime
     src/simple_learning/trainer.cpp
     src/simple_learning/path_heads.cpp
     src/simple_learning/state_representation.cpp
+    src/simple_learning/path_history.cpp
     src/simple_learning/runtime.cpp
     src/simple_learning/simple_learning_ai.cpp
 )
@@ -2400,6 +2401,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_simple_learning_path_head_tests
         COMMAND kadoka_simple_learning_path_head_tests
+    )
+
+    # 経路の schema（PathHistory）・pass/ply・直列化・route identity（#249）。合成の局面だけを使う
+    add_executable(kadoka_simple_learning_path_history_tests
+        src/tests/simple_learning_path_history_tests.cpp
+    )
+
+    target_link_libraries(kadoka_simple_learning_path_history_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_simple_learning_path_history_tests
+        COMMAND kadoka_simple_learning_path_history_tests
     )
 
     # position-only / history-aware の状態表現 I/F（#101・#250）。既存の入力を変えないことを確かめる

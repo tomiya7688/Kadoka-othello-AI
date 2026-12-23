@@ -78,7 +78,7 @@
 - history-aware: 先頭 301 は position-only と同じ。空の経路は後ろの 4 次元が 0。経路がある時は `encode_path_features` の値が入る。
 - 版の識別子: `kadoka.simple_learning.state.position_only.v1` と `kadoka.simple_learning.state.history_aware.v1`。`parse_state_representation` で識別子から種類に戻せる。
 - 実装: `src/simple_learning/state_representation.{hpp,cpp}`。テスト: `src/tests/simple_learning_state_representation_tests.cpp`（`kadoka_simple_learning_state_representation_tests`）。
-- 制限: history-aware は #137 の 4 次元の経路特徴だけを使う。経路の全体（full history）や直近 N 手（last-N）の参照は含まない。そのため、直前の手と手数が同じ異なる経路は、history-aware でも同じ入力になる。全体の参照は #249（PathHistory の schema・serialization）で扱う。
+- 制限: history-aware は #137 の 4 次元の経路特徴だけを使う。経路の全体（full history）や直近 N 手（last-N）の参照は含まない。そのため、直前の手と手数が同じ異なる経路は、history-aware でも同じ入力になる。全体の参照と直近 N 手の見方は、#249 の経路の schema（[経路（PathHistory）の schema](path-history-schema.md)）で扱う。この schema は encode_state_input には未接続。
 - 学習への接続: `TrainingExample` と `Network` は固定の 301 次元のまま。history-aware の 305 次元を学習に使うには、Network の入力次元を変える別の作業が要る（この I/F には含めない）。
 
 ## 未対応と残り
