@@ -1272,6 +1272,76 @@ void test_engine_packages_are_loaded_once_per_run(
     KADOKA_REQUIRE(result.engine_calls == 2 * inputs.size());
 }
 
+// 局面を一括で relabel しても、局面ごとの結果（手・seed・合法性）は1局面ずつ実行した時と同じになる（#45）
+// package を共有しても、AI の実体は局面ごとに作るため、局面の間で状態が持ち越されないことを確かめる
+void test_batch_engine_results_match_single_position_runs(
+    const std::string& random_manifest) {
+    BaselineConfidenceCalculator calculator;
+    const auto confidence_parameters =
+        default_confidence_board_parameters();
+    const auto relabel_parameters =
+        default_relabel_board_parameters();
+
+    std::vector<RelabelInput> inputs;
+    for (const char* game_id : {"01ARZ3NDEKTSV4RRFFQ69G5FB0",
+                                "01ARZ3NDEKTSV4RRFFQ69G5FB1",
+                                "01ARZ3NDEKTSV4RRFFQ69G5FB2"}) {
+        inputs.push_back(make_initial_input(8, game_id, "pool-batch-dataset"));
+    }
+
+    RelabelBudget budget;
+    budget.max_engine_calls = 100;
+    budget.max_elapsed_ms = 60000;
+    budget.enable_exact_endgame = false;
+    budget.candidate_mode = RelabelCandidateMode::AllLegal;
+
+    const std::vector<RelabelEngineSpec> engines{
+        make_engine(random_manifest, 3001, 1500.0, 350.0, "mode=batch-a"),
+    };
+
+    RelabelBudget batch_budget = budget;
+    batch_budget.max_positions = inputs.size();
+    const RelabelBatchResult batch = relabel_positions(
+        inputs,
+        engines,
+        calculator,
+        confidence_parameters,
+        relabel_parameters,
+        batch_budget,
+        77);
+    KADOKA_REQUIRE(batch.engine_failures.empty());
+    KADOKA_REQUIRE(batch.records.size() == inputs.size());
+
+    for (const RelabelInput& input : inputs) {
+        RelabelBudget single_budget = budget;
+        single_budget.max_positions = 1;
+        const RelabelBatchResult single = relabel_positions(
+            {input},
+            engines,
+            calculator,
+            confidence_parameters,
+            relabel_parameters,
+            single_budget,
+            77);
+        KADOKA_REQUIRE(single.engine_failures.empty());
+        KADOKA_REQUIRE(single.records.size() == 1);
+
+        const RelabelRecord* batched = nullptr;
+        for (const RelabelRecord& record : batch.records) {
+            if (record.game_id == input.position.game_id) batched = &record;
+        }
+        KADOKA_REQUIRE(batched != nullptr);
+        const RelabelRecord& alone = single.records.front();
+        KADOKA_REQUIRE(batched->engines.size() == alone.engines.size());
+        for (std::size_t i = 0; i < alone.engines.size(); ++i) {
+            KADOKA_REQUIRE(batched->engines[i].seed == alone.engines[i].seed);
+            KADOKA_REQUIRE(batched->engines[i].selected_move == alone.engines[i].selected_move);
+            KADOKA_REQUIRE(
+                batched->engines[i].selected_move_legal == alone.engines[i].selected_move_legal);
+        }
+    }
+}
+
 // 記録の provenance に指定の文字列を含む項目があるか
 bool has_provenance_containing(
     const RelabelRecord& record,
@@ -2218,6 +2288,7 @@ int main(int argc, char** argv) {
     const std::string random_manifest = argv[1];
     const std::string obake_manifest = argv[2];
     test_engine_packages_are_loaded_once_per_run(random_manifest);
+    test_batch_engine_results_match_single_position_runs(random_manifest);
     test_duplicate_game_ply_is_suppressed_with_reason();
 
     test_multi_engine_preserves_provenance(
