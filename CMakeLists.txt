@@ -1748,6 +1748,20 @@ if(BUILD_TESTING)
         COMMAND kadoka_pure_monte_carlo_tests
     )
 
+    add_executable(kadoka_playout_tests
+        src/tests/playout_tests.cpp
+    )
+
+    target_link_libraries(kadoka_playout_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_playout_tests
+        COMMAND kadoka_playout_tests
+    )
+
     add_executable(kadoka_random_uniformity_tests
         src/tests/random_uniformity_tests.cpp
     )
