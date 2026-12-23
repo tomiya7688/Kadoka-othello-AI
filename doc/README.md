@@ -31,6 +31,7 @@
 | [Move Encoding](move-encoding.md) | policy の添字と手の位置の対応（盤面の大きさごと・#407） |
 | [Input Contract](input-contract.md) | モデルの入力契約と、学習と実行の drift の検査（#406） |
 | [Build](build.md) | （要約なし） |
+| [PR workflow（自動commitの範囲）](pr-workflow.md) | PR workflow が commit してよい変更の規則（--include で明示した対象だけ）と操作手順（Issue #30） |
 | [Capability Descriptor](capability.md) | （要約なし） |
 | [Character target-band gate](character-band-gate.md) | character AI（Obake Maru・Obake Kadoka）の強さが、狙った帯の中にあるかを rating で判定する gate を定める（Parent #84・#8 |
 | [Coding Rules](coding-rules.md) | （要約なし） |
