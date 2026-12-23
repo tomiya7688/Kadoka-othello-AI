@@ -14,6 +14,7 @@
 #include "kadoka_othello/benchmark_corpus.hpp"
 #include "kadoka_othello/hot_path_benchmark.hpp"
 #include "kadoka_othello/json_reader.hpp"
+#include "kadoka_othello/process_launcher.hpp"
 
 #include "test_support.hpp"
 
@@ -167,15 +168,14 @@ void test_rejects_zero_repeat() {
 {
   "責務": { "test_tool_writes_full_report": "CLI ツールを実行し、出力ファイルの件数と形式を確かめる（ツールの配線の検査）" },
   "引数": { "tool": "ツールの実行ファイルのパス（ctest が渡す）" },
-  "処理": "std::system でツールを corpus と回数 1 で実行し、出力ファイルを読んで件数を確かめる",
+  "処理": "run_process_and_wait でツールを corpus と回数 1 を引数配列で shell を介さず実行し、出力ファイルを読んで件数を確かめる（#27）",
   "エラー": { "test requirement failed": "ツールが失敗した時、または件数が一致しない時" }
 }
 */
 void test_tool_writes_full_report(const std::string& tool) {
     const auto output = test::temp_root() / "hot_path_report.json";
     const std::string corpus = std::string(KADOKA_REPO_ROOT) + "/evaluation/benchmark-corpus/benchmark_corpus_v1.json";
-    const std::string command = "\"" + tool + "\" \"" + corpus + "\" 1 \"" + output.string() + "\"";
-    KADOKA_REQUIRE(std::system(command.c_str()) == 0);
+    KADOKA_REQUIRE(kadoka::othello::run_process_and_wait(tool, {corpus, "1", output.string()}) == 0);
 
     std::ifstream in(output, std::ios::binary);
     KADOKA_REQUIRE(static_cast<bool>(in));

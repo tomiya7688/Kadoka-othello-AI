@@ -180,6 +180,8 @@ end
 - 起動できなかった時（実行ファイルが無い等）は終了コード 127 として扱い、評価は失敗になります。
 - 実装は `kadoka::othello::run_process_and_wait`（`src/kadoka_othello/process_launcher.cpp`）に集約し、Script Evaluator と旧 one-shot 外部 AI（`package_loader.cpp`）で共有します。
 - 空白・引用符・バックスラッシュ・`$()`・`&` を含む path や引数は、1つの引数として届きます。
+- 既存テスト `hot_path_benchmark_tests` の CLI 起動も同じ `run_process_and_wait` を使い、`std::system()` を使いません（#27）。
+- 未対応: `src/kadoka_othello/external_engine_adapter.cpp` は `command` を shell 文字列として `> 出力ファイル` の付きで `std::system()` へ渡しています。`command` は引数を含む文字列の契約のため、引数配列へ変える際は spec の契約変更と出力のリダイレクト対応が必要です（#27 の確認箇所の外。別作業）。
 
 ### 制限時間と一時ファイル（#55）
 
