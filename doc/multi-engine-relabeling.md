@@ -530,6 +530,14 @@ CLI のメモリは局面数に比例しない。入力は1件ずつ読み、選
 
 改修前は約 2.2 KB / 局面で増えていた。CTest の `kadoka_relabel_bounded_memory`（`tools/relabel_bounded_memory_check.py`）は、500 局面と 20,000 局面の最大メモリの差が 8 MB 以下であることを確かめる。
 
+Issue #50 の完了条件との対応（main の #209 で満たしている項目を確認した）:
+
+- 全 BoardState の cells を保持しない: 件数の数え上げ・選択・選ばれた局面の読み戻しは、いずれも入力を1件ずつ読む（`for_each_paired_input`）。CTest の `kadoka_relabel_bounded_memory` が局面数に比例しないことを確かめる。
+- BoardState のメモリが選ばれた局面数に比例する: 選択は `ReanalysisStreamPlanner` の保持量（`max_samples`・監査上限・source 数）で決まる。
+- GameAux の label は必要な key だけ保持する: `load_selected_original_labels` は選ばれた `(game_id, ply)` の着手だけを集める。
+- 選択結果: 計画器の逐次 `add` と一括関数の結果が一致することを `kadoka_confidence_tests` で確かめる。現行の優先順位（priority）からの変更は、上の「監査の抽選」と「近似」に書いたとおり。
+- 大規模 JSONL 向けの計測: 上の表と `kadoka_relabel_bounded_memory` で、メモリの増え方を確かめる。スループットの計測は未実装（Issue #50 は open のまま残す）。
+
 ## Dataset Pool provenance
 
 `make_relabelled_dataset_entry()` はRelabel結果から親Datasetの派生entryを作る。
