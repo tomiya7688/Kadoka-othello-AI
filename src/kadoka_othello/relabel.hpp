@@ -224,6 +224,21 @@ struct RelabelDerivedLabel {
     std::string source;
 };
 
+/*
+{
+  "責務": {
+    "RelabelRecord": "1局面の再ラベル記録。engine の結果・exact の結果・導出した after label と、その来歴を保持する"
+  },
+  "フィールド": {
+    "engine_set_complete": "全 engine の結果が揃っているか。engine の上限・読み込み失敗などで一部しか揃わない時は false。false の時は通常の after label（engine 由来）を作らない（#51）",
+    "disagreement": "engine_set_complete が false の時は一部の engine だけから計算した値で、完全な食い違いではない"
+  },
+  "補足": [
+    "engine_set_complete が false でも、完全読みが完了していれば exact 由来の after label は作る（完全読みは engine 順に依存しない）",
+    "engine_set_complete を持たない旧い記録は、読み戻し時に true とみなす（旧い記録が partial かどうかは判定できない）"
+  ]
+}
+*/
 struct RelabelRecord {
     std::string game_id;
     std::size_t ply{};
@@ -235,6 +250,8 @@ struct RelabelRecord {
     RelabelBoardAnalysis board_analysis;
     std::vector<Position> legal_moves;
     std::vector<RelabelEngineResult> engines;
+    // 全 engine の結果が揃っていれば true。上限や読み込み失敗で一部だけなら false（#51）
+    bool engine_set_complete{true};
     RelabelDisagreement disagreement;
     RelabelExactResult exact;
     RelabelDerivedLabel after;
@@ -289,7 +306,10 @@ struct RelabelEngineFailure {
   },
   "フィールド": {
     "records": "今回の run で出力する記録",
-    "selected_positions": "選ばれた局面数",
+    "selected_positions": "選ばれた局面数（サンプラーが選んだ件数。実行できたかは別）",
+    "started_positions": "処理に入った局面数（engine・exact の実行を始めた局面。上限で1件も始められなければ含まれない）",
+    "completed_positions": "engine の結果が全て揃って記録した局面数（engine_set_complete が true）",
+    "partial_positions": "engine の結果が一部しか揃わず、通常の after label を作らずに記録した局面数（engine_set_complete が false）（#51）",
     "engine_calls": "エンジンの呼び出し回数",
     "exact_nodes": "exact に使ったノード数",
     "engine_budget_exhausted": "エンジン呼び出しの上限に達したか",
@@ -318,6 +338,10 @@ struct RelabelEngineFailure {
 struct RelabelBatchResult {
     std::vector<RelabelRecord> records;
     std::size_t selected_positions{};
+    // 処理に入った局面数・engine の結果が揃った局面数・一部しか揃わなかった局面数（#51）
+    std::size_t started_positions{};
+    std::size_t completed_positions{};
+    std::size_t partial_positions{};
     std::size_t engine_calls{};
     std::uint64_t exact_nodes{};
     bool engine_budget_exhausted{false};
