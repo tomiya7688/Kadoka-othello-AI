@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "kadoka_othello/benchmark_corpus.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/sha256.hpp"
 #include "misere/dataset_recipe.hpp"
@@ -267,6 +268,78 @@ void test_game_record_matches_self_play() {
 }
 
 // #312: 棋譜の盤面が 10 でない、または途中で終わっている棋譜は拒否する
+// #187: benchmark corpus の局面（盤・手番）や識別子を含む入力は Recipe が拒否する。含まなければ結果は変わらない
+kadoka::othello::benchmark::BenchmarkEntry benchmark_entry(
+    const std::string& id,
+    std::size_t size,
+    const std::vector<Cell>& cells,
+    Player side) {
+    kadoka::othello::benchmark::BenchmarkEntry entry;
+    entry.id = id;
+    entry.board = Board(size);
+    for (std::size_t r = 0; r < size; ++r) {
+        for (std::size_t c = 0; c < size; ++c) {
+            entry.board.set(Position{r, c}, cells[r * size + c]);
+        }
+    }
+    entry.side = side;
+    return entry;
+}
+
+void test_benchmark_positions_are_excluded() {
+    const SelfPlayConfig config{10, 3, 11, SelfPlayPolicy::Random, SelfPlayPolicy::Random};
+    const auto records = generate_misere_games(config);
+    const DatasetRecipe self_recipe = self_play_recipe(3, 11);
+    const std::string baseline = dataset_fingerprint(build_lightweight_dataset(self_recipe));
+
+    // 全ての局は同じ開始局面から始まるので、先頭の局面は benchmark の局面として確実に入力に含まれる
+    const std::vector<Cell> opening = records[0].positions[0].cells;
+    const Player opening_side = records[0].positions[0].side_to_move;
+
+    // 無関係な benchmark（盤の 1 マスが違う局面・同じ盤で手番が違う局面）は除外しない
+    std::vector<Cell> changed = opening;
+    changed[0] = Cell::Black;
+    const auto unrelated = make_benchmark_exclusion({
+        benchmark_entry("bench-10x10-changed", 10, changed, opening_side),
+        benchmark_entry("bench-10x10-other-side", 10, opening,
+                        opening_side == Player::Black ? Player::White : Player::Black),
+    });
+    KADOKA_REQUIRE(dataset_fingerprint(build_lightweight_dataset(self_recipe, {}, unrelated)) == baseline);
+    KADOKA_REQUIRE(dataset_fingerprint(build_lightweight_dataset(self_recipe, {}, BenchmarkExclusion{})) == baseline);
+
+    // 盤と手番が一致する benchmark の局面が入っていれば拒否する（識別子が違っても盤の一致で拒否する）
+    const auto by_board = make_benchmark_exclusion({
+        benchmark_entry("bench-10x10-opening", 10, opening, opening_side),
+    });
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        build_lightweight_dataset(self_recipe, {}, by_board);
+    }));
+
+    // benchmark の識別子が対局の識別子（selfplay:seed + 局の番号）と一致すれば拒否する
+    const auto by_id = make_benchmark_exclusion({
+        benchmark_entry("selfplay:11", 10, changed, opening_side),
+    });
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        build_lightweight_dataset(self_recipe, {}, by_id);
+    }));
+
+    // 棋譜の由来でも同じ規則で拒否する。無関係な除外なら、棋譜の由来の結果は自己対戦と一致したまま
+    std::vector<GameRecord> game_records;
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        game_records.push_back(to_game_record(records[i], "selfplay:" + std::to_string(11 + i)));
+    }
+    DatasetRecipe record_recipe = self_recipe;
+    record_recipe.source = LightweightSource::GameRecord;
+    KADOKA_REQUIRE(dataset_fingerprint(build_lightweight_dataset(record_recipe, game_records, unrelated)) == baseline);
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        build_lightweight_dataset(record_recipe, game_records, by_board);
+    }));
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        build_lightweight_dataset(record_recipe, game_records,
+                                  make_benchmark_exclusion({benchmark_entry("selfplay:12", 10, changed, opening_side)}));
+    }));
+}
+
 void test_game_record_rejections() {
     const SelfPlayConfig config{10, 1, 21, SelfPlayPolicy::Random, SelfPlayPolicy::Random};
     const auto records = generate_misere_games(config);
@@ -348,6 +421,7 @@ int main() {
         test_synthetic_position_targets();
         test_game_record_matches_self_play();
         test_game_record_rejections();
+        test_benchmark_positions_are_excluded();
     } catch (const std::exception& error) {
         std::cerr << "misere dataset recipe tests failed: " << error.what() << '\n';
         return 1;

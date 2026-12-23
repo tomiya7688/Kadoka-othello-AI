@@ -5,8 +5,8 @@
 ## 要約
 
 - 目的: Evaluate の回帰と ablation だけに使う、固定の局面集（benchmark corpus）を定める。局面の分類・期待 feature・期待 move 集合・exact annotation を、盤から再計算して一致することまで検査する（Issue #187）。
-- 状態: 生成（seed 固定の random playout）、分類の定義、期待値の再計算、exact annotation（一辺 8 以下・空きマス 12 以下）、機械可読な JSON、ctest での検査、training 投入の除外（DataRole::Benchmark）を実装済み。学習レシピ本体への接続は未実装。
-- 最終確認日: 2026-12-20
+- 状態: 生成（seed 固定の random playout）、分類の定義、期待値の再計算、exact annotation（一辺 8 以下・空きマス 12 以下）、機械可読な JSON、ctest での検査、training 投入の除外（DataRole::Benchmark）と、軽量な学習レシピ（10x10 の Dataset Recipe）からの除外（盤と手番の一致・識別子の一致で拒否）を実装済み。
+- 最終確認日: 2026-12-23
 - 関連文書: [standard ExactSolver 契約](exact-solver.md)（exact annotation の値）、[中盤評価器](midgame-evaluator.md)（評価の比較対象）、[データ役割（DataRole）](artifact-envelope.md)（Benchmark 役割の定義）。
 - 範囲: 一辺 6・8・10 の盤で、分類ごとに 2 局面（一辺 10 は exact 分類を除く 14 分類）。合計 88 局面。
 - 対象外: 外部の棋譜・実対局の局面（コミットしない）、学習データ、weight の調整、10x10 の exact 値、分類の閾値の最終調整。
@@ -62,6 +62,8 @@
 - 役割は `DataRole::Benchmark`。学習・調整（Training・Tuning）には投入しない。
 - `benchmark_role_assignment` で ID の集合を作り、`check_role_disjoint` に渡すと、学習の対局と ID が重なった時に拒否される（テストで確かめる）。
 - `training_allowed` が `true` の corpus は読まない。
+- 学習レシピ（`src/misere/dataset_recipe.hpp` の `build_lightweight_dataset`）は、`make_benchmark_exclusion` で作った除外の集合を受け取る。入力の各局の盤サイズ・手番・盤面が benchmark の局面と一致すれば、または局の識別子（game_key）が benchmark の ID と一致すれば、`dataset.benchmark_leak` で拒否する。除外の集合を渡さない既定の呼び出しは、従来どおり除外しない。
+- 盤の一致で判定するため、ID が違っても同じ局面は拒否される。手番が違う同じ盤は、別の局面として通す。
 
 ## 検査（ctest）
 
@@ -74,9 +76,11 @@
 5. tags・feature・安全手・危険手・exact・ID・枠の件数を改ざんすると拒否される。
 6. 学習に使えると書かれた corpus と、形式名の違う corpus を読まない。
 7. corpus の ID を学習の対局に入れると、役割の検査で拒否される。
+8. 学習レシピで、benchmark の局面（盤と手番）や識別子が入力に含まれると拒否される。無関係な benchmark（盤が 1 マス違う・手番だけ違う）では結果が変わらない（`kadoka_misere_dataset_recipe_tests`、合成データで決定的に確かめる）。
 
 ## 未実装・未完了
 
-- 学習レシピ（training recipe）本体は、この corpus を入力として読まない。除外は `check_role_disjoint` で担保する仕組みまでであり、学習側の接続は未実装。
+- 学習レシピ（軽量な Dataset Recipe）は、benchmark の局面・識別子を入力から外す検査を持つ（上記）。ただし、この検査は呼び出し側が除外の集合を渡したときに働く。既定の呼び出しでは除外を行わないため、学習の実行経路（CLI など）から必ず benchmark の集合を渡す接続は、別の作業で行う。
+- 盤面の検査は 10x10 のレシピ（`misere` の軽量 Dataset）の入力だけに効く。6x6・8x8 の benchmark は、その盤サイズのレシピが無いため対象外。
 - 10x10 の exact 値は求めない（標準 exact solver は一辺 8 まで）。
 - 分類の閾値（70%・25%・4 個など）は初版の値であり、評価の回帰結果を見て見直す余地がある。
