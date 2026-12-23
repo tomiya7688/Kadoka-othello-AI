@@ -9,6 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(KADOKA_BUILD_AI_CREATOR "Build AI Creator support library and executable" ON)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+find_package(Threads REQUIRED)
 
 add_custom_target(kadoka_rule_check
     COMMAND
@@ -161,6 +162,7 @@ target_include_directories(kadoka_othello_runtime
 )
 
 target_compile_features(kadoka_othello_runtime PUBLIC cxx_std_17)
+target_link_libraries(kadoka_othello_runtime PUBLIC Threads::Threads)
 if(CMAKE_DL_LIBS)
     target_link_libraries(kadoka_othello_runtime PRIVATE ${CMAKE_DL_LIBS})
 endif()

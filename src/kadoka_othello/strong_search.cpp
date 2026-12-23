@@ -2,9 +2,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <exception>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 #include "kadoka_othello/move_ordering.hpp"
@@ -597,6 +601,156 @@ std::optional<int> negamax_impl(
 
 }  // namespace
 
+namespace {
+
+/*
+{
+  "責務": { "ParallelRootResult": "並列に読んだ根の手1つ分の結果（子の値と主要変化）を保持する" },
+  "フィールド": {
+    "move": "根の手",
+    "child_value": "根の手を指した後の、相手番側視点の値。打ち切りが無いので空にならない",
+    "line": "子の主要変化（根の手は含まない）"
+  },
+  "副作用": "なし"
+}
+*/
+struct ParallelRootResult {
+    Position move;
+    std::optional<int> child_value;
+    std::vector<Position> line;
+};
+
+/*
+{
+  "責務": { "add_ordering_stats": "並べ替えの統計を、別のスレッドの統計へ足し合わせる" },
+  "引数": {
+    "total": "足し合わせ先の統計",
+    "part": "足す統計"
+  },
+  "副作用": { "total": "各カウンタが part の分だけ増える" }
+}
+*/
+void add_ordering_stats(move_ordering::OrderingStats& total, const move_ordering::OrderingStats& part) {
+    total.scored_moves += part.scored_moves;
+    total.ordered_nodes += part.ordered_nodes;
+    total.cutoff_nodes += part.cutoff_nodes;
+    total.first_move_cutoffs += part.first_move_cutoffs;
+    total.cutoff_index_sum += part.cutoff_index_sum;
+}
+
+/*
+{
+  "責務": { "search_root_moves_parallel": "根の全合法手を全窓で複数スレッドに分けて読み、各手の結果を順序どおりに results へ書く" },
+  "処理": [
+    "手の並びの添字を原子的に配り、各スレッドが自分の担当の手を negamax_impl で読む（置換表・期限・ノード上限なし）",
+    "各スレッドは自分専用のノードカウンタと並べ替え統計を持ち、他のスレッドと状態を共有しない",
+    "全スレッドが終わってから、並べ替え統計とノード数を合計する",
+    "どれかのスレッドで例外が出たら、最初の例外を呼び出し元へ投げ直す"
+  ],
+  "引数": {
+    "root": "根の盤面（読み取りのみ）",
+    "side": "根の手番",
+    "ordered": "根の手の並び（逐次探索と同じ順序）",
+    "depth": "根の手を指した後の残りの深さ",
+    "previous_pv": "前の反復の主要変化（並べ替えのヒントに使う）",
+    "options": "探索の設定（並べ替え・スレッド数）",
+    "ordering_stats": "並べ替え統計の書き出し先。null なら書かない",
+    "results": "手ごとの結果の書き出し先。ordered と同じ添字で埋める"
+  },
+  "戻り値": { "uint64_t": "全スレッドのノード数の合計" },
+  "副作用": { "results": "内容を置き換える", "ordering_stats": "統計を足す" },
+  "補足": [
+    "全窓・置換表なし・上限なしの読みは、手ごとに独立で、読む順序に依存しないため、結果は逐次探索と一致する",
+    "根の値の畳み込みは呼び出し元が ordered の順に行うので、同点の決め方も逐次と同じになる"
+  ]
+}
+*/
+std::uint64_t search_root_moves_parallel(
+    const Board& root,
+    Player side,
+    const std::vector<Position>& ordered,
+    std::size_t depth,
+    const std::vector<Position>& previous_pv,
+    const StrongSearchOptions& options,
+    move_ordering::OrderingStats* ordering_stats,
+    std::vector<ParallelRootResult>& results) {
+    results.assign(ordered.size(), ParallelRootResult{});
+    const std::size_t worker_count = std::min<std::size_t>(options.root_threads, ordered.size());
+    std::vector<move_ordering::OrderingStats> worker_stats(worker_count);
+    std::vector<std::uint64_t> worker_nodes(worker_count, 0);
+    std::atomic<std::size_t> next_index{0};
+    std::mutex error_mutex;
+    std::exception_ptr first_error;
+
+    auto work = [&](std::size_t worker) {
+        try {
+            for (;;) {
+                const std::size_t index = next_index.fetch_add(1);
+                if (index >= ordered.size()) {
+                    break;
+                }
+                const Position move = ordered[index];
+                Board child = root;
+                if (!rules::apply_move(child, move, side)) {
+                    throw std::logic_error("strong search received an illegal root candidate");
+                }
+                std::vector<Position> hint;
+                if (!previous_pv.empty() && previous_pv.front() == move) {
+                    hint.assign(previous_pv.begin() + 1, previous_pv.end());
+                }
+                // 置換表なし・上限なしなので、このカウンタは他のスレッドと共有しない
+                SearchCounter counter{kUnlimitedNodes, 0, false};
+                counter.ordering = &options.ordering;
+                counter.ordering_stats = ordering_stats ? &worker_stats[worker] : nullptr;
+                results[index].move = move;
+                results[index].child_value = negamax_impl(
+                    child,
+                    opponent(side),
+                    depth,
+                    -kFullHigh,
+                    -kFullLow,
+                    false,
+                    counter,
+                    &results[index].line,
+                    nullptr,
+                    false,
+                    &hint);
+                worker_nodes[worker] += counter.nodes;
+            }
+        } catch (...) {
+            // 最初の例外を残し、残りの手は読まない
+            std::lock_guard<std::mutex> lock(error_mutex);
+            if (!first_error) {
+                first_error = std::current_exception();
+            }
+            next_index.store(ordered.size());
+        }
+    };
+
+    std::vector<std::thread> workers;
+    workers.reserve(worker_count);
+    for (std::size_t worker = 0; worker < worker_count; ++worker) {
+        workers.emplace_back(work, worker);
+    }
+    for (auto& thread : workers) {
+        thread.join();
+    }
+    if (first_error) {
+        std::rethrow_exception(first_error);
+    }
+
+    std::uint64_t total_nodes = 0;
+    for (std::size_t worker = 0; worker < worker_count; ++worker) {
+        total_nodes += worker_nodes[worker];
+        if (ordering_stats) {
+            add_ordering_stats(*ordering_stats, worker_stats[worker]);
+        }
+    }
+    return total_nodes;
+}
+
+}  // namespace
+
 /*
 {
   "責務": { "run_iterative_deepening": "決定的な反復深化探索を深さ1から行い、深さごとの結果を StrongSearchTrace に書き出す" },
@@ -617,7 +771,8 @@ std::optional<int> negamax_impl(
   "補足": [
     "根の値は手番側視点の重み付き評価（kWeightedScaleId）で、境界は下限・上限とも値そのものにする",
     "table が null の時は置換表を使わない。使う時も根の値・根の最善手は使わない時と同じになる（置換表は探索量だけを変える）",
-    "完了した反復は StrongSearchRecord へ変換して judge_strong_search に渡せる"
+    "完了した反復は StrongSearchRecord へ変換して judge_strong_search に渡せる",
+    "root_threads が 2 以上で、全窓・置換表なし・上限なし・期限なしの時は根の手を並列に読む。値・最善手・PV は逐次と一致する（#164）"
   ]
 }
 */
@@ -639,6 +794,9 @@ StrongSearchTrace run_iterative_deepening(
     }
     // PVS か窓を使う時は根も alpha-beta の窓で読む（既定の全窓の探索は根の値を厳密に保つ）
     const bool root_pruning = options.use_pvs || options.aspiration_window > 0;
+    // 根の並列化は、全窓・置換表なし・上限なし・期限なしの時だけ行う（その時だけ逐次と結果が一致する）
+    const bool parallel_root = options.root_threads > 1 && !root_pruning && table == nullptr &&
+                               options.max_nodes == kUnlimitedNodes && options.deadline == nullptr;
     SearchCounter counter{options.max_nodes, 0, false};
     counter.deadline = options.deadline;
     counter.ordering = &options.ordering;
@@ -670,6 +828,42 @@ StrongSearchTrace run_iterative_deepening(
             best_value = 0;
             best_pv.clear();
             root_values.clear();
+            if (parallel_root) {
+                // 根の全窓の並列探索。読み終えた結果を逐次と同じ順序で畳む（同点は先に出た手）
+                const auto ordered = ordered_root_moves(legal, previous_best);
+                std::vector<ParallelRootResult> results;
+                counter.nodes += search_root_moves_parallel(
+                    root,
+                    side,
+                    ordered,
+                    static_cast<std::size_t>(depth - 1),
+                    previous_pv,
+                    options,
+                    ordering_stats,
+                    results);
+                for (const auto& result : results) {
+                    if (!result.child_value) {
+                        throw std::logic_error("parallel root search lost a root value");
+                    }
+                    const int value = -*result.child_value;
+                    StrongSearchRootValue record;
+                    record.move = result.move;
+                    record.value = root_score(value);
+                    record.lower_bound = static_cast<double>(value);
+                    record.upper_bound = static_cast<double>(value);
+                    root_values.push_back(record);
+                    if (!best_move || value > best_value) {
+                        best_move = result.move;
+                        best_value = value;
+                        best_pv.clear();
+                        best_pv.push_back(result.move);
+                        best_pv.insert(best_pv.end(), result.line.begin(), result.line.end());
+                    }
+                }
+                // 全窓の並列探索は1回で確定する（窓の再読込は不要）
+                accepted = true;
+                break;
+            }
             int alpha_root = window_low;
             for (const Position move : ordered_root_moves(legal, previous_best)) {
                 Board child = root;

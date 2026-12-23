@@ -567,6 +567,52 @@ void test_deadline_falls_back_to_completed_depth() {
 
 }  // namespace
 
+/*
+{
+  "責務": { "test_root_parallel_matches_sequential": "根の手を複数スレッドで読んでも、逐次探索と同じ最善手・根の値・境界・PV・完了した反復になることを確かめる" },
+  "処理": [
+    "複数の局面と深さで、逐次（root_threads=1）と並列（2・4・8スレッド）の反復を比べる",
+    "反復の完了の有無・最善手・根の手の並び・各根の値・境界・PV が、すべて一致する",
+    "並列の既定値は逐次であることを、既定のオプションで確かめる"
+  ]
+}
+*/
+void test_root_parallel_matches_sequential() {
+    KADOKA_REQUIRE(strong::StrongSearchOptions{}.root_threads == 1);
+    for (const std::uint32_t seed : {5U, 17U, 29U}) {
+        const CoreState state = random_midgame(seed, 14);
+        strong::StrongSearchOptions sequential_options;
+        sequential_options.max_depth = 4;
+        const StrongSearchTrace sequential = strong::run_iterative_deepening(state, sequential_options);
+
+        for (const std::uint32_t threads : {2U, 4U, 8U}) {
+            strong::StrongSearchOptions options;
+            options.max_depth = 4;
+            options.root_threads = threads;
+            const StrongSearchTrace parallel = strong::run_iterative_deepening(state, options);
+
+            KADOKA_REQUIRE(parallel.iterations.size() == sequential.iterations.size());
+            for (std::size_t index = 0; index < sequential.iterations.size(); ++index) {
+                const StrongSearchTraceIteration& expected = sequential.iterations[index];
+                const StrongSearchTraceIteration& actual = parallel.iterations[index];
+                KADOKA_REQUIRE(actual.depth == expected.depth);
+                KADOKA_REQUIRE(actual.completed == expected.completed);
+                KADOKA_REQUIRE(actual.best_move == expected.best_move);
+                KADOKA_REQUIRE(actual.pv == expected.pv);
+                KADOKA_REQUIRE(actual.root_values.size() == expected.root_values.size());
+                for (std::size_t root = 0; root < expected.root_values.size(); ++root) {
+                    const StrongSearchRootValue& want = expected.root_values[root];
+                    const StrongSearchRootValue& got = actual.root_values[root];
+                    KADOKA_REQUIRE(got.move == want.move);
+                    KADOKA_REQUIRE(got.value.value == want.value.value);
+                    KADOKA_REQUIRE(got.lower_bound == want.lower_bound);
+                    KADOKA_REQUIRE(got.upper_bound == want.upper_bound);
+                }
+            }
+        }
+    }
+}
+
 int main() {
     test_depth_one_matches_static_evaluation();
     test_matches_naive_full_search();
@@ -578,5 +624,6 @@ int main() {
     test_pvs_matches_plain_fixed_depth();
     test_search_modes_match_plain_root();
     test_deadline_falls_back_to_completed_depth();
+    test_root_parallel_matches_sequential();
     return 0;
 }
