@@ -154,12 +154,38 @@ void test_evaluator_ai_requires_exactly_one_score() {
     KADOKA_REQUIRE(ok_ai.think(input).decision.kind == AIDecisionKind::Move);
 }
 
+// think() は inspect() と同じ手を選び、同じ局面で何度呼んでも同じ手を返すことを確認する（#44）。
+// 途中の局面を複数用意し、think の省略（候補・診断を作らない経路）が手の選択を変えないことを確かめる
+void test_think_matches_inspect_over_positions(const char* module_path) {
+    ScriptEvaluatorConfig config;
+    config.runtime = ScriptEvaluatorRuntime::NativeInProcess;
+    config.entry_path = module_path;
+    EvaluatorAI ai("test.evaluator", ScriptEvaluator(config));
+
+    Game game(8);
+    for (int step = 0; step < 12 && !game.legal_moves().empty(); ++step) {
+        const AIInput input{&game.board(), game.current_player(), {}, game.ruleset()};
+        const AIOutput first = ai.think(input);
+        const AIOutput second = ai.think(input);
+        const AIInspection inspection = ai.inspect(input);
+        KADOKA_REQUIRE(ai_output_selected_move(first) == ai_output_selected_move(inspection.output));
+        KADOKA_REQUIRE(ai_output_selected_move(second) == ai_output_selected_move(inspection.output));
+        KADOKA_REQUIRE(inspection.candidates.size() == game.legal_moves().size());
+        KADOKA_REQUIRE(!inspection.diagnostics.empty());
+
+        const std::optional<Position> chosen = ai_output_selected_move(first);
+        KADOKA_REQUIRE(chosen.has_value());
+        KADOKA_REQUIRE(game.play(*chosen));
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
         if (argc < 2) throw std::runtime_error("test requires the script evaluator module path");
         test_think_and_inspect_agree(argv[1]);
+        test_think_matches_inspect_over_positions(argv[1]);
         test_native_in_process_rejects_invalid_results(argv[1]);
         test_process_rejects_invalid_results();
         test_evaluator_ai_requires_exactly_one_score();

@@ -250,15 +250,15 @@ native AIをこのprotocolへ迂回させない。
 | --- | --- | --- |
 | `think` が `inspect` を呼ぶか | 呼ばない（`exchange_v2("think")`、`run_oneshot(input, false)`） | 呼ばない（`evaluate(input, false)`） |
 | 候補の配列 | `think` では作らない（応答の parse で保持しない。値の検証は行う） | `think` では作らない（`materialize_candidates = false`。値の検証は行う） |
-| 診断の配列 | `think` では作らない（parse で保持しない） | `think` でも作る（`engine`・`evaluator_runtime`・`candidate_count` と選んだ候補の診断を、`inspect` と同じく追加する） |
+| 診断の配列 | `think` では作らない（parse で保持しない） | `think` では作らない（`evaluate` が `materialize_candidates = false` の時は診断の文字列を組み立てず返す。`inspect` の時だけ `engine`・`evaluator_runtime`・`candidate_count` と選んだ候補の診断を追加する） |
 | 手の選択・計測値 | `think` と `inspect` で同じ手・同じ標準の計測値 | `think` と `inspect` で同じ手 |
-| 残っている通常経路の処理 | 応答の構文の読み取り・検証（bytes・lines の上限を含む） | legal move の作成、評価の case の作成、結果の照合用 `unordered_map` の構築、全 candidate の検証 |
+| 残っている通常経路の処理 | 応答の構文の読み取り・検証（bytes・lines の上限を含む） | legal move の作成、評価の case の作成、結果の照合用の配列（id を添字にした `vector`）の構築、全 candidate の検証 |
 
 - 同じ点: 通常の `think` は候補の配列を作らず、明示の `inspect` だけが候補を返します。手の一致は両方で検査します。
-- 違う点: 外部 AI は応答の parse 側で保持を止めています。EvaluatorAI は候補の配列だけを止めています。評価の処理（`unordered_map` の構築を含む）と診断の文字列の組み立ては `think` でも行います。そのため、EvaluatorAI の `think` の hot path には #44 の残りとして、評価の case・照合 map・診断の構築を `think` では減らす余地があります。
-- 今回の変更の範囲: 既存の振る舞いを変えないため、EvaluatorAI の評価処理は変えていません。#44 の残りは未了です。
+- 違う点: 外部 AI は応答の parse 側で保持を止めています。EvaluatorAI は候補の配列と診断の文字列の組み立てを `think` では止めています。照合は hash map をやめ、id を添字にした配列で行います（結果の検証は `think` でも同じく行います）。評価の case の作成は評価器へ渡すために残ります。
+- #44 の範囲: 手の選び方（最大の評価値を選ぶ規則と同点の扱い）は変えていません。`think` と `inspect` は同じ `evaluate` を通り、`kadoka_evaluator_ai_tests` の `test_think_matches_inspect_over_positions` が途中の局面で手の一致を確かめます。
 
-確認: `kadoka_headless_benchmark_transports` が両経路の計測出力を検査します。EvaluatorAI の `think` と `inspect` の手の一致は `kadoka_evaluator_ai_tests` の `test_think_and_inspect_agree` が確かめます。
+確認: `kadoka_headless_benchmark_transports` が両経路の計測出力を検査します。EvaluatorAI の `think` と `inspect` の手の一致は `kadoka_evaluator_ai_tests` の `test_think_and_inspect_agree` と `test_think_matches_inspect_over_positions` が確かめます。`think` で候補・診断を作らないことは公開の戻り値から見えないため、コードの構造（`materialize_candidates` の分岐）で保ちます。
 
 ## Parallel Dataset generation
 
