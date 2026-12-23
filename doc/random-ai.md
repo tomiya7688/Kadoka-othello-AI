@@ -6,7 +6,20 @@
 
 - 目的: Random AI（`kadoka.random`）を、合法手の一様 sampler として固定し、他の character AI と比べる基準（control）にする（Parent #83）。
 - 状態: 合法手だけから一様に選ぶ `RandomAI`（`src/ai.cpp`）を再利用する。#291 で、合法性・固定 seed の再現・6/8/10 盤面の回帰をテストで固定した。
-- 最終確認日: 2026-12-05
+- 最終確認日: 2026-12-23（#83 の完了条件を証跡で確認）
+
+## Parent #83 の完了条件と証跡
+
+| 完了条件 | 固定している場所 |
+| --- | --- |
+| uniformity statistical test | `kadoka_random_uniformity_tests`（カイ二乗、#292） |
+| fixed seed replay | `kadoka_random_ai_tests` の `test_fixed_seed_replays_same_game` |
+| legal-only | `kadoka_random_ai_tests` の `test_legal_only_on_all_board_sizes` |
+| 3 board size（6・8・10） | 上の 2 件の両方で 6・8・10 を回す |
+| benchmark/control package の固定 | `kadoka_control_profile_tests`（#293）と `official/packages/random/manifest.json` |
+| AI Catalog の基準個体としての versioning | control profile の version `0.1.0` と fingerprint `fnv1a64:a2c2b188e7685651` |
+
+ctest は Linux の Release build で 243 件すべて通過した。
 
 ## 目的
 
