@@ -1,5 +1,6 @@
 #include "kadoka_othello/promotion.hpp"
 #include "kadoka_othello/json_escape.hpp"
+#include "kadoka_othello/json_reader.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -643,12 +645,237 @@ ModelGenerationStatus parse_model_generation_status(
         std::string(value));
 }
 
+/*
+{
+  "責務": { "is_valid_model_generation_transition": "世代の状態の遷移が許されるかを判定する（#216）" },
+  "処理": [
+    "from が無い（新規）→ Champion と Candidate を許す",
+    "Candidate → Champion と Candidate → Rejected を許す",
+    "Champion → Retired を許す",
+    "それ以外（終端からの遷移を含む）は拒否する"
+  ],
+  "引数": {
+    "from": "遷移元。新規は empty",
+    "to": "遷移先"
+  },
+  "戻り値": { "bool": "許される遷移なら true" },
+  "副作用": "なし"
+}
+*/
+bool is_valid_model_generation_transition(
+    std::optional<ModelGenerationStatus> from,
+    ModelGenerationStatus to) noexcept {
+    if (!from) {
+        return to == ModelGenerationStatus::Champion ||
+               to == ModelGenerationStatus::Candidate;
+    }
+    switch (*from) {
+        case ModelGenerationStatus::Candidate:
+            return to == ModelGenerationStatus::Champion ||
+                   to == ModelGenerationStatus::Rejected;
+        case ModelGenerationStatus::Champion:
+            return to == ModelGenerationStatus::Retired;
+        case ModelGenerationStatus::Rejected:
+        case ModelGenerationStatus::Retired:
+            return false;
+    }
+    return false;
+}
+
 std::string generate_generation_id() {
     return "generation-" + generate_game_ulid();
 }
 
 std::string generate_promotion_decision_id() {
     return "promotion-" + generate_game_ulid();
+}
+
+/*
+{
+  "責務": { "read_model_generation_bool": "JSON の値を真偽値として読む。真偽値でなければ拒否する（#216）" },
+  "引数": {
+    "value": "読む JSON の値",
+    "what": "エラーに出す項目名"
+  },
+  "戻り値": { "bool": "読んだ真偽値" },
+  "エラー": { "std::invalid_argument": "真偽値でない時" }
+}
+*/
+bool read_model_generation_bool(const JsonValue& value, const char* what) {
+    if (value.kind != JsonValue::Kind::Bool) {
+        throw std::invalid_argument(
+            std::string("model generation field must be bool: ") + what);
+    }
+    return value.boolean;
+}
+
+/*
+{
+  "責務": { "read_model_generation_pairs": "JSON の {key, value} の配列を文字列の組の一覧として読む（#216）" },
+  "引数": {
+    "value": "読む JSON の配列",
+    "what": "エラーに出す項目名"
+  },
+  "戻り値": { "vector<pair<string,string>>": "読んだ組の一覧" },
+  "エラー": { "std::invalid_argument": "形が違う時" }
+}
+*/
+std::vector<std::pair<std::string, std::string>> read_model_generation_pairs(
+    const JsonValue& value,
+    const char* what) {
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (const JsonValue& item : json_array_of(value, what)) {
+        pairs.emplace_back(
+            json_string_of(json_member(item, "key"), what),
+            json_string_of(json_member(item, "value"), what));
+    }
+    return pairs;
+}
+
+ModelGeneration parse_model_generation_json(
+    std::string_view json) {
+    const JsonValue root = parse_json_strict(json);
+    if (json_string_of(json_member(root, "format"), "format") !=
+        kModelGenerationFormat) {
+        throw std::invalid_argument("model generation format mismatch");
+    }
+    ModelGeneration generation;
+    generation.generation_id =
+        json_string_of(json_member(root, "generation_id"), "generation_id");
+    generation.profile_id =
+        json_string_of(json_member(root, "profile_id"), "profile_id");
+    generation.status = parse_model_generation_status(
+        json_string_of(json_member(root, "status"), "status"));
+    for (const JsonValue& id :
+         json_array_of(json_member(root, "participant_ids"), "participant_ids")) {
+        generation.participant_ids.push_back(
+            json_string_of(id, "participant_ids"));
+    }
+
+    const JsonValue& rep = json_member(root, "reproducibility");
+    CandidateReproducibility& r = generation.reproducibility;
+    r.parent_model_id =
+        json_string_of(json_member(rep, "parent_model_id"), "parent_model_id");
+    r.parent_model_version = json_string_of(
+        json_member(rep, "parent_model_version"), "parent_model_version");
+    r.training_recipe_id = json_string_of(
+        json_member(rep, "training_recipe_id"), "training_recipe_id");
+    r.dataset_versions = read_model_generation_pairs(
+        json_member(rep, "dataset_versions"), "dataset_versions");
+    r.config_hash =
+        json_string_of(json_member(rep, "config_hash"), "config_hash");
+    r.seed = json_uint64(json_member(rep, "seed"), "seed");
+    r.code_version =
+        json_string_of(json_member(rep, "code_version"), "code_version");
+    r.benchmark_result = json_string_of(
+        json_member(rep, "benchmark_result"), "benchmark_result");
+    r.tuning_parameters = read_model_generation_pairs(
+        json_member(rep, "tuning_parameters"), "tuning_parameters");
+    r.model_size_bytes =
+        json_uint64(json_member(rep, "model_size_bytes"), "model_size_bytes");
+    r.peak_memory_bytes = json_uint64(
+        json_member(rep, "peak_memory_bytes"), "peak_memory_bytes");
+    r.reproducible =
+        read_model_generation_bool(json_member(rep, "reproducible"), "reproducible");
+
+    generation.generation_index =
+        json_uint64(json_member(root, "generation_index"), "generation_index");
+    generation.parent_generation_id = json_string_of(
+        json_member(root, "parent_generation_id"), "parent_generation_id");
+    return generation;
+}
+
+std::vector<std::string> ChampionRegistry::invariant_violations(
+    const LeagueRegistry& league_registry) const {
+    std::vector<std::string> violations;
+
+    // generation_id の一意性と、世代を ID で引く表
+    std::unordered_map<std::string, const ModelGeneration*> by_id;
+    for (const auto& generation : generations_) {
+        if (generation.generation_id.empty()) {
+            violations.push_back("generation_id is empty");
+            continue;
+        }
+        if (!by_id.emplace(generation.generation_id, &generation).second) {
+            violations.push_back(
+                "duplicate generation_id: " + generation.generation_id);
+        }
+    }
+
+    // Profile ごとに Champion は高々一人
+    std::unordered_map<std::string, std::size_t> champions_per_profile;
+    for (const auto& generation : generations_) {
+        if (generation.status == ModelGenerationStatus::Champion &&
+            ++champions_per_profile[generation.profile_id] > 1) {
+            violations.push_back(
+                "profile has more than one Champion: " + generation.profile_id);
+        }
+    }
+
+    // 有効な世代（Champion・Candidate）の participant は互いに重ならない
+    std::unordered_map<std::string, std::string> active_owner;
+    for (const auto& generation : generations_) {
+        if (generation.status != ModelGenerationStatus::Champion &&
+            generation.status != ModelGenerationStatus::Candidate) {
+            continue;
+        }
+        for (const auto& participant_id : generation.participant_ids) {
+            const auto inserted =
+                active_owner.emplace(participant_id, generation.generation_id);
+            if (!inserted.second) {
+                violations.push_back(
+                    "participant shared by active generations: " + participant_id);
+            }
+        }
+    }
+
+    // 系譜: 親が無い世代は番号 0、親がある世代は親が同じ Profile で存在し、番号は親の次
+    for (const auto& generation : generations_) {
+        if (generation.parent_generation_id.empty()) {
+            if (generation.generation_index != 0) {
+                violations.push_back(
+                    "lineage root must have generation_index 0: " +
+                    generation.generation_id);
+            }
+            continue;
+        }
+        const auto parent = by_id.find(generation.parent_generation_id);
+        if (parent == by_id.end()) {
+            violations.push_back(
+                "lineage parent not found: " + generation.generation_id);
+            continue;
+        }
+        if (parent->second->profile_id != generation.profile_id) {
+            violations.push_back(
+                "lineage parent has another profile: " + generation.generation_id);
+        }
+        if (generation.generation_index != parent->second->generation_index + 1) {
+            violations.push_back(
+                "lineage generation_index does not follow parent: " +
+                generation.generation_id);
+        }
+    }
+
+    // 有効な世代の participant の League 役割は、世代の状態と一致する
+    for (const auto& generation : generations_) {
+        LeagueParticipantRole expected;
+        if (generation.status == ModelGenerationStatus::Champion) {
+            expected = LeagueParticipantRole::Champion;
+        } else if (generation.status == ModelGenerationStatus::Candidate) {
+            expected = LeagueParticipantRole::Candidate;
+        } else {
+            continue;
+        }
+        for (const auto& participant_id : generation.participant_ids) {
+            const LeagueRegistryEntry* entry = league_registry.find(participant_id);
+            if (entry == nullptr || entry->role != expected) {
+                violations.push_back(
+                    "League role does not match generation status: " +
+                    participant_id);
+            }
+        }
+    }
+    return violations;
 }
 
 void ChampionRegistry::register_profile(
@@ -679,6 +906,12 @@ void ChampionRegistry::bootstrap_champion(
         throw std::invalid_argument(
             "duplicate generation_id");
     }
+    // 初代の Champion は系譜の根であり、親を持たない（#216）
+    if (!generation.parent_generation_id.empty() ||
+        generation.generation_index != 0) {
+        throw std::invalid_argument(
+            "initial Champion must be a lineage root");
+    }
     validate_generation(
         generation,
         *profile,
@@ -687,6 +920,11 @@ void ChampionRegistry::bootstrap_champion(
     validate_no_shared_active_participants(
         generation,
         generations_);
+    if (!is_valid_model_generation_transition(
+            std::nullopt, ModelGenerationStatus::Champion)) {
+        throw std::invalid_argument(
+            "invalid model generation transition");
+    }
     generation.status =
         ModelGenerationStatus::Champion;
     set_league_roles(
@@ -705,13 +943,24 @@ void ChampionRegistry::register_candidate(
         throw std::invalid_argument(
             "cannot register Candidate without promotion profile");
     }
-    if (current_champion(generation.profile_id) == nullptr) {
+    const ModelGeneration* parent =
+        current_champion(generation.profile_id);
+    if (parent == nullptr) {
         throw std::invalid_argument(
             "cannot register Candidate before initial Champion");
     }
     if (find_generation(generation.generation_id) != nullptr) {
         throw std::invalid_argument(
             "duplicate generation_id");
+    }
+    // Candidate の親は現行 Champion だけにする。番号は親の次（#216）
+    if (generation.parent_generation_id != parent->generation_id) {
+        throw std::invalid_argument(
+            "Candidate parent must be the current Champion");
+    }
+    if (generation.generation_index != parent->generation_index + 1) {
+        throw std::invalid_argument(
+            "Candidate generation_index must follow its parent");
     }
     validate_generation(
         generation,
@@ -721,6 +970,11 @@ void ChampionRegistry::register_candidate(
     validate_no_shared_active_participants(
         generation,
         generations_);
+    if (!is_valid_model_generation_transition(
+            std::nullopt, ModelGenerationStatus::Candidate)) {
+        throw std::invalid_argument(
+            "invalid model generation transition");
+    }
     generation.status =
         ModelGenerationStatus::Candidate;
     set_league_roles(
@@ -837,6 +1091,19 @@ PromotionDecision ChampionRegistry::apply_decision(
     if (judged.promoted != decision.promoted) {
         throw std::invalid_argument(
             "promotion decision does not match current profile thresholds");
+    }
+
+    // 状態の遷移は遷移表で確かめてから変える（#216）
+    const ModelGenerationStatus candidate_target =
+        judged.promoted ? ModelGenerationStatus::Champion
+                        : ModelGenerationStatus::Rejected;
+    if (!is_valid_model_generation_transition(
+            candidate->status, candidate_target) ||
+        (judged.promoted &&
+         !is_valid_model_generation_transition(
+             champion->status, ModelGenerationStatus::Retired))) {
+        throw std::invalid_argument(
+            "invalid model generation transition");
     }
 
     if (judged.promoted) {
@@ -1331,7 +1598,12 @@ std::string model_generation_to_json(
                     .reproducible
                 ? "true"
                 : "false")
-        << "}}";
+        << "}"
+        << ",\"generation_index\":"
+        << generation.generation_index
+        << ",\"parent_generation_id\":\""
+        << json_escape_string(generation.parent_generation_id)
+        << "\"}";
     return out.str();
 }
 
