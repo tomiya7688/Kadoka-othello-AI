@@ -573,11 +573,133 @@ void test_dataset_readers_are_structural() {
     KADOKA_REQUIRE(root.find("model_name")->string == "training_recipe");
 }
 
+/*
+{
+  "責務": { "test_provenance_field_validation": "Dataset Entryのprovenance項目の欠落・不正値が拒否されることを確かめる" },
+  "処理": [
+    "board_size 7 と 12 を拒否する",
+    "game_id の空文字と同一Dataset内の重複を拒否する",
+    "dataset_id・created_at・license の空文字を拒否する",
+    "model_version の無い generator_model を拒否する"
+  ],
+  "引数": {},
+  "戻り値": { "void": "全ケースが期待どおり拒否されれば何もしない" },
+  "エラー": { "KADOKA_REQUIRE": "拒否されなかったケースがあれば失敗する" },
+  "補足": [ "6・8・10 だけが受理対象であることを、境界の外側で確かめる" ]
+}
+*/
+void test_provenance_field_validation() {
+    // 登録時に検査されるので、登録ごと拒否を確かめる
+    const auto rejects_entry = [](const DatasetEntry& entry) {
+        return throws_invalid_argument([&] {
+            DatasetRegistry registry;
+            registry.register_dataset(entry);
+        });
+    };
+
+    // 6・8・10 以外の盤面サイズは拒否する（境界の両側を見る）
+    KADOKA_REQUIRE(rejects_entry(make_entry(
+        "bad-size-7", DatasetUsage::Training, 7, {"game-a"})));
+    KADOKA_REQUIRE(rejects_entry(make_entry(
+        "bad-size-12", DatasetUsage::Training, 12, {"game-a"})));
+
+    // game_id の空文字と、同一Dataset内の重複を拒否する
+    KADOKA_REQUIRE(rejects_entry(make_entry(
+        "empty-game", DatasetUsage::Training, 8, {"game-a", ""})));
+    KADOKA_REQUIRE(rejects_entry(make_entry(
+        "dup-game", DatasetUsage::Training, 8, {"game-a", "game-a"})));
+
+    // 必須項目の空文字を拒否する
+    KADOKA_REQUIRE(rejects_entry(make_entry(
+        "", DatasetUsage::Training, 8, {"game-a"})));
+
+    DatasetEntry no_created_at = make_entry(
+        "no-created-at", DatasetUsage::Training, 8, {"game-a"});
+    no_created_at.provenance.created_at.clear();
+    KADOKA_REQUIRE(rejects_entry(no_created_at));
+
+    DatasetEntry no_license = make_entry(
+        "no-license", DatasetUsage::Training, 8, {"game-a"});
+    no_license.provenance.license.clear();
+    KADOKA_REQUIRE(rejects_entry(no_license));
+
+    // model_version の無いモデル参照を拒否する
+    DatasetEntry no_version = make_entry(
+        "no-version", DatasetUsage::Training, 8, {"game-a"});
+    no_version.provenance.generator_model =
+        DatasetModelRef{"kadoka.generator", ""};
+    KADOKA_REQUIRE(rejects_entry(no_version));
+}
+
+/*
+{
+  "責務": { "test_round_trip_keeps_ids_and_lineage": "6・8・10 の親子Datasetを書き出して読み直し、ID・系譜・provenanceが変わらないことを確かめる" },
+  "処理": [
+    "各盤面サイズで親Datasetと、親の部分集合を持つ派生Datasetを作る",
+    "Registryを JSONL へ書き出して読み直す",
+    "dataset_id・game_id・parent・relabel_history・search_config が元と一致することを確かめる",
+    "読み直したRegistryを validate() で検査する"
+  ],
+  "引数": {},
+  "戻り値": { "void": "全ての比較が一致すれば何もしない" },
+  "エラー": { "KADOKA_REQUIRE": "不一致があれば失敗する" },
+  "補足": [ "game_id は ULID 以外の opaque な文字列でも保持されることを含む" ]
+}
+*/
+void test_round_trip_keeps_ids_and_lineage() {
+    DatasetRegistry registry;
+    for (const std::size_t board_size : {std::size_t{6}, std::size_t{8}, std::size_t{10}}) {
+        const std::string prefix = "rt-" + std::to_string(board_size);
+        // ULID ではない legacy な game_id も opaque な stable ID として保持する
+        const std::vector<std::string> games = {
+            prefix + "-legacy-game", prefix + "-game-b"};
+        DatasetEntry parent = make_entry(
+            prefix + "-raw", DatasetUsage::Training, board_size, games);
+        registry.register_dataset(parent);
+        registry.register_dataset(derive_dataset(
+            parent,
+            prefix + "-derived",
+            "opening_only",
+            DatasetUsage::Training,
+            "2026-09-20T03:00:00Z",
+            {games[1]}));
+    }
+
+    std::ostringstream output;
+    write_dataset_registry_jsonl(registry, output);
+    std::istringstream input(output.str());
+    DatasetRegistry parsed = read_dataset_registry_jsonl(input);
+    parsed.validate();
+
+    KADOKA_REQUIRE(parsed.entries().size() == 6);
+    for (const std::size_t board_size : {std::size_t{6}, std::size_t{8}, std::size_t{10}}) {
+        const std::string prefix = "rt-" + std::to_string(board_size);
+        const DatasetEntry* parent = parsed.find(prefix + "-raw");
+        const DatasetEntry* child = parsed.find(prefix + "-derived");
+        KADOKA_REQUIRE(parent != nullptr);
+        KADOKA_REQUIRE(child != nullptr);
+        KADOKA_REQUIRE(parent->provenance.board_size == board_size);
+        KADOKA_REQUIRE(child->provenance.board_size == board_size);
+        KADOKA_REQUIRE(parent->provenance.game_ids.size() == 2);
+        KADOKA_REQUIRE(parent->provenance.game_ids[0] == prefix + "-legacy-game");
+        KADOKA_REQUIRE(
+            child->provenance.parent_dataset ==
+            std::optional<std::string>{prefix + "-raw"});
+        KADOKA_REQUIRE(child->provenance.game_ids.size() == 1);
+        KADOKA_REQUIRE(child->provenance.game_ids[0] == prefix + "-game-b");
+        KADOKA_REQUIRE(parent->provenance.search_config == "depth=7;nodes=10000");
+        KADOKA_REQUIRE(parent->provenance.relabel_history.size() == 1);
+        KADOKA_REQUIRE(child->provenance.created_at == "2026-09-20T03:00:00Z");
+    }
+}
+
 int main() {
     test_dataset_id();
     test_registry_round_trip_and_board_sizes();
     test_derived_dataset();
     test_provenance_parent_validation();
+    test_provenance_field_validation();
+    test_round_trip_keeps_ids_and_lineage();
     test_large_subset_validation_is_linear();
     test_recipe_dedup_and_usage_separation();
     test_recipe_extreme_ratio_normalization();
