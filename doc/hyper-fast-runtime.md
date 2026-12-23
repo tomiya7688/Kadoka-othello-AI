@@ -54,6 +54,19 @@
 - 参考値（Release、この作業環境の 1 回の計測。期待値ではない）: 6 の盤面で差分 2303 ns・全件再計算 1854 ns、8 の盤面で 3315 ns・3134 ns、10 の盤面で 4266 ns・4646 ns（1手あたり）。6・8 では差分更新は全件再計算と同程度か、やや重い。10 ではわずかに速い。
 - 現状の見方: 差分更新の利得はまだ小さい。直線上の再計算を減らす最適化は後続で行う（子 Issue #243〜#246 の対象）。
 
+## Issue #243 の完了条件との対応
+
+Issue #243（compact board/candidate state と差分 apply の I/F）の完了条件を、既存の実装とテストで確かめた結果です。
+
+| 完了条件 | 根拠 |
+| --- | --- |
+| canonical state との correctness parity | `playout_parity` が対局ごとに盤面・石数・合法手（並び）を `rules` と比べる |
+| no hidden allocation | `counters_and_allocation_free_hot_path` が着手・取り消し区間の `operator new` 呼び出しを 0 回と確かめる。benchmark 行でも `allocations=0` |
+| unit tests | `src/tests/hyper_fast_runtime_tests.cpp` の 8 件（`kadoka_hyper_fast_runtime_tests`） |
+| microbenchmark | `benchmark` 行（6・8・10 の盤面、差分と全件再計算の 1 手あたり時間。合否には使わない） |
+
+実装の I/F は `apply`・`undo`・`candidate_count`・`candidate_at`・`is_legal`・`choose_min_opp_mobility` で、6/8/10 の benchmark fixture を含む。終局（両側パス）の判定と変更マスの公開 I/F は、この Issue の範囲では追加していない（`make_playout` が両側パス・手数上限で止まる）。
+
 ## インターフェース
 
 - 呼び出し元: テストと、将来の Hyper Fast の探索（未接続）。
