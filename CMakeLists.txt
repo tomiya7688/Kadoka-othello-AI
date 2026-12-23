@@ -821,6 +821,11 @@ if(BUILD_TESTING)
     set_tests_properties(kadoka_promotion_cli_promote PROPERTIES DEPENDS "kadoka_promotion_cli_promote_add_candidate;kadoka_promotion_cli_promote_make_dir")
     set_tests_properties(kadoka_promotion_cli_reject PROPERTIES DEPENDS "kadoka_promotion_cli_reject_add_candidate;kadoka_promotion_cli_reject_make_dir")
     set_tests_properties(kadoka_promotion_cli_unreproducible_reject PROPERTIES DEPENDS kadoka_promotion_cli_reject)
+    # 出力ディレクトリを作る make_dir の後に、登録の追加を行う（単独実行でも順序が崩れないように）
+    set_tests_properties(kadoka_promotion_cli_promote_add_champion PROPERTIES DEPENDS kadoka_promotion_cli_promote_make_dir)
+    set_tests_properties(kadoka_promotion_cli_reject_add_champion PROPERTIES DEPENDS kadoka_promotion_cli_reject_make_dir)
+    set_tests_properties(kadoka_promotion_cli_multi_board_add_champion_8 PROPERTIES DEPENDS kadoka_promotion_cli_multi_board_make_dir)
+    set_tests_properties(kadoka_promotion_cli_multi_board_add_champion_10 PROPERTIES DEPENDS kadoka_promotion_cli_multi_board_make_dir)
 
     add_executable(kadoka_benchmark_corpus_tests
         src/tests/benchmark_corpus_tests.cpp
