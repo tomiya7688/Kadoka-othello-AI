@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -7,6 +8,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -17,6 +19,7 @@
 #include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/league_metrics.hpp"
 #include "kadoka_othello/league_regression.hpp"
+#include "kadoka_othello/promotion.hpp"
 #include "kadoka_othello/league_scheduler.hpp"
 
 namespace {
@@ -46,6 +49,11 @@ void print_usage() {
         << "  kadoka_ai_league registry-regress <registry.jsonl> "
         << "<board-size> <games-per-color> <seed> "
         << "<game-log.jsonl|-> <regression-report.json|->\n"
+        << "Promotion (Champion vs Candidate, one run):\n"
+        << "  kadoka_ai_league promotion-run <registry.jsonl> "
+        << "<champion-ids> <candidate-ids> <games-per-color> <seed> "
+        << "<decision.json|-> [--reproducible] [--min-score-rate <0-1>] "
+        << "[--min-confidence-lower <0-1>]\n"
         << "Summary artifact:\n"
         << "  kadoka_ai_league summarize <game-log.jsonl> <summary.json|-> "
         << "[--board <n>] [--time-profile <fingerprint>]\n";
@@ -581,6 +589,213 @@ int command_registry_regress(int argc, char** argv) {
     return 0;
 }
 
+/*
+{
+  "責務": { "split_participant_ids": "カンマ区切りの participant_id 列を順に取り出す" },
+  "処理": [
+    "カンマで区切り、各要素を取り出す",
+    "空の要素（空文字列・連続したカンマ・末尾のカンマ）があれば拒否する"
+  ],
+  "引数": { "text": "カンマ区切りの participant_id 列" },
+  "戻り値": { "vector<string>": "取り出した participant_id の列（順序は入力どおり）" },
+  "エラー": { "std::invalid_argument": "空の participant_id が一つでもある時" }
+}
+*/
+std::vector<std::string> split_participant_ids(const std::string& text) {
+    std::vector<std::string> ids;
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t comma = text.find(',', start);
+        const std::string id = text.substr(
+            start,
+            comma == std::string::npos ? std::string::npos : comma - start);
+        if (id.empty()) {
+            throw std::invalid_argument("empty participant_id in list: " + text);
+        }
+        ids.push_back(id);
+        if (comma == std::string::npos) {
+            break;
+        }
+        start = comma + 1;
+    }
+    return ids;
+}
+
+/*
+{
+  "責務": { "command_promotion_run": "Champion と Candidate を一度だけ評価し、昇格判定を適用して結果を書く（Issue #39・#5 の自動評価フローを CLI から通す）" },
+  "処理": [
+    "Registry を検査付きで読み、読めない行が一つでもあれば何も対局せずに失敗する（fail closed）",
+    "champion-ids と candidate-ids を順に組にし、組ごとの盤面サイズが一致することを確かめる",
+    "組の盤面サイズを Profile の盤面サイズとして一つの Profile（cli-promotion）を作る",
+    "ChampionRegistry に Profile を登録し、Champion を bootstrap し、Candidate を登録する",
+    "evaluate_candidate_generation で盤面サイズごとに対局し、decide_promotion で判定し、apply_decision で適用する",
+    "判定（decision）を JSON で書き、更新した League Registry を保存する",
+    "標準出力の最後の行に promoted=true/false を出す"
+  ],
+  "引数": {
+    "argv": "promotion-run と Registry・champion-ids・candidate-ids・games-per-color・seed・decision の場所・任意のオプション",
+    "--reproducible": "Candidate の再現性を確認済みとして扱う。付けない時は既定の Profile（require_reproducible）で棄却される（fail closed）",
+    "--min-score-rate": "昇格に必要な候補の得点率の閾値（0 以上 1 以下）。省くと既定の 0.55",
+    "--min-confidence-lower": "昇格に必要な信頼区間の下限の閾値（0 以上 1 以下）。省くと既定の 0.50"
+  },
+  "戻り値": "終了コード。使い方の誤りは 2、読み書きや欠落の失敗は例外で 1。判定の結果（昇格・棄却）は終了コードに含めない",
+  "副作用": {
+    "League Registry": "対局の Rating と、判定が一致した時の Champion・Candidate の役割を保存する",
+    "decision の出力先": "判定 JSON を書く（- の時は標準出力）"
+  },
+  "補足": [
+    "ChampionRegistry の状態は永続化していない。この実行の中だけで Champion を bootstrap し、役割は League Registry の役割として残す",
+    "盤面サイズごとに champion と candidate の参加者を一人ずつ指定する"
+  ]
+}
+*/
+int command_promotion_run(int argc, char** argv) {
+    if (argc < 8) {
+        print_usage();
+        return 2;
+    }
+    bool reproducible = false;
+    std::optional<double> min_score_rate;
+    std::optional<double> min_confidence_lower_bound;
+    for (int i = 8; i < argc;) {
+        const std::string option = argv[i];
+        if (option == "--reproducible") {
+            reproducible = true;
+            ++i;
+            continue;
+        }
+        if ((option == "--min-score-rate" ||
+             option == "--min-confidence-lower") &&
+            i + 1 < argc) {
+            // 閾値は 0 以上 1 以下の有限な数だけ受け付ける。読めない値は使い方の誤りとして 2 を返す
+            const std::string text = argv[i + 1];
+            char* end = nullptr;
+            const double value = std::strtod(text.c_str(), &end);
+            if (end == text.c_str() || *end != '\0' ||
+                !std::isfinite(value) || value < 0.0 || value > 1.0) {
+                print_usage();
+                return 2;
+            }
+            if (option == "--min-score-rate") {
+                min_score_rate = value;
+            } else {
+                min_confidence_lower_bound = value;
+            }
+            i += 2;
+            continue;
+        }
+        print_usage();
+        return 2;
+    }
+
+    const std::string registry_path = argv[2];
+    const std::vector<std::string> champion_ids = split_participant_ids(argv[3]);
+    const std::vector<std::string> candidate_ids = split_participant_ids(argv[4]);
+    const std::size_t games_per_color =
+        cli::parse_size_strict("games-per-color", argv[5], 1, cli::kSizeMax);
+    const std::uint64_t seed =
+        cli::parse_unsigned_strict("seed", argv[6], 0, cli::kUnsignedMax);
+    const std::string decision_path = argv[7];
+
+    LeagueRegistryLoadResult loaded;
+    {
+        // 読み終えてから対局と保存を行う（Windows では開いたままの registry を置き換えられない）
+        std::ifstream registry_input(registry_path);
+        if (!registry_input) {
+            throw std::runtime_error(
+                "failed to open league registry: " + registry_path);
+        }
+        loaded = read_league_registry_jsonl_checked(registry_input);
+    }
+    require_league_registry_complete(loaded);
+    LeagueRegistry& league = loaded.registry;
+
+    if (champion_ids.size() != candidate_ids.size()) {
+        throw std::invalid_argument(
+            "champion-ids and candidate-ids must have the same length");
+    }
+
+    std::vector<std::size_t> board_sizes;
+    for (std::size_t i = 0; i < champion_ids.size(); ++i) {
+        const LeagueRegistryEntry* champion = league.find(champion_ids[i]);
+        const LeagueRegistryEntry* candidate = league.find(candidate_ids[i]);
+        if (champion == nullptr || candidate == nullptr) {
+            throw std::invalid_argument(
+                "promotion participant is missing from League Registry");
+        }
+        const std::size_t champion_size =
+            champion->participant.config.board_size;
+        if (champion_size != candidate->participant.config.board_size) {
+            throw std::invalid_argument(
+                "champion and candidate must use the same board size");
+        }
+        board_sizes.push_back(champion_size);
+    }
+    std::sort(board_sizes.begin(), board_sizes.end());
+    board_sizes.erase(
+        std::unique(board_sizes.begin(), board_sizes.end()),
+        board_sizes.end());
+
+    PromotionProfile profile;
+    profile.profile_id = "cli-promotion";
+    profile.board_sizes = board_sizes;
+    profile.games_per_color = games_per_color;
+    if (min_score_rate) {
+        profile.thresholds.min_score_rate = *min_score_rate;
+    }
+    if (min_confidence_lower_bound) {
+        profile.thresholds.min_confidence_lower_bound = *min_confidence_lower_bound;
+    }
+
+    ModelGeneration champion_generation;
+    champion_generation.generation_id = generate_generation_id();
+    champion_generation.profile_id = profile.profile_id;
+    champion_generation.participant_ids = champion_ids;
+
+    ModelGeneration candidate_generation;
+    candidate_generation.generation_id = generate_generation_id();
+    candidate_generation.profile_id = profile.profile_id;
+    candidate_generation.participant_ids = candidate_ids;
+    candidate_generation.reproducibility.seed = seed;
+    candidate_generation.reproducibility.reproducible = reproducible;
+
+    ChampionRegistry promotions;
+    promotions.register_profile(profile);
+    promotions.bootstrap_champion(champion_generation, league);
+    promotions.register_candidate(candidate_generation, league);
+
+    const ModelGeneration champion_snapshot = *promotions.current_champion(profile.profile_id);
+    const ModelGeneration candidate_snapshot = *promotions.find_generation(candidate_generation.generation_id);
+    const PromotionEvaluation evaluation = evaluate_candidate_generation(
+        league,
+        profile,
+        champion_snapshot,
+        candidate_snapshot,
+        PromotionSupplementalMetrics{},
+        seed);
+    const PromotionDecision judged = decide_promotion(
+        profile,
+        candidate_snapshot,
+        evaluation);
+    const PromotionDecision applied = promotions.apply_decision(judged, league);
+
+    if (decision_path == "-") {
+        std::cout << promotion_decision_to_json(applied) << '\n';
+    } else {
+        std::ofstream decision_file(decision_path, std::ios::out | std::ios::trunc);
+        if (!decision_file) {
+            throw std::runtime_error("failed to open promotion decision");
+        }
+        decision_file << promotion_decision_to_json(applied) << '\n';
+    }
+    save_registry_file(league, registry_path);
+
+    std::cout << "promoted=" << (applied.promoted ? "true" : "false")
+              << " decision_id=" << applied.decision_id << '\n';
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -608,6 +823,9 @@ int main(int argc, char** argv) {
         }
         if (command == "registry-regress") {
             return command_registry_regress(argc, argv);
+        }
+        if (command == "promotion-run") {
+            return command_promotion_run(argc, argv);
         }
         return legacy_round_robin(argc, argv);
     } catch (const std::exception& error) {
