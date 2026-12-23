@@ -10,6 +10,7 @@
 #include "kadoka_othello/game.hpp"
 #include "kadoka_othello/game_record.hpp"
 #include "kadoka_othello/model_data.hpp"
+#include "kadoka_othello/relabel.hpp"
 
 #include "test_support.hpp"
 
@@ -312,7 +313,8 @@ const BoardStateRecord* find_board_state(const GameRecord& record, std::size_t p
   "処理": [
     "途中で pass が必要になる固定の手順で対局を進める",
     "各手番で ModelRecord を作り、ply・盤面・手番を Game Record の BoardState と照合する",
-    "同じ game_id + ply で Confidence sample を作り、BoardState と結びつくことを確かめる"
+    "同じ game_id + ply で Confidence sample を作り、BoardState と結びつくことを確かめる",
+    "同じ game_id + ply で Relabel 入力を作り、check_relabel_input が通ること、ply がずれた入力は拒否されることを確かめる"
   ]
 }
 */
@@ -336,7 +338,27 @@ void test_model_record_ply_follows_game_record_across_pass() {
         ConfidenceSample sample;
         sample.game_id = game_id;
         sample.ply = record.ply;
+        sample.board_size = game.board().size();
         KADOKA_REQUIRE(find_board_state(recorder.record(), sample.ply) == state);
+
+        // Relabel 入力を同じ game_id + ply で作り、検査（check_relabel_input）を通ることを確かめる
+        RelabelInput relabel;
+        relabel.position.game_id = game_id;
+        relabel.position.ply = record.ply;
+        relabel.position.state = state->state;
+        relabel.confidence = sample;
+        check_relabel_input(relabel);
+
+        // ply が1つでもずれた Relabel 入力は拒否されることを確かめる（join できないことの確認）
+        RelabelInput shifted = relabel;
+        shifted.position.ply = record.ply + 1;
+        bool rejected = false;
+        try {
+            check_relabel_input(shifted);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        KADOKA_REQUIRE(rejected);
         return record;
     };
 
