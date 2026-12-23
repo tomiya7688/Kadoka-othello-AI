@@ -766,9 +766,17 @@ ChampionRegistry::generations() const noexcept {
     return generations_;
 }
 
-void ChampionRegistry::apply_decision(
+PromotionDecision ChampionRegistry::apply_decision(
     const PromotionDecision& decision,
     LeagueRegistry& league_registry) {
+    // 渡された promoted は信頼せず、登録中の Profile で評価し直す
+    const PromotionProfile* profile =
+        find_profile(decision.evaluation.profile_id);
+    if (profile == nullptr) {
+        throw std::invalid_argument(
+            "promotion decision references unknown profile");
+    }
+
     ModelGeneration* candidate =
         find_generation(
             decision.evaluation.candidate_generation_id);
@@ -797,7 +805,15 @@ void ChampionRegistry::apply_decision(
             "promotion decision profile mismatch");
     }
 
-    if (decision.promoted) {
+    // 判定を現在の Profile の閾値で評価し直し、状態を変える前に検査を終える
+    PromotionDecision judged =
+        decide_promotion(*profile, *candidate, decision.evaluation);
+    if (judged.promoted != decision.promoted) {
+        throw std::invalid_argument(
+            "promotion decision does not match current profile thresholds");
+    }
+
+    if (judged.promoted) {
         champion->status =
             ModelGenerationStatus::Retired;
         candidate->status =
@@ -818,6 +834,8 @@ void ChampionRegistry::apply_decision(
             candidate->participant_ids,
             LeagueParticipantRole::Standard);
     }
+    // 再判定の理由を返し、棄却・昇格の理由を呼び出し側に残す
+    return judged;
 }
 
 PromotionEvaluation evaluate_candidate_generation(
