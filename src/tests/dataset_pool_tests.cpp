@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "kadoka_othello/dataset_pool.hpp"
+#include "kadoka_othello/json_reader.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -469,6 +470,109 @@ void test_entry_json_unknown_optional_field() {
 
 }  // namespace
 
+/*
+{
+  "責務": { "test_dataset_readers_are_structural": "Dataset Entry・Recipe・モデルメタデータの読み取りが文字列の中身や入れ子の同名キーに惑わされず、不正な JSON を拒否することを確かめる（#23）" },
+  "処理": [
+    "文字列内の escape された引用符と波括弧を含む値を往復で保つことを確かめる",
+    "入れ子の同名キーがルートの項目として読まれないことを確かめる",
+    "型の誤り・区切りの欠落・末尾のカンマ・重複キー・余分な文字を拒否することを確かめる",
+    "文字列の中の training_recipe を既存の項目として扱わないことを確かめる"
+  ],
+  "副作用": { "テスト出力": "失敗時は KADOKA_REQUIRE が例外を投げる" }
+}
+*/
+void test_dataset_readers_are_structural() {
+    auto rejects_entry = [](const std::string& text) {
+        try {
+            static_cast<void>(parse_dataset_entry_json(text));
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    auto rejects_recipe = [](const std::string& text) {
+        try {
+            static_cast<void>(parse_dataset_recipe_json(text));
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+
+    // Dataset Entry: escape された引用符と波括弧は値として往復する
+    DatasetEntry entry = make_entry(
+        "raw-8", DatasetUsage::LeagueEvaluation, 8, {"game-x"});
+    entry.provenance.search_config = "depth=\"3\" {x}, [y]";
+    const std::string entry_json = dataset_entry_to_json(entry);
+    const DatasetEntry round = parse_dataset_entry_json(entry_json);
+    KADOKA_REQUIRE(round.provenance.search_config == entry.provenance.search_config);
+
+    // 入れ子の同名キーは、ルートの項目として読まれない（先頭に置いても誤読しない）
+    std::string nested = entry_json;
+    nested.insert(1, "\"future\":{\"dataset_id\":\"nested\",\"usage\":\"bogus\"},");
+    const DatasetEntry nested_round = parse_dataset_entry_json(nested);
+    KADOKA_REQUIRE(nested_round.dataset_id == "raw-8");
+    KADOKA_REQUIRE(nested_round.usage == DatasetUsage::LeagueEvaluation);
+
+    // 型・区切り・末尾・重複キーの誤りを拒否する
+    const auto board_pos = entry_json.find("\"board_size\":8");
+    KADOKA_REQUIRE(board_pos != std::string::npos);
+    std::string wrong_type = entry_json;
+    wrong_type.replace(board_pos, 14, "\"board_size\":\"8\"");
+    KADOKA_REQUIRE(rejects_entry(wrong_type));
+    KADOKA_REQUIRE(rejects_entry(entry_json + "x"));
+    std::string trailing_comma = entry_json;
+    trailing_comma.insert(trailing_comma.size() - 1, ",");
+    KADOKA_REQUIRE(rejects_entry(trailing_comma));
+    std::string duplicate = entry_json;
+    duplicate.insert(1, "\"dataset_id\":\"dup\",");
+    KADOKA_REQUIRE(rejects_entry(duplicate));
+    const auto id_pos = entry_json.find("\"dataset_id\":");
+    KADOKA_REQUIRE(id_pos != std::string::npos);
+    std::string missing_colon = entry_json;
+    missing_colon.replace(id_pos + 12, 1, " ");
+    KADOKA_REQUIRE(rejects_entry(missing_colon));
+
+    // Dataset Recipe: 入れ子の同名キーは読まず、型と区切りの誤りを拒否する
+    DatasetRecipe recipe;
+    recipe.recipe_id = "recipe-1";
+    recipe.model_id = "kadoka.eval_ml";
+    recipe.usage = DatasetUsage::Training;
+    recipe.datasets = {{"league-8", 0.6}, {"exact-endgame", 0.4}};
+    const std::string recipe_json = dataset_recipe_to_json(recipe);
+    std::string recipe_nested = recipe_json;
+    recipe_nested.insert(
+        1,
+        "\"note\":{\"model_id\":\"nested\",\"datasets\":[{\"dataset_id\":\"x\",\"ratio\":\"bad\"}]},");
+    KADOKA_REQUIRE(parse_dataset_recipe_json(recipe_nested).model_id == "kadoka.eval_ml");
+
+    std::string missing_comma = recipe_json;
+    const auto item_sep = missing_comma.find("},{");
+    KADOKA_REQUIRE(item_sep != std::string::npos);
+    missing_comma.replace(item_sep, 3, "} {");
+    KADOKA_REQUIRE(rejects_recipe(missing_comma));
+    std::string string_ratio = recipe_json;
+    string_ratio.insert(
+        string_ratio.find("\"datasets\":[") + 12,
+        "{\"dataset_id\":\"x\",\"ratio\":\"1\"},");
+    KADOKA_REQUIRE(rejects_recipe(string_ratio));
+    std::string recipe_trailing = recipe_json;
+    recipe_trailing.insert(recipe_trailing.size() - 1, ",");
+    KADOKA_REQUIRE(rejects_recipe(recipe_trailing));
+
+    // モデルメタデータ: 文字列の中の training_recipe は既存の項目ではないので差し込める
+    const std::string metadata =
+        "{\"format\":\"kadoka.ai_metadata.v1\",\"model_id\":\"kadoka.eval_ml\","
+        "\"model_name\":\"training_recipe\",\"notes\":{\"training_recipe\":\"x\"}}";
+    const std::string with_recipe = metadata_with_training_recipe(metadata, recipe);
+    const JsonValue root = parse_json_strict(with_recipe);
+    const JsonValue* attached = root.find("training_recipe");
+    KADOKA_REQUIRE(attached != nullptr);
+    KADOKA_REQUIRE(attached->find("recipe_id") != nullptr);
+    KADOKA_REQUIRE(root.find("model_name")->string == "training_recipe");
+}
+
 int main() {
     test_dataset_id();
     test_registry_round_trip_and_board_sizes();
@@ -479,5 +583,6 @@ int main() {
     test_recipe_extreme_ratio_normalization();
     test_recipe_round_trip_and_model_metadata();
     test_entry_json_unknown_optional_field();
+    test_dataset_readers_are_structural();
     return 0;
 }

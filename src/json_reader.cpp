@@ -268,6 +268,45 @@ std::uint64_t json_uint64(const JsonValue& value, std::string_view what) {
     return result;
 }
 
+const JsonValue& json_member(const JsonValue& object, std::string_view key) {
+    if (object.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("JSON value must be an object: " + std::string(key));
+    }
+    const JsonValue* found = object.find(key);
+    if (found == nullptr) {
+        throw std::invalid_argument("JSON missing field: " + std::string(key));
+    }
+    return *found;
+}
+
+const std::string& json_string_of(const JsonValue& value, std::string_view what) {
+    if (value.kind != JsonValue::Kind::String) {
+        throw std::invalid_argument("JSON value must be a string: " + std::string(what));
+    }
+    return value.string;
+}
+
+double json_number_of(const JsonValue& value, std::string_view what) {
+    if (value.kind != JsonValue::Kind::Number) {
+        throw std::invalid_argument("JSON value must be a number: " + std::string(what));
+    }
+    return value.number;
+}
+
+const std::vector<JsonValue>& json_array_of(const JsonValue& value, std::string_view what) {
+    if (value.kind != JsonValue::Kind::Array) {
+        throw std::invalid_argument("JSON value must be an array: " + std::string(what));
+    }
+    return value.array;
+}
+
+const JsonValue& json_object_of(const JsonValue& value, std::string_view what) {
+    if (value.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("JSON value must be an object: " + std::string(what));
+    }
+    return value;
+}
+
 std::string json_quote(std::string_view value) {
     std::string out = "\"";
     for (const char c : value) {

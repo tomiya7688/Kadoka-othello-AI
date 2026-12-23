@@ -1,5 +1,6 @@
 #include "kadoka_othello/confidence.hpp"
 #include "kadoka_othello/json_escape.hpp"
+#include "kadoka_othello/json_reader.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -43,167 +44,23 @@ void add_if_present(
     ++count;
 }
 
-std::size_t find_value_start(
-    std::string_view json,
-    std::string_view key) {
-    const std::string token = "\"" + std::string(key) + "\"";
-    std::size_t search_from = 0;
-    while (true) {
-        const std::size_t key_pos = json.find(token, search_from);
-        if (key_pos == std::string_view::npos) {
-            throw std::invalid_argument(
-                "confidence JSON missing field: " +
-                std::string(key));
-        }
-        std::size_t colon = key_pos + token.size();
-        while (colon < json.size() &&
-               std::isspace(static_cast<unsigned char>(json[colon]))) {
-            ++colon;
-        }
-        if (colon < json.size() && json[colon] == ':') {
-            std::size_t pos = colon + 1;
-            while (pos < json.size() &&
-                   std::isspace(static_cast<unsigned char>(json[pos]))) {
-                ++pos;
-            }
-            return pos;
-        }
-        search_from = key_pos + token.size();
-    }
+/*
+{
+  "責務": { "parse_factor_object": "factors の JSON オブジェクトを読み、各値を数値の factor として登録する（#23）" },
+  "処理": [
+    "オブジェクトの (キー, 値) を先頭から順に読む",
+    "値が数値でなければ拒否する",
+    "重複キーは parse_json_strict が拒否済みのため、ここでは扱わない"
+  ],
+  "引数": { "object": "factors の JSON 値（parse_json_strict 済み）" },
+  "戻り値": { "ConfidenceFactors": "読んだ factor の集合" },
+  "エラー": { "invalid_argument": "オブジェクトでない時、値が数値でない時、有限でない時" }
 }
-
-std::string parse_string_at(
-    std::string_view json,
-    std::size_t pos) {
-    if (pos >= json.size() || json[pos] != '"') {
-        throw std::invalid_argument(
-            "confidence JSON expected string");
-    }
-    std::string result;
-    for (++pos; pos < json.size(); ++pos) {
-        const char ch = json[pos];
-        if (ch == '"') return result;
-        if (ch != '\\') {
-            result += ch;
-            continue;
-        }
-        if (++pos >= json.size()) {
-            throw std::invalid_argument(
-                "confidence JSON unterminated escape");
-        }
-        switch (json[pos]) {
-            case '\\': result += '\\'; break;
-            case '"': result += '"'; break;
-            case 'n': result += '\n'; break;
-            case 'r': result += '\r'; break;
-            case 't': result += '\t'; break;
-            default:
-                throw std::invalid_argument(
-                    "confidence JSON unsupported escape");
-        }
-    }
-    throw std::invalid_argument(
-        "confidence JSON unterminated string");
-}
-
-std::string read_string(
-    std::string_view json,
-    std::string_view key) {
-    return parse_string_at(json, find_value_start(json, key));
-}
-
-std::uint64_t read_uint(
-    std::string_view json,
-    std::string_view key) {
-    std::size_t pos = find_value_start(json, key);
-    const std::size_t begin = pos;
-    while (pos < json.size() &&
-           std::isdigit(static_cast<unsigned char>(json[pos]))) {
-        ++pos;
-    }
-    if (pos == begin) {
-        throw std::invalid_argument(
-            "confidence JSON expected unsigned integer: " +
-            std::string(key));
-    }
-    return std::stoull(std::string(json.substr(begin, pos - begin)));
-}
-
-std::string_view read_object(
-    std::string_view json,
-    std::string_view key) {
-    const std::size_t start = find_value_start(json, key);
-    if (start >= json.size() || json[start] != '{') {
-        throw std::invalid_argument(
-            "confidence JSON expected object: " +
-            std::string(key));
-    }
-
-    std::size_t depth = 0;
-    bool in_string = false;
-    bool escaped = false;
-    for (std::size_t pos = start; pos < json.size(); ++pos) {
-        const char ch = json[pos];
-        if (in_string) {
-            if (escaped) escaped = false;
-            else if (ch == '\\') escaped = true;
-            else if (ch == '"') in_string = false;
-            continue;
-        }
-        if (ch == '"') {
-            in_string = true;
-            continue;
-        }
-        if (ch == '{') ++depth;
-        else if (ch == '}') {
-            if (--depth == 0) {
-                return json.substr(start, pos - start + 1);
-            }
-        }
-    }
-    throw std::invalid_argument(
-        "confidence JSON object is not closed");
-}
-
-ConfidenceFactors parse_factor_object(std::string_view object) {
+*/
+ConfidenceFactors parse_factor_object(const JsonValue& object) {
     ConfidenceFactors factors;
-    std::size_t pos = 1;
-    while (pos + 1 < object.size()) {
-        while (pos + 1 < object.size() &&
-               (std::isspace(static_cast<unsigned char>(object[pos])) ||
-                object[pos] == ',')) {
-            ++pos;
-        }
-        if (pos + 1 >= object.size() || object[pos] == '}') break;
-
-        const std::string key = parse_string_at(object, pos);
-        pos = object.find(':', pos);
-        if (pos == std::string_view::npos) {
-            throw std::invalid_argument(
-                "confidence factors missing colon");
-        }
-        ++pos;
-        while (pos < object.size() &&
-               std::isspace(static_cast<unsigned char>(object[pos]))) {
-            ++pos;
-        }
-        const std::size_t begin = pos;
-        while (pos < object.size()) {
-            const char ch = object[pos];
-            if (!(std::isdigit(static_cast<unsigned char>(ch)) ||
-                  ch == '-' || ch == '+' || ch == '.' ||
-                  ch == 'e' || ch == 'E')) {
-                break;
-            }
-            ++pos;
-        }
-        if (begin == pos) {
-            throw std::invalid_argument(
-                "confidence factor must be numeric: " + key);
-        }
-        factors.set(
-            key,
-            std::stod(std::string(object.substr(begin, pos - begin))));
+    for (const auto& [key, value] : json_object_of(object, "factors").object) {
+        factors.set(key, json_number_of(value, key));
     }
     return factors;
 }
@@ -817,20 +674,21 @@ std::string confidence_sample_to_json(
 
 ConfidenceSample parse_confidence_sample_json(
     std::string_view json) {
-    if (read_string(json, "format") !=
+    const JsonValue root = parse_json_strict(json);
+    if (json_string_of(json_member(root, "format"), "format") !=
         kConfidenceSampleFormat) {
         throw std::invalid_argument(
             "unsupported confidence sample format");
     }
 
     ConfidenceSample sample;
-    sample.game_id = read_string(json, "game_id");
+    sample.game_id = json_string_of(json_member(root, "game_id"), "game_id");
     sample.ply = static_cast<std::size_t>(
-        read_uint(json, "ply"));
+        json_uint64(json_member(root, "ply"), "ply"));
     sample.board_size = static_cast<std::size_t>(
-        read_uint(json, "board_size"));
+        json_uint64(json_member(root, "board_size"), "board_size"));
     sample.factors =
-        parse_factor_object(read_object(json, "factors"));
+        parse_factor_object(json_member(root, "factors"));
 
     if (sample.game_id.empty()) {
         throw std::invalid_argument(

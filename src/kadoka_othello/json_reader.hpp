@@ -69,6 +69,71 @@ struct JsonValue {
 
 /*
 {
+  "責務": { "json_member": "オブジェクトの必須のキーの値を、現在の階層だけから探す（文字列内・入れ子のキーには一致しない）（#23）" },
+  "引数": {
+    "object": "読むオブジェクトの JSON 値",
+    "key": "探すキー"
+  },
+  "戻り値": { "JsonValue": "キーに対応する値への参照" },
+  "エラー": { "invalid_argument": "オブジェクトでない時、またはキーが無い時" }
+}
+*/
+[[nodiscard]] const JsonValue& json_member(const JsonValue& object, std::string_view key);
+
+/*
+{
+  "責務": { "json_string_of": "JSON の値を文字列として読む（#23）" },
+  "引数": {
+    "value": "文字列の JSON 値",
+    "what": "項目名などの説明（エラー文に使う）"
+  },
+  "戻り値": { "string": "読んだ文字列への参照" },
+  "エラー": { "invalid_argument": "文字列でない時" }
+}
+*/
+[[nodiscard]] const std::string& json_string_of(const JsonValue& value, std::string_view what);
+
+/*
+{
+  "責務": { "json_number_of": "JSON の値を数値として読む（#23）" },
+  "引数": {
+    "value": "数値の JSON 値",
+    "what": "項目名などの説明（エラー文に使う）"
+  },
+  "戻り値": { "double": "読んだ数値" },
+  "エラー": { "invalid_argument": "数値でない時" }
+}
+*/
+[[nodiscard]] double json_number_of(const JsonValue& value, std::string_view what);
+
+/*
+{
+  "責務": { "json_array_of": "JSON の値を配列として読む（#23）" },
+  "引数": {
+    "value": "配列の JSON 値",
+    "what": "項目名などの説明（エラー文に使う）"
+  },
+  "戻り値": { "vector": "配列の要素への参照" },
+  "エラー": { "invalid_argument": "配列でない時" }
+}
+*/
+[[nodiscard]] const std::vector<JsonValue>& json_array_of(const JsonValue& value, std::string_view what);
+
+/*
+{
+  "責務": { "json_object_of": "JSON の値をオブジェクトとして読む（#23）" },
+  "引数": {
+    "value": "オブジェクトの JSON 値",
+    "what": "項目名などの説明（エラー文に使う）"
+  },
+  "戻り値": { "JsonValue": "オブジェクトへの参照" },
+  "エラー": { "invalid_argument": "オブジェクトでない時" }
+}
+*/
+[[nodiscard]] const JsonValue& json_object_of(const JsonValue& value, std::string_view what);
+
+/*
+{
   "責務": { "json_quote": "文字列を JSON の文字列リテラルにする" },
   "引数": { "value": "文字列" },
   "戻り値": { "string": "引用符で囲み、必要な文字をエスケープした文字列" }
