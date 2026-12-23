@@ -6,7 +6,7 @@
 
 - 目的: 有段者型AIの中盤（MIDGAME）の主評価器を定める。中心は解放度（openness）で、解放度を第一判断、mobility・潜在 mobility・frontier・位置の安全性を補助判断にする（Issue #328）。
 - 状態: 候補手ごとの raw feature、weight 付きの寄与、mid_score、診断項目を純粋関数として実装済み。前線（frontier）の前後差・正規化、新規露出（exposure）、大量返し × 露出の交互作用（flip cost）を追加した（Issue #176）。新しい値の既定 weight は 0 で、観測のみ。深い探索は使わない（相手の応手は 1 手分だけ見る）。IAIEngine への接続と、#394 の stable primitive・#403 の最適化版は本リポジトリに無いため未接続。
-- 最終確認日: 2026-12-20（Issue #180 の固定 fixture と metamorphic test を追加）
+- 最終確認日: 2026-12-23（Issue #180 の固定 fixture・位相境界・region parity の検査を追加）
 - 関連文書: [Phase Profile](phase-profile.md)（中盤 weight を渡す側）、[ScoreValue](score-value.md)（score の意味と視点）、[定石 adapter](opening-book-adapter.md)（外れた後に midgame へ渡す側）、[Canonical Core API](core-api.md)。
 - 範囲: 8x8 盤面で、手番のプレイヤーの全合法手を評価し、候補ごとの raw feature・寄与・mid_score を返すこと。
 - 対象外: 探索（minimax・alpha-beta）、終盤の石数評価、偶数理論の評価（#329）、終盤（#330）、bitboard 等の最適化（#403 の後）、strategy asset への保存（#439）、IAIEngine としての接続。
@@ -187,12 +187,18 @@ board + side_to_move（候補手は受け取らない）
 | `c_square_corner_empty` | X/C / edge | C 打ち（0,1）で `unsafe_c` 1・相手の合法手 0 |
 | `x_square_opponent_passes` | forced pass | 相手の合法手 0 で pass 圧力の寄与 6.0 |
 | `corner_grab` | corner access / stable | 隅取りで `corner_gain` 1・`stable_delta` 1 |
+| `potential_mobility_line` | potential mobility / frontier | 黒 1 手（3,5）で白 2 石を返し、白 0 石。`opp_potential_mobility` 14・`potential_delta` -14・`frontier_delta` 3 |
+| `late_disc_difference_multiflip` | late disc difference / interaction | 黒 1 手（3,7）で白 4 石を返す。石差 5（6 - 1）・`disc_gain` 4・`exposed_new` 5・`flip_cost` 4×5/64 |
+
+region parity は、中盤評価器ではなく空き領域分解（`empty_region.hpp`）の fixture として検査する。3 マスの空き（奇数）と 2 マスの空き（偶数）を離して置き、領域数・偶奇・大きさ `{2, 3}`・所属を手で数えた値と比べる。
 
 - 対称性（metamorphic）: D4 の 8 通りの変換で盤面と候補手を同時に写すと、raw feature と `mid_score` が一致する。
 - 色の反転: 盤面の色と手番を同時に入れ替えると、同じ位置の候補の値が一致する。評価は手番側から見た値なので、符号は反転しない（同値になる）。
 - 成分の分離: 1 つの weight を 0 にすると、対象の寄与だけが消え、`mid_score` は元の値から対象の寄与を引いた値になる。他の寄与と raw feature は変わらない。
 - 寄与の合計: `contributions.total()` が `mid_score` と一致する。同じ入力を繰り返すと結果が完全に一致する。
 - 境界: 相手の合法手 0・1・2 以上で pass 圧力と強制圧力のフラグが切り替わる。手番に合法手が無い盤面は空の結果を返す。
+- 相互作用: `flip_cost` は返し数 × 新規露出 / 板面積で求め、正規化した frontier 差は `(自分 - 相手) / (合計)` で求める。どちらも手で求めた値と一致する。
+- 位相の境界（`phase_boundary_blend`）: 既定の phase profile で、空きマス 4 ～ 60 の全てについて weight の合計が 1、各 weight が 0 ～ 1 の範囲にあることを確かめる。隣り合う空きマスの間の変化は smoothstep の最大傾き（1.5 / 区間幅 4 = 0.375）以下にする（連続性）。境界の両側（18/17・15/14・10/9・7/6）の weight と代表 phase は、手で求めた値と一致する。中盤評価の raw feature は phase に依らない。phase は weight の係数として外から掛ける。
 - 対局の corpus: 標準の開始局面から、各手で最初の合法手を打った最大 40 手の各局面で、上の不変条件を確かめる。
 - 盤面サイズ: 中盤評価は 8x8 だけを扱う。6x6 と 10x10 は `std::invalid_argument` で拒否する（fail closed）。6x6・10x10 の fixture は、この評価器に対象外のため置いていない。
 
