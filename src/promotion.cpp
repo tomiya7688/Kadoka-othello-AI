@@ -328,37 +328,6 @@ const HeadlessAIMetrics& candidate_metrics(
         "promotion game does not contain candidate");
 }
 
-std::pair<double, double> score_confidence_interval(
-    const std::vector<double>& scores,
-    double z) {
-    if (scores.empty()) return {0.0, 1.0};
-
-    double mean = 0.0;
-    for (const double score : scores) mean += score;
-    mean /= static_cast<double>(scores.size());
-
-    if (scores.size() == 1 || z == 0.0) {
-        return {mean, mean};
-    }
-
-    double squared = 0.0;
-    for (const double score : scores) {
-        const double delta = score - mean;
-        squared += delta * delta;
-    }
-    const double variance =
-        squared /
-        static_cast<double>(scores.size() - 1);
-    const double standard_error =
-        std::sqrt(
-            variance /
-            static_cast<double>(scores.size()));
-    return {
-        std::max(0.0, mean - z * standard_error),
-        std::min(1.0, mean + z * standard_error),
-    };
-}
-
 PromotionBoardMetrics aggregate_board_metrics(
     std::size_t board_size,
     const std::string& candidate_id,
@@ -582,6 +551,63 @@ void append_failure(
 }
 
 }  // namespace
+
+/*
+{
+  "責務": { "score_confidence_interval": "候補の局ごとの score（勝ち 1.0・引き分け 0.5・負け 0.0）から、Wilson score interval による信頼区間を求める" },
+  "処理": [
+    "score の平均を求める",
+    "z が 0 なら平均だけの幅 0 の区間を返す（呼び出し側が幅 0 を明示した場合）",
+    "n を標本数、z² / n を補正項として Wilson の中心と半幅を求める",
+    "下限と上限を 0 以上 1 以下に収めて返す"
+  ],
+  "引数": {
+    "scores": "局ごとの候補の score。引き分けは 0.5 として扱う",
+    "z": "区間の z 値。既定の 1.96 は両側 95%。0 以上を想定する"
+  },
+  "戻り値": { "pair": "{下限, 上限}。標本が空なら {0.0, 1.0}" },
+  "エラー": {},
+  "補足": [
+    "標本数 n が有限なら、全勝でも下限は 1.0 未満、全敗でも上限は 0.0 より大きくなり、幅 0 の区間にならない",
+    "n = 1 でも幅 0 の区間にならない（z = 1.96 のとき、全勝の区間は約 [0.21, 1.0]）",
+    "試合数 n が増えるほど区間の幅は狭くなる",
+    "引き分けを 0.5 として扱うと、勝ち・負けの 2 値の二項分布ではなく、0.5 の疑似的な成功として扱う近似になる。分散は p(1 - p) / n で計算する",
+    "z が 0 の場合は幅 0 の区間を返す。これは呼び出し側が z = 0 を指定した場合に限る"
+  ]
+}
+*/
+std::pair<double, double> score_confidence_interval(
+    const std::vector<double>& scores,
+    double z) {
+    if (scores.empty()) return {0.0, 1.0};
+
+    // 標本数と平均（score の合計 / n）
+    const double n = static_cast<double>(scores.size());
+    double total = 0.0;
+    for (const double score : scores) total += score;
+    const double mean = total / n;
+
+    if (z == 0.0) {
+        return {mean, mean};
+    }
+
+    // Wilson の中心と半幅の共通項。z² / n は有限標本でも 0 にならない補正
+    const double z_squared = z * z;
+    const double denominator = 1.0 + z_squared / n;
+    const double center =
+        (mean + z_squared / (2.0 * n)) / denominator;
+    // 全勝・全敗でも z² / (4 n²) が残るため、半幅は 0 にならない
+    const double half_width =
+        z *
+        std::sqrt(
+            mean * (1.0 - mean) / n +
+            z_squared / (4.0 * n * n)) /
+        denominator;
+    return {
+        std::clamp(center - half_width, 0.0, 1.0),
+        std::clamp(center + half_width, 0.0, 1.0),
+    };
+}
 
 const char* model_generation_status_name(
     ModelGenerationStatus status) noexcept {
