@@ -1432,8 +1432,69 @@ void test_confidence_board_parameters_reject_invalid_values() {
     KADOKA_REQUIRE(std::isfinite(estimate.reanalysis_priority));
 }
 
+/*
+{
+  "責務": { "test_confidence_sample_reader_is_structural": "confidence sample の読み取りが文字列の中身や入れ子の同名キーに惑わされず、不正な JSON を拒否することを確かめる（#23）" },
+  "処理": [
+    "文字列内の escape された引用符と波括弧が構造として扱われないことを確かめる",
+    "入れ子の同名キーがルートの項目として読まれないことを確かめる",
+    "区切りの欠落・末尾のカンマ・重複キー・余分な文字・型の誤りを拒否することを確かめる"
+  ],
+  "副作用": { "テスト出力": "失敗時は KADOKA_REQUIRE が例外を投げる" }
+}
+*/
+void test_confidence_sample_reader_is_structural() {
+    const std::string head = "\"format\":\"kadoka.confidence_sample.v1\",";
+    const std::string tail = "\"ply\":4,\"board_size\":8,\"factors\":{\"nodes\":3}}";
+
+    // 文字列の中の escape された引用符と波括弧は、構造として数えない
+    const ConfidenceSample escaped = parse_confidence_sample_json(
+        "{\"game_id\":\"a\\\"b}{\"," + head + tail);
+    KADOKA_REQUIRE(escaped.game_id == "a\"b}{");
+    KADOKA_REQUIRE(escaped.ply == 4);
+
+    // 入れ子の同名キーは、ルートの項目として読まれない
+    const ConfidenceSample nested = parse_confidence_sample_json(
+        "{\"meta\":{\"format\":\"kadoka.confidence_sample.v1\",\"game_id\":\"nested\","
+        "\"ply\":99,\"board_size\":6,\"factors\":{\"nodes\":1}}," +
+        head + "\"game_id\":\"root\"," + tail);
+    KADOKA_REQUIRE(nested.game_id == "root");
+    KADOKA_REQUIRE(nested.ply == 4);
+    KADOKA_REQUIRE(nested.board_size == 8);
+    KADOKA_REQUIRE(nested.factors.get("nodes") && *nested.factors.get("nodes") == 3.0);
+
+    const std::string valid = "{" + head + "\"game_id\":\"root\"," + tail;
+    static_cast<void>(parse_confidence_sample_json(valid));
+
+    auto rejects = [](const std::string& text) {
+        try {
+            static_cast<void>(parse_confidence_sample_json(text));
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    // 区切りの欠落（キーと値の間の :）
+    KADOKA_REQUIRE(rejects("{" + head + "\"game_id\" \"root\"," + tail));
+    // factors の末尾のカンマ
+    KADOKA_REQUIRE(rejects("{" + head + "\"game_id\":\"root\"," +
+        "\"ply\":4,\"board_size\":8,\"factors\":{\"nodes\":3,}}"));
+    // 重複キー
+    KADOKA_REQUIRE(rejects("{\"game_id\":\"dup\"," + valid.substr(1)));
+    // ルートの後ろの余分な文字
+    KADOKA_REQUIRE(rejects(valid + "x"));
+    // ply は符号なし整数でなければならない（文字列・小数）
+    KADOKA_REQUIRE(rejects("{" + head + "\"game_id\":\"root\",\"ply\":\"4\",\"board_size\":8,\"factors\":{}}"));
+    KADOKA_REQUIRE(rejects("{" + head + "\"game_id\":\"root\",\"ply\":4.5,\"board_size\":8,\"factors\":{}}"));
+    // factor の値は数値でなければならない
+    KADOKA_REQUIRE(rejects("{" + head + "\"game_id\":\"root\",\"ply\":4,\"board_size\":8,\"factors\":{\"nodes\":\"3\"}}"));
+    // factors はオブジェクトでなければならない
+    KADOKA_REQUIRE(rejects("{" + head + "\"game_id\":\"root\",\"ply\":4,\"board_size\":8,\"factors\":[]}"));
+}
+
 int main() {
     test_factor_round_trip();
+    test_confidence_sample_reader_is_structural();
     test_raw_signal_schema_across_board_sizes();
     test_missing_factor_is_not_zero_filled();
     test_factor_validation_rejects_invalid_values();

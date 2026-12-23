@@ -106,7 +106,9 @@ Game Record（`game_record.cpp`）の BoardState・GameAux の 1 行も、同じ
 
 Model descriptor（`model_descriptor.cpp`の `load_model_root_descriptor`）と Script Evaluator 設定（`script_evaluator.cpp` の `load_script_evaluator_config`）も `parse_json_strict` で構文木にしてから、ルートの同じ階層の項目だけを読む（Issue #23 の移行）。文字列の中の引用符・波括弧や、入れ子の同名キーは取り違えない。項目の型（文字列・真偽値・配列・整数）と必須項目（asset の id・type・path）を検証し、`timeout_ms` は数値の字句として整数に読む（文字列・小数・末尾の余分な文字は拒否する）。JSON として不正な入力は `std::runtime_error` で拒否する。
 
-未移行（残件）: `confidence.cpp`・`dataset_pool.cpp` の手書き reader（`find_value_start` と `parse_string_at` 系）は、対象の項目数と呼び出し側の範囲が大きいため別の単位で移す。`package.cpp` は既に `parse_json_strict` を使っており、`promotion.cpp` は読み取りを持たない（書き出しのみ）。
+Confidence sample（`confidence.cpp` の `parse_confidence_sample_json`）と Dataset Pool（`dataset_pool.cpp` の Dataset Entry・Dataset Recipe・`metadata_with_training_recipe`）も `parse_json_strict` で構文木にしてから読む（Issue #23 の移行）。項目は `json_member` で現在の階層だけから探し、型は `json_string_of`・`json_number_of`・`json_array_of`・`json_object_of`・`json_uint64` で検証する（`json_reader.hpp`）。factor の値は数値だけを受け、`ply`・`board_size`・件数は符号なし整数の字句として読む。モデルメタデータに `training_recipe` が既にあるかは、文字列の中ではなく構文木のルートの項目で判定する。
+
+`package.cpp` は既に `parse_json_strict` を使っており、`promotion.cpp` は読み取りを持たない（書き出しのみ）。これで `src/` に検索ベースの JSON field 抽出は残っていない（書き出し側の文字列連結は対象外）。
 
 bitboard / fixed buffer / tensor / compressed representationは内部表現。
 

@@ -1,5 +1,6 @@
 #include "kadoka_othello/dataset_pool.hpp"
 #include "kadoka_othello/json_escape.hpp"
+#include "kadoka_othello/json_reader.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -20,224 +21,111 @@
 namespace kadoka::othello {
 namespace {
 
-std::optional<std::size_t> find_value_start_optional(
-    std::string_view json,
-    std::string_view key) {
-    const std::string token = "\"" + std::string(key) + "\"";
-    std::size_t search_from = 0;
-    while (true) {
-        const std::size_t key_pos = json.find(token, search_from);
-        if (key_pos == std::string_view::npos) return std::nullopt;
-
-        std::size_t colon = key_pos + token.size();
-        while (colon < json.size() &&
-               std::isspace(static_cast<unsigned char>(json[colon]))) {
-            ++colon;
-        }
-        if (colon < json.size() && json[colon] == ':') {
-            std::size_t pos = colon + 1;
-            while (pos < json.size() &&
-                   std::isspace(static_cast<unsigned char>(json[pos]))) {
-                ++pos;
-            }
-            return pos;
-        }
-        search_from = key_pos + token.size();
-    }
+/*
+{
+  "責務": { "read_string": "オブジェクトの必須の文字列項目を読む（構文木の現在の階層だけを見る）（#23）" },
+  "引数": { "object": "読むオブジェクト", "key": "項目名" },
+  "戻り値": { "string": "読んだ文字列への参照" },
+  "エラー": { "invalid_argument": "キーが無い時、または文字列でない時" }
+}
+*/
+const std::string& read_string(const JsonValue& object, std::string_view key) {
+    return json_string_of(json_member(object, key), key);
 }
 
-std::size_t find_value_start(std::string_view json, std::string_view key) {
-    const auto pos = find_value_start_optional(json, key);
-    if (!pos) {
-        throw std::invalid_argument(
-            "dataset JSON missing field: " + std::string(key));
-    }
-    return *pos;
+/*
+{
+  "責務": { "read_optional_string": "オブジェクトの項目を読む。null なら無しとして返す（#23）" },
+  "引数": { "object": "読むオブジェクト", "key": "項目名" },
+  "戻り値": { "optional": "文字列。null の時は無し" },
+  "エラー": { "invalid_argument": "キーが無い時、または null・文字列のどちらでもない時" }
 }
-
-std::string parse_string_at(std::string_view json, std::size_t pos) {
-    if (pos >= json.size() || json[pos] != '"') {
-        throw std::invalid_argument("dataset JSON expected string");
-    }
-
-    std::string result;
-    for (++pos; pos < json.size(); ++pos) {
-        const char ch = json[pos];
-        if (ch == '"') return result;
-        if (ch != '\\') {
-            result += ch;
-            continue;
-        }
-        if (++pos >= json.size()) {
-            throw std::invalid_argument("dataset JSON unterminated escape");
-        }
-        switch (json[pos]) {
-            case '\\': result += '\\'; break;
-            case '"': result += '"'; break;
-            case 'n': result += '\n'; break;
-            case 'r': result += '\r'; break;
-            case 't': result += '\t'; break;
-            default:
-                throw std::invalid_argument(
-                    "dataset JSON contains unsupported escape");
-        }
-    }
-    throw std::invalid_argument("dataset JSON unterminated string");
-}
-
-std::string read_string(std::string_view json, std::string_view key) {
-    return parse_string_at(json, find_value_start(json, key));
-}
-
+*/
 std::optional<std::string> read_optional_string(
-    std::string_view json,
+    const JsonValue& object,
     std::string_view key) {
-    const std::size_t pos = find_value_start(json, key);
-    if (json.substr(pos, 4) == "null") return std::nullopt;
-    return parse_string_at(json, pos);
+    const JsonValue& value = json_member(object, key);
+    if (value.kind == JsonValue::Kind::Null) return std::nullopt;
+    return json_string_of(value, key);
 }
 
-std::uint64_t read_uint(std::string_view json, std::string_view key) {
-    std::size_t pos = find_value_start(json, key);
-    const std::size_t begin = pos;
-    while (pos < json.size() &&
-           std::isdigit(static_cast<unsigned char>(json[pos]))) {
-        ++pos;
-    }
-    if (pos == begin) {
-        throw std::invalid_argument(
-            "dataset JSON field must be unsigned integer: " +
-            std::string(key));
-    }
-    return std::stoull(std::string(json.substr(begin, pos - begin)));
+/*
+{
+  "責務": { "read_uint": "オブジェクトの必須の符号なし整数項目を読む（字句で読むので大きな値も丸めない）（#23）" },
+  "引数": { "object": "読むオブジェクト", "key": "項目名" },
+  "戻り値": { "uint64_t": "読んだ整数" },
+  "エラー": { "invalid_argument": "キーが無い時、または符号なし整数でない時" }
+}
+*/
+std::uint64_t read_uint(const JsonValue& object, std::string_view key) {
+    return json_uint64(json_member(object, key), key);
 }
 
-double read_double(std::string_view json, std::string_view key) {
-    std::size_t pos = find_value_start(json, key);
-    const std::size_t begin = pos;
-    while (pos < json.size()) {
-        const char ch = json[pos];
-        if (!(std::isdigit(static_cast<unsigned char>(ch)) ||
-              ch == '-' || ch == '+' || ch == '.' ||
-              ch == 'e' || ch == 'E')) {
-            break;
-        }
-        ++pos;
-    }
-    if (pos == begin) {
-        throw std::invalid_argument(
-            "dataset JSON field must be number: " + std::string(key));
-    }
-    return std::stod(std::string(json.substr(begin, pos - begin)));
+/*
+{
+  "責務": { "read_double": "オブジェクトの必須の数値項目を読む（#23）" },
+  "引数": { "object": "読むオブジェクト", "key": "項目名" },
+  "戻り値": { "double": "読んだ数値" },
+  "エラー": { "invalid_argument": "キーが無い時、または数値でない時" }
+}
+*/
+double read_double(const JsonValue& object, std::string_view key) {
+    return json_number_of(json_member(object, key), key);
 }
 
-std::string_view read_container_at(
-    std::string_view json,
-    std::size_t start,
-    char open,
-    char close) {
-    if (start >= json.size() || json[start] != open) {
-        throw std::invalid_argument("dataset JSON container has wrong type");
-    }
-
-    std::size_t depth = 0;
-    bool in_string = false;
-    bool escaped = false;
-    for (std::size_t pos = start; pos < json.size(); ++pos) {
-        const char ch = json[pos];
-        if (in_string) {
-            if (escaped) escaped = false;
-            else if (ch == '\\') escaped = true;
-            else if (ch == '"') in_string = false;
-            continue;
-        }
-        if (ch == '"') {
-            in_string = true;
-            continue;
-        }
-        if (ch == open) {
-            ++depth;
-        } else if (ch == close) {
-            if (depth == 0) {
-                throw std::invalid_argument(
-                    "dataset JSON container is malformed");
-            }
-            --depth;
-            if (depth == 0) {
-                return json.substr(start, pos - start + 1);
-            }
-        }
-    }
-    throw std::invalid_argument("dataset JSON container is not closed");
+/*
+{
+  "責務": { "read_object": "オブジェクトの必須のオブジェクト項目を読む（#23）" },
+  "引数": { "object": "読むオブジェクト", "key": "項目名" },
+  "戻り値": { "JsonValue": "オブジェクトへの参照" },
+  "エラー": { "invalid_argument": "キーが無い時、またはオブジェクトでない時" }
+}
+*/
+const JsonValue& read_object(const JsonValue& object, std::string_view key) {
+    return json_object_of(json_member(object, key), key);
 }
 
-std::string_view read_object(std::string_view json, std::string_view key) {
-    return read_container_at(json, find_value_start(json, key), '{', '}');
+/*
+{
+  "責務": { "read_optional_object": "オブジェクトの項目を読む。null なら無しとして返す（#23）" },
+  "引数": { "object": "読むオブジェクト", "key": "項目名" },
+  "戻り値": { "JsonValue*": "オブジェクトへのポインタ。null の時は nullptr" },
+  "エラー": { "invalid_argument": "キーが無い時、または null・オブジェクトのどちらでもない時" }
+}
+*/
+const JsonValue* read_optional_object(const JsonValue& object, std::string_view key) {
+    const JsonValue& value = json_member(object, key);
+    if (value.kind == JsonValue::Kind::Null) return nullptr;
+    return &json_object_of(value, key);
 }
 
-std::optional<std::string_view> read_optional_object(
-    std::string_view json,
-    std::string_view key) {
-    const std::size_t pos = find_value_start(json, key);
-    if (json.substr(pos, 4) == "null") return std::nullopt;
-    return read_container_at(json, pos, '{', '}');
+/*
+{
+  "責務": { "read_array": "オブジェクトの必須の配列項目を読む（#23）" },
+  "引数": { "object": "読むオブジェクト", "key": "項目名" },
+  "戻り値": { "vector": "配列の要素への参照" },
+  "エラー": { "invalid_argument": "キーが無い時、または配列でない時" }
+}
+*/
+const std::vector<JsonValue>& read_array(const JsonValue& object, std::string_view key) {
+    return json_array_of(json_member(object, key), key);
 }
 
-std::string_view read_array(std::string_view json, std::string_view key) {
-    return read_container_at(json, find_value_start(json, key), '[', ']');
+/*
+{
+  "責務": { "parse_string_array": "文字列だけの配列を読む（#23）" },
+  "引数": { "array": "配列の JSON 値", "key": "項目名（エラー文に使う）" },
+  "戻り値": { "vector": "読んだ文字列の並び" },
+  "エラー": { "invalid_argument": "配列でない時、または要素が文字列でない時" }
 }
-
-std::vector<std::string> parse_string_array(std::string_view array) {
+*/
+std::vector<std::string> parse_string_array(const std::vector<JsonValue>& array, std::string_view key) {
     std::vector<std::string> values;
-    if (array.size() < 2 || array.front() != '[' || array.back() != ']') {
-        throw std::invalid_argument("dataset JSON expected string array");
-    }
-
-    std::size_t pos = 1;
-    while (pos + 1 < array.size()) {
-        while (pos + 1 < array.size() &&
-               (std::isspace(static_cast<unsigned char>(array[pos])) ||
-                array[pos] == ',')) {
-            ++pos;
-        }
-        if (pos + 1 >= array.size() || array[pos] == ']') break;
-        values.push_back(parse_string_at(array, pos));
-
-        ++pos;
-        bool escaped = false;
-        while (pos < array.size()) {
-            if (!escaped && array[pos] == '"') {
-                ++pos;
-                break;
-            }
-            if (!escaped && array[pos] == '\\') escaped = true;
-            else escaped = false;
-            ++pos;
-        }
+    values.reserve(array.size());
+    for (const JsonValue& item : array) {
+        values.push_back(json_string_of(item, key));
     }
     return values;
-}
-
-std::vector<std::string_view> parse_object_array(std::string_view array) {
-    std::vector<std::string_view> objects;
-    if (array.size() < 2 || array.front() != '[' || array.back() != ']') {
-        throw std::invalid_argument("dataset JSON expected object array");
-    }
-
-    std::size_t pos = 1;
-    while (pos + 1 < array.size()) {
-        while (pos + 1 < array.size() &&
-               (std::isspace(static_cast<unsigned char>(array[pos])) ||
-                array[pos] == ',')) {
-            ++pos;
-        }
-        if (pos + 1 >= array.size() || array[pos] == ']') break;
-        const std::string_view object =
-            read_container_at(array, pos, '{', '}');
-        objects.push_back(object);
-        pos += object.size();
-    }
-    return objects;
 }
 
 void write_string_array(
@@ -263,14 +151,22 @@ void write_model_ref(
         << "\"}";
 }
 
+/*
+{
+  "責務": { "parse_model_ref": "任意のモデル参照項目（model_id・model_version）を読む（#23）" },
+  "引数": { "object": "親のオブジェクト", "key": "モデル参照の項目名" },
+  "戻り値": { "optional": "モデル参照。null の時は無し" },
+  "エラー": { "invalid_argument": "項目が無い時、または形式が合わない時" }
+}
+*/
 std::optional<DatasetModelRef> parse_model_ref(
-    std::string_view json,
+    const JsonValue& object,
     std::string_view key) {
-    const auto object = read_optional_object(json, key);
-    if (!object) return std::nullopt;
+    const JsonValue* model = read_optional_object(object, key);
+    if (model == nullptr) return std::nullopt;
     return DatasetModelRef{
-        read_string(*object, "model_id"),
-        read_string(*object, "model_version"),
+        read_string(*model, "model_id"),
+        read_string(*model, "model_version"),
     };
 }
 
@@ -736,34 +632,35 @@ std::string dataset_entry_to_json(const DatasetEntry& entry) {
 }
 
 DatasetEntry parse_dataset_entry_json(std::string_view json) {
-    if (read_string(json, "format") != kDatasetEntryFormat) {
+    const JsonValue root = parse_json_strict(json);
+    if (read_string(root, "format") != kDatasetEntryFormat) {
         throw std::invalid_argument(
             "unsupported Dataset Entry format");
     }
 
     DatasetEntry entry;
-    entry.dataset_id = read_string(json, "dataset_id");
-    entry.usage = parse_dataset_usage(read_string(json, "usage"));
-    entry.provenance.source_type = read_string(json, "source_type");
+    entry.dataset_id = read_string(root, "dataset_id");
+    entry.usage = parse_dataset_usage(read_string(root, "usage"));
+    entry.provenance.source_type = read_string(root, "source_type");
     entry.provenance.board_size =
-        static_cast<std::size_t>(read_uint(json, "board_size"));
+        static_cast<std::size_t>(read_uint(root, "board_size"));
     entry.provenance.generator_model =
-        parse_model_ref(json, "generator_model");
+        parse_model_ref(root, "generator_model");
     entry.provenance.opponent_model =
-        parse_model_ref(json, "opponent_model");
+        parse_model_ref(root, "opponent_model");
     entry.provenance.parent_dataset =
-        read_optional_string(json, "parent_dataset");
+        read_optional_string(root, "parent_dataset");
     entry.provenance.search_config =
-        read_string(json, "search_config");
+        read_string(root, "search_config");
     entry.provenance.relabel_history =
-        parse_string_array(read_array(json, "relabel_history"));
-    entry.provenance.created_at = read_string(json, "created_at");
-    entry.provenance.license = read_string(json, "license");
+        parse_string_array(read_array(root, "relabel_history"), "relabel_history");
+    entry.provenance.created_at = read_string(root, "created_at");
+    entry.provenance.license = read_string(root, "license");
     entry.provenance.game_ids =
-        parse_string_array(read_array(json, "game_ids"));
-    entry.tags = parse_string_array(read_array(json, "tags"));
+        parse_string_array(read_array(root, "game_ids"), "game_ids");
+    entry.tags = parse_string_array(read_array(root, "tags"), "tags");
     entry.artifacts =
-        parse_string_array(read_array(json, "artifacts"));
+        parse_string_array(read_array(root, "artifacts"), "artifacts");
 
     validate_entry(entry);
     return entry;
@@ -791,21 +688,20 @@ std::string dataset_recipe_to_json(const DatasetRecipe& recipe) {
 }
 
 DatasetRecipe parse_dataset_recipe_json(std::string_view json) {
-    if (read_string(json, "format") != kDatasetRecipeFormat) {
+    const JsonValue root = parse_json_strict(json);
+    if (read_string(root, "format") != kDatasetRecipeFormat) {
         throw std::invalid_argument(
             "unsupported Dataset Recipe format");
     }
 
     DatasetRecipe recipe;
-    recipe.recipe_id = read_string(json, "recipe_id");
-    recipe.model_id = read_string(json, "model_id");
-    recipe.usage = parse_dataset_usage(read_string(json, "usage"));
+    recipe.recipe_id = read_string(root, "recipe_id");
+    recipe.model_id = read_string(root, "model_id");
+    recipe.usage = parse_dataset_usage(read_string(root, "usage"));
 
-    const auto objects =
-        parse_object_array(read_array(json, "datasets"));
-    for (const auto object : objects) {
+    for (const JsonValue& object : read_array(root, "datasets")) {
         recipe.datasets.push_back(DatasetRecipeItem{
-            read_string(object, "dataset_id"),
+            read_string(json_object_of(object, "datasets"), "dataset_id"),
             read_double(object, "ratio"),
         });
     }
@@ -842,13 +738,22 @@ std::string metadata_with_training_recipe(
             "model training metadata requires a training Dataset Recipe");
     }
 
-    const std::string metadata_model_id =
-        read_string(metadata_json, "model_id");
-    if (metadata_model_id != recipe.model_id) {
+    const JsonValue metadata = parse_json_strict(metadata_json);
+    if (metadata.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument(
+            "model metadata must be a JSON object");
+    }
+    if (read_string(metadata, "model_id") != recipe.model_id) {
         throw std::invalid_argument(
             "training recipe model_id does not match model metadata");
     }
 
+    if (metadata.find("training_recipe") != nullptr) {
+        throw std::invalid_argument(
+            "model metadata already contains training_recipe");
+    }
+
+    // 検証済みのルートのオブジェクトの末尾の '}' の位置へ、元の文字列を崩さず差し込む
     std::size_t begin = 0;
     while (begin < metadata_json.size() &&
            std::isspace(static_cast<unsigned char>(metadata_json[begin]))) {
@@ -858,16 +763,6 @@ std::string metadata_with_training_recipe(
     while (end > begin &&
            std::isspace(static_cast<unsigned char>(metadata_json[end - 1]))) {
         --end;
-    }
-    if (end <= begin ||
-        metadata_json[begin] != '{' ||
-        metadata_json[end - 1] != '}') {
-        throw std::invalid_argument(
-            "model metadata must be a JSON object");
-    }
-    if (find_value_start_optional(metadata_json, "training_recipe")) {
-        throw std::invalid_argument(
-            "model metadata already contains training_recipe");
     }
 
     std::string result(metadata_json.substr(0, end - 1));
