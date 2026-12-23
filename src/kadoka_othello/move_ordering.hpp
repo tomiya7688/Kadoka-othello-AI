@@ -3,6 +3,7 @@
 // 非学習の手の並べ替え（move ordering）。探索の枝刈りを効かせ、読むノード数を減らすために使う。
 // 学習済みの値・永続的な parameter は使わない。並べ替えの点数は局面評価の値とは別物で、値は変えない。
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -22,11 +23,14 @@ namespace kadoka::othello::move_ordering {
     "use_pv_move": "前の反復の主要変化（PV）の手（合法手にあるもの）を、置換表の最善手が無い時に最初に読むか",
     "use_corner": "角へ打つ手を先に読むか",
     "use_forced_pass": "着手後に相手をパスさせる手（相手の合法手が0）を先に読むか",
-    "use_mobility": "着手後の相手の合法手数が少ない手を先に読むか"
+    "use_mobility": "着手後の相手の合法手数が少ない手を先に読むか",
+    "use_history": "探索中に枝刈りを起こした手の履歴（history heuristic）の加点を使うか。既定は無効（optional）",
+    "use_killer": "同じ深さで直近に枝刈りを起こした手（killer heuristic、深さごとに最大2個）を先に読むか。既定は無効（optional）"
   },
   "補足": [
     "各要素は独立に切り替えられる。全部偽でも enabled が真なら、置換表の最善手を先頭にした生成順になる",
-    "既定値は無効。無効時の探索は従来と同じ結果・同じノード数になる"
+    "既定値は無効。無効時の探索は従来と同じ結果・同じノード数になる",
+    "use_history と use_killer は探索中の状態（SearchHeuristics）を使う。状態を渡さない呼び出しでは効かない"
   ]
 }
 */
@@ -37,7 +41,34 @@ struct MoveOrderingConfig {
     bool use_corner{true};
     bool use_forced_pass{true};
     bool use_mobility{true};
+    bool use_history{false};
+    bool use_killer{false};
 };
+
+/*
+{
+  "責務": { "SearchHeuristics": "1回の探索の中だけで持つ history heuristic と killer heuristic の状態を保持する（永続的な学習 parameter ではない）" },
+  "フィールド": {
+    "board_size": "履歴を作った時の盤の一辺。違う盤面サイズで使われたら作り直す",
+    "history": "マスごとの履歴点（行 × 一辺 + 列で引く）。枝刈りを起こした手に、残り深さの2乗を足す。上限 kHistoryLimit を超えたら全体を半分にする（減衰）",
+    "killers": "残り深さごとの killer の手（最大2個）。深さ kMaxKillerDepth 未満だけ使う"
+  },
+  "補足": [
+    "探索（1回の探索・1つの worker）ごとに作り、他のスレッドと共有しない。値は整数だけで、同じ入力では同じ結果になる（決定的）",
+    "既定では空。最初の更新で必要な大きさに作る"
+  ]
+}
+*/
+struct SearchHeuristics {
+    std::size_t board_size{0};
+    std::vector<long long> history;
+    std::vector<std::array<std::optional<Position>, 2>> killers;
+};
+
+// killer を覚える残り深さの上限（これ以上の深さでは killer を使わない）
+inline constexpr std::size_t kMaxKillerDepth = 64;
+// 履歴点の上限。超えたら全マスの履歴点を半分にして減衰させる
+inline constexpr long long kHistoryLimit = 4096;
 
 /*
 {
@@ -66,6 +97,7 @@ struct OrderingStats {
   "処理": [
     "置換表の最善手が合法手にあり use_tt_move が真なら、それを先頭に置く。無ければ PV の手が合法手にあり use_pv_move が真なら、それを先頭に置く（合法手にない手は無視する）",
     "残りの手に点数を付ける。角は加点、相手をパスさせる手は加点、着手後の相手の合法手が少ないほど加点する（config で切り替え）",
+    "heuristics が渡され use_history が真なら、その手の履歴点の 1/8 を加点する。use_killer が真で、同じ深さの killer の手なら加点する",
     "先頭の手を除き、点数の高い順・同点は生成順で並べる"
   ],
   "引数": {
@@ -75,13 +107,15 @@ struct OrderingStats {
     "config": "並べ替えの設定",
     "tt_move": "置換表の最善手。無い・合法手に無い時は空",
     "pv_move": "前の反復の主要変化の先頭の手。無い・合法手に無い時は空",
-    "stats": "点数計算の回数を書く先。null なら数えない"
+    "stats": "点数計算の回数を書く先。null なら数えない",
+    "heuristics": "探索中の history・killer の状態。null なら両方とも使わない（既定）",
+    "depth": "この節の残り深さ。killer の手を引く鍵に使う"
   },
   "戻り値": { "vector<Position>": "legal と同じ手を含む並び（要素数と内容は legal と一致する）" },
   "副作用": { "stats": "scored_moves と ordered_nodes を増やす" },
   "補足": [
     "並べ替えは探索の結果（値・最善手）を変えない。枝刈りの量だけを変える",
-    "点数は盤面と手番だけから求め、学習値は使わない"
+    "点数は盤面と手番、および探索中の履歴（history・killer）だけから求め、学習値は使わない"
   ]
 }
 */
@@ -92,7 +126,30 @@ struct OrderingStats {
     const MoveOrderingConfig& config,
     const std::optional<Position>& tt_move,
     const std::optional<Position>& pv_move,
-    OrderingStats* stats);
+    OrderingStats* stats,
+    const SearchHeuristics* heuristics = nullptr,
+    std::size_t depth = 0);
+
+/*
+{
+  "責務": { "record_cutoff_heuristics": "枝刈りを起こした手を、history（残り深さの2乗の加点）と、その深さの killer（直近2個）へ記録する" },
+  "処理": [
+    "盤の一辺が違えば、状態を作り直す",
+    "その手の履歴点に depth の2乗を足す。上限 kHistoryLimit を超えたら、全マスの履歴点を半分にする",
+    "depth が kMaxKillerDepth 未満なら、その深さの killer を更新する（先頭と同じ手なら何もしない。違えば先頭を2番目へ送り、この手を先頭にする）"
+  ],
+  "引数": {
+    "heuristics": "書く先。null なら何もしない",
+    "board": "盤面（盤の一辺を使う）",
+    "move": "枝刈りを起こした手",
+    "depth": "その節の残り深さ"
+  },
+  "戻り値": { "void": "なし" },
+  "副作用": { "heuristics": "履歴点と killer が変わる" },
+  "補足": ["整数だけで更新するため、同じ入力の探索は同じ結果になる（決定的）"]
+}
+*/
+void record_cutoff_heuristics(SearchHeuristics* heuristics, const Board& board, Position move, std::size_t depth);
 
 /*
 {
