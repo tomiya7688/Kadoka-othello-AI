@@ -599,8 +599,10 @@ hard reject の指標（`RiskHardMetrics`）は次を数えます。
 基本順:
 
 1. sampleごとにcalculatorでestimate
-2. high-confidence sampleを設定確率でrandom audit
-3. 残り枠を `reanalysis_priority` 降順で埋める
+2. high-confidence sampleを設定確率でrandom audit。監査の件数は `ceil(既定の audit_max_budget_share × max_samples)` で上限を決め、抽選値の小さい順に取る
+3. 残り枠を `reanalysis_priority` 降順で埋める（同じ priority なら入力の番号が小さい方）
+
+high-confidenceの母集団が大きくても監査は上限で止まるため、priority の枠が0になりません。抽選値は候補の source・game・ply と seed から決まる値（FNV-1a + splitmix64）で、入力の並び順に依りません。同じ候補・seedなら同じ結果を返します。
 
 random auditはexplicit seedを受け、test/experimentを再現可能にする。
 
@@ -652,7 +654,7 @@ sliceは盤面sizeと段階の組で、`8x8/midgame` の形式です。予算に
 - `audit_rate_floor` / `audit_rate_ceiling`（0〜1、既定は0と1）: 盤面parameterの `high_confidence_audit_rate` を、この範囲へ収めて使います。上限0なら監査しません。下限1なら全件を監査します。
 - `audit_max_budget_share`（0〜1、既定0.25）: 監査に使う件数の上限を `ceil(audit_max_budget_share × max_samples)` で決めます。0なら監査しません。
 
-監査は予算の先頭から取るため、監査の上限を決めておけば残りの枠は low-confidence などの priority に残ります。監査は `source` と `slice`（盤面size×段階）のquotaにも従うので、1つのsourceや盤面sizeへ偏りません。
+監査は抽選値の小さい順（入力の並びに依らない）に取るため、監査の上限を決めておけば残りの枠は low-confidence などの priority に残ります。監査は `source` と `slice`（盤面size×段階）のquotaにも従うので、1つのsourceや盤面sizeへ偏りません。
 
 同じ候補・設定・seedでは、監査の選択も含めて同じ計画を返します。入力順を変えても結果は変わりません（テストで確かめています）。
 

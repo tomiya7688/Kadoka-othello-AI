@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -1077,6 +1078,85 @@ void test_reanalysis_audit_share_keeps_priority_slots() {
     KADOKA_REQUIRE(no_audit.items.size() == 4);
 }
 
+// 互換API select_reanalysis_samples でも、高confidenceの監査が件数の上限で抑えられ priority 枠が残ることを確かめる
+void test_legacy_selection_audit_quota_keeps_priority_slots() {
+    auto parameters = full_audit_parameters(1.0);
+    BaselineConfidenceCalculator calculator;
+
+    // 高confidence 20件（監査率1.0）と低confidence 3件。上限4件
+    std::vector<ConfidenceSample> samples;
+    for (int i = 0; i < 20; ++i) {
+        ConfidenceSample sample = make_high_confidence_sample();
+        sample.game_id = "h" + std::to_string(i);
+        samples.push_back(sample);
+    }
+    for (int i = 0; i < 3; ++i) {
+        ConfidenceSample sample = make_low_confidence_sample();
+        sample.game_id = "l" + std::to_string(i);
+        samples.push_back(sample);
+    }
+
+    const auto selected = select_reanalysis_samples(
+        samples, calculator, parameters, 4, 21);
+    KADOKA_REQUIRE(selected.size() == 4);
+
+    // 監査は既定の share 0.25 で ceil(1.0) = 1 件だけ。残り3件は低confidence（priority）
+    std::size_t audits = 0;
+    std::size_t low_priority = 0;
+    for (const ReanalysisSelection& item : selected) {
+        if (item.random_audit) {
+            ++audits;
+        } else if (item.sample_index >= 20) {
+            ++low_priority;
+        }
+    }
+    KADOKA_REQUIRE(audits == 1);
+    KADOKA_REQUIRE(low_priority == 3);
+
+    // 同じ seed なら同じ結果になる（再現可能）
+    const auto again = select_reanalysis_samples(
+        samples, calculator, parameters, 4, 21);
+    KADOKA_REQUIRE(again.size() == selected.size());
+    for (std::size_t i = 0; i < selected.size(); ++i) {
+        KADOKA_REQUIRE(again[i].sample_index == selected[i].sample_index);
+        KADOKA_REQUIRE(again[i].random_audit == selected[i].random_audit);
+    }
+}
+
+// 互換API の監査対象が入力の並び順に依らないことを確かめる
+void test_legacy_selection_audit_is_order_independent() {
+    auto parameters = full_audit_parameters(0.5);
+    BaselineConfidenceCalculator calculator;
+
+    std::vector<ConfidenceSample> forward;
+    for (int i = 0; i < 40; ++i) {
+        ConfidenceSample sample = make_high_confidence_sample();
+        sample.game_id = "h" + std::to_string(i);
+        sample.ply = 10 + i;
+        forward.push_back(sample);
+    }
+    std::vector<ConfidenceSample> reversed(forward.rbegin(), forward.rend());
+
+    const auto audited_ids = [&](const std::vector<ConfidenceSample>& input) {
+        std::vector<std::string> ids;
+        const auto selected = select_reanalysis_samples(
+            input, calculator, parameters, 8, 5);
+        for (const ReanalysisSelection& item : selected) {
+            if (item.random_audit) {
+                ids.push_back(input[item.sample_index].game_id);
+            }
+        }
+        std::sort(ids.begin(), ids.end());
+        return ids;
+    };
+
+    const auto a = audited_ids(forward);
+    const auto b = audited_ids(reversed);
+    KADOKA_REQUIRE(!a.empty());
+    KADOKA_REQUIRE(a.size() == 2);
+    KADOKA_REQUIRE(a == b);
+}
+
 // 実効監査率が上限・下限で収まり、盤面parameterの値を上書きすることを確かめる
 void test_reanalysis_audit_rate_bounds() {
     BaselineConfidenceCalculator calculator;
@@ -1378,6 +1458,8 @@ int main() {
     test_reanalysis_source_floor_prevents_starvation();
     test_reanalysis_audit_and_provenance_json();
     test_reanalysis_audit_share_keeps_priority_slots();
+    test_legacy_selection_audit_quota_keeps_priority_slots();
+    test_legacy_selection_audit_is_order_independent();
     test_reanalysis_audit_rate_bounds();
     test_reanalysis_audit_fixed_seed_replay();
     test_reanalysis_audit_respects_source_quota();
