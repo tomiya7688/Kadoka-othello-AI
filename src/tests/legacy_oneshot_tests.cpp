@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -149,6 +150,52 @@ void test_missing_coordinates_are_rejected() {
     KADOKA_REQUIRE(think_is_rejected("diag nodes=1", "no_move_record"));
 }
 
+/*
+{
+  "責務": { "test_invalid_standard_metrics_are_rejected": "標準AI metricの不正値（負の unsigned・overflow・nan/inf・負の search_effort）を含む legacy 応答を、Headless・League が使う think と inspect の両方で拒否することを確認する（#54）" },
+  "処理": [
+    "不正な標準 metric を1つずつ含む応答で think を呼び、runtime_error で拒否されることを確認する",
+    "正しい標準 metric を含む応答は受理し、inspect で計測値が反映されることを確認する"
+  ],
+  "引数": {},
+  "戻り値": [],
+  "副作用": { "一時ディレクトリ": "合成スクリプトを作り、main の終了時に消す" },
+  "エラー": {},
+  "補足": [
+    "値の検査は apply_standard_ai_metric に集約されており、この経路（package_loader）は同じ規則で拒否する"
+  ]
+}
+*/
+// 不正な標準 metric を含む応答は、think では通さないことを確認し、正しい metric は inspect に反映することを確認する（#54）
+void test_invalid_standard_metrics_are_rejected() {
+    const char* bad_metrics[] = {
+        "diag nodes=-1",
+        "diag simulations=-1",
+        "diag depth=-1",
+        "diag nodes=18446744073709551616",
+        "diag nodes=+1",
+        "diag search_effort=nan",
+        "diag search_effort=inf",
+        "diag search_effort=-inf",
+        "diag search_effort=-1",
+    };
+    int index = 0;
+    for (const char* metric : bad_metrics) {
+        const std::string response = std::string("move 2 3\n") + metric;
+        KADOKA_REQUIRE(think_is_rejected(response, "bad_metric_" + std::to_string(index)));
+        ++index;
+    }
+
+    // 正しい標準 metric は受理し、inspect の計測値に反映する（既存の応答との互換）
+    const Game game(8);
+    const AIInput input = make_input(game);
+    const std::string valid = "move 2 3\ndiag nodes=5\ndiag search_effort=1.5";
+    const auto engine = make_legacy_engine(write_response_script(valid, "valid_metrics"), "kadoka.test_legacy_valid_metrics");
+    const AIInspection inspection = engine->inspect(input);
+    KADOKA_REQUIRE(inspection.output.metrics.nodes == std::optional<std::uint64_t>(5));
+    KADOKA_REQUIRE(inspection.output.metrics.search_effort.has_value());
+}
+
 }  // namespace
 
 int main() {
@@ -159,6 +206,7 @@ int main() {
         test_out_of_range_coordinates_are_rejected();
         test_non_numeric_coordinates_are_rejected();
         test_missing_coordinates_are_rejected();
+        test_invalid_standard_metrics_are_rejected();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         for (const auto& directory : g_test_directories) std::filesystem::remove_all(directory);
