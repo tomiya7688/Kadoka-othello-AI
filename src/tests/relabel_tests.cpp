@@ -437,7 +437,8 @@ void test_coverage_mode_rejects_zero_budget() {
   "責務": { "test_invalid_engine_metadata_is_rejected_before_run": "API を直接呼んでも、非有限の rating や非正・非有限の RD を engine の実行前に拒否することを確かめる（#57）" },
   "処理": [
     "正しい manifest を持つ engine に不正な rating・RD を入れ、relabel_positions を呼ぶ",
-    "invalid_argument が投げられ、結果が返らないことを確かめる"
+    "invalid_argument が投げられ、結果が返らないことを確かめる",
+    "局面数の上限が 0 でも、不正な engine は同じく拒否されることを確かめる"
   ],
   "引数": { "random_manifest": "読み込めば有効な engine の manifest のパス" },
   "戻り値": { "void": "なし。違反があれば KADOKA_REQUIRE で失敗する" },
@@ -482,6 +483,24 @@ void test_invalid_engine_metadata_is_rejected_before_run(
         }
         KADOKA_REQUIRE(rejected);
     }
+
+    // 上限が 0 の早期 return より前に検査するため、局面数 0 でも不正な engine は拒否する
+    RelabelBudget zero_budget;
+    zero_budget.max_positions = 0;
+    bool rejected_with_zero_budget = false;
+    try {
+        (void)relabel_positions(
+            {input},
+            {make_engine(random_manifest, 1, nan, 350.0, "")},
+            calculator,
+            default_confidence_board_parameters(),
+            default_relabel_board_parameters(),
+            zero_budget,
+            1);
+    } catch (const std::invalid_argument&) {
+        rejected_with_zero_budget = true;
+    }
+    KADOKA_REQUIRE(rejected_with_zero_budget);
 }
 
 void test_exact_endgame_and_node_budget() {

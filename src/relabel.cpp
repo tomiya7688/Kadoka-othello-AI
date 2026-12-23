@@ -2426,6 +2426,7 @@ RelabelBoardAnalysis analyze_relabel_position(
     "relabel_positions": "選ばれた局面を教師に変換する。checkpoint が無効なら従来どおり、有効なら pending の work item だけを実行して記録する"
   },
   "処理": [
+    "engine の metadata（rating・RD・manifest_path）を、読み込みや計画の前に検査する（#57）",
     "選択と manifest の読み込みを行う",
     "checkpoint が有効なら計画と再開の状態を準備する",
     "局面ごとに full-legal の上限を確かめてから、エンジン・exact を work item 単位で実行する",
@@ -2522,6 +2523,10 @@ RelabelBatchResult relabel_positions(
         relabel_parameters,
     const RelabelBudget& budget,
     std::uint64_t sampler_seed) {
+    // API を直接呼んでも、非有限の rating や不正な RD は計画・読み込み・実行の前に拒否する（#57）。上限 0 の早期 return より前に行う
+    for (const auto& engine : engines) {
+        validate_relabel_engine_spec(engine);
+    }
     if (budget.max_positions == 0) return {};
     if (engines.empty() &&
         !budget.enable_exact_endgame) {
@@ -2540,7 +2545,6 @@ RelabelBatchResult relabel_positions(
         throw std::invalid_argument(
             "Coverage relabel mode requires max_candidates > 0");
     }
-
     for (const auto& input : inputs) {
         validate_relabel_input(input);
     }
