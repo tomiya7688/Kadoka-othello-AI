@@ -36,7 +36,19 @@
 - 転置に対する対称性
 - 6x6・8x8・10x10 の初期局面（中央 4 石は全て前線、露出は -2）
 
+## 計測（hot path）
+
+固定 corpus の各局面で frontier feature（`FrontierComponent::Frontier`）の `evaluate` を繰り返して測る。ツールと JSON の形式は [mobility 評価の計測節](mobility-features.md#計測hot-path) と同じ（`kadoka_hot_path_benchmark_tool`）。時間は環境依存の参考値で、期待値にはしない。
+
+| 盤面 | 局面数 | frontier p50 / p95（マイクロ秒、repeat 200） |
+| --- | --- | --- |
+| 6x6 | 30 | 0.33 / 0.61 |
+| 8x8 | 30 | 0.48 / 1.23 |
+| 10x10 | 28 | 0.79 / 1.83 |
+
+テストは `kadoka_hot_path_benchmark_tests`（件数と有限性のみ）。
+
 ## 未接続・未完了
 
 - 候補手の delta・flip-cost の単独成分、大量返しと露出の interaction の重み: 未実装（上の方式で後続が扱う）。
-- benchmark（hot path の計測）: 未実施。
+- benchmark（hot path の計測）: 実施済み（下の「計測（hot path）」節）。時間は環境依存の参考値。

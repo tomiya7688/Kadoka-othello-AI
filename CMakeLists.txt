@@ -130,6 +130,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/bitboard_exact.cpp
     src/kadoka_othello/exact_solver.cpp
     src/kadoka_othello/benchmark_corpus.cpp
+    src/kadoka_othello/hot_path_benchmark.cpp
     src/kadoka_othello/move_ordering.cpp
     src/kadoka_othello/strong_search.cpp
     src/kadoka_othello/search_core.cpp
@@ -980,6 +981,34 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_mobility_features_tests
         COMMAND kadoka_mobility_features_tests
+    )
+
+    add_executable(kadoka_hot_path_benchmark_tool
+        src/tools/hot_path_benchmark_tool.cpp
+    )
+
+    target_link_libraries(kadoka_hot_path_benchmark_tool
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_executable(kadoka_hot_path_benchmark_tests
+        src/tests/hot_path_benchmark_tests.cpp
+    )
+
+    target_link_libraries(kadoka_hot_path_benchmark_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    target_compile_definitions(kadoka_hot_path_benchmark_tests
+        PRIVATE
+            KADOKA_REPO_ROOT="${CMAKE_SOURCE_DIR}"
+    )
+
+    add_test(
+        NAME kadoka_hot_path_benchmark_tests
+        COMMAND kadoka_hot_path_benchmark_tests $<TARGET_FILE:kadoka_hot_path_benchmark_tool>
     )
 
     add_executable(kadoka_parity_evaluator_tests
