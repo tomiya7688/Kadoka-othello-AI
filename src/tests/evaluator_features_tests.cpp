@@ -1,0 +1,330 @@
+#include <cmath>
+#include <cstddef>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "kadoka_othello/board.hpp"
+#include "kadoka_othello/evaluator_core.hpp"
+#include "kadoka_othello/evaluator_features.hpp"
+#include "kadoka_othello/mobility_features.hpp"
+#include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/types.hpp"
+
+#include "test_support.hpp"
+
+using namespace kadoka::othello;
+using namespace kadoka::othello::evalcore;
+using namespace kadoka::othello::evalcore::features;
+
+namespace {
+
+/*
+{
+  "責務": { "board_from_rows": "行の文字列（B は黒、W は白、. は空き）から合成の盤面を作る（テスト用）" },
+  "引数": { "size": "盤面の一辺", "rows": "行ごとの文字列（size 行・各 size 文字）" },
+  "戻り値": { "Board": "作った盤面" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "行の数や文字が合わない時" }
+}
+*/
+Board board_from_rows(std::size_t size, const std::vector<std::string>& rows) {
+    if (rows.size() != size) {
+        throw std::invalid_argument("board_from_rows: row count mismatch");
+    }
+    Board board(size);
+    for (std::size_t r = 0; r < size; ++r) {
+        if (rows[r].size() != size) {
+            throw std::invalid_argument("board_from_rows: column count mismatch");
+        }
+        for (std::size_t c = 0; c < size; ++c) {
+            // Board(size) は中央の 4 石を置くので、空きマスも明示的に書く
+            const char ch = rows[r][c];
+            if (ch == 'B') {
+                board.set(Position{r, c}, Cell::Black);
+            } else if (ch == 'W') {
+                board.set(Position{r, c}, Cell::White);
+            } else if (ch == '.') {
+                board.set(Position{r, c}, Cell::Empty);
+            } else {
+                throw std::invalid_argument("board_from_rows: invalid cell");
+            }
+        }
+    }
+    return board;
+}
+
+/*
+{
+  "責務": { "initial_board": "指定サイズの初期配置（中央の 4 石）を作る（テスト用）" },
+  "引数": { "size": "盤面の一辺（偶数）" },
+  "戻り値": { "Board": "初期配置の盤面" },
+  "副作用": "なし"
+}
+*/
+Board initial_board(std::size_t size) {
+    Board board(size);
+    const std::size_t h = size / 2;
+    board.set(Position{h - 1, h - 1}, Cell::White);
+    board.set(Position{h - 1, h}, Cell::Black);
+    board.set(Position{h, h - 1}, Cell::Black);
+    board.set(Position{h, h}, Cell::White);
+    return board;
+}
+
+/*
+{
+  "責務": { "invert_board": "盤面の黒と白を入れ替える（色反転のテスト用）" },
+  "引数": { "board": "元の盤面" },
+  "戻り値": { "Board": "色を入れ替えた盤面" },
+  "副作用": "なし"
+}
+*/
+Board invert_board(const Board& board) {
+    Board inverted(board.size());
+    for (std::size_t r = 0; r < board.size(); ++r) {
+        for (std::size_t c = 0; c < board.size(); ++c) {
+            const Position p{r, c};
+            const Cell cell = board.at(p);
+            if (cell == Cell::Black) {
+                inverted.set(p, Cell::White);
+            } else if (cell == Cell::White) {
+                inverted.set(p, Cell::Black);
+            } else {
+                inverted.set(p, Cell::Empty);
+            }
+        }
+    }
+    return inverted;
+}
+
+/*
+{
+  "責務": { "transpose_board": "盤面を対角線で反転する（対称性のテスト用）" },
+  "引数": { "board": "元の盤面" },
+  "戻り値": { "Board": "転置した盤面" },
+  "副作用": "なし"
+}
+*/
+Board transpose_board(const Board& board) {
+    Board transposed(board.size());
+    for (std::size_t r = 0; r < board.size(); ++r) {
+        for (std::size_t c = 0; c < board.size(); ++c) {
+            transposed.set(Position{c, r}, board.at(Position{r, c}));
+        }
+    }
+    return transposed;
+}
+
+/*
+{
+  "責務": { "single_feature_evaluator": "1 つの feature だけを持つ評価器を作る（盤面サイズ 6・8・10 の profile を持つ）" },
+  "引数": {
+    "id": "feature の識別子",
+    "feature": "feature の実装",
+    "enabled": "feature を有効にするか"
+  },
+  "戻り値": { "Evaluator": "作った評価器（weight は全 profile で 1）" },
+  "副作用": "なし"
+}
+*/
+Evaluator single_feature_evaluator(const std::string& id, std::shared_ptr<IEvalFeature> feature, bool enabled = true) {
+    EvaluatorConfig config;
+    config.evaluator_id = "features-" + id;
+    config.features = {FeatureSetting{id, 1, enabled}};
+    for (const std::size_t size : {6U, 8U, 10U}) {
+        PhaseKnot knot;
+        knot.position = 0.0;
+        knot.weights = {{id, 1.0}};
+        BoardProfile profile;
+        profile.board_size = size;
+        profile.knots = {knot};
+        config.profiles.push_back(profile);
+    }
+    return Evaluator(config, {std::move(feature)});
+}
+
+// 6x6 の合成局面: 白が角に、黒が辺に 1 つだけ。黒は打てず、白は (0,2) に打てる
+const std::vector<std::string> kPassRows = {
+    "WB....",
+    "......",
+    "......",
+    "......",
+    "......",
+    "......",
+};
+
+// 合成の中盤局面（6x6）。手番に依らず両側に合法手がある
+const std::vector<std::string> kMidRows = {
+    "..B...",
+    ".BWW..",
+    "..BW..",
+    "...WB.",
+    "......",
+    "......",
+};
+
+/*
+{
+  "責務": { "test_mobility_values": "黒が打てず白が打てる局面で、合法手数の差と pass 圧の値を確かめる" },
+  "処理": ["黒視点の mobility raw は -1（黒 0 手・白 1 手）、normalized は -1/36", "pass 圧は黒視点で -1、白視点で +1"],
+  "副作用": "なし"
+}
+*/
+void test_mobility_values() {
+    const Board board = board_from_rows(6, kPassRows);
+    const Evaluator mobility_eval = single_feature_evaluator(
+        "mobility", make_mobility_feature(MobilityComponent::Mobility));
+    const Evaluator pass_eval = single_feature_evaluator(
+        "pass_pressure", make_mobility_feature(MobilityComponent::PassPressure));
+
+    const ScoreBreakdown black = mobility_eval.evaluate(board, Player::Black);
+    KADOKA_REQUIRE(black.features[0].raw == -1.0);
+    KADOKA_REQUIRE(std::fabs(black.features[0].normalized - (-1.0 / 36.0)) < 1e-12);
+    const ScoreBreakdown white = mobility_eval.evaluate(board, Player::White);
+    KADOKA_REQUIRE(white.features[0].raw == 1.0);
+
+    KADOKA_REQUIRE(pass_eval.evaluate(board, Player::Black).features[0].normalized == -1.0);
+    KADOKA_REQUIRE(pass_eval.evaluate(board, Player::White).features[0].normalized == 1.0);
+}
+
+/*
+{
+  "責務": { "test_mobility_matches_direct": "adapter の値が mobility_features の直接の値と一致することを確かめる（既存の振る舞いを変えていない）" },
+  "処理": ["中盤局面で 3 成分を求め、mobility::position_mobility の値と比べる"],
+  "副作用": "なし"
+}
+*/
+void test_mobility_matches_direct() {
+    const Board board = board_from_rows(6, kMidRows);
+    const mobility::PositionMobility direct = mobility::position_mobility(board, Player::Black);
+    const Evaluator mobility_eval = single_feature_evaluator(
+        "mobility", make_mobility_feature(MobilityComponent::Mobility));
+    const Evaluator potential_eval = single_feature_evaluator(
+        "potential_mobility", make_mobility_feature(MobilityComponent::PotentialMobility));
+    const ScoreBreakdown m = mobility_eval.evaluate(board, Player::Black);
+    const ScoreBreakdown p = potential_eval.evaluate(board, Player::Black);
+    KADOKA_REQUIRE(m.features[0].raw == static_cast<double>(direct.mobility_diff));
+    KADOKA_REQUIRE(m.features[0].normalized == direct.mobility_diff_normalized);
+    KADOKA_REQUIRE(p.features[0].raw == static_cast<double>(direct.potential_diff));
+    KADOKA_REQUIRE(p.features[0].normalized == direct.potential_diff_normalized);
+}
+
+/*
+{
+  "責務": { "test_color_inversion": "色を入れ替えて視点も入れ替えると、全成分の符号が反転することを確かめる" },
+  "処理": ["黒視点の値 v に対し、白視点（同じ盤面）と色反転盤面の黒視点の値がともに -v になる"],
+  "副作用": "なし"
+}
+*/
+void test_color_inversion() {
+    const Board board = board_from_rows(6, kMidRows);
+    const Board inverted = invert_board(board);
+    for (const MobilityComponent component :
+         {MobilityComponent::Mobility, MobilityComponent::PotentialMobility, MobilityComponent::PassPressure}) {
+        const std::shared_ptr<IEvalFeature> feature = make_mobility_feature(component);
+        const Evaluator eval = single_feature_evaluator(feature->id(), feature);
+        const double black_value = eval.evaluate(board, Player::Black).features[0].normalized;
+        const double white_value = eval.evaluate(board, Player::White).features[0].normalized;
+        const double inverted_value = eval.evaluate(inverted, Player::White).features[0].normalized;
+        KADOKA_REQUIRE(white_value == -black_value);
+        KADOKA_REQUIRE(inverted_value == black_value);
+    }
+}
+
+/*
+{
+  "責務": { "test_symmetry": "盤面を転置しても値が変わらないことを確かめる（対称性）" },
+  "副作用": "なし"
+}
+*/
+void test_symmetry() {
+    const Evaluator eval = single_feature_evaluator(
+        "mobility", make_mobility_feature(MobilityComponent::Mobility));
+    // 6x6 は中盤の合成局面、8x8・10x10 は初期配置を転置して比べる
+    const std::vector<Board> boards = {board_from_rows(6, kMidRows), initial_board(8), initial_board(10)};
+    for (const Board& board : boards) {
+        const Board transposed = transpose_board(board);
+        KADOKA_REQUIRE(eval.evaluate(board, Player::Black).features[0].normalized ==
+                       eval.evaluate(transposed, Player::Black).features[0].normalized);
+    }
+}
+
+/*
+{
+  "責務": { "test_three_board_sizes": "6x6・8x8・10x10 の初期局面で、値が有限かつ [-1, 1] に収まり、合法手数の差と一致することを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_three_board_sizes() {
+    for (const std::size_t size : {6U, 8U, 10U}) {
+        const Board board = initial_board(size);
+        const Evaluator eval = single_feature_evaluator(
+            "mobility", make_mobility_feature(MobilityComponent::Mobility));
+        const ScoreBreakdown breakdown = eval.evaluate(board, Player::Black);
+        const FeatureResult& feature = breakdown.features[0];
+        KADOKA_REQUIRE(std::isfinite(feature.normalized));
+        KADOKA_REQUIRE(feature.normalized >= -1.0 && feature.normalized <= 1.0);
+        const double expected = static_cast<double>(rules::legal_moves(board, Player::Black).size()) -
+                                static_cast<double>(rules::legal_moves(board, Player::White).size());
+        KADOKA_REQUIRE(feature.raw == expected);
+    }
+}
+
+/*
+{
+  "責務": { "test_disabled_feature_contributes_zero": "無効な mobility 成分は寄与 0 になることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_disabled_feature_contributes_zero() {
+    const Board board = board_from_rows(6, kMidRows);
+    const Evaluator eval = single_feature_evaluator(
+        "mobility", make_mobility_feature(MobilityComponent::Mobility), false);
+    const ScoreBreakdown breakdown = eval.evaluate(board, Player::Black);
+    KADOKA_REQUIRE(!breakdown.features[0].enabled);
+    KADOKA_REQUIRE(breakdown.features[0].contribution == 0.0);
+    KADOKA_REQUIRE(breakdown.total == 0.0);
+}
+
+/*
+{
+  "責務": { "test_feature_ids": "成分ごとの識別子と版が設計どおりであることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_feature_ids() {
+    KADOKA_REQUIRE(make_mobility_feature(MobilityComponent::Mobility)->id() == "mobility");
+    KADOKA_REQUIRE(make_mobility_feature(MobilityComponent::PotentialMobility)->id() == "potential_mobility");
+    KADOKA_REQUIRE(make_mobility_feature(MobilityComponent::PassPressure)->id() == "pass_pressure");
+    KADOKA_REQUIRE(make_mobility_feature(MobilityComponent::Mobility)->version() == 1);
+}
+
+}  // namespace
+
+int main() {
+    const std::vector<std::pair<std::string, std::function<void()>>> tests = {
+        {"mobility_values", test_mobility_values},
+        {"mobility_matches_direct", test_mobility_matches_direct},
+        {"color_inversion", test_color_inversion},
+        {"symmetry", test_symmetry},
+        {"three_board_sizes", test_three_board_sizes},
+        {"disabled_feature_contributes_zero", test_disabled_feature_contributes_zero},
+        {"feature_ids", test_feature_ids},
+    };
+    int failures = 0;
+    for (const auto& [name, test] : tests) {
+        try {
+            test();
+            std::cout << "[ OK ] " << name << '\n';
+        } catch (const std::exception& error) {
+            ++failures;
+            std::cout << "[FAIL] " << name << ": " << error.what() << '\n';
+        }
+    }
+    return failures == 0 ? 0 : 1;
+}
