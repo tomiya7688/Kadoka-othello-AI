@@ -19,9 +19,9 @@ void print_usage() {
     std::cout
         << "Kadoka Othello AI Creator\n"
         << "  analyze <manifest.json> [position.txt]\n"
-        << "  batch <manifest.json> <position-list.txt>\n"
+        << "  batch <manifest.json> <position-list.txt> [--session]\n"
         << "  compare <position.txt> <manifest-a.json> <manifest-b.json> [...]\n"
-        << "  benchmark <manifest.json> <iterations> [position.txt]\n"
+        << "  benchmark <manifest.json> <iterations> [position.txt] [--warm]\n"
         << "  import <python|external_process> <source> <destination-dir> <id> <name>\n"
         << "  formats\n";
 }
@@ -67,11 +67,34 @@ int command_analyze(int argc, char** argv) {
     return 0;
 }
 
+// 引数の中に flag（例: --warm）があるかを返す。位置引数の判定から除くために使う
+bool has_flag(int argc, char** argv, const char* flag) {
+    for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == flag) return true;
+    }
+    return false;
+}
+
+// 先頭からの位置引数（-- で始まらない引数）を from 番目から数えて返す
+const char* positional_arg(int argc, char** argv, int from, int index) {
+    int seen = 0;
+    for (int i = from; i < argc; ++i) {
+        if (std::string(argv[i]).rfind("--", 0) == 0) continue;
+        if (seen == index) return argv[i];
+        ++seen;
+    }
+    return nullptr;
+}
+
 int command_batch(int argc, char** argv) {
     if (argc < 4) { print_usage(); return 2; }
     LoadedAIPackage package = load_manifest_package(argv[2]);
     const auto paths = load_position_list(argv[3]);
-    const auto items = run_batch_analysis(package, paths, kDefaultCreatorSeed);
+    // 既定は局面ごとに独立した実体（#49）。--session は連続対局の再現用に局面をまたいで実体を使う
+    const CreatorStateMode mode = has_flag(argc, argv, "--session")
+        ? CreatorStateMode::Session
+        : CreatorStateMode::IsolatedPosition;
+    const auto items = run_batch_analysis(package, paths, kDefaultCreatorSeed, mode);
     for (const auto& item : items) {
         std::cout << "position: " << item.position_path << '\n';
         print_inspection(item.result);
@@ -95,10 +118,16 @@ int command_benchmark(int argc, char** argv) {
     if (argc < 4) { print_usage(); return 2; }
     // 反復回数は厳密に parse する。abc や 0 を黙って受理しない（#53）
     const std::size_t iterations = cli::parse_size_strict("iterations", argv[3], 1, cli::kSizeMax);
-    CreatorPosition position = argc > 4 ? load_creator_position(argv[4]) : make_initial_position(8);
+    const char* position_path = positional_arg(argc, argv, 4, 0);
+    CreatorPosition position = position_path != nullptr ? load_creator_position(position_path) : make_initial_position(8);
     LoadedAIPackage package = load_manifest_package(argv[2]);
-    const auto result = benchmark_creator_ai(package, position, iterations, kDefaultCreatorSeed);
+    // 既定は反復ごとに新しい実体（#49）。--warm は 1 つの実体を全反復で使い回す
+    const BenchmarkStateMode mode = has_flag(argc, argv, "--warm")
+        ? BenchmarkStateMode::WarmSession
+        : BenchmarkStateMode::ColdPerIteration;
+    const auto result = benchmark_creator_ai(package, position, iterations, kDefaultCreatorSeed, mode);
     std::cout << "model: " << result.model_id << '\n'
+              << "state: " << (mode == BenchmarkStateMode::WarmSession ? "warm-session" : "cold-per-iteration") << '\n'
               << "iterations: " << result.iterations << '\n'
               << "total_us: " << result.total_us << '\n'
               << "average_us: " << result.average_us << '\n'

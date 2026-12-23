@@ -67,6 +67,8 @@ build\Release\kadoka_othello_ai_creator.exe benchmark src\packages\random\manife
 
 出力:
 
+- model
+- state（`cold-per-iteration` または `warm-session`）
 - iterations
 - total_us
 - average_us
@@ -74,6 +76,40 @@ build\Release\kadoka_othello_ai_creator.exe benchmark src\packages\random\manife
 - max_us
 
 Hyper Faster等のlatency-sensitive AI開発に利用できる。
+
+状態の扱いは「AI の状態の扱い」の節に従う。既定は `cold-per-iteration`。継続推論の時間を計る時だけ `--warm` を付ける。
+
+```bat
+build\Release\kadoka_othello_ai_creator.exe benchmark src\packages\random\manifest.json 100 samples\position_8x8.txt --warm
+```
+
+### Batch
+
+```bat
+build\Release\kadoka_othello_ai_creator.exe batch src\packages\random\manifest.json position_list.txt
+```
+
+既定は局面ごとに独立（`isolated`）。`--session` を付けると、1 つの実体を局面をまたいで使う（連続対局の再現用）。
+
+## AI の状態の扱い（#49）
+
+stateful AI（RNG、attempt memory、直前局面との比較などを持つ AI）は、局面をまたぐと結果が変わる。
+Creator は「独立した局面の解析」と「同じ対局の中の連続推論」を区別して実体を扱う。
+
+- 実体は `create_match_instance` で作る。読み込み済みの共有資源は package が持つので、実体を作り直しても model は読み直さない。
+- `batch` の既定（`CreatorStateMode::IsolatedPosition`）: 局面ごとに新しい実体を作り、どの局面にも同じ seed を渡す。
+  - 局面の並び順を変えても各局面の結果は変わらない。
+  - 単体解析（`run_creator_inference`）と同じ局面の結果は一致する。
+  - 同じ入力と seed から、何度実行しても同じ結果になる。
+- `batch --session`（`CreatorStateMode::Session`）: 1 つの実体を全局面で使う。前の局面の状態が次の局面へ持ち越される。結果は局面の順序に依る。
+- `benchmark` の既定（`BenchmarkStateMode::ColdPerIteration`）: 反復ごとに新しい実体を作り、作成時間を除いて推論時間だけを計る。反復どうしは独立。
+- `benchmark --warm`（`BenchmarkStateMode::WarmSession`）: 実体を 1 つ作り、全反復で使い回す。記憶と乱数の進行を含む継続推論の時間になる。
+
+持ち越しの確認: `src/tests/creator_isolation_tests.cpp`（`kadoka_creator_isolation_tests`）が、テスト用の stateful AI で次を固定する。
+
+- Session の batch は 2 局面目が 1 局面目の状態を持ち越す（結果が変わることを示す）。
+- Isolated の batch は単体解析と一致し、局面の並び順に依らず、seed は全局面で同じ。
+- ColdPerIteration の benchmark は反復ごとに実体を作り、WarmSession は 1 つだけ作る。
 
 ### Format mapping一覧
 

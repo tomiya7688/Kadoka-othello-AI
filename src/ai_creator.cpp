@@ -4,6 +4,7 @@
 #include <chrono>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -206,21 +207,44 @@ AICreatorRunResult run_creator_inference(
     return infer_with_engine(*engine, package.manifest.id, position);
 }
 
+/*
+{
+  "責務": { "benchmark_creator_ai": "同じ局面の推論時間を繰り返し計る。状態の扱いを mode で決める（#444・#49）" },
+  "処理": [
+    "ColdPerIteration: 反復ごとに新しい実体を作り、その実体の 1 回の推論だけを計る。実体の作成時間は計測に含めない",
+    "WarmSession: 実体を 1 つ作り、全反復で使い回して計る。記憶と乱数の進行を含む"
+  ],
+  "引数": { "mode": "状態の扱い。既定は ColdPerIteration" },
+  "エラー": { "invalid_argument": "iterations が 0 の時" },
+  "副作用": "実体を作る（ColdPerIteration では反復回数ぶん）"
+}
+*/
 AIBenchmarkResult benchmark_creator_ai(
     const LoadedAIPackage& package,
     const CreatorPosition& position,
     std::size_t iterations,
-    std::uint64_t seed) {
+    std::uint64_t seed,
+    BenchmarkStateMode mode) {
     if (iterations == 0) throw std::invalid_argument("benchmark iterations must be greater than zero");
-    // 計測中は同じ実体を使い回す。実体の作成時間は計測に含めない
-    const auto engine = package.create_match_instance(MatchAIContext{"", package.manifest.id, seed});
     const AIInput input{&position.board, position.player, position.time, position.rules};
+    // WarmSession の実体は反復の外で 1 つだけ作る。作成時間は計測に含めない
+    std::unique_ptr<IAIEngine> warm_engine;
+    if (mode == BenchmarkStateMode::WarmSession) {
+        warm_engine = package.create_match_instance(MatchAIContext{"", package.manifest.id, seed});
+    }
     double total = 0.0;
     double minimum = std::numeric_limits<double>::max();
     double maximum = 0.0;
     for (std::size_t i = 0; i < iterations; ++i) {
+        // ColdPerIteration の実体は、計測の開始前に作って前回の状態を持ち越さない
+        std::unique_ptr<IAIEngine> cold_engine;
+        IAIEngine* engine = warm_engine.get();
+        if (mode == BenchmarkStateMode::ColdPerIteration) {
+            cold_engine = package.create_match_instance(MatchAIContext{"", package.manifest.id, seed});
+            engine = cold_engine.get();
+        }
         const auto start = std::chrono::steady_clock::now();
-        static_cast<void>(inspect_ai(AIPackage{engine.get()}, input));
+        static_cast<void>(inspect_ai(AIPackage{engine}, input));
         const auto end = std::chrono::steady_clock::now();
         const double elapsed = std::chrono::duration<double, std::micro>(end - start).count();
         total += elapsed;
@@ -243,18 +267,63 @@ std::vector<AICreatorRunResult> compare_creator_ais(
     return results;
 }
 
+/*
+{
+  "責務": { "run_batch_analysis_positions": "読み込み済みの複数の局面を、指定の状態の扱いで順に推論する（#49）" },
+  "処理": [
+    "IsolatedPosition: 局面ごとに新しい実体を作り、どの局面にも同じ seed を渡す。単体解析（run_creator_inference）と同じ結果になる",
+    "Session: 1 つの実体を全局面で使い、局面の順に推論する（前の局面の状態を持ち越す）"
+  ],
+  "引数": {
+    "package": "読み込み済みの AI package",
+    "positions": "推論する局面の一覧（順序どおり）",
+    "seed": "実体に渡す seed",
+    "mode": "状態の扱い"
+  },
+  "戻り値": { "vector<AICreatorRunResult>": "局面ごとの結果（positions と同じ順）" },
+  "副作用": "実体を作る（IsolatedPosition では局面数ぶん）"
+}
+*/
+std::vector<AICreatorRunResult> run_batch_analysis_positions(
+    const LoadedAIPackage& package,
+    const std::vector<CreatorPosition>& positions,
+    std::uint64_t seed,
+    CreatorStateMode mode) {
+    std::vector<AICreatorRunResult> results;
+    results.reserve(positions.size());
+    // Session の実体は全局面で 1 つだけ使う。記憶や RNG が局面をまたいで残る
+    std::unique_ptr<IAIEngine> session_engine;
+    if (mode == CreatorStateMode::Session) {
+        session_engine = package.create_match_instance(MatchAIContext{"", package.manifest.id, seed});
+    }
+    for (const auto& position : positions) {
+        if (mode == CreatorStateMode::IsolatedPosition) {
+            // 局面ごとに新しい実体を作る。局面の順序や他の局面の影響を受けない
+            const auto engine = package.create_match_instance(MatchAIContext{"", package.manifest.id, seed});
+            results.push_back(infer_with_engine(*engine, package.manifest.id, position));
+        } else {
+            results.push_back(infer_with_engine(*session_engine, package.manifest.id, position));
+        }
+    }
+    return results;
+}
+
 std::vector<BatchAnalysisItem> run_batch_analysis(
     const LoadedAIPackage& package,
     const std::vector<std::string>& position_paths,
-    std::uint64_t seed) {
+    std::uint64_t seed,
+    CreatorStateMode mode) {
+    // 局面をすべて読んでから推論する。読み込みの失敗は推論の前に出る
+    std::vector<CreatorPosition> positions;
+    positions.reserve(position_paths.size());
+    for (const auto& path : position_paths) {
+        positions.push_back(load_creator_position(path));
+    }
+    std::vector<AICreatorRunResult> results = run_batch_analysis_positions(package, positions, seed, mode);
     std::vector<BatchAnalysisItem> items;
     items.reserve(position_paths.size());
-    // バッチは 1 つの対局として扱い、局面をまたいで同じ実体を使う
-    const auto engine = package.create_match_instance(MatchAIContext{"", package.manifest.id, seed});
-    for (const auto& path : position_paths) {
-        CreatorPosition position = load_creator_position(path);
-        AICreatorRunResult result = infer_with_engine(*engine, package.manifest.id, position);
-        items.emplace_back(path, std::move(position), std::move(result));
+    for (std::size_t i = 0; i < position_paths.size(); ++i) {
+        items.emplace_back(position_paths[i], std::move(positions[i]), std::move(results[i]));
     }
     return items;
 }
