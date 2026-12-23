@@ -397,6 +397,8 @@ solver性能・machine性能に合わせて変更可能。
 
 engine callは開始前にelapsed/engine-call budgetを確認する。
 
+局面単位の完全性（#51）: 1局面の engine 呼び出しが予算で途中から打ち切られると、その局面は一部の engine の結果しか持たない。この partial な局面から通常の after label は作らない。詳細は「局面単位の完全性（#51）」を参照。
+
 external engine自体を途中interruptするhard timeoutは各AI transport側timeoutが担当する。
 
 exact solverはnode/time budgetを探索中にも確認する。
@@ -421,9 +423,34 @@ derived label:
 2. それ以外 → 合法moveを返した再評価engineのうち、ratingが高く、同ratingならRDが小さいengineをreferenceとして採用
 3. usable resultがなければ空
 
+ただし、1 の engine 由来の判定は、局面の engine 結果が設定の数だけ揃った時（`engine_set_complete` が真）だけ行う。一部しか揃わない時は 2 を行わず、after は空になる（局面単位の完全性（#51）を参照）。exact が完了していれば 1 は engine の揃いに関わらず使える。
+
 `after` は便利なderived labelであり、engine結果を削除しない。
 
 学習手法によっては `after` を使わず各engine result/disagreementを直接利用してよい。
+
+### 局面単位の完全性（#51）
+
+engine の予算（`max_engine_calls`）や読み込み失敗で、局面の engine 結果が設定の数だけ揃わないことがあります。以前は、揃った一部の engine から通常の after label を作っていました。その結果、label が engine の設定順に依存し、ratingの高い engine が後ろにあるだけで label に参加できませんでした。
+
+このため、次の規則に改めます。
+
+- `RelabelRecord::engine_set_complete` は、局面の engine 結果の数が設定の数と等しい時だけ真です。一部しか揃わない時は偽になり、provenance に `engine_set=partial` を残します。
+- 偽の時、engine 由来の after label（選んだ手・値・`source`）は作りません。完全読みが完了していれば、exact 由来の after label は作ります（完全読みは engine の順に依りません）。
+- 偽の記録の `disagreement` は一部の engine から計算した値です。完全な食い違いとして扱いません。
+- 記録の schema 検査は、偽の記録に engine 由来の after label があれば拒否します。
+- 読み戻しでは `engine_set_complete` が無い旧い記録を真とみなします。旧い記録が partial だったかは判定できません。
+
+局面数は次の別々の counter で持ちます（`RelabelBatchResult`）。
+
+| counter | 意味 |
+|---|---|
+| `selected_positions` | サンプラーが選んだ件数。実行できたかは含まない |
+| `started_positions` | 処理に入った局面数。上限で1件も始められなければ含まない |
+| `completed_positions` | engine 結果が揃って記録した局面数 |
+| `partial_positions` | 一部しか揃わず、通常の after label を作らずに記録した局面数 |
+
+検査: `kadoka_relabel_tests` の `test_engine_budget_boundary_is_order_independent`（予算1回で engine 順を入れ替えても、どちらも partial で label を作らない。予算2回なら完全な label を作る）と `test_partial_record_rejects_normal_after_label`（schema が偽の記録の engine 由来 label を拒否する）。`test_top_k_and_engine_budget` は partial の記録が after を持たないことも確かめます。
 
 ## Record format
 

@@ -83,6 +83,11 @@ std::vector<std::string> validate_relabel_record_schema(const RelabelRecord& rec
     if (record.after.exact && !record.exact.completed) {
         problems.push_back("after label marked exact without a completed exact result");
     }
+    // engine の結果が一部しか揃わない記録は、engine 由来の after label（選んだ手・値・出所）を持てない（exact 由来は可）（#51）
+    if (!record.engine_set_complete && !record.after.exact &&
+        (record.after.selected_move || record.after.value || !record.after.source.empty())) {
+        problems.push_back("partial engine set must not carry a normal after label");
+    }
     return problems;
 }
 

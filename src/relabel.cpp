@@ -926,9 +926,27 @@ RelabelDisagreement compute_disagreement(
     return disagreement;
 }
 
+/*
+{
+  "責務": {
+    "derive_after_label": "局面の after label を導出する。完全読みが完了していれば exact を使い、engine の結果が全て揃っている時だけ engine の best を使う（#51）"
+  },
+  "引数": {
+    "exact": "完全読みの結果",
+    "engines": "今回の局面で得た engine の結果（設定順）",
+    "engine_set_complete": "engine の結果が設定の数だけ揃っているか。false の時は engine 由来の label を作らない"
+  },
+  "戻り値": { "RelabelDerivedLabel": "導出した label。作れなければ selected_move・value は空" },
+  "副作用": "なし",
+  "補足": [
+    "engine の一部だけでは engine 設定の順に依存するため、label を作らない（予算境界で結果が変わらないようにする）"
+  ]
+}
+*/
 RelabelDerivedLabel derive_after_label(
     const RelabelExactResult& exact,
-    const std::vector<RelabelEngineResult>& engines) {
+    const std::vector<RelabelEngineResult>& engines,
+    bool engine_set_complete) {
     RelabelDerivedLabel label;
 
     // 完全読みが終わっていれば、手が無い局面（パス・終局）でも値は exact を使う（#207）
@@ -941,6 +959,11 @@ RelabelDerivedLabel derive_after_label(
         label.exact = true;
         label.source =
             "exact_endgame";
+        return label;
+    }
+
+    // engine の一部だけでは、engine 設定の順に依らず1つの label を決められない。作らずに返す
+    if (!engine_set_complete) {
         return label;
     }
 
@@ -2847,6 +2870,7 @@ RelabelBatchResult relabel_selected_positions(
                 board,
                 input.position.state.side_to_move);
 
+        ++batch.started_positions;
         RelabelRecord record;
         record.game_id =
             input.position.game_id;
@@ -3378,10 +3402,17 @@ RelabelBatchResult relabel_selected_positions(
             }
         }
 
+        // engine の結果が設定の数だけ揃った時だけ完全とみなす（予算・読み込み失敗で欠けると partial）（#51）
+        record.engine_set_complete =
+            record.engines.size() == engines.size();
+        if (!record.engine_set_complete) {
+            record.provenance.push_back("engine_set=partial");
+        }
         record.after =
             derive_after_label(
                 record.exact,
-                record.engines);
+                record.engines,
+                record.engine_set_complete);
         if (stop_position) {
             record.provenance.push_back(
                 "checkpoint_budget=" +
@@ -3412,6 +3443,11 @@ RelabelBatchResult relabel_selected_positions(
                     position_executed_exact_nodes));
         }
         if (!skip_record) {
+            if (record.engine_set_complete) {
+                ++batch.completed_positions;
+            } else {
+                ++batch.partial_positions;
+            }
             batch.records.push_back(
                 std::move(record));
         }
@@ -3445,6 +3481,8 @@ std::string relabel_record_to_json(
         << player_name(record.side_to_move) << "\""
         << ",\"source_dataset_id\":\""
         << json_escape_string(record.source_dataset_id) << "\"";
+    out << ",\"engine_set_complete\":"
+        << (record.engine_set_complete ? "true" : "false");
 
     out << ",\"before\":{\"selected_move\":";
     write_position_or_null(
@@ -3903,6 +3941,11 @@ RelabelRecord relabel_record_from_json(std::string_view text) {
         record.legal_moves.push_back(result_position(move));
     }
     record.engines = record_engines(result_member(root, "engines"));
+    // 旧い記録には無い。無ければ完全とみなす（旧い記録が partial だったかは判定できない）（#51）
+    if (const JsonValue* complete = root.find("engine_set_complete");
+        complete != nullptr && complete->kind != JsonValue::Kind::Null) {
+        record.engine_set_complete = result_bool(*complete);
+    }
 
     const JsonValue& disagreement = result_member(root, "disagreement");
     record.disagreement.move_disagreement = result_number(result_member(disagreement, "move"));

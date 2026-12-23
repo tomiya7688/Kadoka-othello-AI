@@ -346,6 +346,114 @@ void test_top_k_and_engine_budget(
     KADOKA_REQUIRE(
         result.records[0].engines[0].
             candidates.size() <= 2);
+    // engine が一部しか揃わないため partial。通常の after label を作らない（#51）
+    KADOKA_REQUIRE(!result.records[0].engine_set_complete);
+    KADOKA_REQUIRE(!result.records[0].after.selected_move.has_value());
+    KADOKA_REQUIRE(!result.records[0].after.value.has_value());
+    KADOKA_REQUIRE(result.records[0].after.source.empty());
+    KADOKA_REQUIRE(result.partial_positions == 1);
+    KADOKA_REQUIRE(result.completed_positions == 0);
+    KADOKA_REQUIRE(result.started_positions == 1);
+}
+
+// engine の予算境界で partial になった局面は、engine 設定の順に依らず通常の label を作らない（#51）
+void test_engine_budget_boundary_is_order_independent(
+    const std::string& random_manifest,
+    const std::string& obake_manifest) {
+    BaselineConfidenceCalculator calculator;
+    const RelabelInput input = make_initial_input(
+        8,
+        "01ARZ3NDEKTSV4RRFFQ69G5FB0",
+        "budget-boundary-source");
+
+    RelabelBudget budget;
+    budget.max_positions = 1;
+    budget.max_elapsed_ms = 10000;
+    budget.enable_exact_endgame = false;
+    budget.candidate_mode = RelabelCandidateMode::AllLegal;
+
+    const RelabelEngineSpec random_engine = make_engine(
+        random_manifest, 1, 1800.0, 60.0, "mode=random-control");
+    const RelabelEngineSpec obake_engine = make_engine(
+        obake_manifest, 2, 1200.0, 180.0, "mode=character-reference");
+
+    // 予算1回: 1番目の engine だけが走る。engine 順を入れ替えても、どちらも partial になる
+    budget.max_engine_calls = 1;
+    const RelabelBatchResult forward = relabel_positions(
+        {input}, {random_engine, obake_engine},
+        calculator, default_confidence_board_parameters(),
+        default_relabel_board_parameters(), budget, 99);
+    const RelabelBatchResult reversed = relabel_positions(
+        {input}, {obake_engine, random_engine},
+        calculator, default_confidence_board_parameters(),
+        default_relabel_board_parameters(), budget, 99);
+    for (const RelabelBatchResult* partial : {&forward, &reversed}) {
+        KADOKA_REQUIRE(partial->records.size() == 1);
+        const RelabelRecord& record = partial->records.front();
+        KADOKA_REQUIRE(!record.engine_set_complete);
+        KADOKA_REQUIRE(!record.after.selected_move.has_value());
+        KADOKA_REQUIRE(!record.after.value.has_value());
+        KADOKA_REQUIRE(record.after.source.empty());
+        KADOKA_REQUIRE(std::find(record.provenance.begin(), record.provenance.end(), "engine_set=partial") != record.provenance.end());
+        KADOKA_REQUIRE(partial->partial_positions == 1);
+        KADOKA_REQUIRE(partial->completed_positions == 0);
+        KADOKA_REQUIRE(partial->engine_calls == 1);
+        // 記録の検査と JSON の読み戻しを通る（partial と判る形で残る）
+        KADOKA_REQUIRE(validate_relabel_record_schema(record).empty());
+        const RelabelRecord reread =
+            relabel_record_from_json(relabel_record_to_json(record));
+        KADOKA_REQUIRE(!reread.engine_set_complete);
+        KADOKA_REQUIRE(reread.after.source.empty());
+    }
+
+    // 予算に余裕がある時は2 engine とも走り、完全な通常の label を作る
+    budget.max_engine_calls = 2;
+    const RelabelBatchResult complete = relabel_positions(
+        {input}, {random_engine, obake_engine},
+        calculator, default_confidence_board_parameters(),
+        default_relabel_board_parameters(), budget, 99);
+    KADOKA_REQUIRE(complete.records.size() == 1);
+    KADOKA_REQUIRE(complete.records.front().engine_set_complete);
+    KADOKA_REQUIRE(!complete.records.front().after.source.empty());
+    KADOKA_REQUIRE(complete.completed_positions == 1);
+    KADOKA_REQUIRE(complete.partial_positions == 0);
+    KADOKA_REQUIRE(complete.started_positions == 1);
+
+    // 旧い記録（engine_set_complete を持たない JSON）は完全とみなして読める
+    std::string legacy = relabel_record_to_json(complete.records.front());
+    const std::string marker = "\"engine_set_complete\":true,";
+    const std::size_t at = legacy.find(marker);
+    KADOKA_REQUIRE(at != std::string::npos);
+    legacy.erase(at, marker.size());
+    KADOKA_REQUIRE(relabel_record_from_json(legacy).engine_set_complete);
+}
+
+// partial の記録に通常の after label を入れると、schema 検査で拒否される（#51）
+void test_partial_record_rejects_normal_after_label(
+    const std::string& random_manifest,
+    const std::string& obake_manifest) {
+    BaselineConfidenceCalculator calculator;
+    const RelabelInput input = make_initial_input(
+        8,
+        "01ARZ3NDEKTSV4RRFFQ69G5FB1",
+        "partial-schema-source");
+    RelabelBudget budget;
+    budget.max_positions = 1;
+    budget.max_engine_calls = 1;
+    budget.max_elapsed_ms = 10000;
+    budget.enable_exact_endgame = false;
+    budget.candidate_mode = RelabelCandidateMode::AllLegal;
+    const RelabelBatchResult result = relabel_positions(
+        {input},
+        {make_engine(random_manifest, 1, 1800.0, 60.0, "mode=random-control"),
+         make_engine(obake_manifest, 2, 1200.0, 180.0, "mode=character-reference")},
+        calculator, default_confidence_board_parameters(),
+        default_relabel_board_parameters(), budget, 99);
+    KADOKA_REQUIRE(result.records.size() == 1);
+    RelabelRecord broken = result.records.front();
+    KADOKA_REQUIRE(validate_relabel_record_schema(broken).empty());
+    broken.after.source = "engine:forged@1";
+    KADOKA_REQUIRE(!validate_relabel_record_schema(broken).empty());
 }
 
 void test_default_candidate_mode_is_all_legal() {
@@ -2116,6 +2224,12 @@ int main(int argc, char** argv) {
         random_manifest,
         obake_manifest);
     test_top_k_and_engine_budget(
+        random_manifest,
+        obake_manifest);
+    test_engine_budget_boundary_is_order_independent(
+        random_manifest,
+        obake_manifest);
+    test_partial_record_rejects_normal_after_label(
         random_manifest,
         obake_manifest);
     test_default_candidate_mode_is_all_legal();
