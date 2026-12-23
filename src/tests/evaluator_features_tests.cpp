@@ -609,6 +609,114 @@ void test_corner_edge_ids() {
     KADOKA_REQUIRE(make_corner_edge_feature(CornerEdgeComponent::Edge)->version() == 1);
 }
 
+/*
+{
+  "責務": { "stable_evaluator": "安定石の feature（make_stable_feature）を 1 つ持つ評価器を作る（テスト用）" },
+  "引数": { "config": "安定石評価の設定", "enabled": "feature を有効にするか" },
+  "戻り値": { "Evaluator": "作った評価器" },
+  "副作用": "なし"
+}
+*/
+Evaluator stable_evaluator(const stable::StableConfig& config = stable::StableConfig{}, bool enabled = true) {
+    return single_feature_evaluator(make_stable_feature(config)->id(), make_stable_feature(config), enabled);
+}
+
+// 角から連なる辺（黒 3 石）は証明済みに数える。隣が空いた辺（白 1 石の下）は安定と言えない
+const std::vector<std::string> kStableRows = {
+    "BBB...",
+    "......",
+    "......",
+    "......",
+    "......",
+    "...W..",
+};
+
+/*
+{
+  "責務": { "test_stable_values": "角から連なる辺の石が証明済みとして数えられ、隣が空いた石は数えられないことを確かめる" },
+  "処理": ["黒視点の raw（証明済みの石数差）は 3。白視点は -3（黒の証明済みの石が白の差になる）"],
+  "副作用": "なし"
+}
+*/
+void test_stable_values() {
+    const Board board = board_from_rows(6, kStableRows);
+    const Evaluator eval = stable_evaluator();
+    const FeatureResult black = eval.evaluate(board, Player::Black).features[0];
+    KADOKA_REQUIRE(black.raw == 3.0);
+    KADOKA_REQUIRE(black.normalized > 0.0 && black.normalized <= 1.0);
+    const stable::StableEvaluation direct = stable::analyze_stable(board, Player::Black, stable::StableConfig{});
+    KADOKA_REQUIRE(black.normalized == direct.normalized_score);
+    KADOKA_REQUIRE(eval.evaluate(board, Player::White).features[0].raw == -3.0);
+}
+
+/*
+{
+  "責務": { "test_stable_disabled": "安定石の成分を無効にすると寄与が 0 になることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_stable_disabled() {
+    const Board board = board_from_rows(6, kStableRows);
+    const ScoreBreakdown breakdown = stable_evaluator(stable::StableConfig{}, false).evaluate(board, Player::Black);
+    KADOKA_REQUIRE(breakdown.features[0].contribution == 0.0);
+    KADOKA_REQUIRE(breakdown.total == 0.0);
+}
+
+/*
+{
+  "責務": { "test_stable_color_inversion": "色を入れ替えて視点も入れ替えると、安定石の値の符号が反転することを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_stable_color_inversion() {
+    const Board board = board_from_rows(6, kStableRows);
+    const Board inverted = invert_board(board);
+    const Evaluator eval = stable_evaluator();
+    const double black = eval.evaluate(board, Player::Black).features[0].normalized;
+    KADOKA_REQUIRE(eval.evaluate(board, Player::White).features[0].normalized == -black);
+    KADOKA_REQUIRE(eval.evaluate(inverted, Player::White).features[0].normalized == black);
+}
+
+/*
+{
+  "責務": { "test_stable_symmetry": "盤面を転置しても安定石の値が変わらないことを確かめる（対称性）" },
+  "副作用": "なし"
+}
+*/
+void test_stable_symmetry() {
+    const Evaluator eval = stable_evaluator();
+    const Board board = board_from_rows(6, kStableRows);
+    KADOKA_REQUIRE(eval.evaluate(board, Player::Black).features[0].normalized ==
+                   eval.evaluate(transpose_board(board), Player::Black).features[0].normalized);
+}
+
+/*
+{
+  "責務": { "test_stable_three_sizes": "6x6・8x8・10x10 の初期局面で、値が有限かつ [-1, 1] に収まり、安定石が無いので raw が 0 になることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_stable_three_sizes() {
+    for (const std::size_t size : {6U, 8U, 10U}) {
+        const FeatureResult result = stable_evaluator().evaluate(initial_board(size), Player::Black).features[0];
+        KADOKA_REQUIRE(std::isfinite(result.normalized));
+        KADOKA_REQUIRE(result.normalized >= -1.0 && result.normalized <= 1.0);
+        KADOKA_REQUIRE(result.raw == 0.0);
+    }
+}
+
+/*
+{
+  "責務": { "test_stable_ids": "安定石の feature の識別子と版（profile_version）が設計どおりであることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_stable_ids() {
+    const std::shared_ptr<IEvalFeature> feature = make_stable_feature();
+    KADOKA_REQUIRE(feature->id() == "stable");
+    KADOKA_REQUIRE(feature->version() == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -634,6 +742,12 @@ int main() {
         {"corner_edge_symmetry", test_corner_edge_symmetry},
         {"corner_edge_three_sizes", test_corner_edge_three_sizes},
         {"corner_edge_ids", test_corner_edge_ids},
+        {"stable_values", test_stable_values},
+        {"stable_disabled", test_stable_disabled},
+        {"stable_color_inversion", test_stable_color_inversion},
+        {"stable_symmetry", test_stable_symmetry},
+        {"stable_three_sizes", test_stable_three_sizes},
+        {"stable_ids", test_stable_ids},
     };
     int failures = 0;
     for (const auto& [name, test] : tests) {
