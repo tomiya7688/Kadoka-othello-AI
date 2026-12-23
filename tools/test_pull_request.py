@@ -92,7 +92,7 @@ class RepoDryRunTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory(prefix="pr_test_")
         self.root = self._tmp.name
         git(self.root, "init", "-q", "-b", "main")
-        git(self.root, "config", "user.email", "test@example.invalid")
+        git(self.root, "config", "user.email", "fixture-author")
         git(self.root, "config", "user.name", "test")
         Path(self.root, "tools").mkdir()
         Path(self.root, "tools", "a.py").write_text("a = 1\n", encoding="utf-8")
