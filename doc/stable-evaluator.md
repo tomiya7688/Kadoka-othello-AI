@@ -93,6 +93,13 @@ BW.B....  -> 角の黒だけ証明済み。白は隣が別色、右の黒は隣�
 - 既存の late は本モジュールに差し替えない。#394 の正式な stable primitive が入った時に、両者を同じ実装へ寄せる。
 - 全線が埋まった石の証明は含めない。含めると late と結果がずれるため、差し替えの時に一緒に検討する。
 
+## evaluator_core への接続（Issue #178）
+
+`make_stable_feature`（[共通基盤](evaluator-core.md)）が本評価を `IEvalFeature` として返す。識別子は `stable`、版は `profile_version`（既定 1）。`normalized` は `normalized_score`（[-1, 1]）、`raw` は証明済みの石数差（`proven_diff`）。推定安定石は raw に入らず、normalized に重み付きで入るため、診断では証明済みと推定を分けて読める。
+
+- テスト: `kadoka_evaluator_features_tests`。角から連なる辺を証明済みとして数える（raw 3）、隣が空いた辺は数えない（偽陽性の抑制）、無効な成分の寄与 0、色反転で符号が反転、転置対称、6x6・8x8・10x10 の初期局面。
+- 診断: `breakdown_diagnostics` が `evalcore.feature.stable` を出す（共通基盤の汎用経路）。
+
 ## 性能
 
 `analyze_stable` を、乱数で作った盤面（空き・黒・白を同じ確率で置いた局面）に 20,000 回適用して平均を取った。計測は `-O2 -DNDEBUG` でビルドした一時プログラムで行い、リポジトリには含めない。

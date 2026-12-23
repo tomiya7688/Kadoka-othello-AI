@@ -6,7 +6,7 @@
 
 - 目的: 手書きの評価 feature が共通に使う基盤を固定する（Issue #174）。feature の I/F、phase の検出と weight の補間、盤面サイズ別の profile、interaction、設定の検査と round-trip、版と hash、候補ごとの score 内訳を定める。
 - 状態: 実装済み（`src/kadoka_othello/evaluator_core.{hpp,cpp}`、テスト `kadoka_evaluator_core_tests`）。既存の評価器（midgame・parity・late・edge-corner・tempo・stable）の振る舞いは変えていない。安定石評価だけ adapter（`make_stable_feature`）を用意し、他は `FunctionFeature` で包めば接続できる。個別 feature の接続は各 feature の Issue で行う。
-- 最終確認日: 2026-12-20
+- 最終確認日: 2026-12-23
 - 関連文書: [安定石評価](stable-evaluator.md)、[Phase Profile](phase-profile.md)、[中盤評価器](midgame-evaluator.md)、[偶数理論](parity-evaluator.md)、[終盤評価器](late-evaluator.md)、[隅・X/C・辺の評価器](edge-corner-evaluator.md)、[tempo・石差の評価器](tempo-disc-evaluator.md)。
 - 範囲: 任意の偶数盤面サイズ（4〜32）。runtime は人間が書いた設定だけを読む。
 - 対象外: 個別の棋理 feature の中身、weight の最終値、探索・IAIEngine への接続、[Phase Profile](phase-profile.md) の論理 phase（OPENING など）との統合（検出器の I/F に載せるのは後続）。
@@ -101,6 +101,18 @@ interaction disc-x-mobility disc mobility 0.5
 ## テスト
 
 `kadoka_evaluator_core_tests`（合成の局面のみ）: config round-trip、不正な設定（NaN・Inf・欠落・重複・未知の feature）、feature の欠落と版の不一致、6x6 / 8x8 / 10x10 の profile、phase 補間と連続性、component の総和、色反転、決定性、無効 feature、候補ごとの内訳、stable adapter、診断、非学習の依存検査。
+
+## feature adapter の一覧（evaluator_features）
+
+既存の評価部品を `IEvalFeature` に載せる adapter は `src/kadoka_othello/evaluator_features.{hpp,cpp}` にまとめる。値は手番側の視点、正規化値は [-1, 1]。
+
+| 識別子 | 由来 | 状態 |
+| --- | --- | --- |
+| `mobility`・`potential_mobility`・`pass_pressure` | [mobility 評価](mobility-features.md) | 実装済み（Issue #175） |
+| `frontier`・`frontier_ratio`・`exposure` | [前線石・露出の評価](frontier-features.md) | 実装済み（Issue #176） |
+| `corner`・`corner_access`・`xc_risk`・`edge` | [隅・X/C・辺の評価器](edge-corner-evaluator.md) | 実装済み（Issue #177） |
+| `stable` | [安定石評価](stable-evaluator.md) | 接続済み（`make_stable_feature`。Issue #174 で接続、テストを Issue #178 で追加） |
+| `region_parity`・`empty_parity`・`late_disc` | [tempo・石差の評価器](tempo-disc-evaluator.md) | 実装済み（Issue #179） |
 
 ## 完了条件の状況（Issue #174）
 

@@ -137,6 +137,21 @@ ScoreValue は Heuristic・SideToMove・Estimated、scale は `edge_corner.v1` �
 - 盤の大きさ（8 は受理、6 と 10 は拒否）。
 - 不正な入力の拒否、最大の候補の選択、診断のキー。
 
+## evaluator_core への接続（Issue #177）
+
+`make_corner_edge_feature(CornerEdgeComponent)`（`src/kadoka_othello/evaluator_features.{hpp,cpp}`）が、盤面だけから決まる文脈を [共通基盤](evaluator-core.md) の `IEvalFeature` として返す。値は手番側の視点で、normalized は [-1, 1] に丸める。
+
+| 識別子 | raw | normalized |
+| --- | --- | --- |
+| `corner` | 隅の石の差（手番側 - 相手） | raw / 4 |
+| `corner_access` | 手番側が今打てる隅の数 - 相手が今打てる隅の数 | raw / 4 |
+| `xc_risk` | 相手の危険な X/C - 手番側の危険な X/C | raw / 12 |
+| `edge` | 辺（隅を除く）の石の差（手番側 - 相手） | raw / (4 * (一辺 - 2)) |
+
+- X/C は、対応する隅が空きの時だけ危険とみなす。隅が埋まれば、その X/C は安全として数えない（安全な X/C を固定の悪手にしない）。
+- 版は全て 1。テスト: `kadoka_evaluator_features_tests`（隅の値、打てる隅と危険な X/C、安全な X/C、辺の値、色反転、転置対称、6x6・8x8・10x10）。
+- 候補手ごとの隅の獲得・譲渡・X/C 着手後の値は、`evaluate_candidates` の着手後の内訳との差で得る（この adapter は盤面の文脈だけを扱う）。辺の型の細かい分類と辺の interaction 入力は後続で扱う。
+
 ## 未了の項目
 
 - weight の最終値の調整（評価による調整で決める）。

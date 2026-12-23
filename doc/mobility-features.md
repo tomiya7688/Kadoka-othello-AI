@@ -61,9 +61,23 @@ board + side_to_move（候補手は受け取らない）
 - 入力の盤面は変更しない（候補手の適用は copy で行う）。
 - 学習済みの重み・統計・checkpoint は使わない。
 
+## evaluator_core への接続（Issue #175）
+
+`src/kadoka_othello/evaluator_features.{hpp,cpp}` の `make_mobility_feature(MobilityComponent)` が、本節の計算を [共通基盤](evaluator-core.md) の `IEvalFeature` として返す。
+
+| 識別子 | 成分 | raw | normalized |
+| --- | --- | --- | --- |
+| `mobility` | 合法手数の差 | `mobility_diff`（手番側 - 相手） | `mobility_diff_normalized`（[-1, 1] に丸める） |
+| `potential_mobility` | 潜在 mobility の差 | `potential_diff` | `potential_diff_normalized`（[-1, 1] に丸める） |
+| `pass_pressure` | パス圧 | 相手がパス・手番側が打てる時 +1、逆は -1、同じは 0 | raw と同じ |
+
+- 全成分の版は 1。値は手番側の視点で、色を入れ替えて視点を入れ替えると符号が反転する。
+- pass 強制（`pass_forcing`）と強制手の圧力は候補手ごとの値である。`Evaluator::evaluate_candidates` が着手後の盤面を評価するため、候補手の値は着手後の成分の差として得られる。
+- テスト: `kadoka_evaluator_features_tests`（合成の局面。値の一致、色反転、転置対称、6x6・8x8・10x10、無効な成分の寄与 0）。
+
 ## 未接続・未完了
 
-- 重み付けと total score: #174 の共通 Evaluator I/F・score breakdown が本リポジトリに無いため、寄与への接続は未実施。
+- 重み付けと total score: #174 の共通 Evaluator I/F への接続は [evaluator_core 接続](#evaluator_core-への接続issue-175) で行った。weight の最終値と phase 別の調整は未実施。
 - benchmark: 自動化された benchmark は未整備。下の計測は 2026-12-20 に、合成の局面（初期配置から乱数で数手進めた局面、各盤サイズ 200 局面）で一時的に測ったもの。他のジョブと CPU を共有した環境の値であり、性能の比較基準ではない。
 
 | 盤面 | `position_mobility`（1 局面） | `move_mobility`（候補手 1 手） |
