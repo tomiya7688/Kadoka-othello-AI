@@ -445,6 +445,170 @@ void test_frontier_ids() {
     KADOKA_REQUIRE(make_frontier_feature(FrontierComponent::Exposure)->version() == 1);
 }
 
+/*
+{
+  "責務": { "corner_edge_evaluator": "隅・X/C・辺の成分を 1 つ持つ評価器を作る（テスト用）" },
+  "引数": { "component": "成分" },
+  "戻り値": { "Evaluator": "作った評価器" },
+  "副作用": "なし"
+}
+*/
+Evaluator corner_edge_evaluator(CornerEdgeComponent component) {
+    const std::shared_ptr<IEvalFeature> feature = make_corner_edge_feature(component);
+    return single_feature_evaluator(feature->id(), feature);
+}
+
+// 6x6: 白 (1,1) が隅 (0,0) の X、黒 (2,2) が対角線の先。黒は (0,0) に打てる
+const std::vector<std::string> kCornerAccessRows = {
+    "......",
+    ".W....",
+    "..B...",
+    "......",
+    "......",
+    "......",
+};
+
+/*
+{
+  "責務": { "test_corner_values": "黒が隅を 1 つ持つ局面で、隅の石の差の raw と normalized を確かめる" },
+  "処理": ["黒視点: raw 1、normalized 1/4。白視点は符号が反転する"],
+  "副作用": "なし"
+}
+*/
+void test_corner_values() {
+    const Board board = board_from_rows(6, {"B.....", "......", "......", "......", "......", "......"});
+    const Evaluator eval = corner_edge_evaluator(CornerEdgeComponent::Corner);
+    const FeatureResult black = eval.evaluate(board, Player::Black).features[0];
+    KADOKA_REQUIRE(black.raw == 1.0);
+    KADOKA_REQUIRE(black.normalized == 0.25);
+    KADOKA_REQUIRE(eval.evaluate(board, Player::White).features[0].normalized == -0.25);
+}
+
+/*
+{
+  "責務": { "test_corner_access_and_xc_risk": "黒が隅（0,0）に打てて、白の X が危険な局面で、打てる隅と危険な X/C の値を確かめる" },
+  "処理": ["打てる隅: 黒 1・白 0（raw 1、normalized 1/4）", "危険な X/C: 白の X が 1（黒視点 raw 1、normalized 1/12）"],
+  "副作用": "なし"
+}
+*/
+void test_corner_access_and_xc_risk() {
+    const Board board = board_from_rows(6, kCornerAccessRows);
+    const Evaluator access = corner_edge_evaluator(CornerEdgeComponent::CornerAccess);
+    const FeatureResult access_black = access.evaluate(board, Player::Black).features[0];
+    KADOKA_REQUIRE(access_black.raw == 1.0);
+    KADOKA_REQUIRE(access_black.normalized == 0.25);
+    KADOKA_REQUIRE(access.evaluate(board, Player::White).features[0].normalized == -0.25);
+
+    const Evaluator xc = corner_edge_evaluator(CornerEdgeComponent::XcRisk);
+    const FeatureResult xc_black = xc.evaluate(board, Player::Black).features[0];
+    KADOKA_REQUIRE(xc_black.raw == 1.0);
+    KADOKA_REQUIRE(std::fabs(xc_black.normalized - 1.0 / 12.0) < 1e-12);
+    KADOKA_REQUIRE(xc.evaluate(board, Player::White).features[0].normalized < 0.0);
+}
+
+/*
+{
+  "責務": { "test_safe_xc": "隅が埋まっている時は、隣の X/C を危険とみなさないことを確かめる（固定の悪手扱いをしない）" },
+  "処理": ["黒が隅 (0,0) を持ち、白が X (1,1) にいる局面で、危険な X/C の値は 0"],
+  "副作用": "なし"
+}
+*/
+void test_safe_xc() {
+    const Board board = board_from_rows(6, {"B.....", ".W....", "......", "......", "......", "......"});
+    const Evaluator xc = corner_edge_evaluator(CornerEdgeComponent::XcRisk);
+    KADOKA_REQUIRE(xc.evaluate(board, Player::Black).features[0].normalized == 0.0);
+    KADOKA_REQUIRE(xc.evaluate(board, Player::White).features[0].normalized == 0.0);
+}
+
+/*
+{
+  "責務": { "test_edge_values": "辺（隅を除く）の石の差の raw と normalized を確かめる" },
+  "処理": ["黒の辺の石 2、白の辺の石 1（隅ではない）: 黒視点 raw 1、normalized 1/16（辺のマス数 4 * (6 - 2) = 16）"],
+  "副作用": "なし"
+}
+*/
+void test_edge_values() {
+    const Board board = board_from_rows(6, {"..BB..", "......", "......", "......", "......", ".W...."});
+    const Evaluator eval = corner_edge_evaluator(CornerEdgeComponent::Edge);
+    const FeatureResult black = eval.evaluate(board, Player::Black).features[0];
+    KADOKA_REQUIRE(black.raw == 1.0);
+    KADOKA_REQUIRE(black.normalized == 1.0 / 16.0);
+    KADOKA_REQUIRE(eval.evaluate(board, Player::White).features[0].raw == -1.0);
+}
+
+/*
+{
+  "責務": { "test_corner_edge_color_inversion": "色を入れ替えて視点も入れ替えると、隅・X/C・辺の全成分の符号が反転することを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_corner_edge_color_inversion() {
+    const std::vector<Board> boards = {board_from_rows(6, kCornerAccessRows), board_from_rows(6, kMidRows)};
+    for (const Board& board : boards) {
+        const Board inverted = invert_board(board);
+        for (const CornerEdgeComponent component :
+             {CornerEdgeComponent::Corner, CornerEdgeComponent::CornerAccess,
+              CornerEdgeComponent::XcRisk, CornerEdgeComponent::Edge}) {
+            const Evaluator eval = corner_edge_evaluator(component);
+            const double black_value = eval.evaluate(board, Player::Black).features[0].normalized;
+            KADOKA_REQUIRE(eval.evaluate(board, Player::White).features[0].normalized == -black_value);
+            KADOKA_REQUIRE(eval.evaluate(inverted, Player::White).features[0].normalized == black_value);
+        }
+    }
+}
+
+/*
+{
+  "責務": { "test_corner_edge_symmetry": "盤面を転置しても隅・X/C・辺の値が変わらないことを確かめる（対称性）" },
+  "副作用": "なし"
+}
+*/
+void test_corner_edge_symmetry() {
+    const Board board = board_from_rows(6, kCornerAccessRows);
+    const Board transposed = transpose_board(board);
+    for (const CornerEdgeComponent component :
+         {CornerEdgeComponent::Corner, CornerEdgeComponent::CornerAccess,
+          CornerEdgeComponent::XcRisk, CornerEdgeComponent::Edge}) {
+        const Evaluator eval = corner_edge_evaluator(component);
+        KADOKA_REQUIRE(eval.evaluate(board, Player::Black).features[0].normalized ==
+                       eval.evaluate(transposed, Player::Black).features[0].normalized);
+    }
+}
+
+/*
+{
+  "責務": { "test_corner_edge_three_sizes": "6x6・8x8・10x10 の初期局面で、全成分が有限かつ [-1, 1] に収まり、隅や辺がまだ無いので 0 になることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_corner_edge_three_sizes() {
+    for (const std::size_t size : {6U, 8U, 10U}) {
+        const Board board = initial_board(size);
+        for (const CornerEdgeComponent component :
+             {CornerEdgeComponent::Corner, CornerEdgeComponent::CornerAccess,
+              CornerEdgeComponent::XcRisk, CornerEdgeComponent::Edge}) {
+            const FeatureResult result = corner_edge_evaluator(component).evaluate(board, Player::Black).features[0];
+            KADOKA_REQUIRE(std::isfinite(result.normalized));
+            KADOKA_REQUIRE(result.normalized >= -1.0 && result.normalized <= 1.0);
+            KADOKA_REQUIRE(result.raw == 0.0);
+        }
+    }
+}
+
+/*
+{
+  "責務": { "test_corner_edge_ids": "隅・X/C・辺の成分ごとの識別子と版が設計どおりであることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_corner_edge_ids() {
+    KADOKA_REQUIRE(make_corner_edge_feature(CornerEdgeComponent::Corner)->id() == "corner");
+    KADOKA_REQUIRE(make_corner_edge_feature(CornerEdgeComponent::CornerAccess)->id() == "corner_access");
+    KADOKA_REQUIRE(make_corner_edge_feature(CornerEdgeComponent::XcRisk)->id() == "xc_risk");
+    KADOKA_REQUIRE(make_corner_edge_feature(CornerEdgeComponent::Edge)->id() == "edge");
+    KADOKA_REQUIRE(make_corner_edge_feature(CornerEdgeComponent::Edge)->version() == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -462,6 +626,14 @@ int main() {
         {"frontier_symmetry", test_frontier_symmetry},
         {"frontier_three_sizes", test_frontier_three_sizes},
         {"frontier_ids", test_frontier_ids},
+        {"corner_values", test_corner_values},
+        {"corner_access_and_xc_risk", test_corner_access_and_xc_risk},
+        {"safe_xc", test_safe_xc},
+        {"edge_values", test_edge_values},
+        {"corner_edge_color_inversion", test_corner_edge_color_inversion},
+        {"corner_edge_symmetry", test_corner_edge_symmetry},
+        {"corner_edge_three_sizes", test_corner_edge_three_sizes},
+        {"corner_edge_ids", test_corner_edge_ids},
     };
     int failures = 0;
     for (const auto& [name, test] : tests) {

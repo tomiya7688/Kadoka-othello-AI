@@ -110,6 +110,7 @@ interaction disc-x-mobility disc mobility 0.5
 | --- | --- | --- |
 | `mobility`・`potential_mobility`・`pass_pressure` | [mobility 評価](mobility-features.md) | 実装済み（Issue #175） |
 | `frontier`・`frontier_ratio`・`exposure` | [前線石・露出の評価](frontier-features.md) | 実装済み（Issue #176） |
+| `corner`・`corner_access`・`xc_risk`・`edge` | [隅・X/C・辺の評価器](edge-corner-evaluator.md) | 実装済み（Issue #177） |
 
 ## 完了条件の状況（Issue #174）
 

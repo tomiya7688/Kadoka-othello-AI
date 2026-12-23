@@ -74,4 +74,38 @@ enum class FrontierComponent : std::uint8_t {
 */
 [[nodiscard]] std::shared_ptr<IEvalFeature> make_frontier_feature(FrontierComponent component);
 
+/*
+{
+  "責務": { "CornerEdgeComponent": "隅・X/C・辺の feature の成分を選ぶ（#177）" },
+  "フィールド": {
+    "Corner": "隅の石の差（手番側 - 相手）。raw は石数の差、normalized は隅の数 4 で割る",
+    "CornerAccess": "手番側が今打てる隅の数 - 相手が今打てる隅の数。normalized は 4 で割る",
+    "XcRisk": "危険な X/C の差（相手の危険な X/C - 手番側の危険な X/C）。X/C は隅に隣接する X と C のマス。対応する隅が空きの時だけ危険とみなす（隅が埋まれば安全）。normalized は 12 で割る",
+    "Edge": "辺（隅を除く）の石の差（手番側 - 相手）。normalized は辺のマス数で割る"
+  },
+  "補足": ["X/C の文脈は盤面だけから決まる（隅が空きか、どの色か）。辺の型（人間が定義した少数カテゴリ）は evaluate_candidates の内訳で扱う"]
+}
+*/
+enum class CornerEdgeComponent : std::uint8_t {
+    Corner,
+    CornerAccess,
+    XcRisk,
+    Edge,
+};
+
+/*
+{
+  "責務": { "make_corner_edge_feature": "隅・X/C・辺の盤面文脈を共通 I/F の feature にする" },
+  "処理": [
+    "隅 4 つの石・打てる隅・危険な X/C・辺の石を、手番側と相手ごとに数える",
+    "成分に応じて raw と normalized を求め、normalized は [-1, 1] に丸める"
+  ],
+  "引数": { "component": "返す成分" },
+  "戻り値": { "shared_ptr<IEvalFeature>": "id が corner・corner_access・xc_risk・edge のいずれか、版が 1 の feature" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "盤面が無い時、または component が不明な時（evaluate 時に投げる）" }
+}
+*/
+[[nodiscard]] std::shared_ptr<IEvalFeature> make_corner_edge_feature(CornerEdgeComponent component);
+
 }  // namespace kadoka::othello::evalcore::features
