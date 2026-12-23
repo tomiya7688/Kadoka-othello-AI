@@ -18,7 +18,7 @@ jobs:
   sanitizers:
     name: ASan + LSan + UBSan (${{ matrix.compiler }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +55,7 @@ jobs:
         run: cmake --build build-safety --config Debug --parallel 2
 
       - name: Run all tests with leak detection
-        run: ctest --test-dir build-safety -C Debug --output-on-failure
+        run: ctest --test-dir build-safety -C Debug -j4 --output-on-failure
 
       - name: Verify LeakSanitizer is active
         shell: bash

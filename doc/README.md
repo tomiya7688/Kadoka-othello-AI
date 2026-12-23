@@ -89,6 +89,7 @@
 | [探索の回帰 suite（cross-check・決定性・診断 schema）](search-regression-suite.md) | 固定の合成局面で、探索経路どうしの一致・決定性・診断の形を検査する回帰 suite（Issue #186） |
 | [非学習の手の並べ替え（Move Ordering）](move-ordering.md) | 置換表の最善手・前の反復の PV・角・相手のパス・相手の合法手数で読む順を決め、学習値を使わずに枝刈りを早める（既定は無効。根の値・最善手は変えない）（Issue #184） |
 | [反復深化探索（PVS / NegaScout・aspiration window）](iterative-deepening.md) | 同じ探索量で深く読む PVS・窓つき反復深化の設計と計測（Issue #183） |
+| [根並列の反復深化探索（root parallel）](root-parallel-search.md) | 根の候補を複数スレッドで読む並列化の baseline。値・最善手は逐次と一致させる。既定は逐次（Issue #164） |
 | [上位候補の verification lane（PVS・NWS による再検証）](candidate-verification.md) | 浅い全窓の読みで並べた上位候補を、深い PVS・NWS で読み直し、最善手の一致と値の差を報告する。未完了の検証は最善手にしない。Kadoka Best への接続と強さ gate は未実装（Issue #160）。 |
 | [転置局面 consistency と State / Path 分離 head](path-state-separation.md) | 転置局面の群の検査（D4 の family）、経路を入力に含めない State と経路の残差 head の分離、経路 dropout と shuffle の対照（Issue #137。合成データのみ、artifact・#103 ablation は未接続） |
 | [SeedContext と Seed 導出](seed-context.md) | （要約なし） |

@@ -80,10 +80,12 @@ inline constexpr std::uint64_t kDeadlineCheckInterval = 64;
     "use_pvs": "真なら子を PVS（null-window と必要な時の再探索）で読む。根も窓つきで読み、値の境界を根の候補に書く",
     "aspiration_window": "0 なら窓を使わない。正なら前に完了した反復の値の前後この幅の窓で根を読み、外れたら全窓で読み直す",
     "deadline": "期限・キャンセルの状態。null なら見ない。期限切れ・キャンセルで止まった反復は完了として書かない（#181）",
-    "now_fn": "期限判定に使う現在時刻の関数。null なら steady_clock を使う（テストで偽の時計を渡す）"
+    "now_fn": "期限判定に使う現在時刻の関数。null なら steady_clock を使う（テストで偽の時計を渡す）",
+    "root_threads": "根の手を並列に読むスレッド数。1 なら逐次（既定）。並列は全窓・置換表なし・ノード上限なし・期限なしの時だけ有効（#164）"
   },
   "補足": [
     "時間は使わない。深さと、ノード数の上限だけで止まる（deadline を渡した時だけ期限でも止まる）",
+    "root_threads を 2 以上にした時の根の値・最善手・PV・完了した反復は、逐次探索と一致する（並列は根の手ごとに独立に読み、順序どおりに畳む）",
     "use_pvs と aspiration_window は既定では無効。既定の探索は従来どおり、根の全候補の値を厳密に書く",
     "use_pvs か aspiration_window が有効な時は、根の値のうち窓の外のものは境界（lower_bound・upper_bound）だけを書く。根の最善手と根の値は窓なしの探索と一致する"
   ]
@@ -97,6 +99,8 @@ struct StrongSearchOptions {
     const SearchDeadline* deadline{nullptr};
     SearchDeadline::Clock::time_point (*now_fn)(){nullptr};
     move_ordering::MoveOrderingConfig ordering{};
+    // 根の手を並列に読むスレッド数（1 なら逐次。既定は逐次。#164）
+    std::uint32_t root_threads{1};
 };
 
 /*

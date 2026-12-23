@@ -9,6 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(KADOKA_BUILD_AI_CREATOR "Build AI Creator support library and executable" ON)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+find_package(Threads REQUIRED)
 
 add_custom_target(kadoka_rule_check
     COMMAND
@@ -161,6 +162,7 @@ target_include_directories(kadoka_othello_runtime
 )
 
 target_compile_features(kadoka_othello_runtime PUBLIC cxx_std_17)
+target_link_libraries(kadoka_othello_runtime PUBLIC Threads::Threads)
 if(CMAKE_DL_LIBS)
     target_link_libraries(kadoka_othello_runtime PRIVATE ${CMAKE_DL_LIBS})
 endif()
@@ -536,6 +538,11 @@ if(BUILD_TESTING)
         NAME model_pack_standard_source_has_no_weights
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/model_pack_release.py check-source --root ${CMAKE_CURRENT_SOURCE_DIR}
     )
+    # Windows の既定の出力文字コードは cp1252 のため、日本語の表示を UTF-8 に揃える（POSIX には影響しない）
+    if(WIN32)
+        set_tests_properties(model_pack_release_selftest model_pack_standard_source_has_no_weights
+            PROPERTIES ENVIRONMENT "PYTHONUTF8=1;PYTHONIOENCODING=utf-8")
+    endif()
 
     add_executable(kadoka_model_pack_catalog_tests
         src/tests/model_pack_catalog_tests.cpp
@@ -1354,7 +1361,7 @@ if(BUILD_TESTING)
     )
     add_test(
         NAME kadoka_slime_band_matches_fixture
-        COMMAND ${CMAKE_COMMAND} -E compare_files
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/compare_text_files.py
             "${kadoka_slime_band_artifact}"
             "${kadoka_slime_band_fixture}"
     )
@@ -1418,6 +1425,13 @@ if(BUILD_TESTING)
         NAME kadoka_bitboard_exact_tests
         COMMAND kadoka_bitboard_exact_tests
     )
+
+    # サニタイザー付きビルドでは実行時間が通常の数倍になる（ASan CI で既定の 1500 秒を超えた）。
+    # テストは削らず、この検査だけ上限を延ばす。通常ビルドの上限は変えない（#502）
+    string(FIND "${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}" "-fsanitize=" KADOKA_SANITIZER_POS)
+    if(NOT KADOKA_SANITIZER_POS EQUAL -1)
+        set_tests_properties(kadoka_bitboard_exact_tests PROPERTIES TIMEOUT 3000)
+    endif()
 
     # 検証用 exact book と teacher dataset への取り込み（Issue #172）。教師ラベルの部品を使うので創作支援ライブラリに依存する
     add_executable(kadoka_weak_solved_import_tests
@@ -3039,14 +3053,24 @@ if(BUILD_TESTING)
         )
 
         # bounded memory（#209）: 局面数を増やしても CLI の最大メモリがほぼ増えないことを確かめる
-        add_test(
-            NAME kadoka_relabel_bounded_memory
-            COMMAND ${Python3_EXECUTABLE} -I
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/relabel_bounded_memory_check.py"
-                $<TARGET_FILE:kadoka_relabel_tool>
-                "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
-                "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_bounded_memory"
-        )
+        # 検査は os.fork と POSIX の rusage に依存するため、Windows では登録しない（設計書の CI 節を参照）
+        if(NOT WIN32)
+            add_test(
+                NAME kadoka_relabel_bounded_memory
+                COMMAND ${Python3_EXECUTABLE} -I
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/relabel_bounded_memory_check.py"
+                    $<TARGET_FILE:kadoka_relabel_tool>
+                    "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+                    "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/relabel_bounded_memory"
+            )
+            # サニタイザー付きでは ASan の quarantine（既定 256MB）が RSS に乗り、局面数に依らない増分が出る。
+            # この検査の実行だけ quarantine を 1MB にして、RSS が CLI 自身のヒープを反映するようにする。
+            # 閾値とアサーションは変えない。他のテストには設定を入れない（UAF 検出を弱めないため）（#502）
+            if(NOT KADOKA_SANITIZER_POS EQUAL -1)
+                set_tests_properties(kadoka_relabel_bounded_memory PROPERTIES
+                    ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1:quarantine_size_mb=1")
+            endif()
+        endif()
 
         add_test(
             NAME kadoka_dataset_tool_validate
@@ -3130,6 +3154,8 @@ if(BUILD_TESTING)
             kadoka_othello_runtime
     )
 
+    # Windows でも実行する。子プロセスの終了を ProcessExit として伝えないと、捕捉されない例外が 0xc0000409 で
+    # 異常終了していた（doc/build.md の「Windows CI のテスト差分」を参照）
     add_test(
         NAME kadoka_external_ai_session_test
         COMMAND kadoka_external_ai_session_test

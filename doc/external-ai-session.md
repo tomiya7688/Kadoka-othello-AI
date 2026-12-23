@@ -116,11 +116,12 @@ crash済みchildへshutdown commandを書き込む方式は使わない。
 | 段階 | POSIX | Windows | 既定値 |
 | --- | --- | --- | --- |
 | 1. 通常終了を待つ（stdin の EOF で自分で終わる） | `waitpid(WNOHANG)` を 10ms 間隔で確かめる | `WaitForSingleObject` | 100ms |
-| 2. 終わらなければ強制終了を要求する | `SIGTERM` | `TerminateProcess` | — |
+| 2. 終わらなければ強制終了を要求する | `SIGTERM` | `TerminateProcess`。Windows だけ、その前に 1000ms 待つ（下の補足） | Windows の猶予 1000ms |
 | 3. 強制終了後の待ち | `SIGTERM` の後に 10ms 間隔で確かめる（上限を超えたら `SIGKILL`） | `WaitForSingleObject` | 1000ms |
 | 4. 回収 | `SIGKILL` 後に `waitpid` で回収する（SIGKILL は無視できないため有限時間で戻る） | ハンドルを閉じる | — |
 
 - 停止時間の方針は POSIX と Windows で共通にします（通常終了 100ms、強制終了後 1000ms）。
+- Windows の `TerminateProcess` は即座に止まるため、POSIX の `SIGTERM` 後の 1000ms の待ちと総時間を揃えるように、強制終了の前に 1000ms 待ちます（SIGTERM を無視する子と同じ約 1.1 秒で戻る）。
 - SIGTERM を無視し、stdin が閉じても終わらない子でも、`stop()` と破棄は約 1.1 秒で戻ります。
 - 正常終了（stdin の EOF で子が終わる）の経路は、従来どおり 100ms 以内の確認で回収し、SIGTERM を送りません。
 - POSIX の数値は `ExternalAISession::Impl` の `kStopNormalGrace`・`kStopTerminateGrace` に置きます。Windows の `stop()` は同じ値（100・1000）を直接の引数として使います。

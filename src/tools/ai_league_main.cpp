@@ -527,13 +527,16 @@ int command_registry_regress(int argc, char** argv) {
     config.seed = cli::parse_unsigned_strict("seed", argv[5], 0, cli::kUnsignedMax);
     config.collect_metrics = true;
 
-    std::ifstream registry_input(registry_path);
-    if (!registry_input) {
-        throw std::runtime_error(
-            "failed to open league registry: " + registry_path);
+    LeagueRegistryLoadResult loaded;
+    {
+        // 読み終えたら閉じてから保存する（Windows では開いたままの registry を置き換えられない）
+        std::ifstream registry_input(registry_path);
+        if (!registry_input) {
+            throw std::runtime_error(
+                "failed to open league registry: " + registry_path);
+        }
+        loaded = read_league_registry_jsonl_checked(registry_input);
     }
-    LeagueRegistryLoadResult loaded =
-        read_league_registry_jsonl_checked(registry_input);
     require_league_registry_complete(loaded);
 
     const std::vector<LeagueRegistryPairing> pairings =

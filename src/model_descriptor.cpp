@@ -1,11 +1,12 @@
 #include "kadoka_othello/model_descriptor.hpp"
 
-#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+
+#include "kadoka_othello/json_reader.hpp"
 
 namespace kadoka::othello {
 namespace {
@@ -18,68 +19,110 @@ std::string read_all(const std::string& path) {
     return buffer.str();
 }
 
-std::string find_string(const std::string& text, const std::string& key, const std::string& fallback = {}) {
-    const std::string token = "\"" + key + "\"";
-    const std::size_t key_pos = text.find(token);
-    if (key_pos == std::string::npos) return fallback;
-    const std::size_t colon = text.find(':', key_pos + token.size());
-    if (colon == std::string::npos) return fallback;
-    const std::size_t first = text.find('"', colon + 1);
-    if (first == std::string::npos) return fallback;
-    const std::size_t second = text.find('"', first + 1);
-    if (second == std::string::npos) return fallback;
-    return text.substr(first + 1, second - first - 1);
+/*
+{
+  "責務": { "parse_model_json": "model descriptor の JSON を共有の厳密 parser で読み、不正な書式は runtime_error にする" },
+  "引数": { "text": "descriptor の全文" },
+  "戻り値": { "JsonValue": "読んだ構文木" },
+  "エラー": { "std::runtime_error": "JSON として不正な時（余分な文字・重複キーを含む）" }
+}
+*/
+JsonValue parse_model_json(const std::string& text) {
+    try {
+        return parse_json_strict(text);
+    } catch (const std::exception& error) {
+        throw std::runtime_error(std::string("invalid model descriptor JSON: ") + error.what());
+    }
 }
 
-bool find_bool(const std::string& text, const std::string& key, bool fallback) {
-    const std::string token = "\"" + key + "\"";
-    const std::size_t key_pos = text.find(token);
-    if (key_pos == std::string::npos) return fallback;
-    const std::size_t colon = text.find(':', key_pos + token.size());
-    if (colon == std::string::npos) return fallback;
-    std::size_t pos = colon + 1;
-    while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) ++pos;
-    if (text.compare(pos, 4, "true") == 0) return true;
-    if (text.compare(pos, 5, "false") == 0) return false;
-    return fallback;
+/*
+{
+  "責務": { "object_member": "JSON オブジェクトから、同じ階層のキーの値を探す（検索ではなく構文木の階層で読む）" },
+  "引数": {
+    "object": "探す対象の JSON オブジェクト",
+    "key": "キー名"
+  },
+  "戻り値": { "JsonValue*": "値。キーが無ければ nullptr" },
+  "エラー": { "std::runtime_error": "object がオブジェクトでない時" }
+}
+*/
+const JsonValue* object_member(const JsonValue& object, const std::string& key) {
+    if (object.kind != JsonValue::Kind::Object) {
+        throw std::runtime_error("model descriptor expects a JSON object");
+    }
+    return object.find(key);
 }
 
-std::vector<ModelAssetDescriptor> parse_assets(const std::string& text) {
+/*
+{
+  "責務": { "string_member": "オブジェクトの文字列の項目を読む。項目が無ければ fallback、型が違えば例外にする" },
+  "引数": {
+    "object": "探す対象の JSON オブジェクト",
+    "key": "キー名",
+    "fallback": "項目が無い時に返す値"
+  },
+  "戻り値": { "string": "読んだ文字列、または fallback" },
+  "エラー": { "std::runtime_error": "項目が文字列でない時" }
+}
+*/
+std::string string_member(const JsonValue& object, const std::string& key, const std::string& fallback = {}) {
+    const JsonValue* value = object_member(object, key);
+    if (value == nullptr) return fallback;
+    if (value->kind != JsonValue::Kind::String) {
+        throw std::runtime_error("model descriptor field must be a string: " + key);
+    }
+    return value->string;
+}
+
+/*
+{
+  "責務": { "bool_member": "オブジェクトの真偽値の項目を読む。項目が無ければ fallback、型が違えば例外にする" },
+  "引数": {
+    "object": "探す対象の JSON オブジェクト",
+    "key": "キー名",
+    "fallback": "項目が無い時に返す値"
+  },
+  "戻り値": { "bool": "読んだ真偽値、または fallback" },
+  "エラー": { "std::runtime_error": "項目が真偽値でない時" }
+}
+*/
+bool bool_member(const JsonValue& object, const std::string& key, bool fallback) {
+    const JsonValue* value = object_member(object, key);
+    if (value == nullptr) return fallback;
+    if (value->kind != JsonValue::Kind::Bool) {
+        throw std::runtime_error("model descriptor field must be a boolean: " + key);
+    }
+    return value->boolean;
+}
+
+/*
+{
+  "責務": { "parse_assets": "model descriptor の assets 配列を構文木から読み、各 asset の id・type・path を必須として検証する" },
+  "引数": { "root": "descriptor 全体の JSON オブジェクト" },
+  "戻り値": { "vector<ModelAssetDescriptor>": "読んだ asset の並び。assets が無ければ空" },
+  "エラー": { "std::runtime_error": "assets が配列でない、要素がオブジェクトでない、または必須項目が欠けている時" }
+}
+*/
+std::vector<ModelAssetDescriptor> parse_assets(const JsonValue& root) {
     std::vector<ModelAssetDescriptor> assets;
-    const std::size_t key = text.find("\"assets\"");
-    if (key == std::string::npos) return assets;
-    const std::size_t open = text.find('[', key);
-    if (open == std::string::npos) return assets;
-
-    std::size_t pos = open + 1;
-    while (pos < text.size()) {
-        const std::size_t object_open = text.find('{', pos);
-        const std::size_t array_close = text.find(']', pos);
-        if (array_close != std::string::npos &&
-            (object_open == std::string::npos || array_close < object_open)) {
-            break;
+    const JsonValue* list = object_member(root, "assets");
+    if (list == nullptr) return assets;
+    if (list->kind != JsonValue::Kind::Array) {
+        throw std::runtime_error("model descriptor assets must be an array");
+    }
+    for (const JsonValue& object : list->array) {
+        if (object.kind != JsonValue::Kind::Object) {
+            throw std::runtime_error("model asset must be an object");
         }
-        if (object_open == std::string::npos) break;
-
-        int depth = 1;
-        std::size_t cursor = object_open + 1;
-        for (; cursor < text.size() && depth > 0; ++cursor) {
-            if (text[cursor] == '{') ++depth;
-            else if (text[cursor] == '}') --depth;
-        }
-        if (depth != 0) throw std::runtime_error("invalid model asset object");
-
-        const std::string object = text.substr(object_open, cursor - object_open);
         ModelAssetDescriptor asset;
-        asset.id = find_string(object, "id");
-        asset.type = find_string(object, "type");
-        asset.path = find_string(object, "path");
-        asset.required = find_bool(object, "required", true);
+        asset.id = string_member(object, "id");
+        asset.type = string_member(object, "type");
+        asset.path = string_member(object, "path");
+        asset.required = bool_member(object, "required", true);
         if (asset.id.empty() || asset.type.empty() || asset.path.empty()) {
             throw std::runtime_error("model asset requires id, type and path");
         }
         assets.push_back(std::move(asset));
-        pos = cursor;
     }
     return assets;
 }
@@ -88,12 +131,16 @@ std::vector<ModelAssetDescriptor> parse_assets(const std::string& text) {
 
 ModelRootDescriptor load_model_root_descriptor(const std::string& path) {
     const std::string text = read_all(path);
+    const JsonValue root = parse_model_json(text);
+    if (root.kind != JsonValue::Kind::Object) {
+        throw std::runtime_error("model descriptor must be a JSON object");
+    }
     ModelRootDescriptor descriptor;
-    descriptor.format = find_string(text, "format", descriptor.format);
-    descriptor.model_id = find_string(text, "model_id");
-    descriptor.model_kind = find_string(text, "model_kind");
-    descriptor.engine = find_string(text, "engine");
-    descriptor.assets = parse_assets(text);
+    descriptor.format = string_member(root, "format", descriptor.format);
+    descriptor.model_id = string_member(root, "model_id");
+    descriptor.model_kind = string_member(root, "model_kind");
+    descriptor.engine = string_member(root, "engine");
+    descriptor.assets = parse_assets(root);
     descriptor.source_directory = std::filesystem::absolute(std::filesystem::path(path)).parent_path().string();
 
     if (descriptor.model_id.empty() || descriptor.model_kind.empty() || descriptor.engine.empty()) {

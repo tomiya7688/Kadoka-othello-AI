@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "kadoka_othello/model_descriptor.hpp"
 #include "kadoka_othello/process_launcher.hpp"
 #include "kadoka_othello/script_evaluator.hpp"
 #include "test_support.hpp"
@@ -164,6 +165,94 @@ void test_timeout_is_loaded_from_config() {
 
 /*
 {
+  "責務": { "test_config_reader_is_structural": "設定 JSON を構文木で読み、文字列内・入れ子の同名キーを取り違えず、型の誤りを拒否することを確かめる（#23）" },
+  "処理": [
+    "文字列値の中の \"program\" と入れ子オブジェクトの同名キーを無視し、ルートの項目だけを読むことを確かめる",
+    "timeout_ms が文字列・小数・末尾の余分な文字を含む時は拒否することを確かめる",
+    "ルートのキーが重複している時は拒否することを確かめる"
+  ]
+}
+*/
+void test_config_reader_is_structural() {
+    const fs::path work = kadoka::othello::test::temp_root() / "kadoka_script_eval_structural_config_test";
+    fs::remove_all(work);
+    fs::create_directories(work);
+
+    // 文字列の中の引用符と波括弧、入れ子の同名キーは値として読まない
+    const fs::path nested = work / "nested.json";
+    std::ofstream(nested)
+        << "{\"meta\":{\"program\":\"wrong\"},\"note\":\"\\\"program\\\": {x}\","
+           "\"runtime\":\"native_process\",\"program\":\"right\",\"timeout_ms\":300}";
+    const auto config = kadoka::othello::load_script_evaluator_config(nested.string());
+    KADOKA_REQUIRE(config.entry_path.size() >= 5);
+    KADOKA_REQUIRE(config.entry_path.compare(config.entry_path.size() - 5, 5, "right") == 0);
+    KADOKA_REQUIRE(config.timeout == std::chrono::milliseconds(300));
+
+    const std::vector<std::string> invalid = {
+        "{\"runtime\":\"native_process\",\"program\":\"x\",\"timeout_ms\":\"250\"}",
+        "{\"runtime\":\"native_process\",\"program\":\"x\",\"timeout_ms\":1.5}",
+        "{\"runtime\":\"native_process\",\"program\":\"x\",\"timeout_ms\":250} junk",
+        "{\"runtime\":\"native_process\",\"program\":\"x\",\"program\":\"y\"}",
+    };
+    for (std::size_t i = 0; i < invalid.size(); ++i) {
+        const fs::path file = work / ("invalid_" + std::to_string(i) + ".json");
+        std::ofstream(file) << invalid[i];
+        bool rejected = false;
+        try {
+            (void)kadoka::othello::load_script_evaluator_config(file.string());
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        KADOKA_REQUIRE(rejected);
+    }
+    fs::remove_all(work);
+}
+
+/*
+{
+  "責務": { "test_model_descriptor_reader_is_structural": "model descriptor を構文木で読み、入れ子の asset の同名キーをルートの項目と取り違えず、必須項目と型を検証することを確かめる（#23）" },
+  "処理": [
+    "ルートの model_id が asset 内の同名キーより優先されることを確かめる",
+    "文字列内の引用符を含む path を正しく読むことを確かめる",
+    "asset の id が無い、または型が違う時は拒否することを確かめる"
+  ]
+}
+*/
+void test_model_descriptor_reader_is_structural() {
+    const fs::path work = kadoka::othello::test::temp_root() / "kadoka_model_descriptor_structural_test";
+    fs::remove_all(work);
+    fs::create_directories(work);
+    const fs::path good = work / "model.json";
+    std::ofstream(good)
+        << "{\"format\":\"kadoka.model.v1\",\"assets\":[{\"id\":\"cfg\",\"type\":\"t\","
+           "\"path\":\"a\\\"b\\\"}.json\",\"model_id\":\"inner\"}],"
+           "\"model_id\":\"outer\",\"model_kind\":\"k\",\"engine\":\"e\"}";
+    const auto descriptor = kadoka::othello::load_model_root_descriptor(good.string());
+    KADOKA_REQUIRE(descriptor.model_id == "outer");
+    KADOKA_REQUIRE(descriptor.assets.size() == 1);
+    KADOKA_REQUIRE(descriptor.assets[0].path == "a\"b\"}.json");
+
+    const std::vector<std::string> invalid = {
+        "{\"model_id\":\"m\",\"model_kind\":\"k\",\"engine\":\"e\",\"assets\":[{\"type\":\"t\",\"path\":\"p\"}]}",
+        "{\"model_id\":1,\"model_kind\":\"k\",\"engine\":\"e\"}",
+        "{\"model_id\":\"m\",\"model_kind\":\"k\",\"engine\":\"e\"} tail",
+    };
+    for (std::size_t i = 0; i < invalid.size(); ++i) {
+        const fs::path file = work / ("invalid_" + std::to_string(i) + ".json");
+        std::ofstream(file) << invalid[i];
+        bool rejected = false;
+        try {
+            (void)kadoka::othello::load_model_root_descriptor(file.string());
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        KADOKA_REQUIRE(rejected);
+    }
+    fs::remove_all(work);
+}
+
+/*
+{
   "責務": { "test_process_output_contract_is_strict": "process 出力の形式・ID・数値の検証が python_process と native_process で同じく働くことを確かめる（#26）" },
   "処理": [
     "出力本文を環境変数で渡し、出力ファイルへそのまま書くシェルの評価器を両 runtime で動かす",
@@ -283,6 +372,8 @@ int main() {
     try {
         test_temp_files_are_removed_on_success_error_and_timeout();
         test_timeout_is_loaded_from_config();
+        test_config_reader_is_structural();
+        test_model_descriptor_reader_is_structural();
         test_process_output_contract_is_strict();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

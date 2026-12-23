@@ -66,7 +66,15 @@ void expect_throw(const std::function<void()>& action, const std::string& label)
 }
 */
 std::string corpus_file_text() {
-    return read_text_file(std::string(KADOKA_REPO_ROOT) + "/evaluation/benchmark-corpus/benchmark_corpus_v1.json");
+    // Windows の autocrlf 付き checkout では行末が CRLF になるため、LF に揃えてから比べる
+    std::string text = read_text_file(std::string(KADOKA_REPO_ROOT) + "/evaluation/benchmark-corpus/benchmark_corpus_v1.json");
+    std::string normalized;
+    normalized.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') continue;
+        normalized.push_back(text[i]);
+    }
+    return normalized;
 }
 
 /*

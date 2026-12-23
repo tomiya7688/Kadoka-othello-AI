@@ -179,7 +179,7 @@ def main(argv):
     if argv[2] == "-":
         sys.stdout.write(text)
     else:
-        with open(argv[2], "w", encoding="utf-8") as handle:
+        with open(argv[2], "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
     return 0
 
