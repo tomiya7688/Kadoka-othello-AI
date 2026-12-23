@@ -263,6 +263,66 @@ void test_inspect_reports_all_candidates() {
     KADOKA_REQUIRE(inspection.output.metrics.simulations == std::optional<std::uint64_t>(200));
 }
 
+/*
+{
+  "責務": { "contains_position": "手の一覧に指定の手が含まれるかを調べる（テスト用）" },
+  "引数": { "moves": "手の一覧", "move": "調べる手" },
+  "戻り値": { "bool": "含まれれば true" }
+}
+*/
+bool contains_position(const std::vector<Position>& moves, Position move) {
+    for (const Position candidate : moves) {
+        if (candidate == move) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 候補の手は、盤面の合法手集合と一致する（重複なし・非合法手なし）。6x6・8x8・10x10 の全てで確かめる
+void test_candidates_are_exactly_legal_moves_on_all_sizes() {
+    for (const std::size_t size : {std::size_t{6}, std::size_t{8}, std::size_t{10}}) {
+        const Board board = make_initial_board(size);
+        PureMonteCarloAI ai(PureMonteCarloConfig{60000, 150, 17});
+        const PureMonteCarloSearchResult result = ai.search(make_view(board, Player::Black));
+        const std::vector<Position> legal = rules::legal_moves(board, Player::Black);
+        KADOKA_REQUIRE(!legal.empty());
+        KADOKA_REQUIRE(result.candidates.size() == legal.size());
+        for (std::size_t i = 0; i < result.candidates.size(); ++i) {
+            const Position move = result.candidates[i].move;
+            KADOKA_REQUIRE(rules::is_legal_move(board, move, Player::Black));
+            KADOKA_REQUIRE(contains_position(legal, move));
+            for (std::size_t j = i + 1; j < result.candidates.size(); ++j) {
+                KADOKA_REQUIRE(!(result.candidates[j].move == move));
+            }
+        }
+    }
+}
+
+// 合法手ごとの統計（試行数・勝ち・負け・引き分け・石差の総和）は、固定 seed なら全盤面サイズで一致する
+void test_per_move_stats_reproduce_with_fixed_seed_on_all_sizes() {
+    for (const std::size_t size : {std::size_t{6}, std::size_t{8}, std::size_t{10}}) {
+        const Board board = make_initial_board(size);
+        PureMonteCarloAI first(PureMonteCarloConfig{60000, 180, 99});
+        PureMonteCarloAI second(PureMonteCarloConfig{60000, 180, 99});
+        const PureMonteCarloSearchResult a = first.search(make_view(board, Player::Black));
+        const PureMonteCarloSearchResult b = second.search(make_view(board, Player::Black));
+        KADOKA_REQUIRE(a.decision.move == b.decision.move);
+        KADOKA_REQUIRE(a.candidates.size() == b.candidates.size());
+        for (std::size_t i = 0; i < a.candidates.size(); ++i) {
+            const playout::PlayoutStats& sa = a.candidates[i].stats;
+            const playout::PlayoutStats& sb = b.candidates[i].stats;
+            KADOKA_REQUIRE(a.candidates[i].move == b.candidates[i].move);
+            KADOKA_REQUIRE(sa.playouts == sb.playouts);
+            KADOKA_REQUIRE(sa.wins == sb.wins);
+            KADOKA_REQUIRE(sa.losses == sb.losses);
+            KADOKA_REQUIRE(sa.draws == sb.draws);
+            KADOKA_REQUIRE(sa.disc_diff_sum == sb.disc_diff_sum);
+            KADOKA_REQUIRE(sa.playouts >= 1);
+        }
+    }
+}
+
 // profile の識別子は時間制限を一意に表し、形式が違うものは拒否する
 void test_profile_ids_are_strict() {
     KADOKA_REQUIRE(pure_monte_carlo_profile_id(500) == "kadoka.pure_monte_carlo.500ms");
@@ -504,6 +564,8 @@ int main() {
         test_all_supported_board_sizes_return_legal_moves();
         test_tiny_time_limit_still_returns_legal_move();
         test_inspect_reports_all_candidates();
+        test_candidates_are_exactly_legal_moves_on_all_sizes();
+        test_per_move_stats_reproduce_with_fixed_seed_on_all_sizes();
         test_profile_ids_are_strict();
         test_invalid_config_is_rejected();
         test_sequential_halving_schedule_is_exact();

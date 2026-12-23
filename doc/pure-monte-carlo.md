@@ -6,7 +6,7 @@
 
 - 目的: 評価関数・定石・通常探索を使わず、一様ランダム playout の勝率だけで着手を決める純粋モンテカルロ AI（`kadoka.pure_monte_carlo`）を実装する。後続の選択的 Monte Carlo・MCTS 系 AI の比較基準であり、共通 playout 基盤の reference user でもある（#139）。
 - 状態: `PureMonteCarloAI`（`src/pure_monte_carlo.cpp`）と共通基盤 `playout`（`src/playout.cpp`）を実装した。時間制限は設定（profile の識別子）だけで変え、コードは複製しない。候補への配分は既定の round-robin に加えて、Gumbel Top-k と Sequential Halving の配分（`GumbelSequentialHalving`、#166）を選べる。既定は無効で、既定の挙動は変えない。
-- 最終確認日: 2026-12-20
+- 最終確認日: 2026-12-23
 
 ## 目的と位置付け
 
@@ -147,6 +147,8 @@ AI 実装は1本で、時間制限だけを設定で変える。
 - Gumbel 配分も同じ seed と上限なら同じ手・同じ成績になる。既定の配分は `RoundRobin`。
 - Gumbel の k が 2 未満は拒否する。
 - 合成局面（8x8、黒番、合法手 12）で、試行上限 256・seed 1 なら、round-robin は (0,0) を選び、Gumbel 配分は別の手を選ぶ（同じ試行数でも選ぶ手が変わることの確認）。
+- 候補の手は盤面の合法手集合と一致する（重複・非合法手なし）。6・8・10 の全てで確かめる（#86）。
+- 合法手ごとの統計（試行数・勝ち・負け・引き分け・石差の総和）は、同じ seed と上限なら 6・8・10 の全てで一致する（#86）。
 
 ## 未対応
 
