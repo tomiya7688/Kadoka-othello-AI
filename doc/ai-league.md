@@ -749,3 +749,29 @@ Game Record
 - 戻り値は、現在の Profile で判定し直した `PromotionDecision` です。棄却の理由（`reasons`）を呼び出し側が受け取れます。
 - 検証は `kadoka_promotion_generation_tests` で固定します。閾値未達の手書き昇格の拒否・閾値通過の判定だけの昇格・`promoted` の向きの不一致の拒否・判定後の閾値変更の反映・棄却時の理由の返却を確かめます。
 - 関連: 閾値を通過した判定を作る経路は `decide_promotion` だけで、`evaluate_candidate_generation` の評価を入力にします。
+
+## Champion / Candidate 昇格の CLI 経路（#39）
+
+昇格の実装（`src/promotion.cpp`）は `kadoka_othello_league_support` に含まれ、`kadoka_ai_league promotion-run` から一度の自動評価として呼べます。CLI は次の順で処理します。
+
+1. League Registry を検査付きで読む（読めない行があれば対局せずに失敗する）
+2. champion-ids と candidate-ids を盤面サイズごとに一人ずつ組にする（組の盤面サイズが一致しない時は拒否する）
+3. 組の盤面サイズを Profile（`cli-promotion`・既定の閾値）の盤面サイズにする
+4. `ChampionRegistry` に Profile を登録し、Champion を bootstrap し、Candidate を登録する
+5. `evaluate_candidate_generation` で対局し、`decide_promotion` で判定し、`apply_decision` で適用する
+6. 判定を JSON で書き、更新した League Registry を保存する。標準出力の最後の行に `promoted=true` または `promoted=false` を出す
+
+```text
+kadoka_ai_league promotion-run <registry.jsonl> <champion-ids> <candidate-ids> \
+  <games-per-color> <seed> <decision.json|-> [--reproducible] \
+  [--min-score-rate <0-1>] [--min-confidence-lower <0-1>]
+```
+
+- `<champion-ids>` と `<candidate-ids>` はカンマ区切りの participant_id で、同じ数にします。participant_id は manifest の内容と seed から決まる fingerprint です。
+- `--reproducible` は、Candidate の再現性を確認済みとして扱うことを呼び出し側が宣言する指定です。付けない時は既定の Profile（`require_reproducible`）で必ず棄却します（fail closed）。
+- `--min-score-rate`（既定 0.55）と `--min-confidence-lower`（既定 0.50）は、この実行の Profile の閾値を変えます。0 以上 1 以下の有限な数だけ受け付け、読めない値は使い方の誤り（終了コード 2）にします。閾値を下げた結果は既定の閾値の昇格と意味が違うことに注意します。
+- 終了コードは判定の結果に依らず、使い方の誤りは 2、読み書きや欠落の失敗は 1 です。昇格か棄却かは `promoted=` の行で読みます。
+- `ChampionRegistry` の状態は永続化していません。この実行の中だけで Champion を bootstrap し、役割は League Registry の役割として残ります。そのため、次の実行では Champion と Candidate を指定し直します。
+- 未確定: 盤面サイズごとに別の Profile を CLI から指定する方法はまだありません（Profile は `cli-promotion` の一つだけです）。
+
+検証は CTest の `kadoka_promotion_cli_*` で行います。昇格（閾値を CLI で下げた場合）・既定の閾値での棄却・再現性のない Candidate の棄却を、一時の League Registry で一度ずつ通します。同じ強さの組は既定の閾値では昇格しないため、昇格の case だけ閾値を指定します。盤面サイズ 6・8・10 の三組を一つの Profile で評価する case（`kadoka_promotion_cli_multi_board`）は、盤面サイズごとの判定が一度の実行で通ることを確かめます（判定の内容ではなく、経路が最後まで通ることを確かめます）。

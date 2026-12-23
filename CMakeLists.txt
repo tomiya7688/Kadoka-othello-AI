@@ -704,6 +704,124 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
     )
 
+    # Champion / Candidate 昇格の自動評価を CLI（kadoka_ai_league promotion-run）から一度通す（Issue #39）。
+    # 各 case は専用の League Registry を作り直してから、昇格・棄却の結果を標準出力の promoted= で確かめる。
+    # participant_id は manifest の内容と seed から決まる fingerprint なので、registry-add の seed（9301〜9304）に対応する値を直接使う。
+    set(kadoka_promotion_cli_out "${CMAKE_CURRENT_BINARY_DIR}/promotion_cli")
+    set(kadoka_promotion_cli_random "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json")
+    set(kadoka_promotion_cli_maru "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/obake_maru/manifest.json")
+    set(kadoka_promotion_cli_slime "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/slime/manifest.json")
+    add_test(
+        NAME kadoka_promotion_cli_promote_reset
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${kadoka_promotion_cli_out}"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_promote_make_dir
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${kadoka_promotion_cli_out}"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_promote_add_champion
+        COMMAND kadoka_ai_league registry-add "${kadoka_promotion_cli_out}/promote-registry.jsonl"
+            standard 6 9301 - champion-random "${kadoka_promotion_cli_random}"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_promote_add_candidate
+        COMMAND kadoka_ai_league registry-add "${kadoka_promotion_cli_out}/promote-registry.jsonl"
+            standard 6 9301 - candidate-slime "${kadoka_promotion_cli_slime}"
+    )
+    # Candidate（slime）は Champion（random）に対して、閾値を CLI で下げた場合に昇格する（既定の閾値では同程度の強さの組は通らない）
+    add_test(
+        NAME kadoka_promotion_cli_promote
+        COMMAND kadoka_ai_league promotion-run "${kadoka_promotion_cli_out}/promote-registry.jsonl"
+            kadoka.random@0.1.0:b6:s9301:h7d30aacfffa87f59 kadoka.slime@0.1.0:b6:s9301:h6570d90c49cf1f9b 100 9400 "${kadoka_promotion_cli_out}/promote-decision.json" --reproducible --min-score-rate 0.5 --min-confidence-lower 0.4
+    )
+    set_tests_properties(kadoka_promotion_cli_promote PROPERTIES PASS_REGULAR_EXPRESSION "promoted=true")
+    add_test(
+        NAME kadoka_promotion_cli_reject_reset
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${kadoka_promotion_cli_out}/reject"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_reject_make_dir
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${kadoka_promotion_cli_out}/reject"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_reject_add_champion
+        COMMAND kadoka_ai_league registry-add "${kadoka_promotion_cli_out}/reject/registry.jsonl"
+            standard 6 9303 - champion-maru "${kadoka_promotion_cli_maru}"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_reject_add_candidate
+        COMMAND kadoka_ai_league registry-add "${kadoka_promotion_cli_out}/reject/registry.jsonl"
+            standard 6 9304 - candidate-random "${kadoka_promotion_cli_random}"
+    )
+    # 弱い Candidate（random）は強い Champion（maru）に対して棄却される
+    add_test(
+        NAME kadoka_promotion_cli_reject
+        COMMAND kadoka_ai_league promotion-run "${kadoka_promotion_cli_out}/reject/registry.jsonl"
+            kadoka.obake_maru@0.1.0:b6:s9303:hc811c93ce7ba03a3 kadoka.random@0.1.0:b6:s9304:h58775984171ca6bf 10 9401 "${kadoka_promotion_cli_out}/reject/decision.json" --reproducible
+    )
+    set_tests_properties(kadoka_promotion_cli_reject PROPERTIES PASS_REGULAR_EXPRESSION "promoted=false")
+    # 再現性が確認されていない Candidate は、既定の Profile で評価しても棄却される（fail closed）
+    add_test(
+        NAME kadoka_promotion_cli_unreproducible_reject
+        COMMAND kadoka_ai_league promotion-run "${kadoka_promotion_cli_out}/reject/registry.jsonl"
+            kadoka.obake_maru@0.1.0:b6:s9303:hc811c93ce7ba03a3 kadoka.random@0.1.0:b6:s9304:h58775984171ca6bf 10 9402 -
+    )
+    set_tests_properties(kadoka_promotion_cli_unreproducible_reject PROPERTIES PASS_REGULAR_EXPRESSION "promoted=false")
+    # 盤面サイズ 6・8・10 の三組を一つの Profile で評価し、盤面サイズごとの判定が一度に通ることを確かめる（#39）
+    add_test(
+        NAME kadoka_promotion_cli_multi_board_reset
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${kadoka_promotion_cli_out}/multi"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_multi_board_make_dir
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${kadoka_promotion_cli_out}/multi"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_multi_board_add_champion_6
+        COMMAND kadoka_ai_league registry-add "${kadoka_promotion_cli_out}/multi/registry.jsonl"
+            standard 6 9321 - champion-random-6 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_multi_board_add_candidate_6
+        COMMAND kadoka_ai_league registry-add "${kadoka_promotion_cli_out}/multi/registry.jsonl"
+            standard 6 9322 - candidate-slime-6 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/slime/manifest.json"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_multi_board_add_champion_8
+        COMMAND kadoka_ai_league registry-add "${kadoka_promotion_cli_out}/multi/registry.jsonl"
+            standard 8 9321 - champion-random-8 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_multi_board_add_candidate_8
+        COMMAND kadoka_ai_league registry-add "${kadoka_promotion_cli_out}/multi/registry.jsonl"
+            standard 8 9322 - candidate-slime-8 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/slime/manifest.json"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_multi_board_add_champion_10
+        COMMAND kadoka_ai_league registry-add "${kadoka_promotion_cli_out}/multi/registry.jsonl"
+            standard 10 9321 - champion-random-10 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/random/manifest.json"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_multi_board_add_candidate_10
+        COMMAND kadoka_ai_league registry-add "${kadoka_promotion_cli_out}/multi/registry.jsonl"
+            standard 10 9322 - candidate-slime-10 "${CMAKE_CURRENT_SOURCE_DIR}/official/packages/slime/manifest.json"
+    )
+    add_test(
+        NAME kadoka_promotion_cli_multi_board
+        COMMAND kadoka_ai_league promotion-run "${kadoka_promotion_cli_out}/multi/registry.jsonl"
+            kadoka.random@0.1.0:b6:s9321:h738e1586968215bd,kadoka.random@0.1.0:b8:s9321:h4585f63af4ed9ca1,kadoka.random@0.1.0:b10:s9321:hbccde4ea640dd2dd
+            kadoka.slime@0.1.0:b6:s9322:h60e4770fb90eeee4,kadoka.slime@0.1.0:b8:s9322:hba593767c031dd04,kadoka.slime@0.1.0:b10:s9322:h12ea4fc601d43710
+            5 9400 "${kadoka_promotion_cli_out}/multi/decision.json" --reproducible --min-score-rate 0.5 --min-confidence-lower 0.4
+    )
+    set_tests_properties(kadoka_promotion_cli_multi_board PROPERTIES PASS_REGULAR_EXPRESSION "promoted=(true|false) decision_id=")
+    set_tests_properties(kadoka_promotion_cli_multi_board_add_champion_6 PROPERTIES DEPENDS kadoka_promotion_cli_multi_board_make_dir)
+    set_tests_properties(kadoka_promotion_cli_multi_board PROPERTIES DEPENDS kadoka_promotion_cli_multi_board_add_candidate_10)
+    set_tests_properties(kadoka_promotion_cli_promote_add_candidate PROPERTIES DEPENDS kadoka_promotion_cli_promote_add_champion)
+    set_tests_properties(kadoka_promotion_cli_promote PROPERTIES DEPENDS "kadoka_promotion_cli_promote_add_candidate;kadoka_promotion_cli_promote_make_dir")
+    set_tests_properties(kadoka_promotion_cli_reject PROPERTIES DEPENDS "kadoka_promotion_cli_reject_add_candidate;kadoka_promotion_cli_reject_make_dir")
+    set_tests_properties(kadoka_promotion_cli_unreproducible_reject PROPERTIES DEPENDS kadoka_promotion_cli_reject)
+
     add_executable(kadoka_benchmark_corpus_tests
         src/tests/benchmark_corpus_tests.cpp
     )
