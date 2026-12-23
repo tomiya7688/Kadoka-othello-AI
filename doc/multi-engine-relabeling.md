@@ -177,6 +177,16 @@ Relabeler自身に別のpriority体系を持たせない。
 
 実際のmodel ID/versionはmanifestから取得する。
 
+### 入力の検証（Issue #57）
+
+`RelabelEngineSpec` は公開structであり、CLIを通らず `relabel_positions()` へ直接渡せる。そのため、CLIの検査（#53）とは別に、API境界でも次を検査する。
+
+- `manifest_path` が空でない
+- `rating` が有限である（NaN・Infを拒否する）
+- `rating_deviation` が有限で正である（0以下・NaN・Infを拒否する）
+
+検査は `validate_relabel_engine_spec()` が行い、`relabel_positions()` は局面数の上限の確認よりも前に全engineへ適用する。違反は `std::invalid_argument` で拒否し、manifestの読み込み・計画・engine実行を開始しない。そのため、非有限の rating や RD が reference label の選択や relabel JSON へ出ることはない。
+
 各局面・各engineごとにpackageをfresh loadする。
 
 character memoryやexternal session内状態を別局面の再評価へ漏らさないため。
