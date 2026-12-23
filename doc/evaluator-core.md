@@ -109,6 +109,7 @@ interaction disc-x-mobility disc mobility 0.5
 | 識別子 | 由来 | 状態 |
 | --- | --- | --- |
 | `mobility`・`potential_mobility`・`pass_pressure` | [mobility 評価](mobility-features.md) | 実装済み（Issue #175） |
+| `frontier`・`frontier_ratio`・`exposure` | [前線石・露出の評価](frontier-features.md) | 実装済み（Issue #176） |
 
 ## 完了条件の状況（Issue #174）
 

@@ -304,6 +304,147 @@ void test_feature_ids() {
     KADOKA_REQUIRE(make_mobility_feature(MobilityComponent::Mobility)->version() == 1);
 }
 
+/*
+{
+  "責務": { "test_frontier_values": "黒の空きマスが 1 つだけ残る局面で、前線石の数と割合の値を手計算の値と比べる（色反転の符号も確かめる）" },
+  "処理": [
+    "黒は 34 石のうち空きに接する 3 石（前線）、白は角の 1 石で前線 0",
+    "黒視点: frontier -3、exposure -3、ratio -3/34。白視点は frontier +3、exposure 0、ratio +3/34"
+  ],
+  "副作用": "なし"
+}
+*/
+void test_frontier_values() {
+    const std::vector<std::string> rows = {
+        ".BBBBB",
+        "BBBBBB",
+        "BBBBBB",
+        "BBBBBB",
+        "BBBBBB",
+        "BBBBBW",
+    };
+    const Board board = board_from_rows(6, rows);
+    const Evaluator frontier_eval = single_feature_evaluator(
+        "frontier", make_frontier_feature(FrontierComponent::Frontier));
+    const Evaluator exposure_eval = single_feature_evaluator(
+        "exposure", make_frontier_feature(FrontierComponent::Exposure));
+    const Evaluator ratio_eval = single_feature_evaluator(
+        "frontier_ratio", make_frontier_feature(FrontierComponent::FrontierRatio));
+
+    const ScoreBreakdown black_frontier = frontier_eval.evaluate(board, Player::Black);
+    KADOKA_REQUIRE(black_frontier.features[0].raw == -3.0);
+    KADOKA_REQUIRE(std::fabs(black_frontier.features[0].normalized - (-3.0 / 36.0)) < 1e-12);
+    KADOKA_REQUIRE(exposure_eval.evaluate(board, Player::Black).features[0].raw == -3.0);
+    KADOKA_REQUIRE(std::fabs(ratio_eval.evaluate(board, Player::Black).features[0].normalized - (-3.0 / 34.0)) < 1e-12);
+
+    const ScoreBreakdown white_frontier = frontier_eval.evaluate(board, Player::White);
+    KADOKA_REQUIRE(white_frontier.features[0].raw == 3.0);
+    KADOKA_REQUIRE(exposure_eval.evaluate(board, Player::White).features[0].raw == 0.0);
+    KADOKA_REQUIRE(std::fabs(ratio_eval.evaluate(board, Player::White).features[0].normalized - (3.0 / 34.0)) < 1e-12);
+}
+
+/*
+{
+  "責務": { "test_frontier_zero": "空きマスが無い盤面では、前線石の値が全て 0 になることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_frontier_zero() {
+    const std::vector<std::string> rows = {
+        "BWBWBW",
+        "WBWBWB",
+        "BWBWBW",
+        "WBWBWB",
+        "BWBWBW",
+        "WBWBWB",
+    };
+    const Board board = board_from_rows(6, rows);
+    for (const FrontierComponent component :
+         {FrontierComponent::Frontier, FrontierComponent::FrontierRatio, FrontierComponent::Exposure}) {
+        const std::shared_ptr<IEvalFeature> feature = make_frontier_feature(component);
+        const Evaluator eval = single_feature_evaluator(feature->id(), feature);
+        KADOKA_REQUIRE(eval.evaluate(board, Player::Black).features[0].normalized == 0.0);
+        KADOKA_REQUIRE(eval.evaluate(board, Player::White).features[0].raw == 0.0);
+    }
+}
+
+/*
+{
+  "責務": { "test_frontier_color_inversion": "色を入れ替えて視点も入れ替えると、前線石の全成分の符号が反転することを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_frontier_color_inversion() {
+    const Board board = board_from_rows(6, kMidRows);
+    const Board inverted = invert_board(board);
+    for (const FrontierComponent component :
+         {FrontierComponent::Frontier, FrontierComponent::FrontierRatio, FrontierComponent::Exposure}) {
+        const std::shared_ptr<IEvalFeature> feature = make_frontier_feature(component);
+        const Evaluator eval = single_feature_evaluator(feature->id(), feature);
+        const double black_value = eval.evaluate(board, Player::Black).features[0].normalized;
+        const double white_value = eval.evaluate(board, Player::White).features[0].normalized;
+        KADOKA_REQUIRE(eval.evaluate(inverted, Player::White).features[0].normalized == black_value);
+        // 露出（exposure）は手番側の石数で負になるので、白視点は黒視点と同じ符号規則に従う
+        if (component != FrontierComponent::Exposure) {
+            KADOKA_REQUIRE(white_value == -black_value);
+        } else {
+            KADOKA_REQUIRE(black_value <= 0.0 && white_value <= 0.0);
+        }
+    }
+}
+
+/*
+{
+  "責務": { "test_frontier_symmetry": "盤面を転置しても前線石の値が変わらないことを確かめる（対称性）" },
+  "副作用": "なし"
+}
+*/
+void test_frontier_symmetry() {
+    const Evaluator eval = single_feature_evaluator(
+        "frontier", make_frontier_feature(FrontierComponent::Frontier));
+    const std::vector<Board> boards = {board_from_rows(6, kMidRows), initial_board(8), initial_board(10)};
+    for (const Board& board : boards) {
+        KADOKA_REQUIRE(eval.evaluate(board, Player::Black).features[0].normalized ==
+                       eval.evaluate(transpose_board(board), Player::Black).features[0].normalized);
+    }
+}
+
+/*
+{
+  "責務": { "test_frontier_three_sizes": "6x6・8x8・10x10 の初期局面で、前線石の値が有限かつ [-1, 1] に収まり、中央 4 石は全て前線になることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_frontier_three_sizes() {
+    for (const std::size_t size : {6U, 8U, 10U}) {
+        const Board board = initial_board(size);
+        const Evaluator frontier_eval = single_feature_evaluator(
+            "frontier", make_frontier_feature(FrontierComponent::Frontier));
+        const Evaluator exposure_eval = single_feature_evaluator(
+            "exposure", make_frontier_feature(FrontierComponent::Exposure));
+        const FeatureResult frontier = frontier_eval.evaluate(board, Player::Black).features[0];
+        const FeatureResult exposure = exposure_eval.evaluate(board, Player::Black).features[0];
+        KADOKA_REQUIRE(std::isfinite(frontier.normalized) && frontier.normalized >= -1.0 && frontier.normalized <= 1.0);
+        KADOKA_REQUIRE(std::isfinite(exposure.normalized) && exposure.normalized >= -1.0 && exposure.normalized <= 0.0);
+        // 中央 4 石（黒 2・白 2）は全て前線なので、手番側の前線は 2、差は 0
+        KADOKA_REQUIRE(frontier.raw == 0.0);
+        KADOKA_REQUIRE(exposure.raw == -2.0);
+    }
+}
+
+/*
+{
+  "責務": { "test_frontier_ids": "前線石の成分ごとの識別子と版が設計どおりであることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_frontier_ids() {
+    KADOKA_REQUIRE(make_frontier_feature(FrontierComponent::Frontier)->id() == "frontier");
+    KADOKA_REQUIRE(make_frontier_feature(FrontierComponent::FrontierRatio)->id() == "frontier_ratio");
+    KADOKA_REQUIRE(make_frontier_feature(FrontierComponent::Exposure)->id() == "exposure");
+    KADOKA_REQUIRE(make_frontier_feature(FrontierComponent::Exposure)->version() == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -315,6 +456,12 @@ int main() {
         {"three_board_sizes", test_three_board_sizes},
         {"disabled_feature_contributes_zero", test_disabled_feature_contributes_zero},
         {"feature_ids", test_feature_ids},
+        {"frontier_values", test_frontier_values},
+        {"frontier_zero", test_frontier_zero},
+        {"frontier_color_inversion", test_frontier_color_inversion},
+        {"frontier_symmetry", test_frontier_symmetry},
+        {"frontier_three_sizes", test_frontier_three_sizes},
+        {"frontier_ids", test_frontier_ids},
     };
     int failures = 0;
     for (const auto& [name, test] : tests) {

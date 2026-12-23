@@ -42,4 +42,36 @@ enum class MobilityComponent : std::uint8_t {
 */
 [[nodiscard]] std::shared_ptr<IEvalFeature> make_mobility_feature(MobilityComponent component);
 
+/*
+{
+  "責務": { "FrontierComponent": "frontier 系 feature の成分を選ぶ（#176）" },
+  "フィールド": {
+    "Frontier": "前線石の差（相手の前線石数 - 手番側の前線石数）。大きいほど手番側に有利。normalized は盤面マス数で割る",
+    "FrontierRatio": "前線石の割合の差（相手の割合 - 手番側の割合）。割合は前線石数 / 石数（石が無ければ 0）。[-1, 1]",
+    "Exposure": "手番側の露出（前線石数の負値）。手番側が相手に触らせる石の多さ。raw は -前線石数、normalized は -前線石数 / マス数"
+  },
+  "補足": ["前線石は、8 近傍に空きマスがある石。flip-cost（返した石の数）は候補手ごとの値なので、evaluate_candidates の内訳の差で得る"]
+}
+*/
+enum class FrontierComponent : std::uint8_t {
+    Frontier,
+    FrontierRatio,
+    Exposure,
+};
+
+/*
+{
+  "責務": { "make_frontier_feature": "前線石（frontier）の数え方を共通 I/F の feature にする" },
+  "処理": [
+    "盤面の石のうち、8 近傍に空きマスがある石を前線石として手番側と相手ごとに数える",
+    "成分に応じて raw と normalized を求める。normalized は [-1, 1] に丸める"
+  ],
+  "引数": { "component": "返す成分" },
+  "戻り値": { "shared_ptr<IEvalFeature>": "id が frontier・frontier_ratio・exposure のいずれか、版が 1 の feature" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "盤面が無い時、または component が不明な時（evaluate 時に投げる）" }
+}
+*/
+[[nodiscard]] std::shared_ptr<IEvalFeature> make_frontier_feature(FrontierComponent component);
+
 }  // namespace kadoka::othello::evalcore::features
