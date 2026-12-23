@@ -8,6 +8,7 @@
 #include <limits>
 #include <random>
 #include <sstream>
+#include <string_view>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -553,6 +554,35 @@ default_confidence_board_parameters() {
     return {six, eight, ten};
 }
 
+namespace {
+// 監査の抽選値を求める（後方で定義する。planner と同じ FNV-1a + splitmix64 の値）
+double audit_draw_value_for_sample(
+    std::uint64_t seed,
+    std::string_view source_id,
+    const ConfidenceSample& sample);
+}  // namespace
+
+/*
+{
+  "責務": { "select_reanalysis_samples": "件数だけの予算で再評価対象を選ぶ互換API。高confidenceの監査は件数の上限で抑え、残りを priority で埋める" },
+  "処理": [
+    "各候補の推定を求め、盤面parameterの監査率で監査の抽選値を決める（入力の並びに依らない）",
+    "監査は抽選値の小さい順に ceil(既定の audit_max_budget_share × max_samples) 件までに絞る",
+    "残りの枠を priority の順に埋める（同じ priority なら入力の番号が小さい方）"
+  ],
+  "引数": {
+    "samples": "再評価候補",
+    "calculator": "信頼度を求める計算器",
+    "parameters": "盤面sizeごとの信頼度parameter",
+    "max_samples": "選ぶ件数の上限",
+    "seed": "監査の抽選seed（0は1として扱う）"
+  },
+  "戻り値": { "vector<ReanalysisSelection>": "選ばれた候補（監査分を先に、続けて priority 分）" },
+  "副作用": "なし",
+  "エラー": "parameters の検証に失敗した時は std::invalid_argument",
+  "補足": ["監査の件数は既定の ReanalysisPolicy と同じ式で上限を決めるため、高confidenceが大量でも priority の枠を残す"]
+}
+*/
 std::vector<ReanalysisSelection>
 select_reanalysis_samples(
     const std::vector<ConfidenceSample>& samples,
@@ -569,7 +599,6 @@ select_reanalysis_samples(
         std::size_t index{};
         ConfidenceEstimate estimate;
         const ConfidenceBoardParameters* parameters{};
-        bool audited{false};
     };
 
     std::vector<Candidate> candidates;
@@ -583,32 +612,48 @@ select_reanalysis_samples(
             i,
             calculator.evaluate(samples[i], board_parameters),
             &board_parameters,
-            false,
         });
     }
 
-    std::mt19937_64 rng(seed == 0 ? 1 : seed);
+    const std::uint64_t draw_seed = seed == 0 ? 1 : seed;
     std::vector<ReanalysisSelection> selected;
     selected.reserve(std::min(max_samples, samples.size()));
     std::vector<bool> used(samples.size(), false);
 
-    // Audit high-confidence samples independently before priority filling.
-    for (Candidate& candidate : candidates) {
-        if (selected.size() >= max_samples) break;
+    // 監査件数の上限は既定の方針の audit_max_budget_share から求める（planner と同じ式）
+    const ReanalysisPolicy default_policy;
+    const std::size_t audit_cap = std::min(
+        max_samples,
+        static_cast<std::size_t>(std::ceil(
+            default_policy.audit_max_budget_share *
+            static_cast<double>(max_samples))));
+
+    // 高confidenceの候補を、監査率を超えない抽選値で選ぶ。入力の並びに依らない
+    std::vector<std::pair<double, std::size_t>> drawn;
+    for (const Candidate& candidate : candidates) {
         if (candidate.estimate.confidence <
             candidate.parameters->high_confidence_threshold) {
             continue;
         }
         const double rate = clamp01(
             candidate.parameters->high_confidence_audit_rate);
-        std::bernoulli_distribution audit(rate);
-        if (!audit(rng)) continue;
+        const double value = audit_draw_value_for_sample(
+            draw_seed,
+            "",
+            samples[candidate.index]);
+        if (value >= rate) continue;
+        drawn.emplace_back(value, candidate.index);
+    }
+    // 抽選値の小さい順（同値は番号順）に上限まで監査する
+    std::sort(drawn.begin(), drawn.end());
+    if (drawn.size() > audit_cap) drawn.resize(audit_cap);
 
-        candidate.audited = true;
-        used[candidate.index] = true;
+    for (const auto& [value, index] : drawn) {
+        (void)value;
+        used[index] = true;
         selected.push_back(ReanalysisSelection{
-            candidate.index,
-            candidate.estimate,
+            index,
+            candidates[index].estimate,
             true,
         });
     }
@@ -1509,9 +1554,10 @@ void keep_top_candidates(
   "補足": ["入力の並び順に依らず、同じ候補と seed なら同じ値になる"]
 }
 */
-double audit_draw_value(
+double audit_draw_value_for_sample(
     std::uint64_t seed,
-    const ReanalysisInput& input) {
+    std::string_view source_id,
+    const ConfidenceSample& sample) {
     std::uint64_t hash = 1469598103934665603ULL ^ seed;
     const auto mix_text = [&hash](std::string_view text) {
         for (const unsigned char c : text) {
@@ -1522,15 +1568,24 @@ double audit_draw_value(
         hash ^= 0xffULL;
         hash *= 1099511628211ULL;
     };
-    mix_text(input.source_id);
-    mix_text(input.sample.game_id);
-    mix_text(std::to_string(input.sample.ply));
+    mix_text(source_id);
+    mix_text(sample.game_id);
+    mix_text(std::to_string(sample.ply));
     hash += 0x9e3779b97f4a7c15ULL;
     hash = (hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9ULL;
     hash = (hash ^ (hash >> 27)) * 0x94d049bb133111ebULL;
     hash ^= hash >> 31;
     return static_cast<double>(hash >> 11) *
         (1.0 / 9007199254740992.0);
+}
+
+double audit_draw_value(
+    std::uint64_t seed,
+    const ReanalysisInput& input) {
+    return audit_draw_value_for_sample(
+        seed,
+        input.source_id,
+        input.sample);
 }
 
 }  // namespace
