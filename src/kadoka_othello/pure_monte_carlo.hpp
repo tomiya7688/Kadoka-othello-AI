@@ -11,6 +11,7 @@
 
 #include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/playout.hpp"
+#include "kadoka_othello/selective_allocation.hpp"
 #include "kadoka_othello/types.hpp"
 
 namespace kadoka::othello {
@@ -26,13 +27,15 @@ inline constexpr std::uint64_t kPureMonteCarloStandardTimeLimitsMs[] = {100, 500
   "責務": { "PureMonteCarloAllocation": "候補手への playout の配分方式を表す（#166）" },
   "値": {
     "RoundRobin": "全合法手へ順に1回ずつ playout する既定の方式（#139 の挙動そのもの）",
-    "GumbelSequentialHalving": "Gumbel Top-k で候補の部分集合を選び、Sequential Halving で成績の悪い半分ずつ捨てる（#166）。既定では無効"
+    "GumbelSequentialHalving": "Gumbel Top-k で候補の部分集合を選び、Sequential Halving で成績の悪い半分ずつ捨てる（#166）。既定では無効",
+    "SelectiveNarrowing": "全合法手へ均等に initial_visits 回ずつ sample してから、絞り込み policy で候補を段階的に減らす（Selective MC）。既定では無効"
   }
 }
 */
 enum class PureMonteCarloAllocation {
     RoundRobin,
     GumbelSequentialHalving,
+    SelectiveNarrowing,
 };
 
 /*
@@ -43,12 +46,17 @@ enum class PureMonteCarloAllocation {
     "max_simulations": "playout 数の上限。未指定は時間だけで止める。テストと再現実験のための決定的な上限",
     "seed": "playout 用の乱数 seed。0 は OS の乱数を使う既存規約",
     "allocation": "候補への配分方式。既定は RoundRobin（既存の挙動を変えない）",
-    "gumbel_top_k": "GumbelSequentialHalving の時に考慮する候補数の上限（Gumbel Top-k の k）。2 以上。既定 16"
+    "gumbel_top_k": "GumbelSequentialHalving の時に考慮する候補数の上限（Gumbel Top-k の k）。2 以上。既定 16",
+    "selective_policy": "SelectiveNarrowing の時の絞り込み方式（TopK か ConfidenceBound）。既定 TopK",
+    "selective_initial_visits": "SelectiveNarrowing の時の、初期均等 sampling で各候補へ与える playout 数。1 以上。既定 4。以後の各段階でも同じ数を与える",
+    "selective_min_survivors": "SelectiveNarrowing の時に残す候補数の下限。1 以上。既定 2",
+    "selective_confidence_z": "ConfidenceBound の信頼区間の係数。0 以上の有限値。既定 1.96（約95%）"
   },
   "補足": [
     "AI 実装は1本化し、時間制限だけを設定で変える（Profile ごとにコードを複製しない）",
     "max_simulations を指定すると、同じ seed で同じ結果になる（時間制限は影響しない）",
-    "GumbelSequentialHalving は max_simulations を予算として使う。試行上限が 2 未満の時は round-robin に戻る（低予算の fallback）"
+    "GumbelSequentialHalving は max_simulations を予算として使う。試行上限が 2 未満の時は round-robin に戻る（低予算の fallback）",
+    "SelectiveNarrowing は max_simulations が候補数未満の時は round-robin に戻る（全合法手の最低観測を保つため）"
   ]
 }
 */
@@ -58,6 +66,10 @@ struct PureMonteCarloConfig {
     std::uint64_t seed{0};
     PureMonteCarloAllocation allocation{PureMonteCarloAllocation::RoundRobin};
     std::size_t gumbel_top_k{16};
+    selective_allocation::SurvivorPolicy selective_policy{selective_allocation::SurvivorPolicy::TopK};
+    std::uint64_t selective_initial_visits{4};
+    std::size_t selective_min_survivors{2};
+    double selective_confidence_z{1.96};
 };
 
 /*
@@ -85,7 +97,9 @@ struct PureMonteCarloCandidateStats {
     "elapsed_ms": "探索に使った壁時計の時間（ミリ秒）。診断用で、判断には使わない",
     "simulations_per_sec": "playout の毎秒数。経過時間が 0 の時は 0",
     "gumbel_candidates": "Gumbel 配分で考慮した候補数（Top-k）。round-robin の時は 0。Top-k に選ばれなかった候補は playout を1回も受けない（永久除外）",
-    "halving_rounds": "Sequential Halving で候補を半分に絞った段階数。round-robin の時は 0"
+    "halving_rounds": "Sequential Halving で候補を半分に絞った段階数。round-robin の時は 0",
+    "selective_stages": "SelectiveNarrowing で候補を絞った段階数（初期均等 sampling は含まない）。それ以外は 0",
+    "selective_final_candidates": "SelectiveNarrowing で最後まで残った候補数。それ以外は 0"
   },
   "補足": ["単一の合法手の時は playout を省略し、total_playouts は 0 になる"]
 }
@@ -100,6 +114,9 @@ struct PureMonteCarloSearchResult {
     // Gumbel 配分の時だけ使う診断（#166）。考慮した候補数（Top-k の m）と、半減を行った段階数
     std::size_t gumbel_candidates{0};
     std::size_t halving_rounds{0};
+    // Selective MC の時だけ使う診断（絞った段階数と最後まで残った候補数）
+    std::size_t selective_stages{0};
+    std::size_t selective_final_candidates{0};
 };
 
 /*

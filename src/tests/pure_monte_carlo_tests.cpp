@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -14,6 +15,7 @@
 #include "kadoka_othello/playout.hpp"
 #include "kadoka_othello/pure_monte_carlo.hpp"
 #include "kadoka_othello/rules.hpp"
+#include "kadoka_othello/selective_allocation.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -490,6 +492,189 @@ void test_gumbel_changes_choice_at_same_budget() {
     KADOKA_REQUIRE(!(a.decision.move == b.decision.move));
 }
 
+// 設定から AI を作れるかを返す。invalid_argument で拒否された時だけ false（#89）
+bool accepts(const PureMonteCarloConfig& config) {
+    try {
+        PureMonteCarloAI ai(config);
+    } catch (const std::invalid_argument&) {
+        return false;
+    }
+    return true;
+}
+
+// Selective 配分の設定（#89）。試行上限・初期 playout 数・下限・絞り込み方式を指定する
+PureMonteCarloConfig make_selective_config(
+    std::uint64_t max_simulations,
+    std::uint64_t initial_visits,
+    std::size_t min_survivors,
+    selective_allocation::SurvivorPolicy policy,
+    std::uint64_t seed) {
+    PureMonteCarloConfig config{60000, max_simulations, seed};
+    config.allocation = PureMonteCarloAllocation::SelectiveNarrowing;
+    config.selective_initial_visits = initial_visits;
+    config.selective_min_survivors = min_survivors;
+    config.selective_policy = policy;
+    return config;
+}
+
+// 成績を1つ作る補助（勝ち・負け・引き分けの数から playout 数を決める）
+playout::PlayoutStats make_stats(std::uint64_t wins, std::uint64_t losses, std::uint64_t draws = 0) {
+    playout::PlayoutStats stats;
+    stats.wins = wins;
+    stats.losses = losses;
+    stats.draws = draws;
+    stats.playouts = wins + losses + draws;
+    return stats;
+}
+
+// 初期均等 sampling は、全合法手へ initial_visits 回ずつ正確に打つ（3 盤面サイズ）
+void test_selective_initial_sampling_is_uniform_and_covers_all_moves() {
+    for (const std::size_t size : {std::size_t{6}, std::size_t{8}, std::size_t{10}}) {
+        const Board board = make_initial_board(size);
+        const std::size_t legal = rules::legal_moves(board, Player::Black).size();
+        // 予算を「全候補 × initial_visits」にすると、絞り込みの段階に入る前に予算を使い切る
+        PureMonteCarloAI ai(make_selective_config(
+            legal * 3, 3, 2, selective_allocation::SurvivorPolicy::TopK, 21));
+        const PureMonteCarloSearchResult result = ai.search(make_view(board, Player::Black));
+        KADOKA_REQUIRE(result.candidates.size() == legal);
+        KADOKA_REQUIRE(result.total_playouts == legal * 3);
+        KADOKA_REQUIRE(result.selective_stages == 0);
+        for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
+            KADOKA_REQUIRE(candidate.stats.playouts == 3);
+        }
+    }
+}
+
+// TopK の絞り込みは成績の上位の半分を残し、下限を割る時は絞らない（#89 survivor policy）
+void test_selective_top_k_keeps_upper_half_and_respects_floor() {
+    using selective_allocation::SurvivorPolicy;
+    // 勝率は 0.2, 0.9, 0.5, 0.7。上位2つ（添字1と3）を残す
+    const std::vector<playout::PlayoutStats> stats = {
+        make_stats(2, 8), make_stats(9, 1), make_stats(5, 5), make_stats(7, 3)};
+    const std::vector<std::size_t> kept = selective_allocation::narrow_survivors(
+        stats, {0, 1, 2, 3}, SurvivorPolicy::TopK, 2, 1.96);
+    KADOKA_REQUIRE((kept == std::vector<std::size_t>{1, 3}));
+    // 4 候補で下限 3 の時は、半分（2）が下限を割るので絞らない
+    const std::vector<std::size_t> unchanged = selective_allocation::narrow_survivors(
+        stats, {0, 1, 2, 3}, SurvivorPolicy::TopK, 3, 1.96);
+    KADOKA_REQUIRE((unchanged == std::vector<std::size_t>{0, 1, 2, 3}));
+    // 残りが下限以下なら何もしない
+    const std::vector<std::size_t> at_floor = selective_allocation::narrow_survivors(
+        stats, {1, 3}, SurvivorPolicy::TopK, 2, 1.96);
+    KADOKA_REQUIRE((at_floor == std::vector<std::size_t>{1, 3}));
+}
+
+// ConfidenceBound は、信頼区間の上限が最良の下限を下回る候補だけを捨てる（#89 survivor policy）
+void test_selective_confidence_bound_drops_clearly_worse_candidates() {
+    using selective_allocation::SurvivorPolicy;
+    // 候補0 は 0.8 付近で確実、候補1 は試行が少なく不確か、候補2 は 0.01 付近で明らかに悪い
+    const std::vector<playout::PlayoutStats> stats = {
+        make_stats(800, 200), make_stats(1, 1), make_stats(10, 990)};
+    const std::vector<std::size_t> kept = selective_allocation::narrow_survivors(
+        stats, {0, 1, 2}, SurvivorPolicy::ConfidenceBound, 1, 1.96);
+    KADOKA_REQUIRE((kept == std::vector<std::size_t>{0, 1}));
+    // 残す数が下限を割るなら絞らない（候補0 だけになるため、下限 2 では元の集合のまま）
+    const std::vector<std::size_t> unchanged = selective_allocation::narrow_survivors(
+        stats, {0, 2}, SurvivorPolicy::ConfidenceBound, 2, 1.96);
+    KADOKA_REQUIRE((unchanged == std::vector<std::size_t>{0, 2}));
+}
+
+// 信頼区間の境界は、試行 0 と係数 0 の場合に定義どおりになる
+void test_selective_confidence_bounds_definitions() {
+    const playout::PlayoutStats none;
+    KADOKA_REQUIRE(selective_allocation::win_rate_lower_bound(none, 1.96) == 0.0);
+    KADOKA_REQUIRE(selective_allocation::win_rate_upper_bound(none, 1.96) == 1.0);
+    const playout::PlayoutStats sample = make_stats(3, 1);
+    // z = 0 なら区間は勝率そのもの
+    KADOKA_REQUIRE(selective_allocation::win_rate_lower_bound(sample, 0.0) == sample.win_rate());
+    KADOKA_REQUIRE(selective_allocation::win_rate_upper_bound(sample, 0.0) == sample.win_rate());
+    // 下限は 0 未満にならず、上限は 1 を超えない
+    const playout::PlayoutStats strong = make_stats(1, 0);
+    KADOKA_REQUIRE(selective_allocation::win_rate_upper_bound(strong, 5.0) <= 1.0);
+    KADOKA_REQUIRE(selective_allocation::win_rate_lower_bound(make_stats(0, 1), 5.0) >= 0.0);
+}
+
+// 絞り込みが働く予算では、段階数と最後まで残った候補数が記録され、試行数の合計は上限と一致する
+void test_selective_narrowing_is_recorded_and_budget_is_exact() {
+    const Board board = make_initial_board(8);
+    // 初期 4 候補、初期 4 回ずつ、段階は 4 回ずつ。TopK で 4 → 2 に絞り、下限 2 で止まる
+    PureMonteCarloAI ai(make_selective_config(
+        1000, 4, 2, selective_allocation::SurvivorPolicy::TopK, 33));
+    const PureMonteCarloSearchResult result = ai.search(make_view(board, Player::Black));
+    KADOKA_REQUIRE(result.candidates.size() == 4);
+    KADOKA_REQUIRE(result.total_playouts == 1000);
+    KADOKA_REQUIRE(result.selective_stages == 1);
+    KADOKA_REQUIRE(result.selective_final_candidates == 2);
+    KADOKA_REQUIRE(result.gumbel_candidates == 0);
+    std::uint64_t sum = 0;
+    int dropped_at_eight = 0;
+    for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
+        sum += candidate.stats.playouts;
+        // 段階1の前に落ちた候補は、初期 4 回と段階 4 回の計 8 回で止まる
+        if (candidate.stats.playouts == 8) ++dropped_at_eight;
+    }
+    KADOKA_REQUIRE(sum == 1000);
+    KADOKA_REQUIRE(dropped_at_eight == 2);
+    bool chosen_survived = false;
+    for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
+        if (candidate.move == result.decision.move && candidate.stats.playouts > 8) chosen_survived = true;
+    }
+    KADOKA_REQUIRE(chosen_survived);
+}
+
+// 同じ seed と予算なら、Selective 配分の結果も同じになる
+void test_selective_is_reproducible_with_seed() {
+    const Board board = make_initial_board(8);
+    PureMonteCarloAI first(make_selective_config(
+        600, 4, 2, selective_allocation::SurvivorPolicy::ConfidenceBound, 57));
+    PureMonteCarloAI second(make_selective_config(
+        600, 4, 2, selective_allocation::SurvivorPolicy::ConfidenceBound, 57));
+    const PureMonteCarloSearchResult a = first.search(make_view(board, Player::Black));
+    const PureMonteCarloSearchResult b = second.search(make_view(board, Player::Black));
+    KADOKA_REQUIRE(a.decision.move == b.decision.move);
+    KADOKA_REQUIRE(a.selective_stages == b.selective_stages);
+    KADOKA_REQUIRE(a.candidates.size() == b.candidates.size());
+    for (std::size_t index = 0; index < a.candidates.size(); ++index) {
+        KADOKA_REQUIRE(a.candidates[index].stats.playouts == b.candidates[index].stats.playouts);
+        KADOKA_REQUIRE(a.candidates[index].stats.wins == b.candidates[index].stats.wins);
+    }
+}
+
+// 試行上限が候補数未満の時は round-robin へ戻し、全合法手の最低観測を保たない代わりに記録を残す
+void test_selective_low_budget_falls_back_to_round_robin() {
+    const Board board = make_initial_board(8);
+    PureMonteCarloAI ai(make_selective_config(
+        3, 4, 2, selective_allocation::SurvivorPolicy::TopK, 5));
+    const PureMonteCarloSearchResult result = ai.search(make_view(board, Player::Black));
+    KADOKA_REQUIRE(result.total_playouts == 3);
+    KADOKA_REQUIRE(result.selective_stages == 0);
+    KADOKA_REQUIRE(result.selective_final_candidates == 0);
+    const AIInspection inspection = ai.inspect(make_view(board, Player::Black));
+    bool saw_fallback = false;
+    for (const AIDiagnostic& diagnostic : inspection.diagnostics) {
+        if (diagnostic.key == "allocation" && diagnostic.value == "round_robin_fallback") saw_fallback = true;
+    }
+    KADOKA_REQUIRE(saw_fallback);
+}
+
+// 不正な Selective の設定は拒否する（既定の round-robin は初期 playout 数を見ない）
+void test_selective_invalid_config_is_rejected() {
+    using selective_allocation::SurvivorPolicy;
+    KADOKA_REQUIRE(!accepts(make_selective_config(100, 0, 2, SurvivorPolicy::TopK, 1)));
+    KADOKA_REQUIRE(!accepts(make_selective_config(100, 4, 0, SurvivorPolicy::TopK, 1)));
+    PureMonteCarloConfig negative_z = make_selective_config(100, 4, 2, SurvivorPolicy::ConfidenceBound, 1);
+    negative_z.selective_confidence_z = -1.0;
+    KADOKA_REQUIRE(!accepts(negative_z));
+    PureMonteCarloConfig nan_z = make_selective_config(100, 4, 2, SurvivorPolicy::ConfidenceBound, 1);
+    nan_z.selective_confidence_z = std::nan("");
+    KADOKA_REQUIRE(!accepts(nan_z));
+    // 既定の round-robin では Selective の値を見ないので、初期 playout 数が 0 でも作れる
+    PureMonteCarloConfig round_robin;
+    round_robin.selective_initial_visits = 0;
+    round_robin.max_simulations = 10;
+    KADOKA_REQUIRE(accepts(round_robin));
+}
+
 int main() {
     try {
         test_playout_outcomes_are_counted_consistently();
@@ -515,6 +700,14 @@ int main() {
         test_default_allocation_is_round_robin();
         test_gumbel_invalid_top_k_is_rejected();
         test_gumbel_changes_choice_at_same_budget();
+        test_selective_initial_sampling_is_uniform_and_covers_all_moves();
+        test_selective_top_k_keeps_upper_half_and_respects_floor();
+        test_selective_confidence_bound_drops_clearly_worse_candidates();
+        test_selective_confidence_bounds_definitions();
+        test_selective_narrowing_is_recorded_and_budget_is_exact();
+        test_selective_is_reproducible_with_seed();
+        test_selective_low_budget_falls_back_to_round_robin();
+        test_selective_invalid_config_is_rejected();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

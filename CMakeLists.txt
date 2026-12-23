@@ -61,6 +61,7 @@ add_library(kadoka_othello_runtime
     src/playout.cpp
     src/pure_monte_carlo.cpp
     src/gumbel_allocation.cpp
+    src/selective_allocation.cpp
     src/model_descriptor.cpp
     src/script_evaluator.cpp
     src/kadoka_othello/process_launcher.cpp
