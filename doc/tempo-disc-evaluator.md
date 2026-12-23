@@ -84,6 +84,22 @@ tempo_disc_score =
 
 数値は小数点以下 6 桁の固定書式にする。
 
+## evaluator_core への接続（Issue #179）
+
+`make_tempo_disc_feature(TempoDiscComponent)`（`src/kadoka_othello/evaluator_features.{hpp,cpp}`）が次の 3 成分を [共通基盤](evaluator-core.md) の `IEvalFeature` として返す。
+
+| 識別子 | raw | normalized |
+| --- | --- | --- |
+| `region_parity` | 奇数の空き領域の数 - 偶数の空き領域の数 | raw / 領域数（領域が無ければ 0） |
+| `empty_parity` | 空きマス数が奇数なら +1、偶数なら -1（空き無しは 0） | raw × 終盤の重み（1 - 空き / マス数） |
+| `late_disc` | 石数の差（手番側 - 相手） | (raw / マス数) × 終盤の重み |
+
+- 空き領域は 4 近傍の連結成分で数える。既存の `empty_region` は 8x8 専用のため使わず、この adapter の中で盤面サイズに依らず数える（10x10 を検査するため）。
+- `region_parity` と `empty_parity` は、手番側が次に打つ前提の値。奇数領域は手番側に有利とみなす。視点を入れ替えても色には依らないので、色反転の検査は「反転盤面の白視点 = 元の黒視点」で行う。`late_disc` は視点を入れ替えると符号が反転する。
+- pass による tempo の反転は、position 単位の `pass_pressure`（[mobility 評価](mobility-features.md)）と候補手ごとの内訳で扱う。
+- テスト: `kadoka_evaluator_features_tests`（奇数 1 領域・奇数と偶数の混在、初期局面の 6x6・8x8・10x10、終盤の石差、色反転、転置対称）。
+- 版は全て 1。parity の詳細（候補手ごとの領域再分解）は [偶数理論](parity-evaluator.md) の評価器が担う。
+
 ## テスト
 
 `src/tests/tempo_disc_evaluator_tests.cpp`（CTest 名 `kadoka_tempo_disc_evaluator_tests`）で、合成の局面だけを使って次を検査する。

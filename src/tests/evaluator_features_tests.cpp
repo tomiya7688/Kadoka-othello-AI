@@ -717,6 +717,175 @@ void test_stable_ids() {
     KADOKA_REQUIRE(feature->version() == 1);
 }
 
+/*
+{
+  "責務": { "tempo_disc_evaluator": "終盤の parity・石差の成分を 1 つ持つ評価器を作る（テスト用）" },
+  "引数": { "component": "成分" },
+  "戻り値": { "Evaluator": "作った評価器" },
+  "副作用": "なし"
+}
+*/
+Evaluator tempo_disc_evaluator(TempoDiscComponent component) {
+    const std::shared_ptr<IEvalFeature> feature = make_tempo_disc_feature(component);
+    return single_feature_evaluator(feature->id(), feature);
+}
+
+// 6x6: 空きが 3 マス（(0,4)・(0,5)・(1,5) の 1 領域、奇数）。黒 33 石・白 0 石
+const std::vector<std::string> kParityOddRows = {
+    "BBBB..",
+    "BBBBB.",
+    "BBBBBB",
+    "BBBBBB",
+    "BBBBBB",
+    "BBBBBB",
+};
+
+// 6x6: 空きは奇数の 1 領域（(2,4)）と偶数の 1 領域（(5,4)・(5,5)）
+const std::vector<std::string> kParityMixedRows = {
+    "BBBBBB",
+    "BBBBBB",
+    "BBBB.B",
+    "BBBBBB",
+    "BBBBBB",
+    "BBBB..",
+};
+
+/*
+{
+  "責務": { "test_region_parity_values": "奇数の領域と偶数の領域の数から、parity の raw と normalized を確かめる" },
+  "処理": ["奇数 1 領域: raw 1、normalized 1", "奇数 1・偶数 1: raw 0、normalized 0"],
+  "副作用": "なし"
+}
+*/
+void test_region_parity_values() {
+    const Evaluator eval = tempo_disc_evaluator(TempoDiscComponent::RegionParity);
+    const FeatureResult odd = eval.evaluate(board_from_rows(6, kParityOddRows), Player::Black).features[0];
+    KADOKA_REQUIRE(odd.raw == 1.0);
+    KADOKA_REQUIRE(odd.normalized == 1.0);
+    const FeatureResult mixed = eval.evaluate(board_from_rows(6, kParityMixedRows), Player::Black).features[0];
+    KADOKA_REQUIRE(mixed.raw == 0.0);
+    KADOKA_REQUIRE(mixed.normalized == 0.0);
+}
+
+/*
+{
+  "責務": { "test_region_parity_three_sizes": "6x6・8x8・10x10 の初期局面（空きは 1 つの連結領域で偶数）で、raw が -1 になることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_region_parity_three_sizes() {
+    const Evaluator eval = tempo_disc_evaluator(TempoDiscComponent::RegionParity);
+    for (const std::size_t size : {6U, 8U, 10U}) {
+        const FeatureResult result = eval.evaluate(initial_board(size), Player::Black).features[0];
+        KADOKA_REQUIRE(result.raw == -1.0);
+        KADOKA_REQUIRE(result.normalized == -1.0);
+    }
+}
+
+/*
+{
+  "責務": { "test_empty_parity_values": "空きマス数の偶奇と終盤の重みから、empty_parity の値を確かめる" },
+  "処理": ["空き 3（奇数）: raw 1、normalized は 1 - 3/36", "空き 32（偶数・6x6 初期）: raw -1、normalized は -(1 - 32/36)"],
+  "副作用": "なし"
+}
+*/
+void test_empty_parity_values() {
+    const Evaluator eval = tempo_disc_evaluator(TempoDiscComponent::EmptyParity);
+    const FeatureResult odd = eval.evaluate(board_from_rows(6, kParityOddRows), Player::Black).features[0];
+    KADOKA_REQUIRE(odd.raw == 1.0);
+    KADOKA_REQUIRE(std::fabs(odd.normalized - (1.0 - 3.0 / 36.0)) < 1e-12);
+    const FeatureResult even = eval.evaluate(initial_board(6), Player::Black).features[0];
+    KADOKA_REQUIRE(even.raw == -1.0);
+    KADOKA_REQUIRE(std::fabs(even.normalized + (1.0 - 32.0 / 36.0)) < 1e-12);
+}
+
+/*
+{
+  "責務": { "test_late_disc_values": "石差を終盤の重みで掛けた値を確かめる（黒 33・白 0 の局面）" },
+  "処理": ["黒視点: raw 33、normalized は (33/36) * (33/36)。白視点は raw -33 と符号が反転する"],
+  "副作用": "なし"
+}
+*/
+void test_late_disc_values() {
+    const Evaluator eval = tempo_disc_evaluator(TempoDiscComponent::LateDisc);
+    const Board board = board_from_rows(6, kParityOddRows);
+    const FeatureResult black = eval.evaluate(board, Player::Black).features[0];
+    KADOKA_REQUIRE(black.raw == 33.0);
+    KADOKA_REQUIRE(std::fabs(black.normalized - (33.0 / 36.0) * (33.0 / 36.0)) < 1e-12);
+    const FeatureResult white = eval.evaluate(board, Player::White).features[0];
+    KADOKA_REQUIRE(white.raw == -33.0);
+    KADOKA_REQUIRE(white.normalized == -black.normalized);
+}
+
+/*
+{
+  "責務": { "test_tempo_disc_color_inversion": "色を入れ替えると、反転した盤面の白視点が元の黒視点と一致することを確かめる（parity は手番側の前提のため同じ視点の対応で検査する）" },
+  "副作用": "なし"
+}
+*/
+void test_tempo_disc_color_inversion() {
+    const Board board = board_from_rows(6, kMidRows);
+    const Board inverted = invert_board(board);
+    for (const TempoDiscComponent component :
+         {TempoDiscComponent::RegionParity, TempoDiscComponent::EmptyParity, TempoDiscComponent::LateDisc}) {
+        const Evaluator eval = tempo_disc_evaluator(component);
+        KADOKA_REQUIRE(eval.evaluate(inverted, Player::White).features[0].normalized ==
+                       eval.evaluate(board, Player::Black).features[0].normalized);
+    }
+    // 石差だけは視点を入れ替えると符号が反転する
+    const Evaluator late = tempo_disc_evaluator(TempoDiscComponent::LateDisc);
+    KADOKA_REQUIRE(late.evaluate(board, Player::White).features[0].normalized ==
+                   -late.evaluate(board, Player::Black).features[0].normalized);
+}
+
+/*
+{
+  "責務": { "test_tempo_disc_symmetry": "盤面を転置しても parity と石差の値が変わらないことを確かめる（対称性）" },
+  "副作用": "なし"
+}
+*/
+void test_tempo_disc_symmetry() {
+    const std::vector<Board> boards = {board_from_rows(6, kParityMixedRows), board_from_rows(6, kMidRows)};
+    for (const Board& board : boards) {
+        for (const TempoDiscComponent component :
+             {TempoDiscComponent::RegionParity, TempoDiscComponent::EmptyParity, TempoDiscComponent::LateDisc}) {
+            const Evaluator eval = tempo_disc_evaluator(component);
+            KADOKA_REQUIRE(eval.evaluate(board, Player::Black).features[0].normalized ==
+                           eval.evaluate(transpose_board(board), Player::Black).features[0].normalized);
+        }
+    }
+}
+
+/*
+{
+  "責務": { "test_tempo_disc_three_sizes": "6x6・8x8・10x10 の初期局面で、全成分が有限かつ [-1, 1] に収まることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_tempo_disc_three_sizes() {
+    for (const std::size_t size : {6U, 8U, 10U}) {
+        const Board board = initial_board(size);
+        for (const TempoDiscComponent component :
+             {TempoDiscComponent::RegionParity, TempoDiscComponent::EmptyParity, TempoDiscComponent::LateDisc}) {
+            const double value = tempo_disc_evaluator(component).evaluate(board, Player::Black).features[0].normalized;
+            KADOKA_REQUIRE(std::isfinite(value) && value >= -1.0 && value <= 1.0);
+        }
+    }
+}
+
+/*
+{
+  "責務": { "test_tempo_disc_ids": "parity・石差の成分ごとの識別子と版が設計どおりであることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_tempo_disc_ids() {
+    KADOKA_REQUIRE(make_tempo_disc_feature(TempoDiscComponent::RegionParity)->id() == "region_parity");
+    KADOKA_REQUIRE(make_tempo_disc_feature(TempoDiscComponent::EmptyParity)->id() == "empty_parity");
+    KADOKA_REQUIRE(make_tempo_disc_feature(TempoDiscComponent::LateDisc)->id() == "late_disc");
+    KADOKA_REQUIRE(make_tempo_disc_feature(TempoDiscComponent::LateDisc)->version() == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -748,6 +917,14 @@ int main() {
         {"stable_symmetry", test_stable_symmetry},
         {"stable_three_sizes", test_stable_three_sizes},
         {"stable_ids", test_stable_ids},
+        {"region_parity_values", test_region_parity_values},
+        {"region_parity_three_sizes", test_region_parity_three_sizes},
+        {"empty_parity_values", test_empty_parity_values},
+        {"late_disc_values", test_late_disc_values},
+        {"tempo_disc_color_inversion", test_tempo_disc_color_inversion},
+        {"tempo_disc_symmetry", test_tempo_disc_symmetry},
+        {"tempo_disc_three_sizes", test_tempo_disc_three_sizes},
+        {"tempo_disc_ids", test_tempo_disc_ids},
     };
     int failures = 0;
     for (const auto& [name, test] : tests) {

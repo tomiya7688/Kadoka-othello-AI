@@ -435,6 +435,155 @@ private:
     CornerEdgeComponent component_;
 };
 
+/*
+{
+  "責務": { "EmptyRegionParity": "空き領域の奇数・偶数の数を保持する" },
+  "フィールド": {
+    "odd": "奇数マスの領域の数",
+    "even": "偶数マスの領域の数"
+  }
+}
+*/
+struct EmptyRegionParity {
+    std::size_t odd{0};
+    std::size_t even{0};
+};
+
+/*
+{
+  "責務": { "count_empty_region_parity": "4 近傍で連結した空きマスの領域を、盤面サイズに依らず数えて奇数・偶数に分ける" },
+  "処理": ["空きマスを行優先に走査し、未訪問の空きから幅優先で連結成分を広げる", "成分の大きさの偶奇で odd・even を増やす"],
+  "引数": { "board": "数える盤面" },
+  "戻り値": { "EmptyRegionParity": "奇数・偶数の領域数" },
+  "副作用": "なし"
+}
+*/
+EmptyRegionParity count_empty_region_parity(const Board& board) {
+    const std::size_t n = board.size();
+    std::vector<bool> visited(n * n, false);
+    EmptyRegionParity result;
+    for (std::size_t row = 0; row < n; ++row) {
+        for (std::size_t col = 0; col < n; ++col) {
+            const Position start{row, col};
+            if (board.at(start) != Cell::Empty || visited[row * n + col]) {
+                continue;
+            }
+            // 幅優先で連結した空きマスを数える
+            std::vector<Position> queue{start};
+            visited[row * n + col] = true;
+            std::size_t size = 0;
+            for (std::size_t head = 0; head < queue.size(); ++head) {
+                const Position current = queue[head];
+                ++size;
+                const long long r = static_cast<long long>(current.row);
+                const long long c = static_cast<long long>(current.col);
+                const long long steps[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+                for (const auto& step : steps) {
+                    const long long nr = r + step[0];
+                    const long long nc = c + step[1];
+                    if (nr < 0 || nc < 0 || nr >= static_cast<long long>(n) || nc >= static_cast<long long>(n)) {
+                        continue;
+                    }
+                    const Position next{static_cast<std::size_t>(nr), static_cast<std::size_t>(nc)};
+                    if (board.at(next) != Cell::Empty || visited[next.row * n + next.col]) {
+                        continue;
+                    }
+                    visited[next.row * n + next.col] = true;
+                    queue.push_back(next);
+                }
+            }
+            if (size % 2 == 1) {
+                ++result.odd;
+            } else {
+                ++result.even;
+            }
+        }
+    }
+    return result;
+}
+
+/*
+{
+  "責務": { "tempo_disc_feature_id": "成分に対応する parity・石差の feature の識別子を返す" },
+  "引数": { "component": "成分" },
+  "戻り値": { "string": "region_parity・empty_parity・late_disc のいずれか" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "component が不明な時" }
+}
+*/
+std::string tempo_disc_feature_id(TempoDiscComponent component) {
+    switch (component) {
+        case TempoDiscComponent::RegionParity:
+            return "region_parity";
+        case TempoDiscComponent::EmptyParity:
+            return "empty_parity";
+        case TempoDiscComponent::LateDisc:
+            return "late_disc";
+    }
+    throw std::invalid_argument("tempo disc feature: unknown component");
+}
+
+/*
+{
+  "責務": { "TempoDiscFeature": "parity と石差の成分を 1 つずつ IEvalFeature として返す adapter" },
+  "フィールド": { "component_": "返す成分" },
+  "補足": ["状態を持たない。同じ盤面と視点なら同じ値を返す"]
+}
+*/
+class TempoDiscFeature final : public IEvalFeature {
+public:
+    explicit TempoDiscFeature(TempoDiscComponent component) : component_(component) {}
+
+    [[nodiscard]] std::string id() const override { return tempo_disc_feature_id(component_); }
+
+    [[nodiscard]] std::uint32_t version() const override { return 1; }
+
+    /*
+    {
+      "責務": { "TempoDiscFeature::evaluate": "空き領域・空きマス数・石数を数え、成分の raw と normalized を返す" },
+      "引数": { "context": "評価の文脈（盤面と視点。視点は手番側として扱う）" },
+      "戻り値": { "FeatureValue": "成分の値" },
+      "副作用": "なし",
+      "エラー": { "std::invalid_argument": "盤面が無い時、または成分が不明な時" }
+    }
+    */
+    [[nodiscard]] FeatureValue evaluate(const EvaluationContext& context) const override {
+        if (context.board == nullptr) {
+            throw std::invalid_argument("tempo disc feature: board is null");
+        }
+        const Board& board = *context.board;
+        const double area = static_cast<double>(board.size() * board.size());
+        const double empties = static_cast<double>(board.count(Cell::Empty));
+        // 終盤の重み: 空きが無いほど 1、盤面の序盤ほど 0 に近い
+        const double late = 1.0 - empties / area;
+        switch (component_) {
+            case TempoDiscComponent::RegionParity: {
+                const EmptyRegionParity parity = count_empty_region_parity(board);
+                const double total = static_cast<double>(parity.odd + parity.even);
+                // 領域が無ければ 0。奇数領域の数を、手番側の有利として数える
+                const double raw = static_cast<double>(parity.odd) - static_cast<double>(parity.even);
+                const double normalized = total > 0.0 ? raw / total : 0.0;
+                return FeatureValue{raw, clamp_unit(normalized)};
+            }
+            case TempoDiscComponent::EmptyParity: {
+                // 空きが無い時は parity を持たない
+                const double raw = empties == 0.0 ? 0.0 : (static_cast<long long>(empties) % 2 == 1 ? 1.0 : -1.0);
+                return FeatureValue{raw, clamp_unit(raw * late)};
+            }
+            case TempoDiscComponent::LateDisc: {
+                const double own = static_cast<double>(board.count(to_cell(context.side)));
+                const double opp = static_cast<double>(board.count(to_cell(opponent(context.side))));
+                const double raw = own - opp;
+                return FeatureValue{raw, clamp_unit((raw / area) * late)};
+            }
+        }
+        throw std::invalid_argument("tempo disc feature: unknown component");
+    }
+
+private:
+    TempoDiscComponent component_;
+};
+
 }  // namespace
 
 std::shared_ptr<IEvalFeature> make_mobility_feature(MobilityComponent component) {
@@ -447,6 +596,10 @@ std::shared_ptr<IEvalFeature> make_frontier_feature(FrontierComponent component)
 
 std::shared_ptr<IEvalFeature> make_corner_edge_feature(CornerEdgeComponent component) {
     return std::make_shared<CornerEdgeFeature>(component);
+}
+
+std::shared_ptr<IEvalFeature> make_tempo_disc_feature(TempoDiscComponent component) {
+    return std::make_shared<TempoDiscFeature>(component);
 }
 
 }  // namespace kadoka::othello::evalcore::features

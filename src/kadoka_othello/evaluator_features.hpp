@@ -108,4 +108,41 @@ enum class CornerEdgeComponent : std::uint8_t {
 */
 [[nodiscard]] std::shared_ptr<IEvalFeature> make_corner_edge_feature(CornerEdgeComponent component);
 
+/*
+{
+  "責務": { "TempoDiscComponent": "終盤の parity・空きマス数・石差の feature の成分を選ぶ（#179）" },
+  "フィールド": {
+    "RegionParity": "空き領域（4 近傍で連結した空きマスの集まり）の奇数の数 - 偶数の数。奇数領域は手番側に有利な parity。normalized は領域数で割る",
+    "EmptyParity": "空きマス数の偶奇。奇数なら +1、偶数なら -1（空きが無ければ 0）。後半ほど効くよう、normalized は終盤の重み（1 - 空き / マス数）を掛ける",
+    "LateDisc": "石数の差（手番側 - 相手）を盤面マス数で割った値に、終盤の重み（1 - 空き / マス数）を掛けた値"
+  },
+  "補足": [
+    "RegionParity と EmptyParity は、手番側が次に打つ前提の値（side は手番側）。視点を入れ替えても盤面の色には依らないので、色反転の対応は「反転した盤面の白視点 = 元の盤面の黒視点」で確かめる",
+    "空き領域は盤面サイズに依らず数える（empty_region は 8x8 専用のため使わない）"
+  ]
+}
+*/
+enum class TempoDiscComponent : std::uint8_t {
+    RegionParity,
+    EmptyParity,
+    LateDisc,
+};
+
+/*
+{
+  "責務": { "make_tempo_disc_feature": "空き領域の parity・空きマス数の偶奇・終盤の石差を共通 I/F の feature にする" },
+  "処理": [
+    "4 近傍で連結した空きマスの領域を数え、奇数・偶数の領域数を求める",
+    "空きマス数の偶奇を求める",
+    "石数の差と終盤の重み（1 - 空き / マス数）を求める",
+    "成分に応じて raw と normalized を選び、normalized は [-1, 1] に丸める"
+  ],
+  "引数": { "component": "返す成分" },
+  "戻り値": { "shared_ptr<IEvalFeature>": "id が region_parity・empty_parity・late_disc のいずれか、版が 1 の feature" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "盤面が無い時、または component が不明な時（evaluate 時に投げる）" }
+}
+*/
+[[nodiscard]] std::shared_ptr<IEvalFeature> make_tempo_disc_feature(TempoDiscComponent component);
+
 }  // namespace kadoka::othello::evalcore::features
