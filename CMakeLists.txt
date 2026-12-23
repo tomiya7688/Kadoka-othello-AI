@@ -110,6 +110,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/empty_region.cpp
     src/kadoka_othello/parity_evaluator.cpp
     src/kadoka_othello/mobility_features.cpp
+    src/kadoka_othello/hyper_fast_runtime.cpp
     src/kadoka_othello/edge_corner_evaluator.cpp
     src/kadoka_othello/tempo_disc_evaluator.cpp
     src/kadoka_othello/late_evaluator.cpp
@@ -1152,6 +1153,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_mobility_features_tests
         COMMAND kadoka_mobility_features_tests
+    )
+
+    add_executable(kadoka_hyper_fast_runtime_tests
+        src/tests/hyper_fast_runtime_tests.cpp
+    )
+
+    target_link_libraries(kadoka_hyper_fast_runtime_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_hyper_fast_runtime_tests
+        COMMAND kadoka_hyper_fast_runtime_tests
     )
 
     add_executable(kadoka_hot_path_benchmark_tool
