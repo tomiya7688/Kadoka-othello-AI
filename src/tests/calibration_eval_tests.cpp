@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -333,6 +334,93 @@ void test_gate_rejects_invalid_profile() {
     KADOKA_REQUIRE(throws_invalid_argument([&] { return compare_calibration_reports(report, report, nan_cap); }));
 }
 
+// 盤面サイズ 6・8・10 と段階 3 種の合成 exact holdout を作る（実データは使わない）
+// 各群は40件で、10件中の正解数は correct_per_ten(盤面サイズ, 段階) が決める
+std::vector<CalibrationEvalSample>
+make_board_phase_holdout(const std::function<std::size_t(std::size_t, const std::string&)>& correct_per_ten) {
+    std::vector<CalibrationEvalSample> samples;
+    const std::vector<std::size_t> boards = {6, 8, 10};
+    const std::vector<std::string> phases = {"opening", "midgame", "endgame"};
+    for (const std::size_t board : boards) {
+        for (const auto& phase : phases) {
+            const std::size_t correct = correct_per_ten(board, phase);
+            for (std::size_t i = 0; i < 40; ++i) {
+                const std::string id = "b" + std::to_string(board) + "-" + phase + "-" + std::to_string(i);
+                samples.push_back(make_sample(id, 0.9, (i % 10) < correct, board, phase));
+            }
+        }
+    }
+    return samples;
+}
+
+// 失敗理由の中に needle を含むものがあるかを判定する
+bool has_failure_containing(const CalibrationGateResult& result, const std::string& needle) {
+    for (const auto& message : result.failures) {
+        if (contains(message, needle))
+            return true;
+    }
+    return false;
+}
+
+// 合成の盤面サイズ・段階 slice が揃い、同じ校正なら gate が通ることを確かめる（実データの代わり）
+void test_board_size_and_phase_slices_on_synthetic_holdout() {
+    CalibrationEvalOptions options;
+    const auto samples = make_board_phase_holdout([](std::size_t, const std::string&) -> std::size_t { return 9; });
+    const auto report = evaluate_calibration_holdout(samples, options, make_context("synthetic"));
+
+    KADOKA_REQUIRE(report.input_count == 360);
+    KADOKA_REQUIRE(report.excluded_low_teacher_count == 0);
+    // board_size 3 群 + phase 3 群 + teacher=exact + tag=exact_endgame の計8 slice
+    KADOKA_REQUIRE(report.slices.size() == 8);
+    for (const std::string key : {"board_size=6", "board_size=8", "board_size=10", "phase=opening", "phase=midgame",
+                                  "phase=endgame"}) {
+        KADOKA_REQUIRE(report.slices.count(key) == 1);
+        KADOKA_REQUIRE(report.slices.at(key).count == 120);
+    }
+    KADOKA_REQUIRE(report.slices.at("teacher=exact").count == 360);
+
+    const std::string json = calibration_report_to_json(report);
+    KADOKA_REQUIRE(contains(json, "\"board_size=10\":{"));
+    KADOKA_REQUIRE(contains(json, "\"phase=endgame\":{"));
+
+    const auto candidate = evaluate_calibration_holdout(samples, options, make_context("cand"));
+    const auto same = compare_calibration_reports(candidate, report, default_profile());
+    KADOKA_REQUIRE(same.passed);
+    KADOKA_REQUIRE(same.compared_slice_count == 8);
+    KADOKA_REQUIRE(same.skipped_slice_count == 0);
+}
+
+// 1つの盤面サイズだけ・1つの段階だけ悪化した候補を、その slice の失敗として検出する
+void test_gate_flags_regression_on_single_board_size_and_phase() {
+    CalibrationEvalOptions options;
+    const auto baseline = evaluate_calibration_holdout(
+        make_board_phase_holdout([](std::size_t, const std::string&) -> std::size_t { return 9; }), options,
+        make_context("base"));
+
+    // 10x10 だけ正答率が 0.6 へ落ちた候補は、board_size=10 の失敗になり、他の盤面サイズは失敗にしない
+    const auto board_bad = evaluate_calibration_holdout(
+        make_board_phase_holdout([](std::size_t board, const std::string&) -> std::size_t {
+            return board == 10 ? 6 : 9;
+        }),
+        options, make_context("cand-board"));
+    const auto board_result = compare_calibration_reports(board_bad, baseline, default_profile());
+    KADOKA_REQUIRE(!board_result.passed);
+    KADOKA_REQUIRE(has_failure_containing(board_result, "board_size=10"));
+    KADOKA_REQUIRE(!has_failure_containing(board_result, "board_size=6"));
+    KADOKA_REQUIRE(!has_failure_containing(board_result, "board_size=8"));
+
+    // endgame だけ正答率が 0.5 へ落ちた候補は、phase=endgame の失敗になり、opening は失敗にしない
+    const auto phase_bad = evaluate_calibration_holdout(
+        make_board_phase_holdout([](std::size_t, const std::string& phase) -> std::size_t {
+            return phase == "endgame" ? 5 : 9;
+        }),
+        options, make_context("cand-phase"));
+    const auto phase_result = compare_calibration_reports(phase_bad, baseline, default_profile());
+    KADOKA_REQUIRE(!phase_result.passed);
+    KADOKA_REQUIRE(has_failure_containing(phase_result, "phase=endgame"));
+    KADOKA_REQUIRE(!has_failure_containing(phase_result, "phase=opening"));
+}
+
 } // namespace
 
 int main() {
@@ -347,5 +435,7 @@ int main() {
     test_gate_rejects_missing_required_slice_and_mismatched_reports();
     test_gate_skips_small_slices_and_applies_absolute_cap();
     test_gate_rejects_invalid_profile();
+    test_board_size_and_phase_slices_on_synthetic_holdout();
+    test_gate_flags_regression_on_single_board_size_and_phase();
     return 0;
 }

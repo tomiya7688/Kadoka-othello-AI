@@ -347,11 +347,21 @@ exact solverまたはstrong searchを教師にしたholdoutで、校正済みの
 
 閾値は `CalibrationGateProfile` で管理する差替え可能な初期値であり、正しい定義ではありません。テストは既定値を固定して、閾値が変わった時に気付けるようにします。
 
-### 残件
+### 合成データでの検証
 
-- holdoutの生成（exact solver・strong search の結果を sample へ変換する処理）は、Multi-engine Relabelingの実装後に接続します。
+テスト `src/tests/calibration_eval_tests.cpp` は、盤面サイズ 6・8・10 と段階 opening・midgame・endgame の合成 exact holdout（各群40件、計360件）を作ります。次を確かめます。
+
+- 盤面サイズ3群・段階3群・teacher=exact・tag=exact_endgame の計8 slice が揃い、JSON に出る。
+- 同じ校正の候補は gate を通り、8 slice すべてを比較する。
+- 10x10 だけ、または endgame だけ悪化した候補は、その slice の失敗として検出され、他の盤面サイズ・段階は失敗にならない。
+
+合成データは実データの代わりではありません。学習データは使わず、リポジトリにも入れません。
+
+### 残件（#202 のチェックボックスは未了のまま）
+
+- exact solver・strong search の結果から holdout sample を生成する処理（教師付きの実データ）は未実装です。Multi-engine Relabelingの実装後に接続します。
+- 6x6 / 8x8 / 10x10 と phase の実データの report と、3 盤面の regression 実行は、holdout の生成後に行います。
 - routing用の `IScoreCalibrator` へ isotonic・board-size/phase別の校正器を追加する場合は、同じ gate へかけます（確率的riskの校正側は #280 で実装済みです）。
-- 6x6 / 8x8 / 10x10 と phase の全組み合わせを回す実データの評価は、holdout の生成後に行います。
 
 ## リスク校正と閾値profile（#280）
 
