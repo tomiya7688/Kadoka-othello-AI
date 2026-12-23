@@ -92,6 +92,7 @@ struct MidgameConfig {
     "move": "候補手の位置",
     "flipped_count": "返した石の数（中割り・大量返しの判定に使う。加点は disc_gain の weight で決める）",
     "openness_unique_post": "標準の解放度。返った石に 8 近傍で接する、着手後も空いているマスの unique 数（小さいほど良い）",
+    "openness_normalized": "openness_unique_post / 板面積（一辺の 2 乗）。盤の大きさに依らない比で、判断には既定で使わず観測のみ",
     "openness_sum_pre": "互換の解放度。着手前盤面で各返却石の周囲の空きを個別に数えた和。enable_sum_pre_metric が false の時は空",
     "is_zero_openness": "openness_unique_post が 0 か（標準解放度 0 の中割り）",
     "opp_mobility": "着手後の相手の合法手数（0 は pass 圧力、1 は強制圧力）",
@@ -133,6 +134,7 @@ struct CandidateFeatures {
     Position move{};
     std::size_t flipped_count{0};
     std::size_t openness_unique_post{0};
+    double openness_normalized{0.0};
     std::optional<std::size_t> openness_sum_pre;
     bool is_zero_openness{false};
     std::size_t opp_mobility{0};

@@ -34,6 +34,7 @@ board + side_to_move（候補手は受け取らない）
 | `openness_unique_post`（標準） | 返った石に 8 近傍で接する、着手後も空いているマスの unique 数 | 標準の評価に使う。小さいほど良い |
 | `openness_sum_pre`（互換） | 着手前の盤面で、各返却石の周囲の空きを個別に数えた和 | 資料との比較用。`enable_sum_pre_metric` が true の時だけ計算し、判断には使わない |
 
+- `openness_normalized`（標準の正規化値）は `openness_unique_post / 板面積`（一辺の 2 乗）。6x6・8x8・10x10 で同じ尺度になる。診断項目 `midgame.raw.openness_normalized` に出す。既定では判断に使わず、重みは raw の `openness_unique_post` に掛ける。
 - 同じ空きが複数の返却石に接しても、標準は 1 回だけ数える。互換は重複を数えるため、標準以上になる（`openness_unique_post <= openness_sum_pre`）。
 - 着手したマスは、標準では着手後に埋まっているので数えない。互換では着手前は空きなので、返却石の周囲にあれば数える（互換の定義どおり）。
 - 中割り（`is_zero_openness`）は標準の解放度が 0 の手とする。`flipped_count` は返した石の数で、大量返しを加点しないために weight を 0 にした石数（`disc_gain`）と分けて持つ。
@@ -134,7 +135,7 @@ board + side_to_move（候補手は受け取らない）
 
 候補ごとに次の値を出す。`midgame_diagnostic_fields` が名前付きの数値の列にする。
 
-- raw feature: `midgame.raw.*`（`flipped_count`・`openness_unique_post`・`is_zero_openness`・`opp_mobility`・`potential_delta`・`frontier_delta`・`corner_gain`・`opponent_corner_count`・`corner_concession`・`unsafe_x`・`unsafe_c`・`safe_edge`・`stable_delta`・`forced_pressure`・`disc_difference`。有効な時だけ `openness_sum_pre`・`opp_best_openness`）
+- raw feature: `midgame.raw.*`（`flipped_count`・`openness_unique_post`・`openness_normalized`・`is_zero_openness`・`opp_mobility`・`potential_delta`・`frontier_delta`・`corner_gain`・`opponent_corner_count`・`corner_concession`・`unsafe_x`・`unsafe_c`・`safe_edge`・`stable_delta`・`forced_pressure`・`disc_difference`。有効な時だけ `openness_sum_pre`・`opp_best_openness`）
 - raw feature の追加: `midgame.raw.own_frontier`・`opp_frontier`・`own_frontier_before`・`opp_frontier_before`・`opp_frontier_delta`・`frontier_ratio`・`frontier_normalized_difference`・`frontier_delta_normalized`・`exposed_new`・`exposure_normalized`・`flip_cost`・`board_area`
 - 寄与: `midgame.contribution.*`（19 項目。Issue #176 で `frontier_normalized`・`exposure`・`flip_cost` を追加）
 - #174 の診断接続: `dan_diagnostics` は `midgame_diagnostic_fields` をそのまま取り込むため、追加した項目も候補の診断に出る
