@@ -774,4 +774,4 @@ kadoka_ai_league promotion-run <registry.jsonl> <champion-ids> <candidate-ids> \
 - `ChampionRegistry` の状態は永続化していません。この実行の中だけで Champion を bootstrap し、役割は League Registry の役割として残ります。そのため、次の実行では Champion と Candidate を指定し直します。
 - 未確定: 盤面サイズごとに別の Profile を CLI から指定する方法はまだありません（Profile は `cli-promotion` の一つだけです）。
 
-検証は CTest の `kadoka_promotion_cli_*` で行います。昇格（閾値を CLI で下げた場合）・既定の閾値での棄却・再現性のない Candidate の棄却を、一時の League Registry で一度ずつ通します。同じ強さの組は既定の閾値では昇格しないため、昇格の case だけ閾値を指定します。
+検証は CTest の `kadoka_promotion_cli_*` で行います。昇格（閾値を CLI で下げた場合）・既定の閾値での棄却・再現性のない Candidate の棄却を、一時の League Registry で一度ずつ通します。同じ強さの組は既定の閾値では昇格しないため、昇格の case だけ閾値を指定します。盤面サイズ 6・8・10 の三組を一つの Profile で評価する case（`kadoka_promotion_cli_multi_board`）は、盤面サイズごとの判定が一度の実行で通ることを確かめます（判定の内容ではなく、経路が最後まで通ることを確かめます）。
