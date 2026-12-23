@@ -886,6 +886,21 @@ void test_tempo_disc_ids() {
     KADOKA_REQUIRE(make_tempo_disc_feature(TempoDiscComponent::LateDisc)->version() == 1);
 }
 
+/*
+{
+  "責務": { "test_stable_diagnostics": "安定石の成分が score breakdown の診断（evalcore.feature.stable）に現れることを確かめる" },
+  "副作用": "なし"
+}
+*/
+void test_stable_diagnostics() {
+    const ScoreBreakdown breakdown = stable_evaluator().evaluate(board_from_rows(6, kStableRows), Player::Black);
+    bool found = false;
+    for (const AIDiagnostic& diagnostic : breakdown_diagnostics(breakdown)) {
+        found = found || diagnostic.key == "evalcore.feature.stable";
+    }
+    KADOKA_REQUIRE(found);
+}
+
 }  // namespace
 
 int main() {
@@ -917,6 +932,7 @@ int main() {
         {"stable_symmetry", test_stable_symmetry},
         {"stable_three_sizes", test_stable_three_sizes},
         {"stable_ids", test_stable_ids},
+        {"stable_diagnostics", test_stable_diagnostics},
         {"region_parity_values", test_region_parity_values},
         {"region_parity_three_sizes", test_region_parity_three_sizes},
         {"empty_parity_values", test_empty_parity_values},
