@@ -775,3 +775,20 @@ kadoka_ai_league promotion-run <registry.jsonl> <champion-ids> <candidate-ids> \
 - 未確定: 盤面サイズごとに別の Profile を CLI から指定する方法はまだありません（Profile は `cli-promotion` の一つだけです）。
 
 検証は CTest の `kadoka_promotion_cli_*` で行います。昇格（閾値を CLI で下げた場合）・既定の閾値での棄却・再現性のない Candidate の棄却を、一時の League Registry で一度ずつ通します。同じ強さの組は既定の閾値では昇格しないため、昇格の case だけ閾値を指定します。盤面サイズ 6・8・10 の三組を一つの Profile で評価する case（`kadoka_promotion_cli_multi_board`）は、盤面サイズごとの判定が一度の実行で通ることを確かめます（判定の内容ではなく、経路が最後まで通ることを確かめます）。
+
+## 世代の系譜・状態遷移・不変条件（#216）
+
+- 世代（`ModelGeneration`）は系譜として `generation_index`（世代番号）と `parent_generation_id`（親の世代 ID）を持ちます。初代の Champion は番号 0 で親を持ちません。Candidate は登録時点の現行 Champion を親にし、番号は親の次です。
+- `ChampionRegistry::bootstrap_champion` は親を持つ初代を、`register_candidate` は現行 Champion と違う親・番号を拒否します。拒否は役割も世代の一覧も変えません。
+- 世代の状態は `is_valid_model_generation_transition` の遷移表で決まります。新規に作るのは Champion（初代）と Candidate だけです。Candidate → Champion（昇格）・Candidate → Rejected（棄却）・Champion → Retired（退位）を許し、Rejected と Retired は終端です。`apply_decision` は状態を変える前に、この表で遷移を確かめます。
+- 世代の participant・generation_id・Profile・系譜は、登録後に `apply_decision` で変わりません。変わるのは状態（status）だけです。
+- 系譜を含む世代は `model_generation_to_json` で `kadoka.model_generation.v1` の JSON にでき、`parse_model_generation_json` で同じ値に読み戻せます（format が違う、項目が欠ける、型が違う時は `invalid_argument` で拒否します）。
+- `ChampionRegistry::invariant_violations(league_registry)` は、次の不変条件を検査して違反の説明の一覧を返します（空なら満たす）。
+  - generation_id が空でなく、一意である。
+  - Profile ごとに Champion は高々一人である。
+  - 有効な世代（Champion・Candidate）の participant が互いに重ならない（重複参加者の禁止）。
+  - 系譜: 親が無い世代は番号 0、親がある世代は親が存在し同じ Profile で、番号が親の次である。
+  - 有効な世代の participant の League 役割が、世代の状態（Champion → Champion、Candidate → Candidate）と一致する。
+- `ai_league promotion-run` は Candidate を現行 Champion の子（番号 1）として登録します。
+- 検証は `kadoka_promotion_generation_tests` で固定します。遷移表（許す遷移と許さない遷移）、系譜の拒否（親の不一致・番号の不一致・親を持つ初代）、系譜の JSON 往復、昇格前後の不変条件と、手で役割・番号を壊した時の違反の検出を確かめます。
+- 未確定: 同じ Profile で複数の Candidate を並べると、昇格で退位した Champion を親とする Candidate が残ります。この Candidate は `apply_decision` で判定できません（現行 Champion ではないため拒否されます）。残った Candidate を整理する経路は本 Issue の範囲外です。Candidate の親が退位した状態は不変条件の違反にしていません。

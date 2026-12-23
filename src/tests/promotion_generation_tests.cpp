@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -76,6 +77,27 @@ ModelGeneration make_generation(
 
 /*
 {
+  "責務": { "make_child_generation": "現行 Champion（champion-1）の子として、参加者を1人持つテスト用の Candidate を作る（#216）" },
+  "引数": {
+    "generation_id": "世代 ID",
+    "participant_id": "世代が持つ参加者 ID",
+    "parent_id": "親の世代 ID（現行 Champion）"
+  },
+  "戻り値": "親と世代番号 1 を持つ Candidate の世代"
+}
+*/
+ModelGeneration make_child_generation(
+    const std::string& generation_id,
+    const std::string& participant_id,
+    const std::string& parent_id) {
+    ModelGeneration generation = make_generation(generation_id, participant_id);
+    generation.parent_generation_id = parent_id;
+    generation.generation_index = 1;
+    return generation;
+}
+
+/*
+{
   "責務": { "expect_role": "参加者の League Registry 上の役割が期待どおりであることを確かめる（#42）" },
   "処理": [
     "役割を読み、期待と違えば std::runtime_error にする"
@@ -144,7 +166,7 @@ void test_candidate_sharing_champion_is_rejected(
 
     expect_rejected("Candidate sharing Champion", [&] {
         registry.register_candidate(
-            make_generation("candidate-shared", champion_p), league);
+            make_child_generation("candidate-shared", champion_p, "champion-1"), league);
     });
     expect_role(league, champion_p, LeagueParticipantRole::Champion,
                 "Champion kept after rejected Candidate");
@@ -153,7 +175,7 @@ void test_candidate_sharing_champion_is_rejected(
     }
 
     registry.register_candidate(
-        make_generation("candidate-1", candidate_p), league);
+        make_child_generation("candidate-1", candidate_p, "champion-1"), league);
     expect_role(league, champion_p, LeagueParticipantRole::Champion,
                 "Champion kept after valid Candidate");
     expect_role(league, candidate_p, LeagueParticipantRole::Candidate,
@@ -181,11 +203,11 @@ void test_candidate_sharing_active_candidate_is_rejected(
     registry.bootstrap_champion(
         make_generation("champion-1", champion_p), league);
     registry.register_candidate(
-        make_generation("candidate-1", candidate_p), league);
+        make_child_generation("candidate-1", candidate_p, "champion-1"), league);
 
     expect_rejected("Candidate sharing active Candidate", [&] {
         registry.register_candidate(
-            make_generation("candidate-2", candidate_p), league);
+            make_child_generation("candidate-2", candidate_p, "champion-1"), league);
     });
     expect_role(league, candidate_p, LeagueParticipantRole::Candidate,
                 "first Candidate role kept");
@@ -206,7 +228,7 @@ void test_evaluation_rejects_self_pair(const std::string& manifest_path) {
 
     ModelGeneration champion = make_generation("champion-1", shared_p);
     champion.status = ModelGenerationStatus::Champion;
-    ModelGeneration candidate = make_generation("candidate-1", shared_p);
+    ModelGeneration candidate = make_child_generation("candidate-1", shared_p, "champion-1");
     candidate.status = ModelGenerationStatus::Candidate;
 
     expect_rejected("self-pair evaluation", [&] {
@@ -242,7 +264,7 @@ void test_roles_follow_generation_status(const std::string& manifest_path) {
     registry.bootstrap_champion(
         make_generation("champion-1", champion_p), league);
     registry.register_candidate(
-        make_generation("candidate-1", candidate_p), league);
+        make_child_generation("candidate-1", candidate_p, "champion-1"), league);
 
     PromotionDecision rejected;
     rejected.promoted = false;
@@ -319,7 +341,7 @@ void setup_promotion_fixture(
     registry.bootstrap_champion(
         make_generation("champion-1", champion_p), league);
     registry.register_candidate(
-        make_generation("candidate-1", candidate_p), league);
+        make_child_generation("candidate-1", candidate_p, "champion-1"), league);
     registry.find_generation("candidate-1")->reproducibility.reproducible = true;
 }
 
@@ -515,6 +537,221 @@ void test_rejection_keeps_reasons(const std::string& manifest_path) {
 
 }  // namespace
 
+/*
+{
+  "責務": { "expect_invalid_transition": "遷移表が許さない遷移を拒否することを確かめる（#216）" },
+  "引数": {
+    "from": "遷移元（empty は新規）",
+    "to": "遷移先",
+    "label": "失敗時に出す検査名"
+  },
+  "エラー": { "std::runtime_error": "遷移表が遷移を許した時" }
+}
+*/
+void expect_invalid_transition(
+    std::optional<ModelGenerationStatus> from,
+    ModelGenerationStatus to,
+    const char* label) {
+    if (is_valid_model_generation_transition(from, to)) {
+        throw std::runtime_error(std::string("transition must be invalid: ") + label);
+    }
+}
+
+/*
+{
+  "責務": { "test_valid_transitions": "遷移表が許す遷移と、許さない遷移を固定する（#216）" },
+  "処理": [
+    "新規から Champion・Candidate への作成を許すことを確かめる",
+    "Candidate から Champion（昇格）と Rejected（棄却）、Champion から Retired（退位）を許すことを確かめる",
+    "Rejected・Retired からの遷移と、その他の組を拒否することを確かめる"
+  ]
+}
+*/
+void test_valid_transitions() {
+    if (!is_valid_model_generation_transition(std::nullopt, ModelGenerationStatus::Champion) ||
+        !is_valid_model_generation_transition(std::nullopt, ModelGenerationStatus::Candidate)) {
+        throw std::runtime_error("creation of Champion and Candidate must be valid");
+    }
+    if (!is_valid_model_generation_transition(ModelGenerationStatus::Candidate, ModelGenerationStatus::Champion) ||
+        !is_valid_model_generation_transition(ModelGenerationStatus::Candidate, ModelGenerationStatus::Rejected) ||
+        !is_valid_model_generation_transition(ModelGenerationStatus::Champion, ModelGenerationStatus::Retired)) {
+        throw std::runtime_error("promotion, rejection and retirement must be valid");
+    }
+    expect_invalid_transition(std::nullopt, ModelGenerationStatus::Rejected, "new Rejected");
+    expect_invalid_transition(std::nullopt, ModelGenerationStatus::Retired, "new Retired");
+    expect_invalid_transition(ModelGenerationStatus::Champion, ModelGenerationStatus::Candidate, "Champion to Candidate");
+    expect_invalid_transition(ModelGenerationStatus::Champion, ModelGenerationStatus::Rejected, "Champion to Rejected");
+    expect_invalid_transition(ModelGenerationStatus::Candidate, ModelGenerationStatus::Retired, "Candidate to Retired");
+    expect_invalid_transition(ModelGenerationStatus::Rejected, ModelGenerationStatus::Candidate, "Rejected revived");
+    expect_invalid_transition(ModelGenerationStatus::Rejected, ModelGenerationStatus::Champion, "Rejected to Champion");
+    expect_invalid_transition(ModelGenerationStatus::Retired, ModelGenerationStatus::Champion, "Retired to Champion");
+    expect_invalid_transition(ModelGenerationStatus::Retired, ModelGenerationStatus::Candidate, "Retired to Candidate");
+    expect_invalid_transition(ModelGenerationStatus::Candidate, ModelGenerationStatus::Candidate, "Candidate to itself");
+}
+
+/*
+{
+  "責務": { "test_invalid_lineage_is_rejected": "系譜が合わない Candidate と、親を持つ初代 Champion を拒否し、拒否の後も状態が変わらないことを確かめる（#216）" },
+  "処理": [
+    "親が現行 Champion でない Candidate を拒否する",
+    "世代番号が親の次でない Candidate を拒否する",
+    "親を持つ初代 Champion を拒否する",
+    "拒否の後も世代数・役割が変わらないことを確かめる"
+  ]
+}
+*/
+void test_invalid_lineage_is_rejected(const std::string& manifest_path) {
+    LeagueRegistry league;
+    ChampionRegistry registry;
+    const std::string champion_p = add_participant(league, manifest_path, 6101);
+    const std::string candidate_p = add_participant(league, manifest_path, 6102);
+    const std::string root_p = add_participant(league, manifest_path, 6103);
+    registry.register_profile(make_profile());
+    registry.bootstrap_champion(make_generation("champion-1", champion_p), league);
+
+    expect_rejected("Candidate with unknown parent", [&] {
+        ModelGeneration bad = make_child_generation("candidate-bad", candidate_p, "no-such-champion");
+        registry.register_candidate(bad, league);
+    });
+    expect_rejected("Candidate with wrong generation_index", [&] {
+        ModelGeneration bad = make_child_generation("candidate-bad", candidate_p, "champion-1");
+        bad.generation_index = 3;
+        registry.register_candidate(bad, league);
+    });
+    expect_rejected("initial Champion with parent", [&] {
+        ModelGeneration bad = make_generation("root-bad", root_p);
+        bad.parent_generation_id = "champion-1";
+        registry.bootstrap_champion(bad, league);
+    });
+    if (registry.generations().size() != 1) {
+        throw std::runtime_error("rejected lineage must not change the generation list");
+    }
+    expect_role(league, champion_p, LeagueParticipantRole::Champion, "Champion kept after lineage rejection");
+    expect_role(league, candidate_p, LeagueParticipantRole::Standard, "rejected Candidate keeps Standard");
+    expect_role(league, root_p, LeagueParticipantRole::Standard, "rejected root keeps Standard");
+}
+
+/*
+{
+  "責務": { "test_lineage_round_trip": "系譜を含む世代を JSON に書いて読み戻すと、全てのフィールドが一致することを確かめる（#216）" },
+  "処理": [
+    "昇格前の Candidate を JSON にして読み戻し、系譜と再現性の項目が一致することを確かめる",
+    "昇格後の Champion（元 Candidate）も同じように読み戻せることを確かめる",
+    "format が違う JSON は拒否することを確かめる"
+  ]
+}
+*/
+void test_lineage_round_trip(const std::string& manifest_path) {
+    LeagueRegistry league;
+    ChampionRegistry registry;
+    std::string champion_p;
+    std::string candidate_p;
+    setup_promotion_fixture(manifest_path, league, registry, champion_p, candidate_p);
+    ModelGeneration* candidate = registry.find_generation("candidate-1");
+    candidate->reproducibility.dataset_versions = {{"dataset-a", "v1"}};
+    candidate->reproducibility.tuning_parameters = {{"lr", "0.1"}};
+    candidate->reproducibility.seed = 18446744073709551615ULL;
+
+    const auto check_same = [](const ModelGeneration& a, const ModelGeneration& b, const char* label) {
+        const bool same =
+            a.generation_id == b.generation_id &&
+            a.profile_id == b.profile_id &&
+            a.participant_ids == b.participant_ids &&
+            a.status == b.status &&
+            a.generation_index == b.generation_index &&
+            a.parent_generation_id == b.parent_generation_id &&
+            a.reproducibility.parent_model_id == b.reproducibility.parent_model_id &&
+            a.reproducibility.dataset_versions == b.reproducibility.dataset_versions &&
+            a.reproducibility.tuning_parameters == b.reproducibility.tuning_parameters &&
+            a.reproducibility.seed == b.reproducibility.seed &&
+            a.reproducibility.reproducible == b.reproducibility.reproducible &&
+            a.reproducibility.model_size_bytes == b.reproducibility.model_size_bytes;
+        if (!same) {
+            throw std::runtime_error(std::string("lineage round-trip mismatch: ") + label);
+        }
+    };
+
+    const ModelGeneration parsed_candidate =
+        parse_model_generation_json(model_generation_to_json(*candidate));
+    check_same(*candidate, parsed_candidate, "candidate before promotion");
+    if (parsed_candidate.parent_generation_id != "champion-1" ||
+        parsed_candidate.generation_index != 1) {
+        throw std::runtime_error("candidate lineage must name the Champion as parent");
+    }
+
+    const PromotionDecision judged = decide_promotion(
+        *registry.find_profile("generation-test-profile"),
+        *candidate,
+        make_passing_evaluation("candidate-1", "champion-1"));
+    (void)registry.apply_decision(judged, league);
+    const ModelGeneration parsed_champion = parse_model_generation_json(
+        model_generation_to_json(*registry.find_generation("candidate-1")));
+    check_same(*registry.find_generation("candidate-1"), parsed_champion, "promoted Champion");
+
+    expect_rejected("JSON with another format", [&] {
+        std::string json = model_generation_to_json(*registry.find_generation("champion-1"));
+        const std::string from = "kadoka.model_generation.v1";
+        json.replace(json.find(from), from.size(), "kadoka.other.v1");
+        (void)parse_model_generation_json(json);
+    });
+}
+
+/*
+{
+  "責務": { "test_registry_invariants": "操作の前後で不変条件が守られ、役割や系譜の食い違いを違反として見つけることを確かめる（#216）" },
+  "処理": [
+    "昇格の前後で invariant_violations が空であることを確かめる",
+    "昇格の後も、Candidate の識別子・参加者・系譜が変わらないことを確かめる",
+    "役割を手で壊すと違反として見つかることを確かめる",
+    "系譜の番号を手で壊すと違反として見つかることを確かめる"
+  ]
+}
+*/
+void test_registry_invariants(const std::string& manifest_path) {
+    LeagueRegistry league;
+    ChampionRegistry registry;
+    std::string champion_p;
+    std::string candidate_p;
+    setup_promotion_fixture(manifest_path, league, registry, champion_p, candidate_p);
+    if (!registry.invariant_violations(league).empty()) {
+        throw std::runtime_error("invariants must hold after registration");
+    }
+
+    const ModelGeneration before = *registry.find_generation("candidate-1");
+    const PromotionDecision judged = decide_promotion(
+        *registry.find_profile("generation-test-profile"),
+        before,
+        make_passing_evaluation("candidate-1", "champion-1"));
+    (void)registry.apply_decision(judged, league);
+    if (!registry.invariant_violations(league).empty()) {
+        throw std::runtime_error("invariants must hold after promotion");
+    }
+    const ModelGeneration& after = *registry.find_generation("candidate-1");
+    if (after.generation_id != before.generation_id ||
+        after.profile_id != before.profile_id ||
+        after.participant_ids != before.participant_ids ||
+        after.generation_index != before.generation_index ||
+        after.parent_generation_id != before.parent_generation_id) {
+        throw std::runtime_error("promotion must not change Candidate identity or lineage");
+    }
+
+    // 役割を手で壊す（Champion の participant を Standard にする）
+    league.set_role(candidate_p, LeagueParticipantRole::Standard);
+    if (registry.invariant_violations(league).empty()) {
+        throw std::runtime_error("broken League role must be reported");
+    }
+    league.set_role(candidate_p, LeagueParticipantRole::Champion);
+    if (!registry.invariant_violations(league).empty()) {
+        throw std::runtime_error("restored League role must pass");
+    }
+
+    // 系譜の番号を手で壊す
+    registry.find_generation("candidate-1")->generation_index = 5;
+    if (registry.invariant_violations(league).empty()) {
+        throw std::runtime_error("broken lineage index must be reported");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) {
         std::cerr << "usage: kadoka_promotion_generation_tests <manifest.json>\n";
@@ -531,6 +768,10 @@ int main(int argc, char** argv) {
         test_promoted_flag_must_match_rejudgment(manifest_path);
         test_judgment_uses_current_thresholds(manifest_path);
         test_rejection_keeps_reasons(manifest_path);
+        test_valid_transitions();
+        test_invalid_lineage_is_rejected(manifest_path);
+        test_lineage_round_trip(manifest_path);
+        test_registry_invariants(manifest_path);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

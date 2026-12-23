@@ -757,6 +757,9 @@ int command_promotion_run(int argc, char** argv) {
     candidate_generation.generation_id = generate_generation_id();
     candidate_generation.profile_id = profile.profile_id;
     candidate_generation.participant_ids = candidate_ids;
+    // 系譜: Candidate は初代 Champion の子（世代番号 1）（#216）
+    candidate_generation.parent_generation_id = champion_generation.generation_id;
+    candidate_generation.generation_index = champion_generation.generation_index + 1;
     candidate_generation.reproducibility.seed = seed;
     candidate_generation.reproducibility.reproducible = reproducible;
 
