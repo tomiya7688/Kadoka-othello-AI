@@ -111,6 +111,16 @@ Dataset Poolではimport済みlegacy dataも扱えるようgame_idをopaque stab
 
 Dataset Entryの `board_size` は必須。
 
+## 受け入れ条件と試験（Issue #210）
+
+| 条件 | 確かめ方（`src/tests/dataset_pool_tests.cpp`） |
+| --- | --- |
+| stable ID | `test_dataset_id` で ID の形式と一意性を、`test_round_trip_keeps_ids_and_lineage` で legacy な game_id が変わらないことを確かめる |
+| round-trip | `test_round_trip_keeps_ids_and_lineage` で 6・8・10 の親子Datasetを JSONL へ書いて読み直し、系譜と provenance を比べる |
+| provenance validation | `test_provenance_parent_validation` と `test_provenance_field_validation` で、親の欠落・循環・盤面不一致・必須項目の空文字・重複game_id・version の無いモデル参照を拒否する |
+| 6/8/10 | `test_registry_round_trip_and_board_sizes` と `test_round_trip_keeps_ids_and_lineage` で受理し、7・12 は拒否する |
+| tests | 合成データだけを使う。学習データは使わず、リポジトリにも入れない |
+
 ## 用途分離
 
 `DatasetUsage`:
