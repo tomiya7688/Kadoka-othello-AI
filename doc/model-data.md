@@ -139,6 +139,8 @@ internal representation を JSON に固定しません。
 
 Game Record v1 の BoardState も同じ数え方です。そのため、`game_id + ply` で ModelRecord・Confidence sample・Relabel record を Game Record の BoardState と結びつけられます。
 
+テスト（`kadoka_model_record_tests`）では、pass を含む対局で各手番の ModelRecord を作り、同じ `game_id + ply` の Confidence sample と Relabel 入力（`check_relabel_input` が通ること）が Game Record の BoardState と一致することを確かめます。ply がずれた Relabel 入力は拒否されます。
+
 `ply` の値は `Game::history()` の件数ではありません。`history()` は合法な手だけを保存するので、最初の pass より後で値が1以上小さくなっていました。
 
 読み込み互換: `ply` は v2 の整数のままで、項目の形式は変えていません。読み取り側は保存された `ply` をそのまま使います。修正前に書かれた記録は pass の位置を持たないため、読み取り時に補正しません。必要なら Game Record から再生成してください。
