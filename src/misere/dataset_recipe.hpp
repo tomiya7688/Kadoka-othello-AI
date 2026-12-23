@@ -2,12 +2,17 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "kadoka_othello/game_record.hpp"
 #include "misere/features.hpp"
 #include "misere/selfplay.hpp"
+
+namespace kadoka::othello::benchmark {
+struct BenchmarkEntry;
+}
 
 namespace kadoka::othello::misere {
 
@@ -240,25 +245,80 @@ void verify_recipe_hash(const DatasetRecipe& recipe, const std::string& expected
 
 /*
 {
-  "責務": { "build_lightweight_dataset": "Recipe に従って軽量な学習サンプルの dataset を作る（#312）" },
+  "責務": { "BenchmarkExclusion": "学習の入力から外す benchmark corpus の局面と識別子を保持する（#187）" },
+  "フィールド": {
+    "ids": "benchmark の局面の識別子の集合。対局の識別子（game_key）と一致したら拒否する",
+    "position_keys": "benchmark の局面（盤サイズ・手番・盤面）を正規化した文字列の集合。盤の一致で判定する"
+  },
+  "補足": "既定の空の除外は、benchmark を含まない入力と同じ結果になる（既存の挙動を変えない）"
+}
+*/
+struct BenchmarkExclusion {
+    std::set<std::string> ids;
+    std::set<std::string> position_keys;
+};
+
+/*
+{
+  "責務": { "make_benchmark_exclusion": "benchmark corpus の局面から、学習の入力から外す除外の集合を作る（#187）" },
+  "処理": [
+    "各局面の識別子を ids に入れる",
+    "各局面の盤サイズ・手番・盤面を position_keys の書式にして入れる"
+  ],
+  "引数": { "entries": "benchmark corpus の局面一覧（DataRole::Benchmark）" },
+  "戻り値": { "BenchmarkExclusion": "除外の集合" },
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] BenchmarkExclusion make_benchmark_exclusion(
+    const std::vector<benchmark::BenchmarkEntry>& entries);
+
+/*
+{
+  "責務": { "validate_no_benchmark_positions": "1 局の自己対戦・棋譜の記録に benchmark の局面や識別子が無いかを検査する（#187）" },
+  "処理": [
+    "game_key が除外の ids に含まれれば拒否する",
+    "記録の各局面（盤サイズ・手番・盤面）が position_keys に含まれれば拒否する（盤の一致で判定する）"
+  ],
+  "引数": {
+    "record": "検査する 1 局の記録（盤サイズは 10）",
+    "game_key": "その局の識別子",
+    "exclusion": "除外の集合"
+  },
+  "戻り値": { "なし": "" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "benchmark の識別子または局面が含まれる時。メッセージは dataset.benchmark_leak で始まる" }
+}
+*/
+void validate_no_benchmark_positions(
+    const MisereGameRecord& record,
+    const std::string& game_key,
+    const BenchmarkExclusion& exclusion);
+
+/*
+{
+  "責務": { "build_lightweight_dataset": "Recipe に従って軽量な学習サンプルの dataset を作る（#312・#187）" },
   "処理": [
     "validate_recipe で Recipe を検査する",
     "self_play なら recipe の seed・games・方策で自己対戦を生成する。records は空でなければならない",
     "game_record なら records の件数が games と一致することを確かめ、各棋譜を再生する",
+    "作る前に、各局を validate_no_benchmark_positions で検査し、benchmark の局面・識別子が入っていれば拒否する",
     "作った dataset を validate_samples_against_recipe で検査する"
   ],
   "引数": {
     "recipe": "Recipe",
-    "records": "棋譜の由来の時の Game Record の一覧（自己対戦では空）"
+    "records": "棋譜の由来の時の Game Record の一覧（自己対戦では空）",
+    "exclusion": "学習の入力から外す benchmark の集合（既定は空で、除外しない）"
   },
   "戻り値": { "vector": "局順・局面順の軽量サンプル" },
   "副作用": "なし。同じ Recipe（と棋譜）からは同じ dataset を作る",
-  "エラー": { "std::invalid_argument": "Recipe・棋譜・作られた dataset のどれかが宣言と合わない時" }
+  "エラー": { "std::invalid_argument": "Recipe・棋譜・作られた dataset のどれかが宣言と合わない時、または benchmark の局面・識別子が入っている時" }
 }
 */
 [[nodiscard]] std::vector<LightweightSample> build_lightweight_dataset(
     const DatasetRecipe& recipe,
-    const std::vector<GameRecord>& records = {});
+    const std::vector<GameRecord>& records = {},
+    const BenchmarkExclusion& exclusion = {});
 
 /*
 {

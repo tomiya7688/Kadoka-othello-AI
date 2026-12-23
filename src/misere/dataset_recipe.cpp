@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 
+#include "kadoka_othello/benchmark_corpus.hpp"
 #include "kadoka_othello/game.hpp"
 #include "kadoka_othello/sha256.hpp"
 #include "kadoka_othello/board_size.hpp"
@@ -101,6 +102,43 @@ std::vector<Cell> snapshot_cells(const Board& board) {
 
 /*
 {
+  "責務": { "position_key": "盤サイズ・手番・盤面を、比べられる 1 つの文字列にする（#187）" },
+  "処理": ["盤サイズ・手番（B か W）・マスの並び（. 空き・B 黒・W 白）を順に連結する"],
+  "引数": {
+    "size": "盤面の一辺",
+    "cells": "マスの並び（行優先）",
+    "side": "手番"
+  },
+  "戻り値": { "string": "局面の識別用の文字列" },
+  "副作用": "なし"
+}
+*/
+std::string position_key(std::size_t size, const std::vector<Cell>& cells, Player side) {
+    std::string key = std::to_string(size) + (side == Player::Black ? ":B:" : ":W:");
+    key.reserve(key.size() + cells.size());
+    for (const Cell cell : cells) {
+        key.push_back(cell == Cell::Black ? 'B' : (cell == Cell::White ? 'W' : '.'));
+    }
+    return key;
+}
+
+/*
+{
+  "責務": { "self_play_game_key": "自己対戦の局の識別子（selfplay:seed+局の番号）を作る" },
+  "引数": {
+    "recipe": "自己対戦の Recipe",
+    "index": "局の番号（0 始まり）"
+  },
+  "戻り値": { "string": "局の識別子" },
+  "副作用": "なし"
+}
+*/
+std::string self_play_game_key(const DatasetRecipe& recipe, std::size_t index) {
+    return "selfplay:" + std::to_string(recipe.seed + index);
+}
+
+/*
+{
   "責務": { "build_self_play_samples": "自己対戦の記録を、局ごとの game_key 付きの軽量サンプルにする" },
   "引数": {
     "recipe": "検査済みの Recipe（自己対戦の由来）",
@@ -115,7 +153,7 @@ std::vector<LightweightSample> build_self_play_samples(
     const std::vector<MisereGameRecord>& records) {
     std::vector<LightweightSample> samples;
     for (std::size_t i = 0; i < records.size(); ++i) {
-        const std::string game_key = "selfplay:" + std::to_string(recipe.seed + i);
+        const std::string game_key = self_play_game_key(recipe, i);
         auto game_samples = build_samples_from_record(records[i], game_key);
         samples.insert(samples.end(), game_samples.begin(), game_samples.end());
     }
@@ -123,6 +161,66 @@ std::vector<LightweightSample> build_self_play_samples(
 }
 
 }  // namespace
+
+/*
+{
+  "責務": { "make_benchmark_exclusion": "benchmark corpus の局面から、学習の入力から外す除外の集合を作る（#187）" },
+  "処理": [
+    "各局面の識別子を ids に入れる",
+    "各局面の盤サイズ・手番・盤面を position_keys の書式にして入れる"
+  ],
+  "引数": { "entries": "benchmark corpus の局面一覧（DataRole::Benchmark）" },
+  "戻り値": { "BenchmarkExclusion": "除外の集合" },
+  "副作用": "なし"
+}
+*/
+BenchmarkExclusion make_benchmark_exclusion(const std::vector<benchmark::BenchmarkEntry>& entries) {
+    BenchmarkExclusion exclusion;
+    for (const benchmark::BenchmarkEntry& entry : entries) {
+        exclusion.ids.insert(entry.id);
+        exclusion.position_keys.insert(
+            position_key(entry.board.size(), snapshot_cells(entry.board), entry.side));
+    }
+    return exclusion;
+}
+
+/*
+{
+  "責務": { "validate_no_benchmark_positions": "1 局の記録に benchmark の局面や識別子が無いかを検査する（#187）" },
+  "処理": [
+    "game_key が除外の ids に含まれれば拒否する",
+    "記録の各局面（盤サイズ・手番・盤面）が position_keys に含まれれば拒否する（盤の一致で判定する）"
+  ],
+  "引数": {
+    "record": "検査する 1 局の記録",
+    "game_key": "その局の識別子",
+    "exclusion": "除外の集合"
+  },
+  "戻り値": { "なし": "" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "benchmark の識別子または局面が含まれる時" }
+}
+*/
+void validate_no_benchmark_positions(
+    const MisereGameRecord& record,
+    const std::string& game_key,
+    const BenchmarkExclusion& exclusion) {
+    // 除外が空なら検査する材料が無いので、既存の挙動（除外なし）と同じに進める
+    if (exclusion.ids.empty() && exclusion.position_keys.empty()) return;
+
+    if (exclusion.ids.count(game_key) != 0) {
+        throw std::invalid_argument("dataset.benchmark_leak: game key " + game_key + " is a benchmark id");
+    }
+    for (std::size_t i = 0; i < record.positions.size(); ++i) {
+        const PositionSample& position = record.positions[i];
+        const std::string key = position_key(record.provenance.board_size, position.cells, position.side_to_move);
+        if (exclusion.position_keys.count(key) != 0) {
+            throw std::invalid_argument(
+                "dataset.benchmark_leak: position " + std::to_string(i) + " of " + game_key +
+                " matches a benchmark position");
+        }
+    }
+}
 
 std::string lightweight_source_name(LightweightSource source) {
     return source == LightweightSource::SelfPlay ? "self_play" : "game_record";
@@ -300,7 +398,8 @@ std::vector<LightweightSample> build_samples_from_record(
 
 std::vector<LightweightSample> build_lightweight_dataset(
     const DatasetRecipe& recipe,
-    const std::vector<GameRecord>& records) {
+    const std::vector<GameRecord>& records,
+    const BenchmarkExclusion& exclusion) {
     validate_recipe(recipe);
 
     std::vector<LightweightSample> samples;
@@ -314,13 +413,18 @@ std::vector<LightweightSample> build_lightweight_dataset(
         config.base_seed = recipe.seed;
         config.policy_black = recipe.policy_black;
         config.policy_white = recipe.policy_white;
-        samples = build_self_play_samples(recipe, generate_misere_games(config));
+        const std::vector<MisereGameRecord> generated = generate_misere_games(config);
+        for (std::size_t i = 0; i < generated.size(); ++i) {
+            validate_no_benchmark_positions(generated[i], self_play_game_key(recipe, i), exclusion);
+        }
+        samples = build_self_play_samples(recipe, generated);
     } else {
         if (records.size() != recipe.games) {
             throw std::invalid_argument("game record count does not match recipe games");
         }
         for (std::size_t i = 0; i < records.size(); ++i) {
             const MisereGameRecord replayed = replay_game_record(records[i], i);
+            validate_no_benchmark_positions(replayed, records[i].game_id, exclusion);
             auto game_samples = build_samples_from_record(replayed, records[i].game_id);
             samples.insert(samples.end(), game_samples.begin(), game_samples.end());
         }
