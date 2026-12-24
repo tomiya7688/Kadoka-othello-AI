@@ -2,10 +2,12 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "kadoka_othello/artifact_envelope.hpp"
 #include "kadoka_othello/core_state.hpp"
+#include "kadoka_othello/package.hpp"
 
 namespace kadoka::othello {
 
@@ -66,5 +68,54 @@ struct FullEngineSpec {
     const FullEngineSpec& spec,
     const std::string& code_fingerprint,
     const std::vector<ArtifactRef>& parents);
+
+/*
+{
+  "責務": { "serialize_full_engine_manifest": "フルエンジンの宣言を canonical な JSON 文字列にする（#109）" },
+  "処理": [
+    "キーは固定の順に書く。規則は <名前>.v<版> の文字列、盤面は数値を、並べ替えて重複を除いて書く",
+    "config_fingerprint が空なら null と書く",
+    "fingerprint の項目に full_engine_fingerprint の結果を書く。読み込み時に照合する",
+    "空の必須項目や形式が違う fingerprint は書く前に拒否する（full_engine_fingerprint の検査を通す）"
+  ],
+  "引数": { "spec": "フルエンジンの内容" },
+  "戻り値": { "string": "改行なしの JSON 文字列。parse_full_engine_manifest で同じ内容に戻せる" },
+  "エラー": { "invalid_argument": "必須の項目が空、または形式が違う時" }
+}
+*/
+[[nodiscard]] std::string serialize_full_engine_manifest(const FullEngineSpec& spec);
+
+/*
+{
+  "責務": { "parse_full_engine_manifest": "フルエンジンの宣言の JSON を厳密に読み、検証済みの内容を返す（#109）" },
+  "処理": [
+    "parse_json_strict で読み、未知のキーと欠けたキーを拒否する",
+    "schema が kadoka.full_engine_manifest・schema_version が 1 でなければ拒否する",
+    "規則の文字列と盤面の数値を読み、full_engine_fingerprint で検査する",
+    "fingerprint の項目が計算結果と違えば拒否する（書き換えられた宣言を通さないため）"
+  ],
+  "引数": { "json": "宣言の JSON 文字列" },
+  "戻り値": { "FullEngineSpec": "検証済みの内容" },
+  "エラー": { "invalid_argument": "JSON が不正、項目が欠けた・余分、規則の文字列が不正、または fingerprint が一致しない時" }
+}
+*/
+[[nodiscard]] FullEngineSpec parse_full_engine_manifest(std::string_view json);
+
+/*
+{
+  "責務": { "require_full_engine_package": "フルエンジンが元にする AI パッケージと整合することを確かめる（#109）" },
+  "処理": [
+    "パッケージの effective_manifest_identity が spec.package_fingerprint と一致することを確かめる",
+    "フルエンジンの盤面の大きさが、すべてパッケージの board_sizes に含まれることを確かめる"
+  ],
+  "引数": {
+    "spec": "フルエンジンの内容",
+    "package": "読み込み済みの AI パッケージの宣言"
+  },
+  "戻り値": { "void": "整合する時は何もしない" },
+  "エラー": { "invalid_argument": "fingerprint が一致しない、または盤面の大きさをパッケージが対応しない時" }
+}
+*/
+void require_full_engine_package(const FullEngineSpec& spec, const AIPackageManifest& package);
 
 }  // namespace kadoka::othello
