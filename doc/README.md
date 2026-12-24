@@ -97,7 +97,7 @@
 | [反復深化探索（PVS / NegaScout・aspiration window）](iterative-deepening.md) | 同じ探索量で深く読む PVS・窓つき反復深化の設計と計測（Issue #183） |
 | [根並列の反復深化探索（root parallel）](root-parallel-search.md) | 根の候補を複数スレッドで読む並列化の baseline。値・最善手は逐次と一致させる。既定は逐次（Issue #164） |
 | [上位候補の verification lane（PVS・NWS による再検証）](candidate-verification.md) | 浅い全窓の読みで並べた上位候補を、深い PVS・NWS で読み直し、最善手の一致と値の差を報告する。未完了の検証は最善手にしない。Kadoka Best への接続と強さ gate は未実装（Issue #160）。 |
-| [転置局面 consistency と State / Path 分離 head](path-state-separation.md) | 転置局面の群の検査（D4 の family）、経路を入力に含めない State と経路の残差 head の分離、経路 dropout と shuffle の対照（Issue #137。合成データのみ、artifact・#103 ablation は未接続） |
+| [転置局面 consistency と State / Path 分離 head](path-state-separation.md) | 転置局面の群の検査（D4 の family）、経路を入力に含めない State と経路の残差 head の分離、経路 dropout と shuffle の対照（Issue #137。合成データのみ、artifact・#103 ablation は未接続）。学習の入力 variant（position-only・last-N・route identity）の定義（Issue #102） |
 | [経路（PathHistory）の schema・pass と手数・直列化](path-history-schema.md) | 座標で持つ経路の schema（盤面の一辺 4〜32）、pass は明示の手で手番は交互、手数は pass を含む、版付き JSON の直列化と読み戻し、route identity の hook（Issue #249。合成の局面のみ、学習・artifact は未接続） |
 | [SeedContext と Seed 導出](seed-context.md) | （要約なし） |
 | [兄弟プロジェクト連携方針](sibling-project-alignment.md) | 兄弟プロジェクト間で共有する思想・境界・手法と、共有しない固有部分の方針。Issue #13 の実装原則と相互導入レビューの手順を定める。 |

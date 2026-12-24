@@ -158,6 +158,7 @@ add_library(kadoka_othello_runtime
     src/simple_learning/path_heads.cpp
     src/simple_learning/state_representation.cpp
     src/simple_learning/path_history.cpp
+    src/simple_learning/training_variant.cpp
     src/simple_learning/runtime.cpp
     src/simple_learning/simple_learning_ai.cpp
 )
@@ -2494,6 +2495,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_simple_learning_state_representation_tests
         COMMAND kadoka_simple_learning_state_representation_tests
+    )
+
+    # 学習の入力の variant（position-only・last-N・route identity）の定義と入力次元（#102）
+    add_executable(kadoka_simple_learning_training_variant_tests
+        src/tests/simple_learning_training_variant_tests.cpp
+    )
+
+    target_link_libraries(kadoka_simple_learning_training_variant_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_simple_learning_training_variant_tests
+        COMMAND kadoka_simple_learning_training_variant_tests
     )
 
     # Simple Learning の推論 Runtime（#315）。package の manifest と model を読むため、ソースの場所を渡す
