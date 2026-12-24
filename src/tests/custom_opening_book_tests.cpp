@@ -328,10 +328,158 @@ void test_small_and_large_boards_round_trip() {
     }
 }
 
+// 呼ばれた回数を数える合成の fallback（通常推論の代わり）
+class CountingFallback final : public IAIEngine {
+public:
+    // 返す手と、呼ばれた回数の参照
+    CountingFallback(Position move, int* calls) : move_(move), calls_(calls) {}
+
+    std::string id() const override { return "counting_fallback"; }
+
+    AIOutput think(const AIInput&) override {
+        ++*calls_;
+        return AIOutput(move_);
+    }
+
+private:
+    Position move_;
+    int* calls_;
+};
+
+// 合成の入力（盤面・手番・規則）
+AIInput make_input(const Board& board, Player side) {
+    AIInput input;
+    input.board = &board;
+    input.side_to_move = side;
+    input.rules = standard_rules();
+    return input;
+}
+
+// 盤面の対称変換（元の盤面を t で写す）
+Board transformed_board(const Board& board, BoardSymmetry t) {
+    const PositionIdentity id = apply_symmetry(make_position_identity(board, Player::Black, standard_rules()), t);
+    return board_from_string(board.size(), id.board);
+}
+
+// hit の時は登録手を返し、fallback を呼ばない。対称形でも同じ（6・8・10）
+void test_ai_hit_returns_fixed_move_without_fallback() {
+    const BoardSymmetry all[] = {
+        BoardSymmetry::Identity, BoardSymmetry::Rotate90, BoardSymmetry::Rotate180,
+        BoardSymmetry::Rotate270, BoardSymmetry::FlipHorizontal, BoardSymmetry::FlipVertical,
+        BoardSymmetry::Transpose, BoardSymmetry::AntiTranspose,
+    };
+    for (std::size_t n : {6, 8, 10}) {
+        const SourceEntry e = canonical_initial_entry(n);
+        const RuntimeBook book = compile_runtime_book(header_for({n}), {e});
+        for (BoardSymmetry t : all) {
+            const Board raw = transformed_board(initial_board(n), t);
+            int calls = 0;
+            CustomOpeningBookAI ai("custom_test", book,
+                                   std::make_unique<CountingFallback>(Position{0, 0}, &calls));
+            const AIInput input = make_input(raw, Player::Black);
+            const AIOutput first = ai.think(input);
+            const AIOutput second = ai.think(input);
+            KADOKA_REQUIRE(calls == 0);
+            KADOKA_REQUIRE(first.decision.kind == AIDecisionKind::Move);
+            KADOKA_REQUIRE(ai_output_selected_move(first) == ai_output_selected_move(second));
+            const auto moved = ai_output_selected_move(first);
+            KADOKA_REQUIRE(moved.has_value());
+            KADOKA_REQUIRE(rules::is_legal_move(raw, *moved, Player::Black));
+        }
+    }
+}
+
+// miss・side_to_move 違い・規則違いは fallback に渡る。fallback の手がそのまま返る
+void test_ai_miss_falls_back() {
+    const SourceEntry e = canonical_initial_entry(8);
+    const RuntimeBook book = compile_runtime_book(header_for({8}), {e});
+    const Position fallback_move{2, 3};
+
+    // 手番だけ違う同一盤面は miss（混同しない）
+    int calls = 0;
+    CustomOpeningBookAI ai("custom_test", book, std::make_unique<CountingFallback>(fallback_move, &calls));
+    const Board board = initial_board(8);
+    const AIOutput out = ai.think(make_input(board, Player::White));
+    KADOKA_REQUIRE(calls == 1);
+    KADOKA_REQUIRE(ai_output_selected_move(out) == fallback_move);
+
+    // 盤面が登録外（非対称局面）も miss
+    calls = 0;
+    CustomOpeningBookAI ai2("custom_test", book, std::make_unique<CountingFallback>(fallback_move, &calls));
+    const Board other = asymmetric_board();
+    const AIOutput out2 = ai2.think(make_input(other, Player::Black));
+    KADOKA_REQUIRE(calls == 1);
+    KADOKA_REQUIRE(ai_output_selected_move(out2) == fallback_move);
+}
+
+// 非合法 entry（盤面が変わって固定手が非合法）は illegal として fallback へ回る
+void test_ai_illegal_entry_falls_back() {
+    // 初期局面の正準形に、その局面で非合法な手（盤外でない角の偽の手）を入れる
+    const RuntimeBook book = compile_runtime_book(header_for({8}), {canonical_initial_entry(8)});
+    RuntimeBook broken = book;
+    // 盤面の手番は同じで、固定手だけを非合法な手へ差し替える（検査を回避した合成の book）
+    for (auto& kv : broken.entries) {
+        kv.second.fixed_move = Position{0, 0};
+    }
+    int calls = 0;
+    CustomOpeningBookAI ai("custom_test", broken, std::make_unique<CountingFallback>(Position{2, 3}, &calls));
+    const AIInspection inspection = ai.inspect(make_input(initial_board(8), Player::Black));
+    KADOKA_REQUIRE(calls == 1);
+    bool saw_illegal = false;
+    for (const auto& d : inspection.diagnostics) {
+        if (d.key == "custom_book.reason" && d.value == "illegal") saw_illegal = true;
+    }
+    KADOKA_REQUIRE(saw_illegal);
+}
+
+// 盤面が無い入力・対応外の盤面は例外にせず fallback（盤面が無い時は Error）
+void test_ai_unsupported_board_size_falls_back() {
+    const RuntimeBook book = compile_runtime_book(header_for({8}), {canonical_initial_entry(8)});
+    int calls = 0;
+    CustomOpeningBookAI ai("custom_test", book, std::make_unique<CountingFallback>(Position{2, 3}, &calls));
+    // Board は偶数の辺だけ作れる。4 は Board では作れるが book の対応外
+    const Board board(4);
+    const AIOutput out = ai.think(make_input(board, Player::Black));
+    KADOKA_REQUIRE(calls == 1);
+    KADOKA_REQUIRE(ai_output_selected_move(out) == (Position{2, 3}));
+
+    AIInput no_board;
+    no_board.side_to_move = Player::Black;
+    const AIOutput err = ai.think(no_board);
+    KADOKA_REQUIRE(err.decision.kind == AIDecisionKind::Error);
+}
+
+// fallback が null の時は作らない
+void test_ai_rejects_null_fallback() {
+    const RuntimeBook book = compile_runtime_book(header_for({8}), {canonical_initial_entry(8)});
+    expect_throw<std::invalid_argument>([&] {
+        CustomOpeningBookAI ai("custom_test", book, nullptr);
+    });
+}
+
+// 版の表示は book_id・generation・checksum を含み、固定した版と違えば拒否する
+void test_version_label_and_pin() {
+    const RuntimeBook book = compile_runtime_book(header_for({8}), {canonical_initial_entry(8)});
+    const std::string label = book_version_label(book);
+    KADOKA_REQUIRE(label.find("test_book@g1#sha256:") == 0);
+    KADOKA_REQUIRE(label.find(book.content_checksum) != std::string::npos);
+
+    require_pinned_version(book, book.content_checksum);
+    expect_throw<std::invalid_argument>([&] {
+        require_pinned_version(book, "sha256:0000000000000000000000000000000000000000000000000000000000000000");
+    });
+}
+
 }  // namespace
 
 int main() {
     try {
+        test_ai_hit_returns_fixed_move_without_fallback();
+        test_ai_miss_falls_back();
+        test_ai_illegal_entry_falls_back();
+        test_ai_unsupported_board_size_falls_back();
+        test_ai_rejects_null_fallback();
+        test_version_label_and_pin();
         test_round_trip_is_stable();
         test_same_content_gives_same_checksum();
         test_illegal_entry_is_rejected();
