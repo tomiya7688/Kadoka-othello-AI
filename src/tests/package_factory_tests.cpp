@@ -109,6 +109,42 @@ void test_external_match_instances_are_separate_processes(const std::string& hel
     second->end_game();
 }
 
+// 再利用する V2 の外部実体は、end_game の後も同じプロセスで次の対局を打て、結果は対局ごとの実体と同じ（#45）
+void test_reusable_external_instance_serves_many_games(const std::string& helper) {
+    const std::string json = R"({
+        "id": "kadoka.test_external_reuse",
+        "name": "Test External Reuse",
+        "version": "0.1.0",
+        "protocol_version": 2,
+        "board_sizes": [8],
+        "interface": "external_process",
+        "entry": ")" + helper + R"(",
+        "transport": "persistent",
+        "timeout_ms": 5000
+    })";
+    const LoadedAIPackage package = load_ai_package(parse_ai_manifest(json, "."));
+    const Game game(8);
+    const AIInput input = make_input(game);
+
+    // 基準は対局ごとに作り直す実体の結果
+    const auto fresh = package.create_match_instance(MatchAIContext{"fresh-1", "p", 1});
+    fresh->start_game(MatchAIContext{"fresh-1", "p", 1});
+    const AIOutput expected = fresh->think(input);
+    fresh->end_game();
+    KADOKA_REQUIRE(expected.decision.kind == AIDecisionKind::Move);
+
+    // 同じ実体を3対局使い回す。各対局の終わりに end_game を送り、次の対局で game_id を変える
+    const auto reused = package.create_match_instance(MatchAIContext{"reuse-0", "p", 1, true});
+    for (int i = 1; i <= 3; ++i) {
+        const MatchAIContext context{"reuse-" + std::to_string(i), "p", 1, true};
+        reused->start_game(context);
+        const AIOutput actual = reused->think(input);
+        KADOKA_REQUIRE(actual.decision.kind == AIDecisionKind::Move);
+        KADOKA_REQUIRE(ai_output_selected_move(actual) == ai_output_selected_move(expected));
+        reused->end_game();
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -117,6 +153,7 @@ int main(int argc, char** argv) {
         test_random_match_instances_do_not_share_rng();
         test_obake_match_instance_does_not_carry_memory();
         test_external_match_instances_are_separate_processes(argv[1]);
+        test_reusable_external_instance_serves_many_games(argv[1]);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

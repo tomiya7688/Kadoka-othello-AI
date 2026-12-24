@@ -83,6 +83,14 @@ engine の package を局面ごとに読み直さないための部品。`src/ka
 - 評価の経路（#204）: runner は engine の評価を `batch_evaluate()` の hook 経由で行う。ただし局面の順序と checkpoint の制御を保つため、hook には毎回 1 局面だけを渡す。複数局面をまとめて渡す利点は、外部 engine の枠（下記）で使う。
 - 計測は時間を測るだけで、合否の閾値に使わない（CI の揺れのため）。
 
+### 局面の間の外部プロセス再利用（#45）
+
+- 問題: 以前は局面ごとに `create_match_instance` で実体を作り直し、persistent の外部 AI は局面ごとに子プロセスを起動していた。局面数 × engine 数だけ起動が起きていた。
+- 方針: protocol_version 2 以上で transport が `persistent` の外部プロセス・スクリプト（`engine_can_reuse_process`）だけ、run 中に engine ごとに1つの実体を残して使い回す。V1・`legacy_oneshot`・native は従来どおり局面ごとに実体を作る（結果を変えないため）。
+- 局面の区切り: 局面ごとに `start_game`（game_id は `relabel-<連番>`）→ `inspect` → `end_game` を行う。`MatchAIContext::reusable_process` を真にして作った実体は、`ExternalAISessionMode::ReusableWithReset` で子プロセスを `end_game` の後も残し、次の `start_game` の ACK でリセットを確かめてから再開する。
+- 状態の分離: 局面の間の状態は外部 AI 側のリセットに任せる。リセットを確かめられない V1 では再利用しない。native の実体は今まで通り局面ごとに作る。
+- 残る制限: 再利用の効果（プロセス起動回数の減少）は実機の計測がまだ無い。外部 AI が ACK の後も前の局面の状態を持つ場合は、その package の責任で直す必要がある。
+
 ### 外部 engine の枠（#204）
 
 - 実装: `src/kadoka_othello/external_engine_adapter.*`。`run_external_engine_batch(spec, requests)` は、局面を1行ずつ作業用フォルダの入力ファイルへ書き、`command` に入力ファイルを渡して実行し、標準出力を読む。出力は局面と同じ行数で、`row col score`（手）または `pass score`（パス）の形式とする。合法でない手・行数の違い・形式の誤りは拒否する。
