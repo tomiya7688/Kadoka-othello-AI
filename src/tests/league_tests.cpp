@@ -2250,7 +2250,9 @@ void test_time_profile_matches_enforced_time_control(const std::string& manifest
     "entry の内容を変えると ID が変わり、元に戻すと元の ID に戻る",
     "同じ内容を別のフォルダへ置いても ID は変わらない（配置場所に依らない）",
     "推論に関係しないファイルを足しても ID は変わらない",
-    "script evaluator asset が参照する script の内容が変わると ID が変わる"
+    "script evaluator asset が参照する script の内容が変わると ID が変わる",
+    "native_in_process evaluator asset が参照する library の内容が変わると ID が変わり、戻すと元に戻る（#48）",
+    "保存した registry の行は、実行コードを差し替えると再読込で no longer matches として拒否される（#48）"
   ],
   "補足": ["一時フォルダは最後に削除する"]
 }
@@ -2320,6 +2322,52 @@ void test_runtime_artifacts_change_participant_identity() {
     const std::string script_base = id_of(c);
     write_file(c / "evaluator.py", "print(2)\n");
     KADOKA_REQUIRE(id_of(c) != script_base);
+
+    // native_in_process evaluator の参照先（library）の内容が変わると ID が変わる（#48）
+    const fs::path d = root / "d";
+    write_file(d / "manifest.json",
+        "{\"id\":\"kadoka.runtime_test\",\"name\":\"Runtime test\",\"version\":\"0.1.0\","
+        "\"protocol_version\":1,\"board_sizes\":[6,8,10],\"interface\":\"python\","
+        "\"entry\":\"agent.py\",\"model\":\"model.json\",\"capabilities\":[\"move\"]}");
+    write_file(d / "agent.py", "def move():\n    return 1\n");
+    write_file(d / "model.json",
+        "{\"format\":\"kadoka.model.v1\",\"model_id\":\"kadoka.runtime_test\","
+        "\"model_kind\":\"test\",\"engine\":\"external\",\"assets\":["
+        "{\"id\":\"script\",\"type\":\"kadoka.script_evaluator.v1\","
+        "\"path\":\"script_evaluator.json\",\"required\":true}]}");
+    write_file(d / "script_evaluator.json",
+        "{\"runtime\":\"native_in_process\",\"library\":\"evaluator.so\"}");
+    write_file(d / "evaluator.so", "library-v1");
+    const std::string library_base = id_of(d);
+    write_file(d / "evaluator.so", "library-v2");
+    KADOKA_REQUIRE(id_of(d) != library_base);
+    // 同じ内容へ戻せば元の ID に戻る（再読込で同じ値が再計算される）
+    write_file(d / "evaluator.so", "library-v1");
+    KADOKA_REQUIRE(id_of(d) == library_base);
+
+    // registry 再読込では、保存された ID と再計算した ID を比べ、実行コードが変わった参加者を拒否する（#48）
+    LeagueParticipantConfig reload_config;
+    reload_config.manifest_path = (a / "manifest.json").string();
+    reload_config.board_size = 6;
+    reload_config.seed = 4801;
+    reload_config.config_hash = "runtime-artifact";
+    LeagueRegistryEntry saved;
+    saved.participant = load_league_participant(reload_config);
+    saved.role = LeagueParticipantRole::Standard;
+    saved.checkpoint_id = "runtime-artifact";
+    const std::string saved_json = league_registry_entry_to_json(saved);
+    KADOKA_REQUIRE(parse_league_registry_entry_json(saved_json).participant.participant_id ==
+                   saved.participant.participant_id);
+    // 実行コードだけを差し替える（manifest・model・ID の保存値は同じ）
+    write_file(a / "agent.py", "def move():\n    return 3\n");
+    bool reload_rejected = false;
+    try {
+        static_cast<void>(parse_league_registry_entry_json(saved_json));
+    } catch (const std::invalid_argument& error) {
+        reload_rejected =
+            std::string(error.what()).find("no longer matches") != std::string::npos;
+    }
+    KADOKA_REQUIRE(reload_rejected);
 
     fs::remove_all(root);
 }
