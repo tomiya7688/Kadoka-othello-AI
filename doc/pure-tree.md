@@ -111,5 +111,6 @@ node|1|0|2|3|white|<鍵>|...
 
 ## 関連
 
+- [Tuned Tree](tuned-tree.md): 本書の木を使う PUCT 形の探索（#115）。
 - [Position Identity](position-identity.md): 局面の正準形と鍵（本書の `canonical_position_key` の土台）。
 - [AI family の一覧](ai-family-catalog.md): Pure Tree 系の位置づけ（#6）。
