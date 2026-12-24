@@ -60,7 +60,7 @@ League participantはAI表示名だけでは識別しません。v2（#447）で
 - `network`: entry は外部の参照で、内容を手元で固定できない。immutable な version や digest を config として必須化する案は後続（残件）
 - 推論に関係しないファイル（README など）と、配置場所の文字列
 
-内容は長さ付きで混ぜ、大きなファイルは `hash_file` と同じく streaming で読みます。参照先が読めない時は、fingerprint を作らず例外にします（既存の model asset と同じく fail-closed）。
+内容は長さ付きで混ぜ、大きなファイルは `hash_file` と同じく streaming で読みます。テスト（`test_runtime_artifacts_change_participant_identity`）は、entry・script・native_in_process の library の内容変更で ID が変わること、配置場所や無関係なファイルでは変わらないこと、保存済み registry の行が実行コードの変更で再読込拒否されることを確かめます。参照先が読めない時は、fingerprint を作らず例外にします（既存の model asset と同じく fail-closed）。
 
 この変更で、外部・python の参加者は package の fingerprint が変わり、参加者 ID も変わります。既存 registry の扱いは [v2 への移行](#v2-への移行447) と同じで、自動で書き換えず、登録し直します。registry の読み込みでは、再計算した ID と保存された ID を比べるため、実行コードが変わった参加者は不一致として拒否されます（fingerprint mismatch）。
 
