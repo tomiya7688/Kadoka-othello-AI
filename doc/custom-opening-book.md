@@ -64,5 +64,5 @@ runtime は `compile_runtime_book()` が source から決定的に作る。sourc
 ## 未実装・保留
 
 - champion の定石データ（#391・#440）と、外部データの取り込みは扱わない。
-- 対局中の一度外れた後の再入場の禁止は session policy であり #477 の範囲。
+- 対局中の一度外れた後の再入場の禁止は session policy であり #477 の範囲。第1単位として `BookSession`（sticky の記録）を実装した。詳細は [book-session-telemetry.md](book-session-telemetry.md)。
 - `analysis_ref` の参照先と、`supersedes` による置き換え手続き（#483）は保存するだけで、検証はしない。
