@@ -38,6 +38,7 @@
 | [Confidence / Uncertainty / 再評価優先度](confidence-uncertainty.md) | （要約なし） |
 | [Context Routing](context-routing.md) | （要約なし） |
 | [Canonical Core API](core-api.md) | （要約なし） |
+| [Pure Tree（node/edge 統計・保存形式・更新器）](pure-tree.md) | 経路で識別する木のノード統計（訪問数・W/D/L・石差）、辺と子への link、対局結果の差分更新、版つき保存（kadoka.pure_tree.v1）と復元の検査、局面の同一性方針（#113） |
 | [現在実装](current-state.md) | （要約なし） |
 | [Model Data Conversion](data-conversion.md) | （要約なし） |
 | [State / Dataset Format](data-format.md) | （要約なし） |
