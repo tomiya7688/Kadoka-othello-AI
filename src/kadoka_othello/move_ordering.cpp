@@ -17,6 +17,9 @@ constexpr long long kMobilityWeight = 10;
 constexpr long long kKillerBonus = 3000;
 // 履歴点を点数へ換算する除数（履歴点 / 8 を加点し、角・パス・相手の合法手数の差を大きく崩さない）
 constexpr long long kHistoryDivisor = 8;
+// 合成 prior の点数。辺の手は加点、X 打ち（角の斜め隣）は減点する（学習値ではない固定値）
+constexpr long long kPriorEdgeWeight = 300;
+constexpr long long kPriorXSquarePenalty = 300;
 
 /*
 {
@@ -122,11 +125,67 @@ long long search_heuristic_bonus(
 
 /*
 {
+  "責務": { "synthetic_prior_score": "合成の ML prior の点数を、盤面と手だけから固定の関数で求める（学習済みの重みは使わない）" },
+  "処理": [
+    "辺（角以外）の手は加点、角の隣の X 打ち（斜め隣）の手は減点する",
+    "それ以外の手は 0 点。盤の一辺だけに依存し、乱数や状態を使わない"
+  ],
+  "引数": {
+    "board": "盤面（着手前。一辺の大きさだけを使う）",
+    "move": "点数を付ける手"
+  },
+  "戻り値": { "long long": "合成 prior の点数。大きいほど先に読む" },
+  "副作用": "なし",
+  "補足": ["接続の経路（use_prior の加点）を確かめるための合成値。学習済みの prior の代わりではない"]
+}
+*/
+long long synthetic_prior_score(const Board& board, Position move) {
+    const std::size_t last = board.size() - 1;
+    // 角の隣の斜め（X 打ち）。盤が小さすぎて角と重なる時は対象外
+    const bool x_square =
+        last >= 2 &&
+        ((move.row == 1 && move.col == 1) || (move.row == 1 && move.col == last - 1) ||
+         (move.row == last - 1 && move.col == 1) || (move.row == last - 1 && move.col == last - 1));
+    if (x_square) return -kPriorXSquarePenalty;
+    const bool edge = move.row == 0 || move.row == last || move.col == 0 || move.col == last;
+    if (edge && !is_corner(board, move)) return kPriorEdgeWeight;
+    return 0;
+}
+
+/*
+{
+  "責務": { "is_tt_move_trusted": "置換表の件の最善手を並べ替えに使ってよいか判定する（stale_tt_filter の判定）" },
+  "処理": [
+    "stale_tt_filter が偽なら常に真",
+    "真の時、現在の深さが件の深さ + stale_tt_depth_gap 以下なら真、超えるなら偽"
+  ],
+  "引数": {
+    "config": "並べ替えの設定",
+    "entry_depth": "置換表の件の残り深さ",
+    "search_depth": "今回の探索の残り深さ"
+  },
+  "戻り値": { "bool": "並べ替えに使ってよければ真" },
+  "副作用": "なし",
+  "補足": ["打ち切りの判定には使わない。並べ替えの先頭の手だけを決める"]
+}
+*/
+bool is_tt_move_trusted(
+    const MoveOrderingConfig& config,
+    std::uint32_t entry_depth,
+    std::uint32_t search_depth) {
+    if (!config.stale_tt_filter) return true;
+    return static_cast<std::uint64_t>(search_depth) <=
+           static_cast<std::uint64_t>(entry_depth) + static_cast<std::uint64_t>(config.stale_tt_depth_gap);
+}
+
+/*
+{
   "責務": { "order_moves": "合法手を、非学習の点数で読む順に並べ替える。同点は生成順で決める（決定的）" },
   "処理": [
     "置換表の最善手が合法手にあり use_tt_move が真なら、それを先頭に置く。無ければ PV の手が合法手にあり use_pv_move が真なら、それを先頭に置く（合法手にない手は無視する）",
     "残りの手に点数を付ける。角は加点、相手をパスさせる手は加点、着手後の相手の合法手が少ないほど加点する（config で切り替え）",
     "heuristics が渡され use_history が真なら、その手の履歴点の 1/8 を加点する。use_killer が真で、同じ深さの killer の手なら加点する",
+    "use_prior が真なら、合成 prior の点数（synthetic_prior_score）を加点する",
     "先頭の手を除き、点数の高い順・同点は生成順で並べる"
   ],
   "引数": {
@@ -181,8 +240,11 @@ std::vector<Position> order_moves(
     for (std::size_t i = 0; i < legal.size(); ++i) {
         if (hash_move && legal[i] == *hash_move) continue;
         if (stats) ++stats->scored_moves;
-        const long long score = static_move_score(board, side_to_move, legal[i], config) +
-                                search_heuristic_bonus(board, legal[i], config, heuristics, depth);
+        long long score = static_move_score(board, side_to_move, legal[i], config) +
+                          search_heuristic_bonus(board, legal[i], config, heuristics, depth);
+        if (config.use_prior) {
+            score += synthetic_prior_score(board, legal[i]);
+        }
         rest.push_back(Scored{legal[i], i, score});
     }
     // 点数の高い順、同点は生成順（安定な並べ替えと同じ結果になるよう生成順で決める）

@@ -476,7 +476,10 @@ std::optional<int> negamax_impl(
                     return stored;
                 }
             }
-            if (found->best_move && std::find(legal.begin(), legal.end(), *found->best_move) != legal.end()) {
+            // 浅すぎる件の最善手は、並べ替えの先頭に使わない（stale_tt_filter が有効な時だけ。値の打ち切りには関係しない）
+            const bool trusted = !counter.ordering ||
+                move_ordering::is_tt_move_trusted(*counter.ordering, found->depth, static_cast<std::uint32_t>(depth));
+            if (trusted && found->best_move && std::find(legal.begin(), legal.end(), *found->best_move) != legal.end()) {
                 table_move = found->best_move;
                 ordered = ordered_root_moves(legal, table_move);
             }

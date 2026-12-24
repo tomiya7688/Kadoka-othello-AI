@@ -5,8 +5,8 @@
 ## 要約
 
 - 目的: 反復深化探索（`strong_search`）の alpha-beta で、良い手を先に読んで枝刈りを早く効かせ、読むノード数を減らす。並べ替えは学習済みの値を使わず、盤面と手番だけから決める。
-- 状態: 実装済み（置換表の最善手・前の反復の PV・角・相手のパス・相手の合法手数の少なさ・history heuristic・killer heuristic（どちらも既定は無効の optional）、設定の切り替え、統計、テスト）。並べ替え全体の既定は無効。探索の値・根の最善手は有効・無効、history・killer の有無で変わらない。X/C の文脈判定は未実装。
-- 最終確認日: 2026-12-23
+- 状態: 実装済み（置換表の最善手・前の反復の PV・角・相手のパス・相手の合法手数の少なさ・history heuristic・killer heuristic（どちらも既定は無効の optional）、合成の ML prior 接続（`use_prior`、既定は無効）、浅すぎる置換表の件の最善手を除外する stale filter（`stale_tt_filter`、既定は無効）、設定の切り替え、統計、テスト）。並べ替え全体の既定は無効。探索の値・根の最善手は有効・無効、history・killer・prior・stale filter の有無で変わらない。X/C の文脈判定と MC prior は未実装。学習済みの ML prior は接続していない（合成の固定関数だけ）。
+- 最終確認日: 2026-12-24
 - 親ページ: [設計書の目次](README.md)
 - 関連機能・ADR: [置換表](transposition-table.md)、[mobility 特徴量](mobility-features.md)、[強い教師（反復深化探索）](teacher-label.md)。Issue #184（親 #93・根 #76）
 
@@ -64,6 +64,22 @@
   - killer（`use_killer`）: 同じ残り深さの killer の手なら +3000。角（+10000）・相手のパス（+5000）より小さい。
 - 有効にしても根の値・根の最善手は変わらない（並べ替えは探索量だけを変える）。`enabled` が偽の時は、`use_history`・`use_killer` を真にしても従来と同じノード数になる。
 
+### ML prior（合成・接続の経路のみ、既定は無効）
+
+- 目的: 将来の学習済み prior を差し込む経路を先に作る。今回の値は学習済みの重みではなく、盤面と手だけから決まる固定の関数 `synthetic_prior_score` である。
+- 点数（残りの手の点数に加える。先頭の手〔置換表・PV〕は変えない）:
+  - 辺（角以外）の手: +300。
+  - 角の隣の斜め（X 打ち）の手: -300。
+  - それ以外: 0。
+- 切り替え: `MoveOrderingConfig::use_prior`（既定は偽）。`enabled` が偽なら効かない。
+- 学習データは使わず、リポジトリにも学習の重みを入れない。
+
+### stale TT filter（浅すぎる置換表の件の手を使わない、既定は無効）
+
+- 置換表の件の深さ `d_entry` が、今回の探索の残り深さ `d_search` より浅すぎる時、その件の最善手を並べ替えの先頭に使わない。
+- 判定: `stale_tt_filter` が真で、`d_search > d_entry + stale_tt_depth_gap`（既定 4）の時だけ除外する。偽なら従来どおり。判定は `is_tt_move_trusted`。
+- 用途の分離: 置換表の値による打ち切りは、従来どおり残り深さが一致する件だけで行う。この filter は並べ替えの手だけに効き、打ち切りには関係しない。
+
 ### PV の受け渡し
 
 - 前の反復（深さ d-1）の PV を `previous_pv` として保持する。
@@ -80,11 +96,13 @@
 ## インターフェース
 
 ```cpp
-struct MoveOrderingConfig { bool enabled; bool use_tt_move; bool use_pv_move; bool use_corner; bool use_forced_pass; bool use_mobility; bool use_history; bool use_killer; };
+struct MoveOrderingConfig { bool enabled; bool use_tt_move; bool use_pv_move; bool use_corner; bool use_forced_pass; bool use_mobility; bool use_history; bool use_killer; bool use_prior; bool stale_tt_filter; uint32_t stale_tt_depth_gap; };
 struct OrderingStats { uint64_t scored_moves, ordered_nodes, cutoff_nodes, first_move_cutoffs, cutoff_index_sum; };
 struct SearchHeuristics { size_t board_size; vector<long long> history; vector<array<optional<Position>, 2>> killers; };
 std::vector<Position> order_moves(board, side, legal, config, tt_move, pv_move, stats*, const SearchHeuristics* heuristics = nullptr, size_t depth = 0);
 void record_cutoff_heuristics(SearchHeuristics* heuristics, board, move, depth);
+long long synthetic_prior_score(board, move);   // 合成 prior（固定関数）
+bool is_tt_move_trusted(config, entry_depth, search_depth);   // stale filter の判定
 strong_search::StrongSearchOptions::ordering   // 既定は無効
 strong_search::run_iterative_deepening(state, options, table*, ordering_stats*);
 ```
@@ -141,6 +159,9 @@ strong_search::run_iterative_deepening(state, options, table*, ordering_stats*);
   - killer は同じ深さの時だけ先頭に来る。history は記録した手が先頭になり、状態が無い時は生成順のまま。履歴点は上限を超えず、同じ記録の列は同じ状態になる。
   - history・killer を有効にしても、各深さの根の値・根の最善手が変わらない（置換表あり・なし）。
   - history・killer の設定を付けても `enabled` が偽なら、既定と同じノード数・最善手になる。
+  - 合成 prior だけを有効にすると、点数が高い順（同点は生成順）に並ぶ。prior も他の加点も無ければ生成順のまま。同じ入力は同じ並びになる。
+  - 合成 prior の値: 内側は0、辺は正、X 打ちは負。
+  - stale filter の判定: 既定では常に信用し、有効なら深さの差が許容値を超えた件を信用しない。
 
 ## 失敗時・運用
 
@@ -149,6 +170,9 @@ strong_search::run_iterative_deepening(state, options, table*, ordering_stats*);
 
 ## 未解決事項
 
+- MC（selective Monte Carlo）prior の接続は未実装。
+- 学習済みの ML prior の接続は未実装（合成の固定関数だけを接続した）。
+- 壁時計での強さ比較（no TT / TT only / TT + classical ordering / TT + ML prior / TT + ML + MC prior）は未実施。今回のテストはノード数と値の一致だけを確かめる。
 - X/C マスの文脈判定（角の占有状況に応じた危険度）。
 - 点数計算の軽量化（着手ごとの相手の合法手数の計算をまとめる、または葉に近い節では省く）。
 - 並べ替えを既定で有効にするかどうか（時間の比較を見てから決める）。
