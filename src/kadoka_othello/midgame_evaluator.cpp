@@ -1,7 +1,9 @@
 #include "kadoka_othello/midgame_evaluator.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <numeric>
 #include <stdexcept>
 
 #include "kadoka_othello/rules.hpp"
@@ -604,6 +606,132 @@ std::optional<std::size_t> select_best_midgame_candidate(
         }
     }
     return best;
+}
+
+/*
+{
+  "責務": { "contribution_difference": "2 つの寄与の feature ごとの差（lhs - rhs）を作る" },
+  "処理": ["各 feature について lhs の値から rhs の値を引く"],
+  "引数": {
+    "lhs": "引かれる側の寄与",
+    "rhs": "引く側の寄与"
+  },
+  "戻り値": { "CandidateContributions": "feature ごとの差。total() は lhs.total() - rhs.total() と一致する" },
+  "副作用": "なし"
+}
+*/
+CandidateContributions contribution_difference(
+    const CandidateContributions& lhs,
+    const CandidateContributions& rhs) {
+    CandidateContributions d{};
+    d.openness = lhs.openness - rhs.openness;
+    d.opp_mobility = lhs.opp_mobility - rhs.opp_mobility;
+    d.pass_pressure = lhs.pass_pressure - rhs.pass_pressure;
+    d.reply_openness = lhs.reply_openness - rhs.reply_openness;
+    d.potential = lhs.potential - rhs.potential;
+    d.frontier = lhs.frontier - rhs.frontier;
+    d.corner = lhs.corner - rhs.corner;
+    d.corner_concession = lhs.corner_concession - rhs.corner_concession;
+    d.x_risk = lhs.x_risk - rhs.x_risk;
+    d.c_risk = lhs.c_risk - rhs.c_risk;
+    d.edge = lhs.edge - rhs.edge;
+    d.stable = lhs.stable - rhs.stable;
+    d.forced_pressure = lhs.forced_pressure - rhs.forced_pressure;
+    d.quiet = lhs.quiet - rhs.quiet;
+    d.disc_gain = lhs.disc_gain - rhs.disc_gain;
+    d.disc_difference = lhs.disc_difference - rhs.disc_difference;
+    d.frontier_normalized = lhs.frontier_normalized - rhs.frontier_normalized;
+    d.exposure = lhs.exposure - rhs.exposure;
+    d.flip_cost = lhs.flip_cost - rhs.flip_cost;
+    return d;
+}
+
+/*
+{
+  "責務": { "rank_midgame_candidates": "評価結果を mid_score の大きい順に並べ、最善手との差分を付ける" },
+  "処理": [
+    "mid_score が有限であることを検査する",
+    "mid_score が最大の候補を最善とする（同点は元の添字が小さい方を先にする）",
+    "各候補について最善との差（mid_score と feature ごとの寄与）を求める",
+    "mid_score の大きい順に並べて返す"
+  ],
+  "引数": { "candidates": "evaluate_midgame の結果（mid_score は有限であること）" },
+  "戻り値": { "vector<CandidateDelta>": "順位順の差分の列。候補が無い時は空" },
+  "副作用": "なし",
+  "エラー": { "std::domain_error": "候補の mid_score が有限でない時（念のための検査）" },
+  "補足": ["先頭の要素の index は select_best_midgame_candidate と一致する"]
+}
+*/
+std::vector<CandidateDelta> rank_midgame_candidates(
+    const std::vector<CandidateEvaluation>& candidates) {
+    std::vector<CandidateDelta> ranked;
+    if (candidates.empty()) {
+        return ranked;
+    }
+    for (const auto& candidate : candidates) {
+        if (!std::isfinite(candidate.mid_score)) {
+            throw std::domain_error("midgame: candidate mid_score is not finite");
+        }
+    }
+
+    // 添字の列を mid_score の降順・添字の昇順で並べ、先頭を最善とする
+    std::vector<std::size_t> order(candidates.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&candidates](std::size_t lhs, std::size_t rhs) {
+        return candidates[lhs].mid_score > candidates[rhs].mid_score;
+    });
+
+    const CandidateEvaluation& best = candidates[order.front()];
+    ranked.reserve(order.size());
+    for (std::size_t index : order) {
+        const CandidateEvaluation& candidate = candidates[index];
+        CandidateDelta delta;
+        delta.index = index;
+        delta.mid_score = candidate.mid_score;
+        delta.delta_from_best = candidate.mid_score - best.mid_score;
+        delta.contribution_delta_from_best =
+            contribution_difference(candidate.contributions, best.contributions);
+        ranked.push_back(delta);
+    }
+    return ranked;
+}
+
+/*
+{
+  "責務": { "phase_weighted_midgame_score": "mid_score に phase の中盤 weight を掛け、phase の重み付きの中盤スコアにする" },
+  "処理": [
+    "blend の各 weight が 0 以上 1 以下で有限であることを検査する",
+    "mid_score に blend.midgame_weight を掛けて返す"
+  ],
+  "引数": {
+    "mid_score": "中盤評価の合計（有限であること）",
+    "blend": "局面の phase の weight（PhaseBlend）"
+  },
+  "戻り値": { "double": "midgame_weight * mid_score" },
+  "副作用": "なし",
+  "エラー": {
+    "std::invalid_argument": "blend の weight が範囲外・非有限の時",
+    "std::domain_error": "mid_score または結果が有限でない時"
+  },
+  "補足": ["同じ局面の候補はすべて同じ係数で掛かるため、候補の順位は変わらない（phase は比較の尺度を決めるだけ）"]
+}
+*/
+double phase_weighted_midgame_score(double mid_score, const phase::PhaseBlend& blend) {
+    const std::array<double, 4> weights{
+        blend.opening_weight, blend.midgame_weight, blend.parity_weight, blend.late_weight};
+    for (double weight : weights) {
+        if (!std::isfinite(weight) || weight < 0.0 || weight > 1.0) {
+            throw std::invalid_argument("midgame: phase weight must be finite and in [0, 1]");
+        }
+    }
+    if (!std::isfinite(mid_score)) {
+        throw std::domain_error("midgame: mid_score is not finite");
+    }
+    const double weighted = blend.midgame_weight * mid_score;
+    if (!std::isfinite(weighted)) {
+        throw std::domain_error("midgame: weighted score is not finite");
+    }
+    return weighted;
 }
 
 /*

@@ -6,7 +6,7 @@
 
 - 目的: 有段者型AIの中盤（MIDGAME）の主評価器を定める。中心は解放度（openness）で、解放度を第一判断、mobility・潜在 mobility・frontier・位置の安全性を補助判断にする（Issue #328）。
 - 状態: 候補手ごとの raw feature、weight 付きの寄与、mid_score、診断項目を純粋関数として実装済み。前線（frontier）の前後差・正規化、新規露出（exposure）、大量返し × 露出の交互作用（flip cost）を追加した（Issue #176）。新しい値の既定 weight は 0 で、観測のみ。深い探索は使わない（相手の応手は 1 手分だけ見る）。IAIEngine への接続と、#394 の stable primitive・#403 の最適化版は本リポジトリに無いため未接続。
-- 最終確認日: 2026-12-23（Issue #180 の固定 fixture・位相境界・region parity の検査を追加）
+- 最終確認日: 2026-12-24（Issue #104 で候補の差分（rank_midgame_candidates）と phase weight の掛け方（phase_weighted_midgame_score）を追加）
 - 関連文書: [Phase Profile](phase-profile.md)（中盤 weight を渡す側）、[ScoreValue](score-value.md)（score の意味と視点）、[定石 adapter](opening-book-adapter.md)（外れた後に midgame へ渡す側）、[Canonical Core API](core-api.md)。
 - 範囲: 8x8 盤面で、手番のプレイヤーの全合法手を評価し、候補ごとの raw feature・寄与・mid_score を返すこと。
 - 対象外: 探索（minimax・alpha-beta）、終盤の石数評価、偶数理論の評価（#329）、終盤（#330）、bitboard 等の最適化（#403 の後）、strategy asset への保存（#439）、IAIEngine としての接続。
@@ -203,6 +203,24 @@ region parity は、中盤評価器ではなく空き領域分解（`empty_regio
 - 対局の corpus: 標準の開始局面から、各手で最初の合法手を打った最大 40 手の各局面で、上の不変条件を確かめる。
 - 盤面サイズ: 中盤評価は 8x8 だけを扱う。6x6 と 10x10 は `std::invalid_argument` で拒否する（fail closed）。6x6・10x10 の fixture は、この評価器に対象外のため置いていない。
 
+## 候補の差分と phase weight（Issue #104）
+
+既に計算した候補ごとの寄与から、順位付けと差分を求める。盤面の再計算や探索はしない（差分の計算は寄与の差だけ）。
+
+| 関数 | 役割 |
+| --- | --- |
+| `rank_midgame_candidates` | mid_score の降順に並べ、最善手との差分（`delta_from_best`・feature ごとの `contribution_delta_from_best`）を付ける |
+| `contribution_difference` | 2 つの寄与の feature ごとの差（lhs - rhs） |
+| `phase_weighted_midgame_score` | mid_score に `PhaseBlend::midgame_weight` を掛ける（phase の重み付きの中盤スコア） |
+
+- 順位の先頭は `select_best_midgame_candidate` と一致する。同点は元の合法手の順序（添字の昇順）で並ぶ。
+- `delta_from_best` は 0 以下で、寄与の差の合計と一致する。
+- phase の weight は同じ局面の全候補に同じ係数で掛かるため、候補の順位を変えない。phase は他の局面・他の評価器と比べる尺度を決めるために使う。
+- `phase_weighted_midgame_score` は `PhaseBlend` の各 weight が 0 ～ 1 の有限値であることを検査する（範囲外は `std::invalid_argument`）。mid_score が有限でない時は `std::domain_error`。
+- 盤面の増分更新（bitboard・incremental 化）は #403 の方針に従い未実施。今回の差分は寄与の差で、raw feature の完全一致の検査は既存のテストで行う。
+
+テスト（`kadoka_midgame_evaluator_tests`）: `candidate_ranking_and_deltas`（開始局面と数手後の局面で、先頭が最善手と一致し、差分の合計が一致すること）、`ranking_ties_keep_move_order`（同点の順序）、`phase_weight_scales_without_reordering`（weight による尺度の変化と順位の不変、不正値の拒否）。
+
 ## 判断記録
 
 | 判断 | 理由 |
@@ -229,4 +247,4 @@ region parity は、中盤評価器ではなく空き領域分解（`empty_regio
 - 1 応答分析の計算 budget の実測値
 - 前線・露出・交互作用の weight の最終値（#441 系）。既定は 0 で観測のみ
 - 評価本体の 8x8 以外の盤面対応（#176 では正規化の式だけを 3 つの一辺で検査した）
-- bitboard・incremental の最適化（#403 の方針で後日、raw feature の完全一致を要求する）
+- bitboard・incremental の最適化（#403 の方針で後日、raw feature の完全一致を要求する）。候補の差分は既存の寄与の差で、盤面の増分更新は未実施
