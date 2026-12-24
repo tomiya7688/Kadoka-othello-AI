@@ -8,6 +8,7 @@
 - 状態: 実装済み（`src/simple_learning/path_heads.{hpp,cpp}`）。転置局面の群の検査、State 側（経路を入力に含めない value）と Path 側（経路の特徴から作る残差）の分離、Path 側だけの学習、経路の dropout と shuffle の対照を、合成データのテスト `kadoka_simple_learning_path_head_tests` で確かめる。artifact・学習 CLI・#103 ablation への接続は未対応（後述）。
 - 状態表現の I/F（#101・#250）: position-only（301 次元、既定、既存の入力と同じ）と history-aware（305 次元、経路の特徴を足す）を `encode_state_input` の同じ I/F で切り替える。テスト `kadoka_simple_learning_state_representation_tests`。
 - 親: [Simple Learning 10x10 軽量モデル（mlp10）](simple-learning.md)。関連: [D4 の正準形（canonical family）](ai-family-catalog.md)、[局面の同一性](position-identity.md)。
+- 学習の入力 variant（#102）: position-only・last-N・route identity の定義と入力次元を `training_variant_input_size` と `encode_training_variant_input` で固定する。テスト `kadoka_simple_learning_training_variant_tests`。学習への配線は未接続（#252）。
 - 最終確認日: 2026-12-23
 
 ## 目的と範囲
@@ -80,6 +81,20 @@
 - 実装: `src/simple_learning/state_representation.{hpp,cpp}`。テスト: `src/tests/simple_learning_state_representation_tests.cpp`（`kadoka_simple_learning_state_representation_tests`）。
 - 制限: history-aware は #137 の 4 次元の経路特徴だけを使う。経路の全体（full history）や直近 N 手（last-N）の参照は含まない。そのため、直前の手と手数が同じ異なる経路は、history-aware でも同じ入力になる。全体の参照と直近 N 手の見方は、#249 の経路の schema（[経路（PathHistory）の schema](path-history-schema.md)）で扱う。この schema は encode_state_input には未接続。
 - 学習への接続: `TrainingExample` と `Network` は固定の 301 次元のまま。history-aware の 305 次元を学習に使うには、Network の入力次元を変える別の作業が要る（この I/F には含めない）。
+
+## 学習の入力 variant（#102）
+
+- 目的: 同じ Dataset split・同じ容量の条件で、表現の差だけを比べられるように、学習の入力の variant を 3 種類に固定する。control（局面だけ）、直近 N 手（last-N）、経路全体の同一性（route identity）。
+- 種類と版の識別子: `kadoka.simple_learning.variant.position_only.v1`、`kadoka.simple_learning.variant.position_last_n.v1`、`kadoka.simple_learning.variant.position_route_identity.v1`。`parse_training_variant` で識別子から種類に戻せる。
+- 次元: position-only は 301（局面の入力そのもの）。route identity は 301 + 64（経路全体の `route_identity` の 64 bit）。last-N は 301 + N × 102（N は 1 以上 16 以下）。
+- last-N の枠（1 手 102 次元）: マスの one-hot（100）・pass の印（1）・指した側が局面の手番側なら 1 の印（1）。直近 N 手（pass を含む）を着手順に並べ、足りない枠は 0 で埋める。
+- route identity: 経路の全体（`RouteIdentityOptions{kFull, 0}`）の同一性を下位のビットから入れる。局面が同じでも経路が違えば末尾が違う。
+- 版の metadata: `training_variant_metadata_json` が `variant`・`last_n`・`input_size`・`route_identity`（full か none）を固定の順の JSON にする。artifact の representation metadata に使う。
+- 組み合わせの規則: position-only と route identity は `last_n` = 0 だけ。last-N は 1 以上 16 以下。違えば `std::invalid_argument`。
+- 盤面は 10x10 だけを扱う（経路の盤面の一辺が 10 でなければ拒否）。
+- 実装: `src/simple_learning/training_variant.{hpp,cpp}`。テスト: `src/tests/simple_learning_training_variant_tests.cpp`（`kadoka_simple_learning_training_variant_tests`、合成データだけ）。
+- 既存部品の再利用: 局面の入力は `encode_state_input`（position-only）、経路の同一性は `route_identity`、直近 N 手は `path_view`、手番は `step_player`。Dataset Recipe（#312）と学習 run（#314）の書式は変えない。
+- 制限（学習への未接続）: `TrainingExample` と `Network` は固定の 301 次元のままなので、last-N と route identity の入力は学習にまだ流せない。学習への配線（入力次元を変える Network と trainer）は子 Issue #252 の作業。#251 の position-only control は、この variant の position-only（301）を既存の trainer で使う。
 
 ## 未対応と残り
 
