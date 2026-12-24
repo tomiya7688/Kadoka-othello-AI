@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/phase_profile.hpp"
 #include "kadoka_othello/score_value.hpp"
 #include "kadoka_othello/types.hpp"
 
@@ -388,6 +389,81 @@ void validate_midgame_board(const Board& board);
 */
 [[nodiscard]] std::optional<std::size_t> select_best_midgame_candidate(
     const std::vector<CandidateEvaluation>& candidates);
+
+/*
+{
+  "責務": { "CandidateDelta": "候補 1 手を、最善の候補との差分として表す。順位付けと診断に使う" },
+  "フィールド": {
+    "index": "evaluate_midgame の結果での候補の添字（元の合法手の順序）",
+    "mid_score": "この候補の mid_score",
+    "delta_from_best": "mid_score - 最善候補の mid_score。最善候補は 0、他は 0 以下",
+    "contribution_delta_from_best": "この候補の寄与 - 最善候補の寄与（feature ごと）。delta_from_best と合計が一致する"
+  },
+  "補足": ["候補の差分は既に計算した寄与の差だけで求める。盤面の再計算や探索はしない"]
+}
+*/
+struct CandidateDelta {
+    std::size_t index{0};
+    double mid_score{0.0};
+    double delta_from_best{0.0};
+    CandidateContributions contribution_delta_from_best{};
+};
+
+/*
+{
+  "責務": { "contribution_difference": "2 つの寄与の feature ごとの差（lhs - rhs）を作る" },
+  "処理": ["各 feature について lhs の値から rhs の値を引く"],
+  "引数": {
+    "lhs": "引かれる側の寄与",
+    "rhs": "引く側の寄与"
+  },
+  "戻り値": { "CandidateContributions": "feature ごとの差。total() は lhs.total() - rhs.total() と一致する" },
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] CandidateContributions contribution_difference(
+    const CandidateContributions& lhs,
+    const CandidateContributions& rhs);
+
+/*
+{
+  "責務": { "rank_midgame_candidates": "評価結果を mid_score の大きい順に並べ、最善手との差分を付ける" },
+  "処理": [
+    "mid_score が最大の候補を最善とする（同点は元の添字が小さい方を先にする）",
+    "各候補について最善との差（mid_score と feature ごとの寄与）を求める",
+    "mid_score の大きい順に並べて返す"
+  ],
+  "引数": { "candidates": "evaluate_midgame の結果（mid_score は有限であること）" },
+  "戻り値": { "vector<CandidateDelta>": "順位順の差分の列。候補が無い時は空" },
+  "副作用": "なし",
+  "エラー": { "std::domain_error": "候補の mid_score が有限でない時（念のための検査）" },
+  "補足": ["先頭の要素の index は select_best_midgame_candidate と一致する"]
+}
+*/
+[[nodiscard]] std::vector<CandidateDelta> rank_midgame_candidates(
+    const std::vector<CandidateEvaluation>& candidates);
+
+/*
+{
+  "責務": { "phase_weighted_midgame_score": "mid_score に phase の中盤 weight を掛け、phase の重み付きの中盤スコアにする" },
+  "処理": [
+    "blend の各 weight が 0 以上 1 以下で有限であることを検査する",
+    "mid_score に blend.midgame_weight を掛けて返す"
+  ],
+  "引数": {
+    "mid_score": "中盤評価の合計（有限であること）",
+    "blend": "局面の phase の weight（PhaseBlend）"
+  },
+  "戻り値": { "double": "midgame_weight * mid_score" },
+  "副作用": "なし",
+  "エラー": {
+    "std::invalid_argument": "blend の weight が範囲外・非有限の時",
+    "std::domain_error": "mid_score または結果が有限でない時"
+  },
+  "補足": ["同じ局面の候補はすべて同じ係数で掛かるため、候補の順位は変わらない（phase は比較の尺度を決めるだけ）"]
+}
+*/
+[[nodiscard]] double phase_weighted_midgame_score(double mid_score, const phase::PhaseBlend& blend);
 
 /*
 {

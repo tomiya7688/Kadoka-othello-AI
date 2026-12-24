@@ -4,12 +4,14 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/midgame_evaluator.hpp"
+#include "kadoka_othello/phase_profile.hpp"
 #include "kadoka_othello/rules.hpp"
 
 #include "test_support.hpp"
@@ -828,6 +830,140 @@ void test_invariants_over_played_positions() {
 
 }  // namespace
 
+/*
+{
+  "責務": { "test_candidate_ranking_and_deltas": "候補の順位付けと最善手との差分が、寄与の定義と一致することを確かめる" },
+  "処理": [
+    "標準の開始局面と、数手進めた局面で全候補を評価する",
+    "rank_midgame_candidates の先頭が select_best_midgame_candidate と一致することを確かめる",
+    "順位が mid_score の降順で、添字の全体が 1 回ずつ現れることを確かめる",
+    "最善との差が 0 以下で、寄与の差の合計が mid_score の差と一致することを確かめる"
+  ],
+  "引数": {},
+  "戻り値": { "void": "検査に失敗した時は例外を投げる" },
+  "副作用": "なし"
+}
+*/
+void test_candidate_ranking_and_deltas() {
+    Board mid = standard_start();
+    Player side = Player::Black;
+    for (std::size_t ply = 0; ply < 6; ++ply) {
+        const auto legal = rules::legal_moves(mid, side);
+        KADOKA_REQUIRE(!legal.empty());
+        KADOKA_REQUIRE(rules::apply_move(mid, legal.front(), side));
+        side = opponent(side);
+    }
+
+    const std::array<Board, 2> positions{standard_start(), mid};
+    const std::array<Player, 2> sides{Player::Black, side};
+    for (std::size_t p = 0; p < positions.size(); ++p) {
+        const auto candidates = evaluate_midgame(positions[p], sides[p], MidgameConfig{});
+        KADOKA_REQUIRE(!candidates.empty());
+        const auto ranked = rank_midgame_candidates(candidates);
+        KADOKA_REQUIRE(ranked.size() == candidates.size());
+
+        const auto best = select_best_midgame_candidate(candidates);
+        KADOKA_REQUIRE(best.has_value());
+        KADOKA_REQUIRE(ranked.front().index == *best);
+        KADOKA_REQUIRE(ranked.front().delta_from_best == 0.0);
+
+        std::vector<bool> seen(candidates.size(), false);
+        for (std::size_t i = 0; i < ranked.size(); ++i) {
+            const CandidateDelta& d = ranked[i];
+            KADOKA_REQUIRE(d.index < candidates.size());
+            KADOKA_REQUIRE(!seen[d.index]);
+            seen[d.index] = true;
+            KADOKA_REQUIRE(d.mid_score == candidates[d.index].mid_score);
+            KADOKA_REQUIRE(d.delta_from_best <= 0.0);
+            KADOKA_REQUIRE(std::fabs(d.delta_from_best - (d.mid_score - ranked.front().mid_score)) < 1e-9);
+            KADOKA_REQUIRE(std::fabs(d.contribution_delta_from_best.total() - d.delta_from_best) < 1e-9);
+            if (i > 0) {
+                KADOKA_REQUIRE(ranked[i - 1].mid_score >= d.mid_score);
+            }
+        }
+    }
+    KADOKA_REQUIRE(rank_midgame_candidates({}).empty());
+}
+
+/*
+{
+  "責務": { "test_ranking_ties_keep_move_order": "同点の候補は元の合法手の順序（添字の昇順）で並ぶことを確かめる" },
+  "処理": ["同じ評価の候補を 3 つ作り、順位付けの結果の添字が 0, 1, 2 の順になることを確かめる"],
+  "引数": {},
+  "戻り値": { "void": "検査に失敗した時は例外を投げる" },
+  "副作用": "なし"
+}
+*/
+void test_ranking_ties_keep_move_order() {
+    const auto base = evaluate_midgame(standard_start(), Player::Black, MidgameConfig{});
+    KADOKA_REQUIRE(base.size() >= 2);
+    std::vector<CandidateEvaluation> tied{base[0], base[0], base[0]};
+    const auto ranked = rank_midgame_candidates(tied);
+    KADOKA_REQUIRE(ranked.size() == 3);
+    KADOKA_REQUIRE(ranked[0].index == 0);
+    KADOKA_REQUIRE(ranked[1].index == 1);
+    KADOKA_REQUIRE(ranked[2].index == 2);
+    KADOKA_REQUIRE(select_best_midgame_candidate(tied) == std::optional<std::size_t>{0});
+}
+
+/*
+{
+  "責務": { "test_phase_weight_scales_without_reordering": "phase の中盤 weight は mid_score の尺度だけを決め、候補の順位を変えないことを確かめる" },
+  "処理": [
+    "midgame_weight が 1.0 の時は mid_score と同じ値になることを確かめる",
+    "midgame_weight を 0.5 にすると値が半分になり、順位が変わらないことを確かめる",
+    "範囲外・非有限の weight と、非有限の mid_score を拒否することを確かめる"
+  ],
+  "引数": {},
+  "戻り値": { "void": "検査に失敗した時は例外を投げる" },
+  "副作用": "なし"
+}
+*/
+void test_phase_weight_scales_without_reordering() {
+    const auto candidates = evaluate_midgame(standard_start(), Player::Black, MidgameConfig{});
+    KADOKA_REQUIRE(!candidates.empty());
+
+    phase::PhaseBlend full{};
+    full.midgame_weight = 1.0;
+    phase::PhaseBlend half{};
+    half.midgame_weight = 0.5;
+    half.opening_weight = 0.0;
+    half.parity_weight = 0.5;
+    half.late_weight = 0.0;
+
+    const auto order_before = rank_midgame_candidates(candidates);
+    std::vector<CandidateEvaluation> scaled = candidates;
+    for (CandidateEvaluation& candidate : scaled) {
+        const double weighted = phase_weighted_midgame_score(candidate.mid_score, half);
+        KADOKA_REQUIRE(std::fabs(weighted - 0.5 * candidate.mid_score) < 1e-12);
+        KADOKA_REQUIRE(phase_weighted_midgame_score(candidate.mid_score, full) == candidate.mid_score);
+        candidate.mid_score = weighted;
+    }
+    const auto order_after = rank_midgame_candidates(scaled);
+    KADOKA_REQUIRE(order_before.size() == order_after.size());
+    for (std::size_t i = 0; i < order_before.size(); ++i) {
+        KADOKA_REQUIRE(order_before[i].index == order_after[i].index);
+    }
+
+    phase::PhaseBlend bad{};
+    bad.midgame_weight = 1.5;
+    bool rejected_weight = false;
+    try {
+        (void)phase_weighted_midgame_score(1.0, bad);
+    } catch (const std::invalid_argument&) {
+        rejected_weight = true;
+    }
+    KADOKA_REQUIRE(rejected_weight);
+
+    bool rejected_score = false;
+    try {
+        (void)phase_weighted_midgame_score(std::numeric_limits<double>::quiet_NaN(), full);
+    } catch (const std::domain_error&) {
+        rejected_score = true;
+    }
+    KADOKA_REQUIRE(rejected_score);
+}
+
 int main() {
     const std::vector<std::pair<std::string, std::function<void()>>> tests{
         {"frontier_zero_on_full_board", test_frontier_zero_on_full_board},
@@ -850,6 +986,9 @@ int main() {
         {"diagnostic_fields_cover_candidate", test_diagnostic_fields_cover_candidate},
         {"openness_normalized_by_board_area", test_openness_normalized_by_board_area},
         {"invariants_over_played_positions", test_invariants_over_played_positions},
+        {"candidate_ranking_and_deltas", test_candidate_ranking_and_deltas},
+        {"ranking_ties_keep_move_order", test_ranking_ties_keep_move_order},
+        {"phase_weight_scales_without_reordering", test_phase_weight_scales_without_reordering},
     };
 
     int failures = 0;
