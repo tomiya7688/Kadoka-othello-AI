@@ -17,7 +17,7 @@ using namespace kadoka::othello;
 
 namespace {
 
-// think() と inspect() が同じ手を選び、inspect() だけが候補を持つことを確認する（#450）
+// think() と inspect() が同じ手を選び、inspect() だけが候補と診断を持つことを確認する（#450, #44）
 void test_think_and_inspect_agree(const char* module_path) {
     ScriptEvaluatorConfig config;
     config.runtime = ScriptEvaluatorRuntime::NativeInProcess;
@@ -37,6 +37,8 @@ void test_think_and_inspect_agree(const char* module_path) {
     const AIInspection inspection = ai.inspect(input);
     KADOKA_REQUIRE(ai_output_selected_move(inspection.output) == std::optional<Position>(legal.front()));
     KADOKA_REQUIRE(inspection.candidates.size() == legal.size());
+    // inspect() は診断（engine・candidate_count）を持ち続ける
+    KADOKA_REQUIRE(!inspection.diagnostics.empty());
 }
 
 /*
