@@ -879,6 +879,51 @@ void test_golden_feature_fixture() {
 /*
 {
   "責務": {
+    "test_corner_and_edge_squares_map_to_expected_indices": "100 マスの角と辺の代表マスが、自石・相手石の入力の正しい添字（row × 10 + col）に入ることを確かめる（#156）"
+  }
+}
+*/
+void test_corner_and_edge_squares_map_to_expected_indices() {
+    constexpr std::size_t kLast = kBoardSize10 - 1;
+    // 角 4 つと辺の代表 4 つ、それぞれの行優先の添字
+    const Position squares[8] = {{0, 0}, {0, kLast}, {kLast, 0}, {kLast, kLast},
+                                 {0, 5}, {5, 0}, {kLast, 4}, {4, kLast}};
+    const std::size_t indices[8] = {0, 9, 90, 99, 5, 50, 94, 49};
+
+    // 空の 10x10 盤（Board の構築は初期配置を置くので、全マスを空にしてから使う）
+    const auto empty_board = []() {
+        Board board(kBoardSize10);
+        for (std::size_t r = 0; r < kBoardSize10; ++r) {
+            for (std::size_t c = 0; c < kBoardSize10; ++c) board.set(Position{r, c}, Cell::Empty);
+        }
+        return board;
+    };
+
+    for (std::size_t i = 0; i < 8; ++i) {
+        // 黒番から見て、その 1 マスだけに自石を置いた局面
+        Board own_board = empty_board();
+        own_board.set(squares[i], Cell::Black);
+        const EncodedPosition own = encode_position(own_board, Player::Black);
+        float own_sum = 0.0f;
+        float opp_sum = 0.0f;
+        for (std::size_t k = 0; k < kSquareCount; ++k) {
+            own_sum += own.input[kOwnOffset + k];
+            opp_sum += own.input[kOpponentOffset + k];
+        }
+        KADOKA_REQUIRE(own_sum == 1.0f && opp_sum == 0.0f);
+        KADOKA_REQUIRE(own.input[kOwnOffset + indices[i]] == 1.0f);
+
+        // 同じ 1 マスに相手石を置けば、相手石の入力の同じ添字に入る
+        Board opp_board = empty_board();
+        opp_board.set(squares[i], Cell::White);
+        const EncodedPosition opp = encode_position(opp_board, Player::Black);
+        KADOKA_REQUIRE(opp.input[kOpponentOffset + indices[i]] == 1.0f);
+    }
+}
+
+/*
+{
+  "責務": {
     "test_loader_is_read_only": "load_artifact が、ファイルの中身もディレクトリの内容も変えないことを確かめる（#401・runtime の読み込みは read-only）"
   }
 }
@@ -908,6 +953,7 @@ int main() {
     try {
         test_architecture_constants();
         test_color_inversion_regression();
+        test_corner_and_edge_squares_map_to_expected_indices();
         test_loader_is_read_only();
         test_golden_feature_fixture();
         test_input_contract_fingerprint_is_checked_on_load();
