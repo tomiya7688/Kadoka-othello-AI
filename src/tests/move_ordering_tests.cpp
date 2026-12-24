@@ -555,6 +555,88 @@ void test_history_killer_disabled_matches_default() {
     }
 }
 
+/*
+{
+  "責務": { "test_synthetic_prior_orders_by_fixed_score": "合成 prior を有効にすると、prior の点数の高い順に並び、無効なら生成順のままになることを確かめる" },
+  "処理": [
+    "prior だけを有効にした並べ替えが合法手の並べ替えであり、点数が非増加であることを確かめる",
+    "prior も他の加点も無効なら、並びが生成順と一致することを確かめる",
+    "同じ入力を2回並べ替えて同じ結果になることを確かめる（決定的）"
+  ],
+  "引数": {},
+  "戻り値": { "void": "なし（失敗時は例外）" }
+}
+*/
+void test_synthetic_prior_orders_by_fixed_score() {
+    mo::MoveOrderingConfig only_prior;
+    only_prior.enabled = true;
+    only_prior.use_tt_move = false;
+    only_prior.use_pv_move = false;
+    only_prior.use_corner = false;
+    only_prior.use_forced_pass = false;
+    only_prior.use_mobility = false;
+    only_prior.use_prior = true;
+    mo::MoveOrderingConfig none = only_prior;
+    none.use_prior = false;
+    for (std::uint32_t seed = 1; seed <= 10; ++seed) {
+        const auto [board, side] = midgame(seed, 20);
+        const auto legal = rules::legal_moves(board, side);
+        if (legal.empty()) continue;
+        const auto order = mo::order_moves(board, side, legal, only_prior, std::nullopt, std::nullopt, nullptr);
+        KADOKA_REQUIRE(is_permutation_of(order, legal));
+        for (std::size_t i = 0; i + 1 < order.size(); ++i) {
+            KADOKA_REQUIRE(mo::synthetic_prior_score(board, order[i]) >= mo::synthetic_prior_score(board, order[i + 1]));
+        }
+        const auto again = mo::order_moves(board, side, legal, only_prior, std::nullopt, std::nullopt, nullptr);
+        KADOKA_REQUIRE(again == order);
+        // prior も他の加点も無い時は、生成順のまま
+        const auto plain = mo::order_moves(board, side, legal, none, std::nullopt, std::nullopt, nullptr);
+        KADOKA_REQUIRE(plain == legal);
+    }
+}
+
+/*
+{
+  "責務": { "test_synthetic_prior_fixed_values": "合成 prior の点数が、辺で正・X 打ちで負・内側で0になることを確かめる" },
+  "処理": [
+    "8x8 の内側の手は0、辺（角以外）の手は正、角の隣の斜め（X 打ち）は負になることを確かめる"
+  ],
+  "引数": {},
+  "戻り値": { "void": "なし（失敗時は例外）" }
+}
+*/
+void test_synthetic_prior_fixed_values() {
+    const Board board(8);
+    KADOKA_REQUIRE(mo::synthetic_prior_score(board, Position{3, 3}) == 0);
+    KADOKA_REQUIRE(mo::synthetic_prior_score(board, Position{0, 3}) > 0);
+    KADOKA_REQUIRE(mo::synthetic_prior_score(board, Position{1, 1}) < 0);
+    KADOKA_REQUIRE(mo::synthetic_prior_score(board, Position{0, 0}) == 0);
+}
+
+/*
+{
+  "責務": { "test_stale_tt_filter_depth_rule": "stale_tt_filter の判定が、既定では常に真で、有効な時は深さの差が許容値を超えた件を信用しないことを確かめる" },
+  "処理": [
+    "既定（無効）では、どの深さの件も信用する",
+    "有効で許容差 2 の時、差が 2 以下なら信用し、3 以上なら信用しない",
+    "件の深さが現在の深さより深い時は、いつも信用する"
+  ],
+  "引数": {},
+  "戻り値": { "void": "なし（失敗時は例外）" }
+}
+*/
+void test_stale_tt_filter_depth_rule() {
+    mo::MoveOrderingConfig off;
+    KADOKA_REQUIRE(mo::is_tt_move_trusted(off, 1, 9));
+
+    mo::MoveOrderingConfig on;
+    on.stale_tt_filter = true;
+    on.stale_tt_depth_gap = 2;
+    KADOKA_REQUIRE(mo::is_tt_move_trusted(on, 3, 5));
+    KADOKA_REQUIRE(!mo::is_tt_move_trusted(on, 3, 6));
+    KADOKA_REQUIRE(mo::is_tt_move_trusted(on, 7, 4));
+}
+
 }  // namespace
 
 int main() {
@@ -570,5 +652,8 @@ int main() {
     test_history_decay_is_bounded_and_deterministic();
     test_search_values_unchanged_by_history_and_killer();
     test_history_killer_disabled_matches_default();
+    test_synthetic_prior_orders_by_fixed_score();
+    test_synthetic_prior_fixed_values();
+    test_stale_tt_filter_depth_rule();
     return 0;
 }
