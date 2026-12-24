@@ -198,6 +198,7 @@ end
 - 排他的な作成（`wbx`）で作るため、既存ファイルを上書きしません。同名があれば別の名前を最大100回まで試します。
 - 所有は RAII の `ScopedTempFile` が持ち、成功・エラー・timeout のどの経路でもスコープを抜ける時に削除します。
 - 一時ディレクトリは `std::filesystem::temp_directory_path()` に従います（POSIX では `TMPDIR`）。
+- 回帰テスト: `kadoka_script_evaluator_lifecycle_tests` の `test_concurrent_evaluations_do_not_share_temp_files` が、8 thread で各5回の同時評価を行い、各呼び出しが自分の入力値を結果として受け取ることと、後の一時ディレクトリが空であることを確かめます。
 
 ## Benchmark
 
