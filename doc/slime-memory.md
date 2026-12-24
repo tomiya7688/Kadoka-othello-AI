@@ -3,7 +3,7 @@
 > この文書は日本語正本。文書言語方針は `doc/document-language-policy.md`。
 
 - 目的: 局面と指し手の記憶を、有限の魔素（mana）ノードの経路として保持する。記憶の配置・再経験・忘却・想起時間・棋譜の取り込み・保存・検査を、乱数の種で再現できる形で実装する。
-- 状態: Core の実装済み（#300〜#308）。#309 は、自己対局の経路長分布の計測と League の強さ artifact を実装した。強さ帯（Maru < Kadoka < Slime）は未判定（Kadoka と Slime の直接対決が雑音の範囲）。理由は「#309 League の強さ artifact」を参照。
+- 状態: Core の実装済み（#300〜#308）。#309 は、自己対局の経路長分布の計測と League の強さ artifact を実装した。#146 は、記憶の benchmark の probe suite・JSON・CLI と設定の gate を実装した（対局の強さ曲線は未了）。強さ帯（Maru < Kadoka < Slime）は未判定（Kadoka と Slime の直接対決が雑音の範囲）。理由は「#309 League の強さ artifact」を参照。
 - 最終確認日: 2026-12-06
 - 関連: 親 Issue #129。局面の同一性は `doc/position-identity.md`、棋譜は `doc/game-record-v1.md`、規則の識別子は `doc/core-api.md`。
 
@@ -200,7 +200,14 @@
 - `evaluate_setting_gate` は設定保持の gate。深い探索・value/policy モデル・Runtime の対称性推論を禁じ、使用魔素が総魔素量を超えないこと、忘却が機能していること、未知局面の弱さ（弱いフォールバックの割合 0.5 以上）、可変と認めたパラメータ名だけを確かめる。
 - `is_allowed_tuning_parameter` が認める名前: usable_mana_ratio、initial_path_length、signal_delay、thinking_budget、replay_schedule、teacher_self_ratio、symmetry_multiplier。
 - `evaluate_against_baseline` は候補の勝敗の符号検定 z（(勝-負)/√決着数）と、教師の想起率の 2 比率 z を出し、閾値 2 以上で有意とする。Close 基準は「baseline より有意に改善し、かつ gate を通過」。
-- 未対応: 対局を回した強さの曲線、ablation 実行、#5 Champion/Candidate への接続は、対局の実行（学習済み記憶の読込など）が前提のため、この単位では行わない。
+- `run_memory_probe_suite` は、固定の 8x8 合成局面で記憶表を作り、既知局面と未知局面（4回に1回）の想起を観測する probe suite です。設定（`MemoryProbeConfig`：魔素ノード数・乱数の種・件数・想起の定数）が同じなら、同じ報告になります。学習データは使いません。
+- `write_memory_benchmark_json` は、設定（metadata）と報告を `kadoka.slime.memory-benchmark.v1` の決定的な JSON で書きます。小数は6桁固定です。
+- CLI `kadoka_slime_benchmark <node-count> <seed> <probes> <out.json|-> [signal-delay] [thinking-deadline]` が上の2つを呼びます。`signal-delay` と `thinking-deadline` は、想起時間の ablation に使える引数です。CTest は同じ引数で2回実行し、JSON が一致することを確かめます（`kadoka_slime_benchmark_reproducible`）。
+- 未対応: 次は、対局の実行（学習済み記憶の読込など）が前提のため、この単位では行いません。
+  - 対局を回した強さの曲線（Random・まる・かどか・おばけ等との勝率、先後別、盤面サイズ別）。
+  - 教師棋譜選別・replay・symmetry 倍率などの教育設定の ablation（学習の実行が要るため）。
+  - #129 baseline との比較の実行、#5 Champion/Candidate への接続。
+  - 合成局面の probe は経路長と想起時間の確認用で、実際の対局の記憶の命中率は測っていません。
 
 ## 保存形式
 

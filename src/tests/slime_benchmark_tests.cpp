@@ -2,15 +2,13 @@
 #include <cstdint>
 #include <exception>
 #include <iostream>
+#include <sstream>
+#include <string>
 #include <stdexcept>
 #include <vector>
 
-#include "kadoka_othello/board.hpp"
-#include "kadoka_othello/position_identity.hpp"
-#include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/slime_benchmark.hpp"
 #include "kadoka_othello/slime_memory.hpp"
-#include "kadoka_othello/slime_recall.hpp"
 
 #include "test_support.hpp"
 
@@ -18,49 +16,6 @@ using namespace kadoka::othello;
 using namespace kadoka::othello::slime;
 
 namespace {
-
-/*
-{
-  "責務": { "run_probe_suite": "固定の seed で記憶表を作り、局面の想起を観測して報告を作る（benchmark の再現テスト用）" },
-  "処理": [
-    "初期局面に複数の指し手の記憶を入れ、同じ局面を繰り返し想起する",
-    "観測結果を集計し、記憶表の検査結果と合わせて報告にする"
-  ],
-  "引数": { "seed": "乱数の種" },
-  "戻り値": { "MemoryBenchmarkReport": "集計結果" }
-}
-*/
-MemoryBenchmarkReport run_probe_suite(std::uint64_t seed) {
-    Board board(8);
-    board.set(Position{3, 3}, Cell::White);
-    board.set(Position{4, 4}, Cell::White);
-    board.set(Position{3, 4}, Cell::Black);
-    board.set(Position{4, 3}, Cell::Black);
-    const auto moves = rules::legal_moves(board, Player::Black);
-    const PositionIdentity position = make_position_identity(board, Player::Black, RulesetIdentity{});
-    std::vector<Move> legal;
-    for (const Position& move : moves) {
-        legal.push_back(Move{Player::Black, move});
-    }
-
-    SlimeMemoryStore store(128, seed);
-    for (const Position& move : moves) {
-        store.insert(MemoryPayload{position, Move{Player::Black, move}}, ExperienceSource::Teacher);
-    }
-    std::vector<MemoryProbeSample> samples;
-    for (int i = 0; i < 20; ++i) {
-        VirtualClock clock;
-        const LookupResult result = lookup_position(store, position, legal, RecallTiming{}, clock);
-        MemoryProbeSample sample;
-        sample.hit = result.outcome == RecallOutcome::Hit;
-        sample.exact_hit = sample.hit;
-        sample.timeout = result.outcome == RecallOutcome::RememberedNotRecalled;
-        sample.recall_ticks = result.arrival_ticks;
-        sample.teacher_move_first = sample.hit;
-        samples.push_back(sample);
-    }
-    return summarize_memory_benchmark(samples, inspect_slime_memory(store));
-}
 
 // 観測の集計: 割合・中央値・95パーセンタイル（最近傍順位）が正しい
 void test_summary_rates_and_percentiles() {
@@ -102,14 +57,59 @@ void test_empty_samples_are_zero() {
 
 // 同じ seed の benchmark は同じ報告になる（再現性）
 void test_probe_suite_is_reproducible() {
-    const MemoryBenchmarkReport first = run_probe_suite(17);
-    const MemoryBenchmarkReport second = run_probe_suite(17);
+    MemoryProbeConfig config;
+    config.node_count = 128;
+    config.seed = 17;
+    config.probes = 20;
+    const MemoryBenchmarkReport first = run_memory_probe_suite(config);
+    const MemoryBenchmarkReport second = run_memory_probe_suite(config);
     KADOKA_REQUIRE(first.probes == second.probes);
     KADOKA_REQUIRE(first.memory_hit_rate == second.memory_hit_rate);
     KADOKA_REQUIRE(first.latency_p50 == second.latency_p50);
     KADOKA_REQUIRE(first.latency_p95 == second.latency_p95);
     KADOKA_REQUIRE(first.path_length_histogram == second.path_length_histogram);
     KADOKA_REQUIRE(first.memory_hit_rate > 0.0);
+    // 4回に1回の未知局面は命中しないので、命中率は1にならない
+    KADOKA_REQUIRE(first.memory_hit_rate < 1.0);
+    KADOKA_REQUIRE(first.probes == 20);
+}
+
+// 想起の定数（信号の遅れ）を変えると想起時間が伸びる（ablation の入力になる）
+void test_probe_suite_responds_to_timing() {
+    MemoryProbeConfig fast;
+    fast.probes = 8;
+    MemoryProbeConfig slow = fast;
+    slow.timing.signal_delay_ticks = 2;
+    const MemoryBenchmarkReport fast_report = run_memory_probe_suite(fast);
+    const MemoryBenchmarkReport slow_report = run_memory_probe_suite(slow);
+    KADOKA_REQUIRE(slow_report.latency_mean > fast_report.latency_mean);
+}
+
+// JSON は同じ入力から同じバイト列になり、設定と報告を含む
+void test_benchmark_json_is_deterministic() {
+    MemoryProbeConfig config;
+    config.probes = 12;
+    std::ostringstream first;
+    std::ostringstream second;
+    write_memory_benchmark_json(first, config, run_memory_probe_suite(config));
+    write_memory_benchmark_json(second, config, run_memory_probe_suite(config));
+    KADOKA_REQUIRE(first.str() == second.str());
+    KADOKA_REQUIRE(first.str().find("kadoka.slime.memory-benchmark.v1") != std::string::npos);
+    KADOKA_REQUIRE(first.str().find("\"seed\": 17") != std::string::npos);
+    KADOKA_REQUIRE(first.str().find("\"memory_hit_rate\": ") != std::string::npos);
+}
+
+// 記憶容量が0の設定は落とさず例外で拒む
+void test_probe_suite_rejects_zero_nodes() {
+    MemoryProbeConfig config;
+    config.node_count = 0;
+    bool rejected = false;
+    try {
+        (void)run_memory_probe_suite(config);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
 }
 
 // 設定の gate: 世界観を保つ候補は通り、破る候補は違反を全て挙げて落ちる
@@ -163,6 +163,9 @@ int main() {
         test_summary_rates_and_percentiles();
         test_empty_samples_are_zero();
         test_probe_suite_is_reproducible();
+        test_probe_suite_responds_to_timing();
+        test_benchmark_json_is_deterministic();
+        test_probe_suite_rejects_zero_nodes();
         test_setting_gate_rejects_broken_world();
         test_strength_comparison_significance();
     } catch (const std::exception& error) {
