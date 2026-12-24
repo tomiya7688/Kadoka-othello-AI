@@ -292,6 +292,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/kadoka_othello/engine_pool.cpp
         src/kadoka_othello/external_engine_adapter.cpp
         src/kadoka_othello/relabel_planner.cpp
+        src/kadoka_othello/hard_example_loop.cpp
         src/kadoka_othello/exact_handoff.cpp
         src/kadoka_othello/relabel_record_schema.cpp
     )
@@ -3212,6 +3213,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_defensive_selection_tests
             COMMAND kadoka_defensive_selection_tests
+        )
+
+        add_executable(kadoka_hard_example_loop_tests
+            src/tests/hard_example_loop_tests.cpp
+        )
+
+        target_link_libraries(kadoka_hard_example_loop_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_hard_example_loop_tests
+            COMMAND kadoka_hard_example_loop_tests
         )
 
         add_executable(kadoka_pessimistic_search_tests
