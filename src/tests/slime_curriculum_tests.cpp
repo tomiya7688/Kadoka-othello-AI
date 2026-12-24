@@ -186,6 +186,45 @@ void test_transformed_records_are_legal_and_mapped() {
     }
 }
 
+// パスを含む棋譜: 変換後も pass の事象はパスのまま（座標を持たない）、件数と検証は変わらず、全変換で合法に再生できる
+void test_pass_records_transform_with_passes_kept() {
+    GameRecord record;
+    bool found = false;
+    for (std::uint64_t seed = 1; seed < 500 && !found; ++seed) {
+        record = make_random_game(6, seed, 60, "g-pass");
+        found = std::any_of(record.aux_events.begin(), record.aux_events.end(),
+                            [](const GameAuxRecord& event) { return event.event_type == "pass"; });
+    }
+    KADOKA_REQUIRE(found);
+    const std::size_t original_moves = replay_record_moves(record).size();
+    for (SymmetryKind kind : kAllSymmetries) {
+        const GameRecord transformed = transform_game_record(record, kind);
+        KADOKA_REQUIRE(validate_game_record(transformed));
+        KADOKA_REQUIRE(transformed.aux_events.size() == record.aux_events.size());
+        for (std::size_t i = 0; i < record.aux_events.size(); ++i) {
+            const GameAuxRecord& before = record.aux_events[i];
+            const GameAuxRecord& after = transformed.aux_events[i];
+            KADOKA_REQUIRE(after.event_type == before.event_type);
+            KADOKA_REQUIRE(after.actor == before.actor);
+            if (before.event_type == "pass") {
+                KADOKA_REQUIRE(after.action && after.action->type == GameAuxActionType::Pass);
+                KADOKA_REQUIRE(!after.action->move);
+            }
+        }
+        KADOKA_REQUIRE(replay_record_moves(transformed).size() == original_moves);
+    }
+    // 対称変換後の棋譜（パスを含む）は、通常の棋譜と同じ経路で記憶へ投入でき、着手数は倍率ぶん増える
+    const std::vector<GameRecord> pool = augment_game_record(record, 8);
+    CurriculumRecipe recipe;
+    recipe.mode = CurriculumMode::Once;
+    const ReplaySchedule schedule = build_replay_schedule(pool, recipe);
+    SlimeMemoryStore store(4096, 11);
+    const ExperienceImportSummary summary = feed_replay_schedule(store, pool, schedule, ExperienceSource::Teacher);
+    KADOKA_REQUIRE(summary.moves == 8 * original_moves);
+    std::string reason;
+    KADOKA_REQUIRE(store.check_invariants(&reason));
+}
+
 // 倍率ごとの件数と、恒等変換は元と同じ棋譜になる
 void test_augmentation_counts_and_identity() {
     const GameRecord record = make_random_game(8, 42, 40, "g-aug");
@@ -457,6 +496,7 @@ int main() {
     try {
         test_symmetry_group_and_positions();
         test_transformed_records_are_legal_and_mapped();
+        test_pass_records_transform_with_passes_kept();
         test_augmentation_counts_and_identity();
         test_same_position_audit_counts();
         test_teacher_selection_separates_size_and_blunders();
