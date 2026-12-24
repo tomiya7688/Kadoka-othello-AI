@@ -2,7 +2,7 @@
 
 #include <cmath>
 #include <stdexcept>
-#include <unordered_map>
+#include <vector>
 #include <utility>
 
 #include "kadoka_othello/rules.hpp"
@@ -122,7 +122,7 @@ std::string EvaluatorAI::id() const {
 }
 
 AIOutput EvaluatorAI::think(const AIInput& input) {
-    // think() は手だけが必要なので、候補一覧を作らない（#450 の think/inspect 分離）
+    // think() は手だけが必要なので、候補一覧と診断を作らない（#450 の think/inspect 分離、#44）
     return evaluate(input, false).output;
 }
 
@@ -135,17 +135,18 @@ AIInspection EvaluatorAI::evaluate(const AIInput& input, bool materialize_candid
     const auto cases = make_cases(input, legal_moves);
     const auto results = evaluator_.evaluate_batch(cases);
 
-    std::unordered_map<std::size_t, const ScriptEvaluatorResult*> by_id;
-    by_id.reserve(results.size());
+    // 候補 id は 0..n-1 の範囲に限られるため、hash map ではなく添字表で照合する（hot path の allocation を減らす）
+    std::vector<const ScriptEvaluatorResult*> by_id(cases.size(), nullptr);
     for (const auto& result : results) {
         if (result.id >= cases.size()) {
             throw std::runtime_error("evaluator AI returned out-of-range candidate id");
         }
-        if (!by_id.emplace(result.id, &result).second) {
+        if (by_id[result.id] != nullptr) {
             throw std::runtime_error("evaluator AI returned duplicate candidate id");
         }
+        by_id[result.id] = &result;
     }
-    if (by_id.size() != cases.size()) {
+    if (results.size() != cases.size()) {
         throw std::runtime_error("evaluator AI did not return every candidate result");
     }
 
@@ -158,7 +159,7 @@ AIInspection EvaluatorAI::evaluate(const AIInput& input, bool materialize_candid
     std::size_t selected_index = 0;
     double selected_value = 0.0;
     for (std::size_t index = 0; index < cases.size(); ++index) {
-        const ScriptEvaluatorResult& result = *by_id.at(index);
+        const ScriptEvaluatorResult& result = *by_id[index];
         const double value = required_score_value(result);
         const double policy = result.value_or(
             "policy",
@@ -183,6 +184,11 @@ AIInspection EvaluatorAI::evaluate(const AIInput& input, bool materialize_candid
     }
 
     inspection.output = AIOutput{legal_moves[selected_index]};
+    if (!materialize_candidates) {
+        // think() は手だけを返す。診断の文字列は作らない（#44）
+        return inspection;
+    }
+
     inspection.diagnostics.push_back({"engine", "kadoka.evaluator_ai.v1"});
     inspection.diagnostics.push_back({
         "evaluator_runtime",
@@ -191,7 +197,7 @@ AIInspection EvaluatorAI::evaluate(const AIInput& input, bool materialize_candid
         "candidate_count",
         std::to_string(cases.size())});
 
-    const ScriptEvaluatorResult& chosen = *by_id.at(selected_index);
+    const ScriptEvaluatorResult& chosen = *by_id[selected_index];
     for (const auto& diagnostic : chosen.diagnostics) {
         inspection.diagnostics.push_back({diagnostic.first, diagnostic.second});
     }
