@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "kadoka_othello/board.hpp"
 #include "kadoka_othello/score_value.hpp"
 #include "kadoka_othello/seed_context.hpp"
 #include "kadoka_othello/types.hpp"
@@ -104,7 +105,7 @@ struct CandidateSelectionEntry {
     "selected": "選ばれた手",
     "selected_index": "entries の中で選ばれた候補の添字",
     "entries": "候補ごとの診断。安定順",
-    "rng_draws": "消費した乱数の回数。候補が 1 つだけの時と Deterministic の時は 0、それ以外は 1",
+    "rng_draws": "消費した乱数の回数。候補が 1 つだけの時・対象（eligible）が best 1 手だけの時（明確差で不発）・Deterministic の時は 0、それ以外は 1",
     "profile_id": "使った profile の名前",
     "profile_fingerprint": "profile の設定から作った fingerprint。replay の metadata に残す"
   }
@@ -174,6 +175,7 @@ std::string profile_fingerprint(const RandomizerProfile& profile);
     "候補を score の降順・同点は座標の昇順で並べ替える（入力順に依らない安定順）",
     "best との差と相対 gap を求め、閾値と件数制限で対象（eligible）を決める。best は必ず対象",
     "候補が 1 つだけなら、乱数を消費せず確率 1 で返す（one-move fast path）",
+    "対象が best 1 手だけなら（明確差で不発）、乱数を消費せず best を返す",
     "Deterministic なら先頭を返す。乱数は消費しない",
     "Softmax・RankWeights なら対象の確率を作り、seed の stream から 1 つ乱数を引いて累積和で選ぶ"
   ],
@@ -197,5 +199,25 @@ std::string profile_fingerprint(const RandomizerProfile& profile);
 */
 RandomizerResult select_candidate(std::vector<RandomizerCandidate> candidates, const RandomizerProfile& profile,
                                   const std::optional<SeedContext>& seed);
+
+/*
+{
+  "責務": { "validate_legal_candidates": "候補手が全て現局面の合法手であることを確認し、違反があれば例外にする（legal-only・fail closed）" },
+  "処理": [
+    "候補の各手について rules::is_legal_move で合法かを確かめる",
+    "1 つでも非合法な手があれば拒否し、ランダム手や別の手へ逃げない"
+  ],
+  "引数": {
+    "candidates": "検査する候補手と score の一覧",
+    "board": "現局面",
+    "player": "手番の色"
+  },
+  "戻り値": "なし",
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "非合法な手が含まれる時" },
+  "補足": ["select_candidate は合法性を見ない。呼び出し側はこの関数で候補を検査してから渡す（#106 の legal-only）"]
+}
+*/
+void validate_legal_candidates(const std::vector<RandomizerCandidate>& candidates, const Board& board, Player player);
 
 }  // namespace kadoka::othello::randomizer
