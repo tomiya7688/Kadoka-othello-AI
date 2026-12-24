@@ -115,6 +115,7 @@
 | [Teacher Label（教師品質・派生値・昇格履歴）](teacher-label.md) | relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。 |
 | [学習の例（TrainingSample）と教師の目標の契約](training-sample.md) | 教師ラベルから学習の1例を作る契約。目標の出所（exact / search / terminal）・policy と value の検査・盤面サイズ 6・8・10・JSON の往復（Issue #235）。 |
 | [防御型ラベル（badness / risk / collapse）](defensive-label.md) | 教師ラベルの候補ごとに、悪さ・危険・壊滅の目標と信頼度・出所（exact / strong search / multi-engine / single engine）を作り、JSON Lines の書式と往復を定める。盤面サイズ 6・8・10。盤面由来の特徴量と実データへの接続は #275・#276（Issue #118）。 |
+| [責任の割り当て（blame assignment）](blame-assignment.md) | 崩壊の手から前段の手へ、blame horizon 別の責任・根拠（exact・counterfactual・delta proxy）・信頼度を割り当てる純粋関数。合成の軌跡で検証。実対局の軌跡と学習への接続は #277（Issue #119）。 |
 
 ## 正本と更新ルール
 
