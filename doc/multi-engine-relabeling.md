@@ -543,8 +543,8 @@ Issue #50 の完了条件との対応（main の #209 で満たしている項�
 - 全 BoardState の cells を保持しない: 件数の数え上げ・選択・選ばれた局面の読み戻しは、いずれも入力を1件ずつ読む（`for_each_paired_input`）。CTest の `kadoka_relabel_bounded_memory` が局面数に比例しないことを確かめる。
 - BoardState のメモリが選ばれた局面数に比例する: 選択は `ReanalysisStreamPlanner` の保持量（`max_samples`・監査上限・source 数）で決まる。
 - GameAux の label は必要な key だけ保持する: `load_selected_original_labels` は選ばれた `(game_id, ply)` の着手だけを集める。
-- 選択結果: 計画器の逐次 `add` と一括関数の結果が一致することを `kadoka_confidence_tests` で確かめる。現行の優先順位（priority）からの変更は、上の「監査の抽選」と「近似」に書いたとおり。
-- 大規模 JSONL 向けの計測: 上の表と `kadoka_relabel_bounded_memory` で、メモリの増え方を確かめる。スループットの計測は未実装（Issue #50 は open のまま残す）。
+- 選択結果: 計画器の逐次 `add` と一括関数の結果が一致することを `kadoka_confidence_tests` で確かめる（`test_reanalysis_stream_planner_is_order_independent`）。さらに `test_reanalysis_stream_planner_matches_full_ranking_top_k` で、監査なし・source 1つ・quota なしの時、逐次の保持集合が全件の順位（ranking_score 順）の上位 K 件と同じ局面を選ぶことを確かめる。監査の抽選は旧方式の priority と同じ列にはならない（上の「監査の抽選」と「近似」に書いたとおり）。
+- 大規模 JSONL 向けの計測: 上の表と `kadoka_relabel_bounded_memory` で、メモリの増え方を確かめる。同じ検査は各実行の経過時間と1秒あたりの局面数も表示する（参考値。合否には使わない）。大規模の実機での計測は、実データを使わずに行う合成入力の範囲に限る。
 
 ## Dataset Pool provenance
 

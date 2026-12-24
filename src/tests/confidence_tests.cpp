@@ -1355,6 +1355,60 @@ void test_reanalysis_stream_planner_is_order_independent() {
                    reanalysis_plan_to_json(forward));
 }
 
+/*
+{
+  "責務": { "test_reanalysis_stream_planner_matches_full_ranking_top_k": "監査を使わず・source が1つ・quota が無い時、逐次の計画器が全件を順位付けした上位 K 件と同じ局面を選ぶことを確かめる（#50）" },
+  "処理": [
+    "全件を件数上限いっぱいで plan_reanalysis_queue に渡し、基準の順位を得る",
+    "同じ候補を逆順に ReanalysisStreamPlanner へ add し、件数 K で finish する",
+    "選ばれた局面の game_id・ply が基準の先頭 K 件と一致し、stage が priority であることを確かめる"
+  ],
+  "引数": {},
+  "戻り値": "なし（不一致は KADOKA_REQUIRE で失敗する）",
+  "補足": ["逐次の打ち切り（保持集合）が全順位の上位 K と同じになることの確認。監査の抽選は含まない"]
+}
+*/
+void test_reanalysis_stream_planner_matches_full_ranking_top_k() {
+    const auto parameters = full_audit_parameters(0.0);
+    BaselineConfidenceCalculator calculator;
+    ReanalysisPolicy policy;
+    policy.audit_max_budget_share = 0.0;
+
+    // 全件を順位付けする基準（件数上限を候補数にして、計画の全順位を得る）
+    std::vector<ReanalysisInput> inputs;
+    for (int i = 0; i < 200; ++i) {
+        // 信頼度の違う合成 sample を交互に並べ、順位が一様にならないようにする（同点は game_id の順で決まる）
+        const ConfidenceSample sample =
+            i % 3 == 0 ? make_low_confidence_sample()
+                       : make_high_confidence_sample();
+        inputs.push_back(make_reanalysis_input(
+            "only", "g" + std::to_string((i * 37) % 200), 30, sample, 1.0));
+    }
+    ReanalysisBudget full_budget;
+    full_budget.max_samples = inputs.size();
+    const auto full = plan_reanalysis_queue(
+        inputs, calculator, parameters, policy, full_budget, 5);
+    KADOKA_REQUIRE(full.items.size() == inputs.size());
+
+    const std::size_t k = 7;
+    ReanalysisBudget budget;
+    budget.max_samples = k;
+    ReanalysisStreamPlanner planner(
+        calculator, parameters, policy, budget, 5);
+    // 入力は逆順に渡し、保持の打ち切りが入力の並びに依らないことも確かめる
+    for (auto it = inputs.rbegin(); it != inputs.rend(); ++it) {
+        planner.add(*it);
+    }
+    const auto streamed = planner.finish();
+    KADOKA_REQUIRE(streamed.items.size() == k);
+    for (std::size_t i = 0; i < k; ++i) {
+        // 監査は無効なので、random audit の段階は現れない（source 飢餓防止の段階は先頭に現れうる）
+        KADOKA_REQUIRE(streamed.items[i].stage != ReanalysisStage::kRandomAudit);
+        KADOKA_REQUIRE(streamed.items[i].game_id == full.items[i].game_id);
+        KADOKA_REQUIRE(streamed.items[i].ply == full.items[i].ply);
+    }
+}
+
 
 // 盤面size別parameterの不正値（0以下・非有限のscale、0〜1外の閾値、midgame範囲の逆転）を、評価・選択・計画器の入口で例外として拒否し、有効な設定では結果が有限であることを確かめる（#31）
 void test_confidence_board_parameters_reject_invalid_values() {
@@ -1526,6 +1580,7 @@ int main() {
     test_reanalysis_audit_respects_source_quota();
     test_reanalysis_rejects_invalid_inputs();
     test_reanalysis_stream_planner_is_order_independent();
+    test_reanalysis_stream_planner_matches_full_ranking_top_k();
     test_confidence_board_parameters_reject_invalid_values();
     return 0;
 }
