@@ -242,6 +242,16 @@ target_link_libraries(kadoka_slime_selfplay
         kadoka_othello_runtime
 )
 
+# スライムの記憶の専用 benchmark を JSON で書き出す（#146）
+add_executable(kadoka_slime_benchmark
+    src/tools/slime_benchmark_main.cpp
+)
+
+target_link_libraries(kadoka_slime_benchmark
+    PRIVATE
+        kadoka_othello_runtime
+)
+
 # AI Creator is optional by design. Runtime/headless must remain buildable when
 # Creator support is disabled so the development path cannot become a runtime dependency.
 if(KADOKA_BUILD_AI_CREATOR)
@@ -1547,6 +1557,28 @@ if(BUILD_TESTING)
         NAME kadoka_slime_benchmark_tests
         COMMAND kadoka_slime_benchmark_tests
     )
+
+    # 記憶の benchmark の JSON（#146）。同じ引数から同じ JSON になることを確かめる（2回の実行を比べる）
+    set(kadoka_slime_benchmark_out "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
+    add_test(
+        NAME kadoka_slime_benchmark_first
+        COMMAND kadoka_slime_benchmark 128 9201 64
+            "${kadoka_slime_benchmark_out}/slime_benchmark_first.json"
+    )
+    add_test(
+        NAME kadoka_slime_benchmark_second
+        COMMAND kadoka_slime_benchmark 128 9201 64
+            "${kadoka_slime_benchmark_out}/slime_benchmark_second.json"
+    )
+    add_test(
+        NAME kadoka_slime_benchmark_reproducible
+        COMMAND ${CMAKE_COMMAND} -E compare_files
+            "${kadoka_slime_benchmark_out}/slime_benchmark_first.json"
+            "${kadoka_slime_benchmark_out}/slime_benchmark_second.json"
+    )
+    set_tests_properties(kadoka_slime_benchmark_first PROPERTIES FIXTURES_SETUP "kadoka_slime_benchmark_first_fx")
+    set_tests_properties(kadoka_slime_benchmark_second PROPERTIES FIXTURES_SETUP "kadoka_slime_benchmark_second_fx")
+    set_tests_properties(kadoka_slime_benchmark_reproducible PROPERTIES FIXTURES_REQUIRED "kadoka_slime_benchmark_first_fx;kadoka_slime_benchmark_second_fx")
 
     # 自己対局の記憶分布（#309）。同じ入力から同じ集計になることを確かめる（2回の実行を比べる）
     set(kadoka_slime_selfplay_out "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")

@@ -3,14 +3,34 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <ostream>
 #include <string>
 #include <vector>
 
 #include "kadoka_othello/slime_memory.hpp"
+#include "kadoka_othello/slime_recall.hpp"
 
 namespace kadoka::othello::slime {
 
 // スライムの記憶の専用 benchmark と調整 gate（#146）。学習 loss ではなく、記憶の命中・想起遅延・忘却・設定の保持で判定する。
+
+/*
+{
+  "責務": { "MemoryProbeConfig": "記憶の probe suite の設定。同じ設定からは同じ報告になる（再現性の入力であり、報告の metadata になる）" },
+  "フィールド": {
+    "node_count": "魔素ノードの総数（usable_mana_ratio を掛けた後の値を渡す）",
+    "seed": "記憶表の配置用の乱数の種",
+    "probes": "観測の件数。0 なら観測が空の報告になる",
+    "timing": "想起の定数（基礎の遅れ・信号の遅れ・1手あたり想起時間の上限）。ablation の対象"
+  }
+}
+*/
+struct MemoryProbeConfig {
+    std::size_t node_count{128};
+    std::uint64_t seed{17};
+    std::size_t probes{20};
+    RecallTiming timing{};
+};
 
 /*
 {
@@ -90,7 +110,44 @@ struct MemoryBenchmarkReport {
 
 /*
 {
-  "責務": { "TuningCandidate": "調整候補の設定と、設定保持 gate に必要な観測。Candidate の審査の入力" },
+  "責務": { "run_memory_probe_suite": "固定の合成局面で記憶表を作り、既知局面と未知局面の想起を観測して報告を作る（学習データは使わない）" },
+  "処理": [
+    "8x8 の固定局面の合法手を、教師の記憶として config.node_count の記憶表に入れる",
+    "4回に1回は記憶の無い未知局面を問い合わせ、残りは既知局面を問い合わせる",
+    "各問い合わせの結果を観測にし、記憶表の検査結果と合わせて集計する"
+  ],
+  "引数": { "config": "probe suite の設定" },
+  "戻り値": { "MemoryBenchmarkReport": "集計結果" },
+  "エラー": { "std::invalid_argument": "node_count が0（記憶表の作成に失敗した時）" },
+  "補足": ["同じ config からは必ず同じ報告になる（乱数は seed から作る記憶表だけが使う）"]
+}
+*/
+[[nodiscard]] MemoryBenchmarkReport run_memory_probe_suite(const MemoryProbeConfig& config);
+
+/*
+{
+  "責務": { "write_memory_benchmark_json": "probe suite の設定と報告を、決定的な書式の JSON で書く（metadata の保存）" },
+  "処理": [
+    "schema の版、設定（node_count・seed・probes・想起の定数）、報告の順に書く",
+    "小数は固定の桁数（6桁）にし、同じ入力なら同じバイト列にする",
+    "経路長の分布は経路長の昇順のキーにする"
+  ],
+  "引数": {
+    "out": "書き出し先",
+    "config": "probe suite の設定（metadata）",
+    "report": "集計結果"
+  },
+  "副作用": { "out": "書き込む。出力の書式フラグは呼び出し前の値に戻す" }
+}
+*/
+void write_memory_benchmark_json(
+    std::ostream& out,
+    const MemoryProbeConfig& config,
+    const MemoryBenchmarkReport& report);
+
+/*
+{
+  "責務": { "TuningCandidate":"調整候補の設定と、設定保持 gate に必要な観測。Candidate の審査の入力" },
   "フィールド": {
     "parameters": "変えたパラメータ名の一覧（許可された名前だけ認める）",
     "uses_deeper_search": "深い探索を追加したか",
