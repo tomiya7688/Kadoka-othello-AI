@@ -35,6 +35,8 @@ add_library(kadoka_othello_runtime
     src/position_identity.cpp
     src/kadoka_othello/canonical_family.cpp
     src/kadoka_othello/pure_tree.cpp
+    src/kadoka_othello/pure_tree_ai.cpp
+    src/kadoka_othello/pure_tree_gate.cpp
     src/kadoka_othello/family_split.cpp
     src/kadoka_othello/symmetry_augmentation.cpp
     src/seed_context.cpp
@@ -2066,6 +2068,34 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_pure_tree_tests
         COMMAND kadoka_pure_tree_tests
+    )
+
+    add_executable(kadoka_pure_tree_ai_tests
+        src/tests/pure_tree_ai_tests.cpp
+    )
+
+    target_link_libraries(kadoka_pure_tree_ai_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_pure_tree_ai_tests
+        COMMAND kadoka_pure_tree_ai_tests
+    )
+
+    add_executable(kadoka_pure_tree_gate_tests
+        src/tests/pure_tree_gate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_pure_tree_gate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_pure_tree_gate_tests
+        COMMAND kadoka_pure_tree_gate_tests
     )
 
     add_executable(kadoka_canonical_family_tests
