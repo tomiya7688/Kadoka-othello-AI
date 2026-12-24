@@ -128,6 +128,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/handwritten_evaluator.cpp
     src/kadoka_othello/feature_ablation.cpp
     src/kadoka_othello/candidate_randomizer.cpp
+    src/kadoka_othello/move_ranker.cpp
     src/kadoka_othello/dan_diagnostics.cpp
     src/kadoka_othello/dan_fixture.cpp
     src/kadoka_othello/dan_strength_gate.cpp
@@ -1400,6 +1401,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_candidate_randomizer_tests
         COMMAND kadoka_candidate_randomizer_tests
+    )
+
+    # 候補手ランカー（learned move-ranker と uncertainty gating）。合成データだけで検査する（#165）
+    add_executable(kadoka_move_ranker_tests
+        src/tests/move_ranker_tests.cpp
+    )
+
+    target_link_libraries(kadoka_move_ranker_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_move_ranker_tests
+        COMMAND kadoka_move_ranker_tests
     )
 
     # 有段者型 AI の診断と human-style fixture（#332）。fast は通常 CI、extended は拡張 CI
