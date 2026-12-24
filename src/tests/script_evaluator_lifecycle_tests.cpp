@@ -1,3 +1,4 @@
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <exception>
@@ -5,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "kadoka_othello/model_descriptor.hpp"
@@ -130,7 +132,82 @@ void test_temp_files_are_removed_on_success_error_and_timeout() {
 
 /*
 {
-  "責務": { "test_timeout_is_loaded_from_config": "設定 JSON の timeout_ms を読み、0 以下の値を拒否することを確かめる（#55）" },
+  "責務": { "test_concurrent_evaluations_do_not_share_temp_files": "複数 thread から同時に評価器を呼んでも一時ファイルが衝突せず、各呼び出しが自分の結果を受け取ることを確かめる（#55）" },
+  "処理": [
+    "評価器は入力の memory_bonus をそのまま score として返すシェルで、呼び出しごとに異なる値を入力する",
+    "8 thread がそれぞれ 5 回ずつ評価し、返った score が自分の入力値と一致することを確かめる",
+    "全件終了後に一時ディレクトリが空であることを確かめる"
+  ],
+  "副作用": "TMPDIR をテスト用ディレクトリへ向け、終了時に元へ戻す",
+  "補足": ["同じ時刻に生成された名前の衝突を検出するため、待ち合わせなしで同時に実行する"]
+}
+*/
+void test_concurrent_evaluations_do_not_share_temp_files() {
+    const fs::path work = kadoka::othello::test::temp_root() / "kadoka_script_eval_concurrent_test";
+    fs::remove_all(work);
+    fs::create_directories(work / "tmp");
+    ::setenv("TMPDIR", (work / "tmp").string().c_str(), 1);
+
+    // 入力の feature memory_bonus を score として返す評価器
+    const fs::path echo = work / "echo.sh";
+    write_script(
+        echo,
+        "inp=\"\"\n"
+        "out=\"\"\n"
+        "while [ $# -gt 0 ]; do\n"
+        "  if [ \"$1\" = \"--kadoka-eval-input\" ]; then inp=\"$2\"; fi\n"
+        "  if [ \"$1\" = \"--kadoka-eval-output\" ]; then out=\"$2\"; fi\n"
+        "  shift\n"
+        "done\n"
+        "v=$(sed -n 's/^feature memory_bonus //p' \"$inp\")\n"
+        "printf 'result 0\\nvalue score %s\\nend\\n' \"$v\" > \"$out\"\n");
+
+    constexpr int thread_count = 8;
+    constexpr int rounds = 5;
+    std::atomic<int> mismatches{0};
+    std::atomic<int> errors{0};
+
+    auto worker = [&](int index) {
+        kadoka::othello::ScriptEvaluatorConfig config;
+        config.runtime = kadoka::othello::ScriptEvaluatorRuntime::NativeProcess;
+        config.entry_path = echo.string();
+        config.timeout = std::chrono::seconds(10);
+        const kadoka::othello::ScriptEvaluator evaluator(config);
+        const std::vector<kadoka::othello::ScriptEvaluatorCase> cases{
+            {0, {{"memory_bonus", static_cast<double>(index + 1)}}}};
+        for (int round = 0; round < rounds; ++round) {
+            try {
+                const auto results = evaluator.evaluate_batch(cases);
+                if (results.size() != 1 ||
+                    results[0].value_or("score") != static_cast<double>(index + 1)) {
+                    ++mismatches;
+                }
+            } catch (const std::exception&) {
+                ++errors;
+            }
+        }
+    };
+
+    std::vector<std::thread> threads;
+    threads.reserve(thread_count);
+    for (int index = 0; index < thread_count; ++index) {
+        threads.emplace_back(worker, index);
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+
+    KADOKA_REQUIRE(errors.load() == 0);
+    KADOKA_REQUIRE(mismatches.load() == 0);
+    KADOKA_REQUIRE(count_entries(work / "tmp") == 0);
+
+    ::unsetenv("TMPDIR");
+    fs::remove_all(work);
+}
+
+/*
+{
+  "責務": { "test_timeout_is_loaded_from_config":"設定 JSON の timeout_ms を読み、0 以下の値を拒否することを確かめる（#55）" },
   "処理": [
     "正の timeout_ms を含む設定を読み、制限時間に反映されることを確かめる",
     "timeout_ms が 0 の設定は例外で拒否されることを確かめる"
@@ -371,6 +448,7 @@ int main() {
 #else
     try {
         test_temp_files_are_removed_on_success_error_and_timeout();
+        test_concurrent_evaluations_do_not_share_temp_files();
         test_timeout_is_loaded_from_config();
         test_config_reader_is_structural();
         test_model_descriptor_reader_is_structural();
