@@ -20,6 +20,9 @@ Tuned Tree は、Pure Tree（`doc/pure-tree.md`）の木と統計をそのまま
 | 3 盤面（6・8・10） | テスト済み（合成データ） |
 | Pure Tree を同じ試行数で上回る gate | **未了**（実対局の測定が要る。判定の仕組みまでは本書の範囲） |
 | 学習済み prior / value の接続 | 未実装（範囲外） |
+| progressive simulation（学習ステップごとの試行上限の段階表） | 実装・テスト済み（合成の段階表。固定・適応の比較は未了） |
+| 未訪問 Q の初期化（zero・親・network・兄弟平均・conservative） | 実装・テスト済み（合成局面の式と展開順） |
+| 同じ計算量での学習曲線の比較（#169 実験 A・B） | **未了**（学習の実行はしない。計算量の会計用の計測値だけ用意） |
 
 最終確認日: 2026-12-24
 
@@ -66,6 +69,33 @@ score = Q + c · P · √N_parent / (1 + n_child) + v · √( var · ln N_parent
 
 試行が上限に達したら、根の合法手のうち訪問数が最大の手を選びます（同数なら平均価値、それも同じなら合法手の順序）。
 
+## progressive simulation と未訪問 Q（#169）
+
+既定では、従来の動き（全合法手を 1 手ずつ展開してから PUCT）を保ちます。次の 2 つは `TunedTreeConfig` の設定で有効にします。
+
+### progressive simulation（段階表）
+
+- `progressive_schedule` に `{from_step, playouts}` の段階を昇順で並べ、`training_step` 以下で最大の `from_step` の `playouts` を試行上限にします。
+- 先頭より前のステップは先頭の段階を使います。段階が空なら `playout_limit` を固定で使います。
+- 関数は `progressive_playout_limit`。不正な表（昇順でない・重複・試行 0）は `invalid_argument` にします。
+- 実際に使った上限は `metrics.effective_playout_limit` に記録します（provenance 用）。
+- 適応的な段階（エントロピーや value 誤差で増やす）は未実装です。固定の表だけを扱います。
+
+### 未訪問 Q の初期化（`unvisited_q`）
+
+`unvisited_q` を設定すると、未展開の合法手と展開済みの子を、同じ PUCT 形の点数で比べます。未展開の手の点数は `unvisited_puct_score(q, P, 親訪問, c) = q + c · P · √親訪問` です。最大が未展開の手なら、その手を 1 試行で展開します。最大が展開済みの子なら、従来どおり子へ降ります（同点は子）。
+
+| 方式（`UnvisitedQInit`） | 初期 Q |
+| --- | --- |
+| `zero` | 0 |
+| `parent_value` | 親の平均価値（親の手番側から見た値） |
+| `network_value` | value 関数による推定。value が無ければ親の平均価値 |
+| `sibling_mean` | 展開済みの兄弟の訪問数つき平均。兄弟が無ければ親の平均価値 |
+| `conservative` | `max(0, min(親, network) − conservative_margin)` |
+
+- `network_value` と `conservative` だけ value 関数を呼びます。呼んだ回数は `metrics.value_evaluations` に入ります（計算量会計用）。
+- 合成の局面では、`network_value` で 1 試行目に展開される手が、value の最も高い手と一致することをテストしています。
+
 ## 決定性
 
 - 乱数は `config.seed` から作る `std::mt19937_64` 1 つだけです。playout と（今回は使わない）乱択はこの乱数を共有します。
@@ -81,6 +111,8 @@ score = Q + c · P · √N_parent / (1 + n_child) + v · √( var · ln N_parent
 | `max_depth` | 選択が到達した最大の深さ（根は 0） |
 | `node_count` | 探索後の木のノード数（根を含む） |
 | `root_visits` | 根の訪問数。合法手がある時は `playouts` と一致する |
+| `value_evaluations` | value 関数を呼んだ回数（未訪問 Q の推定と展開順で数える） |
+| `effective_playout_limit` | 段階表を適用した後の試行上限 |
 
 ## 判断記録
 
@@ -89,10 +121,15 @@ score = Q + c · P · √N_parent / (1 + n_child) + v · √( var · ln N_parent
 - value は展開順にだけ使う: 統計を playout の結果だけで決め、Pure Tree の整数統計（W/D/L・石差）との整合を保つため。value を統計へ混ぜると、Pure Tree との比較が成り立たなくなる。
 - 全手展開の後に PUCT を使う: 未訪問の子を残さず、選択式の未訪問の扱い（無限大）を使わないで済むため。広い盤面では展開に試行が多く要るが、本段階では盤面を限った測定を優先する。
 - 合法手が無い根は探索しない: 試行が無意味なため、`best_move` を空で返す。
+- 未訪問 Q は既定で無効にする: 既存の探索結果（テストと比較の基準）を変えないため。有効化は設定だけで行う。
+- 未訪問の点数は PUCT 形の式にそろえる: 展開済みの子と同じ尺度で比べ、別の選択規則を増やさないため。
+- 段階表は学習ステップで決める: 同じ学習ステップなら同じ試行上限になり、設定の provenance を残せるため。
 
 ## 未了
 
 - Pure Tree との gate（同じ試行数での実対局の勝率）は未了です。実対局の測定が要るため、判定の仕組みまでを実装しています。
+- 同じ計算量での学習曲線（#169 の完了条件）は未了です。学習の実行は本 Issue の範囲外で、計算量の計測値（試行・value 評価回数）だけを用意しています。
+- 適応的な progressive schedule（エントロピー・value 誤差・強さで増やす）と、Champion gate への接続は未了です。
 - 学習済みの policy・value の接続、時間制御（残り時間で試行数を決める）は未実装です。
 
 ## テスト
@@ -107,6 +144,8 @@ score = Q + c · P · √N_parent / (1 + n_child) + v · √( var · ln N_parent
 - 設定の差替え: `exploration_c` を変えると木が変わる。
 - prior: 与えた prior が正規化後の値に反映され、長さの合わない prior は拒否する。
 - value: 展開 1 回の上限で、value を与えても試行数と展開数が守られる。
+- 段階表: 学習ステップに応じた上限、先頭より前の段階、不正な表（昇順でない・試行 0）の拒否。探索は `effective_playout_limit` と試行数で段階を確認する。
+- 未訪問 Q: 5 方式の式（conservative の下限 0 を含む）、未訪問の点数の式、`network_value` の展開順（value の最大の手）、5 方式それぞれの決定性と試行上限、既定の動きが従来と一致すること、不正な `conservative_margin` の拒否。
 
 ## 関連
 

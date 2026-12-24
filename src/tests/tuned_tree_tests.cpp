@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <iostream>
@@ -226,6 +227,163 @@ void test_value_fn_keeps_limit_and_stats() {
     KADOKA_REQUIRE(expanded == 1);
 }
 
+// 段階表：学習ステップに応じて試行上限が増え、先頭より前は先頭の段階を使う（progressive simulation、#169）
+void test_progressive_schedule_limits() {
+    TunedTreeConfig config = make_config(999, 1);
+    KADOKA_REQUIRE(progressive_playout_limit(config) == 999);  // 段階表が空なら playout_limit
+
+    config.progressive_schedule = {{0, 50}, {10, 200}, {20, 500}};
+    config.training_step = 0;
+    KADOKA_REQUIRE(progressive_playout_limit(config) == 50);
+    config.training_step = 9;
+    KADOKA_REQUIRE(progressive_playout_limit(config) == 50);
+    config.training_step = 10;
+    KADOKA_REQUIRE(progressive_playout_limit(config) == 200);
+    config.training_step = 25;
+    KADOKA_REQUIRE(progressive_playout_limit(config) == 500);
+
+    // 先頭の from_step より前のステップは先頭の段階
+    config.progressive_schedule = {{5, 40}, {10, 80}};
+    config.training_step = 1;
+    KADOKA_REQUIRE(progressive_playout_limit(config) == 40);
+
+    // 不正な段階表（昇順でない・重複・試行 0）は拒否する
+    config.progressive_schedule = {{10, 50}, {5, 80}};
+    bool rejected = false;
+    try {
+        (void)progressive_playout_limit(config);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+    config.progressive_schedule = {{0, 0}};
+    rejected = false;
+    try {
+        (void)progressive_playout_limit(config);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
+// 段階表を使った探索は、現在の学習ステップの試行上限で動き、provenance に記録される
+void test_progressive_search_uses_stage_limit() {
+    TunedTreeConfig config = make_config(1, 9);
+    config.progressive_schedule = {{0, 30}, {100, 120}};
+    config.training_step = 100;
+    const TunedTreeSearchResult result = run_tuned_tree_search(start_board(8), Player::Black, RulesetIdentity{}, config);
+    KADOKA_REQUIRE(result.metrics.effective_playout_limit == 120);
+    KADOKA_REQUIRE(result.metrics.playouts == 120);
+    KADOKA_REQUIRE(result.metrics.root_visits == 120);
+
+    config.training_step = 0;
+    const TunedTreeSearchResult early = run_tuned_tree_search(start_board(8), Player::Black, RulesetIdentity{}, config);
+    KADOKA_REQUIRE(early.metrics.effective_playout_limit == 30);
+    KADOKA_REQUIRE(early.metrics.playouts == 30);
+}
+
+// 未訪問 Q の各方式の式（親・兄弟・network 推定・conservative の下げ幅）が仕様どおり
+void test_unvisited_q_estimate_formulas() {
+    using I = UnvisitedQInit;
+    KADOKA_REQUIRE(unvisited_q_estimate(I::zero, 0.6, 0.4, 0.8, 0.1) == 0.0);
+    KADOKA_REQUIRE(unvisited_q_estimate(I::parent_value, 0.6, 0.4, 0.8, 0.1) == 0.6);
+    KADOKA_REQUIRE(unvisited_q_estimate(I::network_value, 0.6, 0.4, 0.8, 0.1) == 0.8);
+    KADOKA_REQUIRE(unvisited_q_estimate(I::sibling_mean, 0.6, 0.4, 0.8, 0.1) == 0.4);
+    // conservative は min(親, network) から余裕を引き、0 未満にはしない
+    KADOKA_REQUIRE(std::abs(unvisited_q_estimate(I::conservative, 0.6, 0.4, 0.8, 0.1) - 0.5) < 1e-12);
+    KADOKA_REQUIRE(unvisited_q_estimate(I::conservative, 0.05, 0.4, 0.8, 0.1) == 0.0);
+}
+
+// 未訪問の手の点数は、初期 Q と「c · prior · sqrt(親の訪問数)」の和になる
+void test_unvisited_puct_score_terms() {
+    KADOKA_REQUIRE(unvisited_puct_score(0.3, 0.5, 100, 2.0) == 0.3 + 2.0 * 0.5 * 10.0);
+    KADOKA_REQUIRE(unvisited_puct_score(0.3, 0.5, 0, 2.0) == 0.3);
+}
+
+// network 推定で未展開の手を選ぶ：1 試行の展開は、value 関数が最も良いと見る手（親の手番側から）になる
+void test_network_init_expands_best_estimated_move() {
+    // 合成の value：黒の石の割合が大きい局面ほど黒（根の手番）に有利と見る
+    auto black_share = [](const Board& board) {
+        const double black = static_cast<double>(board.count(Cell::Black));
+        const double white = static_cast<double>(board.count(Cell::White));
+        return black / (black + white);
+    };
+    TunedTreeConfig config = make_config(1, 3);
+    config.unvisited_q = UnvisitedQInit::network_value;
+    config.value = [black_share](const Board& board, Player side) {
+        // value は手番側から見た値。黒の手番なら黒の石の割合、白の手番なら 1 から引く
+        const double black = black_share(board);
+        return side == Player::Black ? black : 1.0 - black;
+    };
+
+    const Board root = start_board(8);
+    const std::vector<Position> legal = rules::legal_moves(root, Player::Black);
+    std::size_t expected = 0;
+    double best = -1.0;
+    for (std::size_t i = 0; i < legal.size(); ++i) {
+        Board child = root;
+        rules::apply_move(child, legal[i], Player::Black);
+        const Player next = rules::has_legal_move(child, Player::White) ? Player::White : Player::Black;
+        const double child_value = config.value(child, next);
+        const double from_black = next == Player::Black ? child_value : 1.0 - child_value;
+        if (from_black > best) {
+            best = from_black;
+            expected = i;
+        }
+    }
+
+    const TunedTreeSearchResult result = run_tuned_tree_search(root, Player::Black, RulesetIdentity{}, config);
+    KADOKA_REQUIRE(result.metrics.expansions == 1);
+    KADOKA_REQUIRE(result.root_moves[expected].visits == 1);
+    KADOKA_REQUIRE(result.metrics.value_evaluations == legal.size());
+}
+
+// 未訪問 Q の各方式で、探索は試行上限まで動き、木と結果は同じ入力なら一致する（決定性）
+void test_unvisited_q_modes_are_deterministic() {
+    using I = UnvisitedQInit;
+    for (const I init : {I::zero, I::parent_value, I::network_value, I::sibling_mean, I::conservative}) {
+        TunedTreeConfig config = make_config(250, 77);
+        config.unvisited_q = init;
+        config.value = [](const Board& board, Player) {
+            return static_cast<double>(board.count(Cell::Black)) / 64.0;
+        };
+        const TunedTreeSearchResult first = run_tuned_tree_search(start_board(8), Player::Black, RulesetIdentity{}, config);
+        const TunedTreeSearchResult second = run_tuned_tree_search(start_board(8), Player::Black, RulesetIdentity{}, config);
+
+        KADOKA_REQUIRE(first.metrics.playouts == 250);
+        KADOKA_REQUIRE(first.metrics.root_visits == 250);
+        KADOKA_REQUIRE(first.metrics.expansions + 1 == first.metrics.node_count);
+        KADOKA_REQUIRE(first.best_move == second.best_move);
+        KADOKA_REQUIRE(first.tree_text == second.tree_text);
+    }
+}
+
+// 未訪問 Q の方式が空なら、従来の探索と同じ木になる（既定の動きを変えない）
+void test_default_mode_matches_legacy_order() {
+    TunedTreeConfig legacy = make_config(200, 42);
+    TunedTreeConfig explicit_none = make_config(200, 42);
+    explicit_none.unvisited_q.reset();
+    explicit_none.progressive_schedule.clear();
+    const TunedTreeSearchResult a = run_tuned_tree_search(start_board(8), Player::Black, RulesetIdentity{}, legacy);
+    const TunedTreeSearchResult b = run_tuned_tree_search(start_board(8), Player::Black, RulesetIdentity{}, explicit_none);
+    KADOKA_REQUIRE(a.tree_text == b.tree_text);
+    KADOKA_REQUIRE(a.metrics.value_evaluations == 0);
+}
+
+// 不正な conservative_margin（負・1 超）は拒否する
+void test_rejects_bad_conservative_margin() {
+    TunedTreeConfig config = make_config(10, 1);
+    config.unvisited_q = UnvisitedQInit::conservative;
+    config.conservative_margin = 1.5;
+    bool rejected = false;
+    try {
+        (void)run_tuned_tree_search(start_board(8), Player::Black, RulesetIdentity{}, config);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    KADOKA_REQUIRE(rejected);
+}
+
 }  // namespace
 
 int main() {
@@ -239,6 +397,14 @@ int main() {
         test_config_swap_changes_search();
         test_prior_is_used();
         test_value_fn_keeps_limit_and_stats();
+        test_progressive_schedule_limits();
+        test_progressive_search_uses_stage_limit();
+        test_unvisited_q_estimate_formulas();
+        test_unvisited_puct_score_terms();
+        test_network_init_expands_best_estimated_move();
+        test_unvisited_q_modes_are_deterministic();
+        test_default_mode_matches_legacy_order();
+        test_rejects_bad_conservative_margin();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
