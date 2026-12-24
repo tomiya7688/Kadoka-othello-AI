@@ -6,7 +6,8 @@
 
 - 目的: 特定定石 AI（#15）の book を、監査用の source artifact と、lookup に必要な最小の runtime artifact に分けて定める（Issue #284・#285）。
 - 状態: source entry・runtime book の作成（compile）、JSON の書き出しと厳密な読み込み（parse）、checksum による同一性、正準形の局面キーでの lookup、対称変換による手の戻しを実装済み（`kadoka_custom_opening_book_tests`）。champion の book の中身（#391・#440 の定石データ）、promotion 経路、対局中の再入場 policy（#477）は範囲外。
-- 最終確認日: 2026-12-06
+- 対局 AI（#64）: `CustomOpeningBookAI` を追加した。book に局面があれば固定手を返し、fallback の通常推論を呼ばない。非命中・非合法 entry・対応外の盤面だけ fallback へ渡す。book の版は `book_version_label` で対局の診断に残し、`require_pinned_version` で固定した版と違う book を拒否する。
+- 最終確認日: 2026-12-24
 - 関連文書: [Position Identity](position-identity.md)（局面キーと正準化）、[定石 adapter](opening-book-adapter.md)（8x8 の既存の定石 adapter。本書の book は 6x6・8x8・10x10 を対象にする）。
 - 範囲: 盤面サイズ 6・8・10 の正方形盤で、盤面・手番・規則から定石の固定手を引く。
 - 対象外: 定石データの生成・外部データの取り込み、proposal の評価（#286・#287）、bundle と fallback の結合（#289）。
@@ -49,6 +50,16 @@ runtime は `compile_runtime_book()` が source から決定的に作る。sourc
 
 `CustomLookupResult` は `kind`・`move`（元の座標）・`entry_id`・`lineage_ids`・`transform` を返す。lineage は監査用で、判定には使わない。
 
+## 対局 AI と版の固定（#64）
+
+- `CustomOpeningBookAI`（`IAIEngine` の実装）は、局面キーで `lookup_runtime_book` を引く。`hit` なら固定手を返し、fallback の `think` を呼ばない。
+- `miss`（局面が book に無い）・`illegal`（固定手が元の盤面で非合法）・盤面サイズが 6・8・10 以外・盤面が無い入力は、fallback の結果をそのまま返す。盤面が無い入力は fallback を呼ばず Error にする。
+- 判断は局面だけで決まる。手数・経過した手順・一度外れたかの状態は持たない（「何手目まで」を終了条件にしない）。対局をまたぐ状態も持たない。
+- 診断は `custom_book.version`（`book_version_label` の値）・`custom_book.hit`・`custom_book.reason`（hit・miss・illegal・unsupported_board_size・invalid_input）・`custom_book.entry_id` を出す。inspect では fallback の診断に足す。
+- `book_version_label` は `<book_id>@g<generation>#<content_checksum>` の形で、版の判定は content_checksum で行う。
+- `require_pinned_version` は読み込んだ book の content_checksum が、model・package が固定した値と違えば `std::invalid_argument` にする（fail closed）。
+- 固定の対象は 6・8・10 で同じ I/F を使う。対称形（8 通り）の局面で同じ手を返すことを合成の book で確かめる。
+
 ## 完了条件への対応
 
 - round-trip: `test_round_trip_is_stable`（compile → serialize → parse → serialize が同じ文字列）。
@@ -59,10 +70,12 @@ runtime は `compile_runtime_book()` が source から決定的に作る。sourc
 - legal-only: 戻した手は元の盤面で合法（6・8・10 の全 8 変換で確かめる）。
 - seed routes not mutated: lookup は book を変えない（`test_lookup_does_not_mutate_book`）。
 - deterministic fixture: 非対称な 8x8 局面で、変換ごとの手の戻りを厳密に確かめる。
+- 対局 AI（#64）: 対称形で hit し fallback を呼ばない・同じ入力で同じ手（`test_ai_hit_returns_fixed_move_without_fallback`）、miss と手番違いが fallback へ回る（`test_ai_miss_falls_back`）、非合法 entry が illegal として fallback へ回る（`test_ai_illegal_entry_falls_back`）、版の表示と固定（`test_version_label_and_pin`）。
 - 性能（p50/p95/p99 の benchmark、hot path の JSON 排除）: 未実装。lookup は `std::map` の検索で、JSON parse は読み込み時だけに行う構造にした。
 
 ## 未実装・保留
 
 - champion の定石データ（#391・#440）と、外部データの取り込みは扱わない。
+- package・model descriptor への登録（Book の資産を descriptor から読み、版を固定する経路）は #289 の範囲。本書は `require_pinned_version` までを定める。
 - 対局中の一度外れた後の再入場の禁止は session policy であり #477 の範囲。
 - `analysis_ref` の参照先と、`supersedes` による置き換え手続き（#483）は保存するだけで、検証はしない。

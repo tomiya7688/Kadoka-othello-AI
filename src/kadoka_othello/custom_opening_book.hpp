@@ -3,11 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "kadoka_othello/ai.hpp"
 #include "kadoka_othello/board.hpp"
 #include "kadoka_othello/core_state.hpp"
 #include "kadoka_othello/position_identity.hpp"
@@ -315,5 +317,156 @@ struct CustomLookupResult {
 */
 [[nodiscard]] CustomLookupResult lookup_runtime_book(const RuntimeBook& book, const Board& board,
                                                      Player side_to_move, RulesetIdentity rules);
+
+/*
+{
+  "責務": { "book_version_label": "runtime book の版を対局ログ・モデル metadata に残す文字列にする（#64）" },
+  "処理": ["book_id・generation・content_checksum を連結した固定の書式の文字列にする"],
+  "引数": { "book": "検査済みの runtime book" },
+  "戻り値": { "string": "<book_id>@g<generation>#<content_checksum>" },
+  "副作用": "なし",
+  "補足": ["版の判定は content_checksum で行う。label は人が読むための表示用"]
+}
+*/
+[[nodiscard]] std::string book_version_label(const RuntimeBook& book);
+
+/*
+{
+  "責務": { "require_pinned_version": "読み込んだ book の content_checksum が固定した値と一致することを確かめる（#64）" },
+  "処理": [
+    "book の content_checksum と expected_content_checksum を比べる",
+    "一致しなければ例外にし、別の版の book を使わせない（fail closed）"
+  ],
+  "引数": {
+    "book": "検査済みの runtime book",
+    "expected_content_checksum": "model・package が固定した content_checksum（sha256:<64桁>）"
+  },
+  "戻り値": { "なし": "一致した時だけ正常に返る" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "checksum が一致しない時" }
+}
+*/
+void require_pinned_version(const RuntimeBook& book, std::string_view expected_content_checksum);
+
+/*
+{
+  "責務": { "CustomOpeningBookAI": "局面が独自 book に登録されていれば固定手を返し、無ければ fallback の通常推論へ渡す AI（#64）" },
+  "フィールド": {
+    "package_id": "実体の識別子（id() の値）",
+    "book": "検査済みの runtime book。変更しない",
+    "fallback": "book 非命中・非合法 entry・対応外の盤面の時に使う通常推論の実体（null 不可）"
+  },
+  "処理": [
+    "think は book を引き、hit なら固定手を返す。fallback の think は呼ばない",
+    "miss・illegal・対応外の盤面は fallback の think の結果をそのまま返す",
+    "判断の経路は診断（custom_book.hit・custom_book.version など）に残す"
+  ],
+  "補足": [
+    "一般定石の手数や終了条件を使わず、book に局面があるかどうかだけで継続を決める",
+    "対局をまたいだ状態は持たない（hit・miss は局面だけで決まる）"
+  ]
+}
+*/
+class CustomOpeningBookAI final : public IAIEngine {
+public:
+    /*
+    {
+      "責務": { "CustomOpeningBookAI": "book と fallback から独自定石 AI を作る" },
+      "引数": {
+        "package_id": "実体の識別子",
+        "book": "検査済みの runtime book",
+        "fallback": "通常推論の実体（null は不可）"
+      },
+      "エラー": { "std::invalid_argument": "fallback が null の時" }
+    }
+    */
+    CustomOpeningBookAI(std::string package_id, RuntimeBook book, std::unique_ptr<IAIEngine> fallback);
+
+    /*
+    {
+      "責務": { "id": "実体の識別子を返す" },
+      "戻り値": { "string": "コンストラクタで与えた package_id" }
+    }
+    */
+    [[nodiscard]] std::string id() const override;
+
+    /*
+    {
+      "責務": { "think": "book に登録された固定手、または fallback の手を返す" },
+      "処理": [
+        "盤面が無い入力は Error の判断結果にする（例外は投げない）",
+        "book を引き、hit なら固定手を AIOutput にして返す",
+        "それ以外は fallback の think の結果を返す"
+      ],
+      "引数": { "input": "盤面・手番・規則" },
+      "戻り値": { "AIOutput": "手または判断結果" },
+      "副作用": "なし（stateless）"
+    }
+    */
+    [[nodiscard]] AIOutput think(const AIInput& input) override;
+
+    /*
+    {
+      "責務": { "inspect": "think と同じ判断を行い、book の診断を付けて返す" },
+      "処理": [
+        "think と同じ経路で判断する",
+        "hit の時は診断だけを付けて返す。fallback の時は fallback の inspect に診断を足す"
+      ],
+      "引数": { "input": "盤面・手番・規則" },
+      "戻り値": { "AIInspection": "判断と診断" },
+      "副作用": "なし"
+    }
+    */
+    [[nodiscard]] AIInspection inspect(const AIInput& input) override;
+
+    /*
+    {
+      "責務": { "start_game": "対局の開始を fallback へ伝える。book 側に対局の状態は無い" },
+      "副作用": "fallback の start_game を呼ぶ"
+    }
+    */
+    void start_game(const MatchAIContext& context) override;
+
+    /*
+    {
+      "責務": { "end_game": "対局の終了を fallback へ伝える" },
+      "副作用": "fallback の end_game を呼ぶ"
+    }
+    */
+    void end_game() override;
+
+private:
+    /*
+    {
+      "責務": { "Decision": "1手の判断の結果。hit の手か、fallback へ回す理由を持つ" },
+      "フィールド": {
+        "hit": "book に当たり、固定手を使えるか",
+        "move": "hit の時の固定手（元の盤面の座標）",
+        "reason": "hit・miss・illegal・unsupported_board_size・invalid_input のどれか",
+        "entry_id": "hit・illegal の時の entry の識別子"
+      }
+    }
+    */
+    struct Decision {
+        bool hit{false};
+        std::optional<Position> move;
+        std::string reason;
+        std::string entry_id;
+    };
+
+    /*
+    {
+      "責務": { "decide": "盤面から book の判断を求める（stateless）" },
+      "引数": { "input": "盤面・手番・規則" },
+      "戻り値": { "Decision": "判断の結果" },
+      "副作用": "なし"
+    }
+    */
+    [[nodiscard]] Decision decide(const AIInput& input) const;
+
+    std::string package_id_;
+    RuntimeBook book_;
+    std::unique_ptr<IAIEngine> fallback_;
+};
 
 }  // namespace kadoka::othello::custom_book

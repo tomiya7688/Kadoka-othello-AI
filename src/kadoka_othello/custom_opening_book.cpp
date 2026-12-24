@@ -486,4 +486,190 @@ CustomLookupResult lookup_runtime_book(const RuntimeBook& book, const Board& boa
     return result;
 }
 
+/*
+{
+  "責務": { "book_version_label": "runtime book の版を対局ログ・モデル metadata に残す文字列にする（#64）" },
+  "処理": ["book_id・generation・content_checksum を連結して返す"],
+  "引数": { "book": "検査済みの runtime book" },
+  "戻り値": { "string": "<book_id>@g<generation>#<content_checksum>" },
+  "副作用": "なし"
+}
+*/
+std::string book_version_label(const RuntimeBook& book) {
+    return book.header.book_id + "@g" + std::to_string(book.header.generation) + "#" + book.content_checksum;
+}
+
+/*
+{
+  "責務": { "require_pinned_version": "読み込んだ book の content_checksum が固定した値と一致することを確かめる（#64）" },
+  "処理": ["content_checksum を expected と比べ、違えば例外にする"],
+  "引数": {
+    "book": "検査済みの runtime book",
+    "expected_content_checksum": "固定した content_checksum"
+  },
+  "戻り値": { "なし": "一致した時だけ正常に返る" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "checksum が一致しない時" }
+}
+*/
+void require_pinned_version(const RuntimeBook& book, std::string_view expected_content_checksum) {
+    if (book.content_checksum != expected_content_checksum) {
+        throw std::invalid_argument("custom book: 固定した版と book の content_checksum が一致しません");
+    }
+}
+
+/*
+{
+  "責務": { "CustomOpeningBookAI": "book と fallback から独自定石 AI を作る（#64）" },
+  "引数": {
+    "package_id": "実体の識別子",
+    "book": "検査済みの runtime book",
+    "fallback": "通常推論の実体（null は不可）"
+  },
+  "副作用": "book と fallback を所有する",
+  "エラー": { "std::invalid_argument": "fallback が null の時" }
+}
+*/
+CustomOpeningBookAI::CustomOpeningBookAI(std::string package_id, RuntimeBook book,
+                                         std::unique_ptr<IAIEngine> fallback)
+    : package_id_(std::move(package_id)), book_(std::move(book)), fallback_(std::move(fallback)) {
+    if (!fallback_) {
+        throw std::invalid_argument("CustomOpeningBookAI requires a fallback engine");
+    }
+}
+
+std::string CustomOpeningBookAI::id() const {
+    return package_id_;
+}
+
+/*
+{
+  "責務": { "decide": "盤面から book の判断を求める（stateless）（#64）" },
+  "処理": [
+    "盤面が無ければ invalid_input にする",
+    "盤面サイズが対応外なら unsupported_board_size にする",
+    "lookup_runtime_book で引き、hit なら固定手を、miss・illegal ならその理由を返す"
+  ],
+  "引数": { "input": "盤面・手番・規則" },
+  "戻り値": { "Decision": "判断の結果" },
+  "副作用": "なし"
+}
+*/
+CustomOpeningBookAI::Decision CustomOpeningBookAI::decide(const AIInput& input) const {
+    Decision decision;
+    if (input.board == nullptr) {
+        decision.reason = "invalid_input";
+        return decision;
+    }
+    const Board& board = *input.board;
+    if (!is_supported_board_size(board.size())) {
+        decision.reason = "unsupported_board_size";
+        return decision;
+    }
+
+    const CustomLookupResult lookup = lookup_runtime_book(book_, board, input.side_to_move, input.rules);
+    decision.entry_id = lookup.entry_id;
+    switch (lookup.kind) {
+        case CustomLookupKind::Hit:
+            decision.hit = true;
+            decision.move = lookup.move;
+            decision.reason = "hit";
+            break;
+        case CustomLookupKind::Miss:
+            decision.reason = "miss";
+            break;
+        case CustomLookupKind::Illegal:
+            decision.reason = "illegal";
+            break;
+    }
+    return decision;
+}
+
+/*
+{
+  "責務": { "think": "book に登録された固定手、または fallback の手を返す（#64）" },
+  "処理": [
+    "decide で判断する。hit なら固定手を返し、fallback の think は呼ばない",
+    "それ以外は fallback の think の結果をそのまま返す"
+  ],
+  "引数": { "input": "盤面・手番・規則" },
+  "戻り値": { "AIOutput": "手または判断結果" },
+  "副作用": "なし（hit 以外では fallback の think が副作用を持つことがある）"
+}
+*/
+AIOutput CustomOpeningBookAI::think(const AIInput& input) {
+    const Decision decision = decide(input);
+    if (decision.hit) {
+        return AIOutput(*decision.move);
+    }
+    // 盤面が無い入力は fallback へ渡さず Error にする（例外は投げない）
+    if (decision.reason == "invalid_input") {
+        AIOutput error;
+        error.decision = decision_error("invalid_input", "custom opening book AI requires a board");
+        return error;
+    }
+    // 非命中・非合法 entry・対応外の盤面は通常推論へ渡す
+    return fallback_->think(input);
+}
+
+/*
+{
+  "責務": { "inspect": "think と同じ判断を行い、book の診断を付けて返す（#64）" },
+  "処理": [
+    "decide で判断し、診断（custom_book.version・custom_book.hit・custom_book.reason・custom_book.entry_id）を作る",
+    "hit の時は固定手を output にして返す",
+    "それ以外は fallback の inspect に診断を足して返す"
+  ],
+  "引数": { "input": "盤面・手番・規則" },
+  "戻り値": { "AIInspection": "判断と診断" },
+  "副作用": "なし（fallback の inspect の副作用を除く）"
+}
+*/
+AIInspection CustomOpeningBookAI::inspect(const AIInput& input) {
+    const Decision decision = decide(input);
+    std::vector<AIDiagnostic> diagnostics = {
+        AIDiagnostic{"custom_book.version", book_version_label(book_)},
+        AIDiagnostic{"custom_book.hit", decision.hit ? "true" : "false"},
+        AIDiagnostic{"custom_book.reason", decision.reason},
+        AIDiagnostic{"custom_book.entry_id", decision.entry_id},
+    };
+    if (decision.hit) {
+        AIInspection inspection;
+        inspection.output = AIOutput(*decision.move);
+        inspection.diagnostics = std::move(diagnostics);
+        return inspection;
+    }
+    if (decision.reason == "invalid_input") {
+        AIInspection error;
+        error.output.decision = decision_error("invalid_input", "custom opening book AI requires a board");
+        error.diagnostics = std::move(diagnostics);
+        return error;
+    }
+    AIInspection inspection = fallback_->inspect(input);
+    inspection.diagnostics.insert(inspection.diagnostics.end(), diagnostics.begin(), diagnostics.end());
+    return inspection;
+}
+
+/*
+{
+  "責務": { "start_game": "対局の開始を fallback へ伝える（#64）" },
+  "処理": ["book は対局の状態を持たないので、fallback の start_game を呼ぶだけにする"],
+  "引数": { "context": "対局の文脈" },
+  "副作用": "fallback の start_game を呼ぶ"
+}
+*/
+void CustomOpeningBookAI::start_game(const MatchAIContext& context) {
+    fallback_->start_game(context);
+}
+
+/*
+{
+  "責務": { "end_game": "対局の終了を fallback へ伝える（#64）" },
+  "副作用": "fallback の end_game を呼ぶ"
+}
+*/
+void CustomOpeningBookAI::end_game() {
+    fallback_->end_game();
+}
+
 }  // namespace kadoka::othello::custom_book
