@@ -101,6 +101,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/opening_book.cpp
     src/kadoka_othello/defensive_regression_gate.cpp
     src/kadoka_othello/custom_opening_book.cpp
+    src/kadoka_othello/custom_book_session.cpp
     src/kadoka_othello/candidate_score_bundle.cpp
     src/kadoka_othello/book_proposal.cpp
     src/kadoka_othello/fallback_recipe.cpp
@@ -1444,6 +1445,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_custom_opening_book_tests
         COMMAND kadoka_custom_opening_book_tests
+    )
+
+    add_executable(kadoka_custom_book_session_tests
+        src/tests/custom_book_session_tests.cpp
+    )
+
+    target_link_libraries(kadoka_custom_book_session_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_custom_book_session_tests
+        COMMAND kadoka_custom_book_session_tests
     )
 
     add_executable(kadoka_candidate_score_bundle_tests
