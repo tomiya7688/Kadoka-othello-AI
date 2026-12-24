@@ -1,0 +1,46 @@
+{
+  "format": "kadoka.seed_opening_routes.v1",
+  "book_id": "kadoka_specific_seed_synthetic_v1",
+  "board_size": 8,
+  "rules": {"variant": "standard", "rules_version": 1},
+  "provenance": "synthetic_fixture",
+  "routes": [
+    {
+      "route_id": "r1_nousagi",
+      "kind": "entry",
+      "label": "先行: 野うさぎ（合成）",
+      "ai_side": "B",
+      "transcript": ["d3", "c3", "b3", "b2", "b1", "d2"]
+    },
+    {
+      "route_id": "r2_ushi",
+      "kind": "entry",
+      "label": "後攻: 牛（合成）",
+      "ai_side": "W",
+      "transcript": ["d3", "c3"]
+    },
+    {
+      "route_id": "r3_aite_ushi",
+      "kind": "entry",
+      "label": "先行: 相手牛への対応（合成）",
+      "ai_side": "B",
+      "transcript": ["d3", "c3", "b3"]
+    },
+    {
+      "route_id": "r4_ushi_teijo",
+      "kind": "branch",
+      "label": "後攻牛 → 牛定石 → 白大量取り（合成）",
+      "parent_route_id": "r2_ushi",
+      "ai_side": "W",
+      "transcript": ["d3", "c3", "b3", "b2"]
+    },
+    {
+      "route_id": "r5_tobidashi_ushi",
+      "kind": "branch",
+      "label": "後攻牛 → 飛び出し牛 → 白裏大量（合成）",
+      "parent_route_id": "r2_ushi",
+      "ai_side": "W",
+      "transcript": ["d3", "c3", "f5", "f6"]
+    }
+  ]
+}

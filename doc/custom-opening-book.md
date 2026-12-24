@@ -8,7 +8,7 @@
 - 状態: source entry・runtime book の作成（compile）、JSON の書き出しと厳密な読み込み（parse）、checksum による同一性、正準形の局面キーでの lookup、対称変換による手の戻しを実装済み（`kadoka_custom_opening_book_tests`）。champion の book の中身（#391・#440 の定石データ）、promotion 経路、対局中の再入場 policy（#477）は範囲外。
 - 対局 AI（#64）: `CustomOpeningBookAI` を追加した。book に局面があれば固定手を返し、fallback の通常推論を呼ばない。非命中・非合法 entry・対応外の盤面だけ fallback へ渡す。book の版は `book_version_label` で対局の診断に残し、`require_pinned_version` で固定した版と違う book を拒否する。
 - 最終確認日: 2026-12-24
-- 関連文書: [Position Identity](position-identity.md)（局面キーと正準化）、[定石 adapter](opening-book-adapter.md)（8x8 の既存の定石 adapter。本書の book は 6x6・8x8・10x10 を対象にする）。
+- 関連文書: [seed route の文書・validator・book 化](seed-opening-routes.md)（seed 文書から source entry と runtime book を作る経路。Issue #65）、[Position Identity](position-identity.md)（局面キーと正準化）、[定石 adapter](opening-book-adapter.md)（8x8 の既存の定石 adapter。本書の book は 6x6・8x8・10x10 を対象にする）。
 - 範囲: 盤面サイズ 6・8・10 の正方形盤で、盤面・手番・規則から定石の固定手を引く。
 - 対象外: 定石データの生成・外部データの取り込み、proposal の評価（#286・#287）、bundle と fallback の結合（#289）。
 
