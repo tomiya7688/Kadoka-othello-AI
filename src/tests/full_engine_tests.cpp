@@ -5,6 +5,7 @@
 
 #include "kadoka_othello/artifact_fingerprint.hpp"
 #include "kadoka_othello/full_engine.hpp"
+#include "kadoka_othello/package.hpp"
 #include "test_support.hpp"
 
 using namespace kadoka::othello;
@@ -78,6 +79,69 @@ void test_invalid_specs_are_rejected() {
     expect_invalid([&] { static_cast<void>(full_engine_fingerprint(no_id)); });
 }
 
+// マニフェストは同じ内容に戻せる。書き換えた宣言・未知の項目・欠けた項目は拒否する（#109）
+void test_manifest_round_trip_and_validation() {
+    const FullEngineSpec spec = sample_spec();
+    const std::string text = serialize_full_engine_manifest(spec);
+    const FullEngineSpec back = parse_full_engine_manifest(text);
+    KADOKA_REQUIRE(full_engine_fingerprint(back) == full_engine_fingerprint(spec));
+    KADOKA_REQUIRE(serialize_full_engine_manifest(back) == text);
+    KADOKA_REQUIRE(back.variants.size() == 2 && back.board_sizes.size() == 2);
+
+    FullEngineSpec no_config = spec;
+    no_config.config_fingerprint.clear();
+    const std::string no_config_text = serialize_full_engine_manifest(no_config);
+    KADOKA_REQUIRE(no_config_text.find("\"config_fingerprint\":null") != std::string::npos);
+    KADOKA_REQUIRE(parse_full_engine_manifest(no_config_text).config_fingerprint.empty());
+
+    // 版を書き換えると fingerprint が合わず拒否される
+    std::string tampered = text;
+    const std::size_t at = tampered.find("1.0.0");
+    KADOKA_REQUIRE(at != std::string::npos);
+    tampered.replace(at, 5, "9.9.9");
+    expect_invalid([&] { static_cast<void>(parse_full_engine_manifest(tampered)); });
+    // 未知の項目は拒否する
+    std::string extra = text;
+    extra.insert(1, "\"extra\":1,");
+    expect_invalid([&] { static_cast<void>(parse_full_engine_manifest(extra)); });
+    // 必須の項目が無い時は拒否する
+    expect_invalid([&] { static_cast<void>(parse_full_engine_manifest("{\"schema\":\"kadoka.full_engine_manifest\"}")); });
+    // 未知の勝敗規則と形式の違う規則は拒否する
+    std::string bad_rule = text;
+    bad_rule.replace(bad_rule.find("misere.v1"), 9, "unknown.v1");
+    expect_invalid([&] { static_cast<void>(parse_full_engine_manifest(bad_rule)); });
+    // 空の識別名は書く前に拒否する
+    FullEngineSpec no_id = spec;
+    no_id.engine_id.clear();
+    expect_invalid([&] { static_cast<void>(serialize_full_engine_manifest(no_id)); });
+}
+
+// パッケージの fingerprint と盤面の大きさが合う時だけ通す（#109）
+void test_package_must_match_the_full_engine() {
+    const char* const kPackage = R"({
+  "id": "kadoka.random",
+  "name": "Kadoka Random AI",
+  "version": "0.1.0",
+  "protocol_version": 1,
+  "board_sizes": [6, 8, 10],
+  "interface": "native",
+  "entry": "builtin:kadoka.random",
+  "capabilities": ["move", "inspection"]
+})";
+    const AIPackageManifest package = parse_ai_manifest(kPackage, ".");
+    FullEngineSpec spec = sample_spec();
+    spec.package_fingerprint = effective_manifest_identity(package);
+    require_full_engine_package(spec, package);
+
+    FullEngineSpec wrong_package = spec;
+    wrong_package.package_fingerprint = fingerprint_bytes("other");
+    expect_invalid([&] { require_full_engine_package(wrong_package, package); });
+
+    FullEngineSpec wrong_size = spec;
+    wrong_size.board_sizes = {12};
+    expect_invalid([&] { require_full_engine_package(wrong_size, package); });
+}
+
 }  // namespace
 
 int main() {
@@ -85,6 +149,8 @@ int main() {
         test_fingerprint_ignores_order_but_not_content();
         test_envelope_requires_its_package_parent();
         test_invalid_specs_are_rejected();
+        test_manifest_round_trip_and_validation();
+        test_package_must_match_the_full_engine();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
