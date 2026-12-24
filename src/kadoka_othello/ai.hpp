@@ -225,7 +225,8 @@ struct AIInspection {
   "フィールド": {
     "game_id": "対局の識別子。空の時は実体が自分で作る（外部プロセスの対局識別に使う）",
     "participant_id": "参加者の識別子。表示や記録の照合に使い、動作には使わない",
-    "seed": "この対局専用の乱数 seed。同じ package でも対局ごとに変えてよい"
+    "seed": "この対局専用の乱数 seed。同じ package でも対局ごとに変えてよい",
+    "reusable_process": "true なら外部プロセスを対局の間で残し、start_game ごとに game_id を変えて再利用する（#45）。V2 の persistent だけ効く"
   },
   "補足": [
     "対局の状態（乱数・直前の手の記憶・セッション）は対局ごとの IAIEngine の実体に置く",
@@ -237,6 +238,8 @@ struct MatchAIContext {
     std::string game_id;
     std::string participant_id;
     std::uint64_t seed{0};
+    // 外部プロセスを対局の間で残すかどうか。既定は対局ごとに作り直す（#45）
+    bool reusable_process{false};
 };
 
 class IAIEngine {

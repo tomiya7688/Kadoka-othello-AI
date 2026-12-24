@@ -38,6 +38,27 @@ using namespace relabel_internal;
 
 namespace {
 
+/*
+{
+  "責務": { "engine_can_reuse_process": "外部プロセスを run 中に残して局面の間で使い回せるかを決める（#45）" },
+  "処理": [
+    "protocol_version が 2 以上で、transport が persistent の外部プロセス・スクリプトだけ true",
+    "V1 と legacy_oneshot、外部でない実装は従来どおり局面ごとに実体を作る"
+  ],
+  "引数": { "manifest": "検証済みの宣言" },
+  "戻り値": { "bool": "局面の間で実体を使い回してよい時 true" },
+  "補足": ["使い回しの可否は宣言だけで決まるため、run の結果は局面の順に依らない"]
+}
+*/
+bool engine_can_reuse_process(const AIPackageManifest& manifest) {
+    const bool external =
+        manifest.interface_type == AIPackageInterface::ExternalProcess ||
+        manifest.interface_type == AIPackageInterface::Python;
+    return external &&
+        manifest.protocol_version >= 2 &&
+        manifest.transport == "persistent";
+}
+
 constexpr std::array<std::pair<int, int>, 8> kDirections{{
     {-1, -1}, {-1, 0}, {-1, 1},
     {0, -1},            {0, 1},
@@ -1895,6 +1916,9 @@ RelabelBatchResult relabel_selected_positions(
         });
     // 失敗した engine は局面ごとに何度も報告しない。報告済みの key を覚える
     std::set<std::string> reported_engine_failures;
+    // V2 の persistent 外部 AI は、run 中に1つの実体（子プロセス）を残して局面ごとに使い回す（#45）
+    std::map<std::string, std::unique_ptr<IAIEngine>> reusable_engines;
+    std::uint64_t reusable_game_sequence = 0;
 
     RelabelBatchResult batch;
     batch.selected_positions =
@@ -2197,10 +2221,32 @@ RelabelBatchResult relabel_selected_positions(
                     engine_pool,
                     engine_keys[engine_index],
                     std::vector<AIInput>{ai_input},
-                    [&manifest, seed](LoadedAIPackage& package, const std::vector<AIInput>& inputs) {
+                    [&manifest, seed, &reusable_engines, &reusable_game_sequence, &engine_key = engine_keys[engine_index]](
+                        LoadedAIPackage& package, const std::vector<AIInput>& inputs) {
                         std::vector<AIInspection> results;
                         results.reserve(inputs.size());
+                        const bool reuse = engine_can_reuse_process(manifest);
                         for (const AIInput& one : inputs) {
+                            if (reuse) {
+                                // 子プロセスは残し、局面ごとに game_id を変えて開始と終了を行う。
+                                // 局面の間の状態は、外部 AI の ACK によるリセットで切る（#45）
+                                const MatchAIContext context{
+                                    "relabel-" + std::to_string(++reusable_game_sequence),
+                                    manifest.id,
+                                    seed,
+                                    true};
+                                auto& engine = reusable_engines[engine_key];
+                                if (!engine) {
+                                    engine = package.create_match_instance(context);
+                                }
+                                engine->start_game(context);
+                                results.push_back(
+                                    inspect_ai(
+                                        AIPackage{engine.get()},
+                                        one));
+                                engine->end_game();
+                                continue;
+                            }
                             // 1 局面 1 推論の単位で実体を作る。前の局面の状態を持ち越さない（#444）
                             const auto engine =
                                 package.create_match_instance(

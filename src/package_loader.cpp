@@ -243,26 +243,33 @@ public:
       "引数": {
         "manifest": "検証済みの宣言",
         "script": "true なら Python などのスクリプトとして起動する",
-        "game_id": "対局の識別子。空なら、このプロセス内で一意な識別子を作る"
+        "game_id": "対局の識別子。空なら、このプロセス内で一意な識別子を作る",
+        "reusable": "true なら V2 で子プロセスを end_game の後も残し、再利用する（#45）"
       },
       "副作用": "なし。プロセスは start_game か think で起動する"
     }
     */
-    PersistentExternalProcessAI(AIPackageManifest manifest, bool script, std::string game_id)
+    PersistentExternalProcessAI(AIPackageManifest manifest, bool script, std::string game_id, bool reusable)
         : manifest_(std::move(manifest)),
-          session_(make_session_config(manifest_, script)),
-          game_id_(game_id.empty() ? make_game_id() : std::move(game_id)) {}
+          session_(make_session_config(manifest_, script, reusable)),
+          game_id_(game_id.empty() ? make_game_id() : std::move(game_id)),
+          reusable_(reusable) {}
 
     /*
     {
       "責務": { "start_game": "対局の開始を子プロセスへ伝え、ACK を確かめる（#444）" },
-      "処理": ["ensure_game_started を呼ぶ。失敗は記録せず、次の think で Error として返す"],
-      "引数": { "context": "対局の文脈。game_id はコンストラクタで渡し済み" },
+      "処理": [
+        "再利用の時は context の game_id を次の対局の識別子にする（#45）",
+        "ensure_game_started を呼ぶ。失敗は記録せず、次の think で Error として返す"
+      ],
+      "引数": { "context": "対局の文脈。再利用しない時は game_id をコンストラクタで渡し済み" },
       "副作用": "子プロセスの起動と start_game の送信を行う（まだなら）"
     }
     */
     void start_game(const MatchAIContext& context) override {
-        static_cast<void>(context);
+        if (reusable_ && !game_started_ && !context.game_id.empty()) {
+            game_id_ = context.game_id;
+        }
         try {
             ensure_game_started();
         } catch (...) {
@@ -275,7 +282,8 @@ public:
       "責務": { "end_game": "対局の終了を子プロセスへ伝える（#444）" },
       "処理": [
         "対局を開始していなければ何もしない",
-        "V2 の session は end_game で閉じる。ProcessPerMatch は子プロセスも終わる"
+        "V2 の session は end_game で閉じる。ProcessPerMatch は子プロセスも終わる",
+        "再利用の時は ReusableWithReset のため、プロセスは残り、次の start_game の ACK でリセットされる（#45）"
       ],
       "副作用": "end_game の送信、またはプロセスの終了を行う",
       "エラー": "通知の失敗は対局の結果を変えないため無視する。プロセスは破棄時に閉じる"
@@ -355,7 +363,8 @@ private:
 
     static ExternalAISessionConfig make_session_config(
         const AIPackageManifest& manifest,
-        bool script) {
+        bool script,
+        bool reusable) {
         const std::filesystem::path entry = resolve_entry_path(manifest);
         ExternalAISessionConfig config;
         config.response_timeout = std::chrono::milliseconds(manifest.timeout_ms);
@@ -363,6 +372,10 @@ private:
         config.protocol = manifest.protocol_version >= 2
             ? ExternalAIProtocolVersion::V2
             : ExternalAIProtocolVersion::V1;
+        // 再利用は V2 だけ。V1 は ACK でリセットを確かめられないため、従来どおり対局ごとに作り直す（#45）
+        config.session_mode = reusable && config.protocol == ExternalAIProtocolVersion::V2
+            ? ExternalAISessionMode::ReusableWithReset
+            : ExternalAISessionMode::ProcessPerMatch;
 
         if (script) {
             config.executable = manifest.executable.empty() ? "python" : manifest.executable;
@@ -380,6 +393,7 @@ private:
     AIPackageManifest manifest_;
     ExternalAISession session_;
     std::string game_id_;
+    bool reusable_{false};
     bool game_started_{false};
 };
 
@@ -565,7 +579,8 @@ std::shared_ptr<const IAIEngineFactory> make_external_factory(
             if (shared_manifest->transport == "legacy_oneshot") {
                 return std::make_unique<LegacyOneshotExternalProcessAI>(*shared_manifest, script);
             }
-            return std::make_unique<PersistentExternalProcessAI>(*shared_manifest, script, context.game_id);
+            return std::make_unique<PersistentExternalProcessAI>(
+                *shared_manifest, script, context.game_id, context.reusable_process);
         });
 }
 
