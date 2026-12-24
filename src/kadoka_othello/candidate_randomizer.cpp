@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "kadoka_othello/artifact_fingerprint.hpp"
+#include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/seed_context.hpp"
 
 namespace kadoka::othello::randomizer {
@@ -201,8 +202,14 @@ RandomizerResult select_candidate(std::vector<RandomizerCandidate> candidates, c
         result.entries.push_back(entry);
     }
 
+    // 対象（eligible）が best 1 手だけなら明確差で不発とし、乱数を使わず best を返す
+    std::size_t eligible_count = 0;
+    for (const CandidateSelectionEntry& entry : result.entries) {
+        if (entry.eligible) ++eligible_count;
+    }
+
     // 候補が 1 つだけなら乱数を使わず、その手を返す（one-move fast path）
-    if (candidates.size() == 1) {
+    if (candidates.size() == 1 || eligible_count <= 1) {
         result.entries.front().probability = 1.0;
         result.selected = result.entries.front().move;
         result.selected_index = 0;
@@ -281,6 +288,15 @@ RandomizerResult select_candidate(std::vector<RandomizerCandidate> candidates, c
     result.selected_index = chosen;
     result.selected = result.entries[chosen].move;
     return result;
+}
+
+void validate_legal_candidates(const std::vector<RandomizerCandidate>& candidates, const Board& board, Player player) {
+    // 候補の各手を現局面で検査する。非合法な手が 1 つでもあれば拒否する
+    for (const RandomizerCandidate& candidate : candidates) {
+        if (!rules::is_legal_move(board, candidate.move, player)) {
+            throw std::invalid_argument("候補に非合法な手が含まれています");
+        }
+    }
 }
 
 }  // namespace kadoka::othello::randomizer

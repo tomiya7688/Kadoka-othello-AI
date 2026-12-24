@@ -4,9 +4,9 @@
 
 ## 要約
 
-- 目的: 有段者型AIを毎回同じ手にせず、同程度の良手の中から人間らしい揺らぎを持って選ぶ。ただし評価器を壊す明確な悪手は選ばない（Issue #331）。
+- 目的: 有段者型AIを毎回同じ手にせず、同程度の良手の中から人間らしい揺らぎを持って選ぶ。ただし評価器を壊す明確な悪手は選ばない（Issue #331）。明確な差がある時は揺らさず、近似した候補だけに作用させる（Issue #106）。
 - 状態: 候補の並べ替え（安定順）、eligibility cutoff、softmax 方式・rank 重み方式・決定論方式の選択、one-move fast path、seed の用途 `candidate_choice`、診断（確率の出力）、profile の fingerprint は実装済み。
-- 最終確認日: 2026-12-05
+- 最終確認日: 2026-12-24
 - 関連文書: [中盤評価器](midgame-evaluator.md)、[偶数理論 / parity evaluator](parity-evaluator.md)、[終盤評価器](late-evaluator.md)（score を渡す側）、[ScoreValue](score-value.md)、[SeedContext と Seed 導出](seed-context.md)、[定石 adapter](opening-book-adapter.md)（#326 の weighted 選択と別の stream）。
 - 範囲: 候補ごとの score（`ScoreValue`）を受け取り、1 手を選ぶ純粋関数。盤面・戦略 feature は見ない。
 - 対象外: 候補の score を作ること（#328〜#330 の仕事）、強さの最終調整（#333・#441）、IAIEngine への接続（未接続）、tie の epsilon 判定（導入しない）。
@@ -19,7 +19,7 @@
   -> score の降順・同点は座標の昇順に並べる（安定順）
   -> best との gap と相対 gap を求める
   -> 件数・絶対 gap・相対 gap の閾値で対象（eligible）を決める。best は必ず対象
-  -> 候補が 1 つだけなら確率 1 で返す（乱数を使わない）
+  -> 候補が 1 つだけ、または対象が best 1 手だけなら確率 1 で返す（乱数を使わない。明確差では不発）
   -> Deterministic なら先頭を返す（乱数を使わない）
   -> Softmax または RankWeights の確率を作り、seed の stream から 1 つ乱数を引いて選ぶ
 ```
@@ -64,6 +64,15 @@ gap は安定順で単調に増えるため、対象になる候補は常に先�
   - `T` は 0 より大きい有限値（validate で検査する）。`T = 0` 相当は Deterministic を使う。
   - 確率は合計で正規化し、有限でなければ例外にする。
 - **RankWeights**: 対象の候補を順位（0 が best）で `rank_weights[rank]` の重みにする。score の尺度に依存しない。score の尺度がまだ校正されていない初期段階向け。先頭の重みは正でなければならない。
+
+## 近似候補だけに作用する（#106）
+
+- 「明確差では不発」: 対象（eligible）が best 1 手だけの時は、方式が Softmax・RankWeights でも乱数を引かず、best を返す（`rng_draws = 0`）。閾値の外の候補を含めて評価器の出力は変えない。
+- 「near-equal で多様化」: 対象が 2 手以上の時だけ、従来どおり seed の stream から 1 回乱数を引いて選ぶ。
+- 「zero mode 一致」: `deterministic`（randomizer=0 に当たる）は近似候補があっても best を返し、seed の有無に依らず同じ結果になる。
+- 「legal-only」: `select_candidate` は合法性を見ない。呼び出し側は `validate_legal_candidates` で候補が現局面の合法手だけであることを確認してから渡す。非合法な手が 1 つでもあれば `std::invalid_argument` で拒否し、別の手へ逃げない。
+- 「deterministic replay」: 同じ seed と同じ候補集合なら同じ手が出る（既存の replay 規則）。
+- 必須項目: score gap threshold（`max_absolute_gap`・`max_relative_gap`）、temperature（`temperature`）、candidate cutoff（`max_candidates`）、fixed seed（`candidate_choice` の stream）。
 
 ## 同点・安定順
 
@@ -134,6 +143,10 @@ gap は安定順で単調に増えるため、対象になる候補は常に先�
 - 入力順の並べ替えに対する選択と確率の安定性
 - 異なる seed での多様性
 - 同点の確率の等しさ
+- 明確差（対象が best 1 手だけ）では乱数を消費せず best を返すこと（#106）
+- 近似候補（対象 2 手以上）では乱数で複数の手が出ること（#106）
+- randomizer=0（deterministic）は近似候補があっても seed に依らず best を返すこと（#106）
+- 合法手だけの検査 `validate_legal_candidates`。非合法な手（石のある所）の拒否（#106）
 - 非常に大きい score での overflow の安全性
 - NaN・±inf、尺度の不一致、手の重複、空の候補の拒否
 - 閾値の外の手の確率 0 と、一度も選ばれないこと
@@ -146,7 +159,7 @@ gap は安定順で単調に増えるため、対象になる候補は常に先�
 
 ## 未実装・保留
 
-- IAIEngine への接続は未実装（候補の score を集めて渡す adapter は後続）。
+- IAIEngine への接続は未実装（候補の score を集めて渡す adapter は後続）。Issue #106 の子 Issue #261〜#263 は、この純粋関数の上に載せる接続側の作業として未了。
 - 強さの最終的な閾値・温度は #333 と #441 で調整する。
 - epsilon による tie 判定、terminal と heuristic の混在の扱いは決めていない。現状は混在を拒否する。
 - 実対局での多様性の測定は、実データが必要なため保留。

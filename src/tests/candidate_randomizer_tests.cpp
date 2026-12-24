@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "kadoka_othello/candidate_randomizer.hpp"
+#include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/seed_context.hpp"
 #include "kadoka_othello/types.hpp"
 
@@ -136,6 +137,77 @@ void test_one_move_fast_path_no_rng() {
     RandomizerResult with_seed =
         select_candidate({candidate(4, 4, -3.0)}, make_default_profile("dan_like_standard"), seed_for(9, 20));
     KADOKA_REQUIRE(with_seed.rng_draws == 0);
+}
+
+/*
+{
+  "責務": { "test_clear_gap_no_effect": "明確差（対象が best 1 手だけ）では乱数を使わず、best を必ず返すことを確認する（#106）" },
+  "処理": ["best と 2 点以上低い手だけの候補で、多数の seed を試す", "選ばれた手が best で、rng_draws が 0 であることを確認する"]
+}
+*/
+void test_clear_gap_no_effect() {
+    RandomizerProfile profile = softmax_profile(1.0, 2.0);
+    std::vector<RandomizerCandidate> candidates = {candidate(0, 0, 10.0), candidate(0, 1, 7.0), candidate(5, 5, 6.5)};
+    for (std::uint64_t root = 1; root <= 200; ++root) {
+        RandomizerResult result = select_candidate(candidates, profile, seed_for(root, 0));
+        KADOKA_REQUIRE(result.selected == (Position{0, 0}));
+        KADOKA_REQUIRE(result.rng_draws == 0);
+        KADOKA_REQUIRE(result.entries[0].eligible);
+        KADOKA_REQUIRE(!result.entries[1].eligible);
+    }
+}
+
+/*
+{
+  "責務": { "test_near_equal_only_diversifies": "近似候補がある時だけ乱数で複数の手が出ることを確認する（#106）" },
+  "処理": ["best と同程度の 2 手を候補にし、seed を変えて選択結果の種類数を数える", "種類数が 2 以上になることを確認する"]
+}
+*/
+void test_near_equal_only_diversifies() {
+    RandomizerProfile profile = softmax_profile(1.0, 2.0);
+    std::vector<RandomizerCandidate> candidates = {candidate(0, 0, 10.0), candidate(0, 1, 9.9)};
+    std::set<std::size_t> seen;
+    for (std::uint64_t root = 1; root <= 200; ++root) {
+        RandomizerResult result = select_candidate(candidates, profile, seed_for(root, 0));
+        KADOKA_REQUIRE(result.rng_draws == 1);
+        seen.insert(move_key(result.selected));
+    }
+    KADOKA_REQUIRE(seen.size() == 2);
+}
+
+/*
+{
+  "責務": { "test_zero_mode_matches_best_with_near_equal": "randomizer=0（Deterministic）は近似候補があっても best を返し、seed に依らないことを確認する（#106）" },
+  "処理": ["同程度の候補を Deterministic で選ぶ", "seed の有無と値に依らず、同じ best を返すことを確認する"]
+}
+*/
+void test_zero_mode_matches_best_with_near_equal() {
+    RandomizerProfile profile = make_default_profile("deterministic");
+    std::vector<RandomizerCandidate> candidates = {candidate(0, 0, 10.0), candidate(0, 1, 9.9)};
+    RandomizerResult baseline = select_candidate(candidates, profile, std::nullopt);
+    KADOKA_REQUIRE(baseline.selected == (Position{0, 0}));
+    KADOKA_REQUIRE(baseline.rng_draws == 0);
+    for (std::uint64_t root = 1; root <= 50; ++root) {
+        RandomizerResult result = select_candidate(candidates, profile, seed_for(root, 0));
+        KADOKA_REQUIRE(result.selected == baseline.selected);
+        KADOKA_REQUIRE(result.rng_draws == 0);
+    }
+}
+
+/*
+{
+  "責務": { "test_legal_only_validation": "候補の手が現局面の合法手だけであることを確認し、非合法な手を拒否することを確認する（#106）" },
+  "処理": ["白石 1 つと黒石 1 つの盤面を作る", "黒番で合法な (3,2) は通る", "石のある (3,4) は拒否される"]
+}
+*/
+void test_legal_only_validation() {
+    Board board(8);
+    board.set(Position{3, 3}, Cell::White);
+    board.set(Position{3, 4}, Cell::Black);
+    std::vector<RandomizerCandidate> legal = {candidate(3, 2, 10.0)};
+    validate_legal_candidates(legal, board, Player::Black);
+    std::vector<RandomizerCandidate> illegal = {candidate(3, 2, 10.0), candidate(3, 4, 9.0)};
+    KADOKA_REQUIRE(throws_invalid_argument([&] { validate_legal_candidates(illegal, board, Player::Black); }));
 }
 
 void test_fixed_seed_exact_replay() {
@@ -391,6 +463,10 @@ int main() {
     const std::vector<std::pair<std::string, std::function<void()>>> tests = {
         {"deterministic_best_and_coordinate_tie", test_deterministic_best_and_coordinate_tie},
         {"one_move_fast_path_no_rng", test_one_move_fast_path_no_rng},
+        {"clear_gap_no_effect", test_clear_gap_no_effect},
+        {"near_equal_only_diversifies", test_near_equal_only_diversifies},
+        {"zero_mode_matches_best_with_near_equal", test_zero_mode_matches_best_with_near_equal},
+        {"legal_only_validation", test_legal_only_validation},
         {"fixed_seed_exact_replay", test_fixed_seed_exact_replay},
         {"seed_purpose_and_candidate_index_rules", test_seed_purpose_and_candidate_index_rules},
         {"input_order_permutation_stability", test_input_order_permutation_stability},
