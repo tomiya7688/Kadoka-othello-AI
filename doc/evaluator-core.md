@@ -117,3 +117,5 @@ interaction disc-x-mobility disc mobility 0.5
 ## 完了条件の状況（Issue #174）
 
 実装済み。個別 feature の接続は各 feature の Issue で行う。
+
+手書き feature を 1 つの weight schema（`handwritten_v1`）へ接続した設定と検査は [手書き評価の weight schema](handwritten-evaluator.md) に定める（Issue #92）。
