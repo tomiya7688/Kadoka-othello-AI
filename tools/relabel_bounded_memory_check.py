@@ -8,11 +8,13 @@
   3. 大きい入力の最大メモリが小さい入力より MAX_GROWTH_KB を超えて多ければ失敗する
      （局面数に比例してメモリが増えると、LARGE - SMALL の差が数十MBになる。入力を1件ずつ読めていれば差は小さい）
   4. 両方とも選択件数と記録件数が一致すること（小さい入力と大きい入力で同じ予算の結果になる）
+  5. 各実行の経過時間と、1秒あたりの入力局面数（スループットの参考値）を表示する。合否には使わない
 """
 
 import os
 import sys
 import json
+import time
 
 SMALL = 500
 LARGE = 20000
@@ -73,6 +75,7 @@ def run_measured(tool, manifest, directory, out_path, stdout_path):
     argv = [tool, board_path, aux_path, confidence_path, out_path,
             "-", BUDGET_POSITIONS, "1000000", "1000000", "100000000",
             "all", "8", "12345", manifest + ",1700,60,777,smoke"]
+    started = time.monotonic()
     pid = os.fork()
     if pid == 0:
         # 子プロセス: 標準出力をファイルへ向けて CLI を置き換える
@@ -82,8 +85,9 @@ def run_measured(tool, manifest, directory, out_path, stdout_path):
     _, status, usage = os.wait4(pid, 0)
     with open(stdout_path, encoding="utf-8") as stdout_file:
         text = stdout_file.read()
+    elapsed = time.monotonic() - started
     code = os.waitstatus_to_exitcode(status)
-    return code, usage.ru_maxrss, text
+    return code, usage.ru_maxrss, text, elapsed
 
 
 def summarize(text):
@@ -109,13 +113,16 @@ def main(argv):
         write_inputs(directory, count)
         out_path = os.path.join(directory, "out.jsonl")
         stdout_path = os.path.join(directory, "stdout.txt")
-        code, rss_kb, text = run_measured(tool, manifest, directory,
-                                          out_path, stdout_path)
+        code, rss_kb, text, elapsed = run_measured(
+            tool, manifest, directory, out_path, stdout_path)
         if code != 0:
             print(f"{label}: CLI が失敗しました（終了コード {code}）")
             return 1
         results[label] = (rss_kb, summarize(text))
-        print(f"{label}: positions={count} maxrss_kb={rss_kb} {summarize(text)}")
+        # スループットは参考値（計測のみ。合否の閾値には使わない）
+        print(f"{label}: positions={count} maxrss_kb={rss_kb} "
+              f"elapsed_s={elapsed:.2f} positions_per_s={count / elapsed:.0f} "
+              f"{summarize(text)}")
 
     small_kb, small_summary = results["small"]
     large_kb, large_summary = results["large"]
