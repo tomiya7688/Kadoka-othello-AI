@@ -432,6 +432,201 @@ void test_cli_exit_codes() {
     require(content.str().find("\"variants\":[") != std::string::npos, "出力ファイルに JSON が無い");
 }
 
+/*
+{
+  "責務": { "small_snapshot_options": "固定 baseline の検査に使う小さい条件（合成の局面だけ・速い）を返す" },
+  "戻り値": { "AblationOptions": "盤面サイズ 6 のみ、対局 1、局面 1 の条件" },
+  "副作用": "なし"
+}
+*/
+AblationOptions small_snapshot_options() {
+    AblationOptions options;
+    options.board_sizes = {6};
+    options.games_per_size = 1;
+    options.samples_per_game = 1;
+    return options;
+}
+
+/*
+{
+  "責務": { "test_snapshot_round_trip": "report の JSON を固定 baseline として読み直し、同じ report と一致することを確かめる" },
+  "処理": ["JSON を parse_ablation_snapshot で読み、compare_ablation_to_snapshot で今回の report と比べる"],
+  "副作用": "なし",
+  "エラー": { "std::runtime_error": "一致しない時" }
+}
+*/
+void test_snapshot_round_trip() {
+    const AblationReport report = run_handcrafted_ablation(small_snapshot_options());
+    const std::string json = ablation_report_to_json(report, false);
+    const AblationSnapshot snapshot = parse_ablation_snapshot(json);
+    const AblationComparison comparison = compare_ablation_to_snapshot(report, snapshot, 1e-9);
+    require(comparison.matches, "同じ report の JSON と一致しない: " +
+            (comparison.differences.empty() ? std::string() : comparison.differences.front()));
+    require(comparison.differences.empty(), "一致時に差の一覧が空でない");
+    require(snapshot.variants.size() == report.variants.size(), "設定の数が読み直しで変わった");
+    require(snapshot.baseline_config_hash == report.baseline_config_hash, "baseline hash が読み直しで変わった");
+    require(snapshot.variants.front().per_size.size() == 1, "盤面サイズ別の値が読み直せていない");
+}
+
+/*
+{
+  "責務": { "test_snapshot_detects_changes": "固定 baseline と違う項目（判定・値・設定の数・hash）を、差の一覧に 1 件ずつ出すことを確かめる" },
+  "処理": [
+    "判定と根拠の区分を書き換えた baseline で、verdict と evidence の差が出る",
+    "平均の絶対差を大きく変えた baseline で、mean_abs_delta の差が出る",
+    "設定を 1 つ減らした baseline で、設定の数の差が出る"
+  ],
+  "副作用": "なし",
+  "エラー": { "std::runtime_error": "期待した差が出ない時" }
+}
+*/
+void test_snapshot_detects_changes() {
+    const AblationReport report = run_handcrafted_ablation(small_snapshot_options());
+    const std::string json = ablation_report_to_json(report, false);
+
+    AblationSnapshot changed = parse_ablation_snapshot(json);
+    changed.variants.at(1).verdict = "changed_verdict";
+    changed.variants.at(1).evidence = "changed_evidence";
+    changed.variants.at(1).mean_abs_delta += 0.5;
+    const AblationComparison result = compare_ablation_to_snapshot(report, changed, 1e-9);
+    require(!result.matches, "変えた baseline が一致と判定された");
+    const std::string joined = [&result] {
+        std::string text;
+        for (const std::string& line : result.differences) text += line + "\n";
+        return text;
+    }();
+    require(joined.find("verdict が違う") != std::string::npos, "verdict の差が出ていない");
+    require(joined.find("evidence が違う") != std::string::npos, "evidence の差が出ていない");
+    require(joined.find("mean_abs_delta が違う") != std::string::npos, "mean_abs_delta の差が出ていない");
+
+    AblationSnapshot fewer = parse_ablation_snapshot(json);
+    fewer.variants.pop_back();
+    const AblationComparison count_result = compare_ablation_to_snapshot(report, fewer, 1e-9);
+    require(!count_result.matches, "設定の数が違うのに一致と判定された");
+    require(count_result.differences.size() == 1, "設定の数の差が 1 件ではない");
+}
+
+/*
+{
+  "責務": { "test_snapshot_tolerance": "数値の差が許容以内なら一致し、超えれば不一致になることを確かめる" },
+  "処理": ["平均の差を 1e-12 だけずらすと許容 1e-9 では一致し、0.01 ずらすと不一致になる", "負の許容は拒否する"],
+  "副作用": "なし",
+  "エラー": { "std::runtime_error": "期待と違う時" }
+}
+*/
+void test_snapshot_tolerance() {
+    const AblationReport report = run_handcrafted_ablation(small_snapshot_options());
+    const std::string json = ablation_report_to_json(report, false);
+
+    AblationSnapshot tiny = parse_ablation_snapshot(json);
+    tiny.variants.at(1).mean_abs_delta += 1e-12;
+    require(compare_ablation_to_snapshot(report, tiny, 1e-9).matches, "許容以内の差が不一致になった");
+
+    AblationSnapshot large = parse_ablation_snapshot(json);
+    large.variants.at(1).mean_abs_delta += 0.01;
+    require(!compare_ablation_to_snapshot(report, large, 1e-9).matches, "許容を超えた差が一致になった");
+
+    bool rejected = false;
+    try {
+        (void)compare_ablation_to_snapshot(report, large, -1.0);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    require(rejected, "負の許容が拒否されなかった");
+}
+
+/*
+{
+  "責務": { "test_snapshot_parse_rejects": "対応外の schema・キーの欠落・型の違い・重複キーを拒否することを確かめる" },
+  "処理": ["schema_version を 2 にした JSON・evaluator_version を消した JSON・型の違う JSON・重複キーの JSON を読ませる"],
+  "副作用": "なし",
+  "エラー": { "std::runtime_error": "拒否されなかった時" }
+}
+*/
+void test_snapshot_parse_rejects() {
+    const AblationReport report = run_handcrafted_ablation(small_snapshot_options());
+    const std::string json = ablation_report_to_json(report, false);
+
+    const auto rejects = [](const std::string& text) {
+        try {
+            (void)parse_ablation_snapshot(text);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    std::string other_schema = json;
+    other_schema.replace(other_schema.find("\"schema_version\":1"), 18, "\"schema_version\":2");
+    require(rejects(other_schema), "対応外の schema_version が拒否されなかった");
+
+    std::string missing = json;
+    const std::size_t at = missing.find("\"evaluator_version\"");
+    missing.replace(at, missing.find(',', at) - at + 1, "");
+    require(rejects(missing), "キーの欠落が拒否されなかった");
+
+    std::string wrong_type = json;
+    wrong_type.replace(wrong_type.find("\"include_feature_only\":false"), 28, "\"include_feature_only\":1");
+    require(rejects(wrong_type), "型の違いが拒否されなかった");
+
+    require(rejects("{\"schema_version\":1,\"schema_version\":1}"), "重複キーが拒否されなかった");
+}
+
+/*
+{
+  "責務": { "test_cli_compare": "CLI の --compare が、一致で 0、条件の違いで 3、読めない基準で 1、不正な許容で 2 を返すことを確かめる" },
+  "処理": [
+    "既定の条件の JSON を一時ファイルへ書き、それを基準にすると 0 になる",
+    "基準の seed を書き換えると 3 になり、差が err に出る",
+    "存在しない基準は 1、tolerance が負は 2"
+  ],
+  "副作用": "一時ファイルを作り、終えたら消す",
+  "エラー": { "std::runtime_error": "期待した終了コードでない時" }
+}
+*/
+void test_cli_compare() {
+    const std::filesystem::path base_path = std::filesystem::temp_directory_path() / "kadoka_feature_ablation_base_test.json";
+    std::ostringstream out;
+    std::ostringstream err;
+    require(run_ablation_cli({"--out", base_path.string()}, out, err) == 0, "基準 JSON の作成に失敗した");
+
+    std::ostringstream match_out;
+    std::ostringstream match_err;
+    require(run_ablation_cli({"--compare", base_path.string()}, match_out, match_err) == 0,
+            "同じ条件の比較が一致しなかった: " + match_err.str());
+    require(match_err.str().find("一致") != std::string::npos, "一致の説明が標準エラーに無い");
+
+    std::ifstream in(base_path);
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    in.close();
+    std::string changed = buffer.str();
+    const std::size_t seed_at = changed.find("\"seed\":1,");
+    require(seed_at != std::string::npos, "基準 JSON に seed が無い");
+    changed.replace(seed_at, 9, "\"seed\":2,");
+    const std::filesystem::path changed_path = std::filesystem::temp_directory_path() / "kadoka_feature_ablation_changed_test.json";
+    {
+        std::ofstream file(changed_path);
+        file << changed;
+    }
+    std::ostringstream diff_out;
+    std::ostringstream diff_err;
+    require(run_ablation_cli({"--compare", changed_path.string()}, diff_out, diff_err) == 3,
+            "基準の条件が違うのに終了コードが 3 ではない");
+    require(diff_err.str().find("options.seed") != std::string::npos, "差の説明に seed が無い");
+
+    std::ostringstream missing_out;
+    std::ostringstream missing_err;
+    require(run_ablation_cli({"--compare", "/nonexistent-kadoka-94-dir/base.json"}, missing_out, missing_err) == 1,
+            "読めない基準の終了コードが 1 ではない");
+    std::ostringstream bad_out;
+    std::ostringstream bad_err;
+    require(run_ablation_cli({"--compare", base_path.string(), "--tolerance", "-1"}, bad_out, bad_err) == 2,
+            "負の tolerance の終了コードが 2 ではない");
+
+    std::filesystem::remove(base_path);
+    std::filesystem::remove(changed_path);
+}
+
 }  // namespace
 
 int main() {
@@ -447,6 +642,11 @@ int main() {
         {"markdown_output_is_stable", test_markdown_output_is_stable},
         {"cli_argument_parsing", test_cli_argument_parsing},
         {"cli_exit_codes", test_cli_exit_codes},
+        {"snapshot_round_trip", test_snapshot_round_trip},
+        {"snapshot_detects_changes", test_snapshot_detects_changes},
+        {"snapshot_tolerance", test_snapshot_tolerance},
+        {"snapshot_parse_rejects", test_snapshot_parse_rejects},
+        {"cli_compare", test_cli_compare},
     };
     int failures = 0;
     for (const auto& [name, test] : tests) {
