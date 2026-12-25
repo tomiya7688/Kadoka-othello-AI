@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 相手が特定定石 AI の book からどこで外れたかを、対局ごとの実戦データとして残す（Issue #66・#477）。次に学習や book の拡張をすべき局面を見つけるための入力になる。
-- 状態: 第1単位（#477 の対局中の記録）を実装済み。`BookSession` が対局中に book を手ごとに引き、初めて外れた局面を一意に残す。`book_session_to_json()` が 1 行の JSON（`kadoka.book_session.v1`）を作る（`kadoka_custom_book_session_tests`）。frontier の集約、coverage report、Dataset provenance への接続、Dataset Tool からの抽出は未実装（#478 と #66 の残り）。
+- 状態: 第1単位（#477 の対局中の記録）を実装済み。最初の離脱局面の観測への集計は [frontier 優先サンプリング](frontier-sampling.md) の `observations_from_book_sessions()` で実装済み（Issue #67）。`BookSession` が対局中に book を手ごとに引き、初めて外れた局面を一意に残す。`book_session_to_json()` が 1 行の JSON（`kadoka.book_session.v1`）を作る（`kadoka_custom_book_session_tests`）。frontier の集約、coverage report、Dataset provenance への接続、Dataset Tool からの抽出は未実装（#478 と #66 の残り）。
 - 最終確認日: 2026-12-24
 - 関連文書: [特定定石 book の schema と lookup](custom-opening-book.md)（book と lookup の契約）、[Position Identity](position-identity.md)（局面キー）、[定石 adapter](opening-book-adapter.md)（8x8 の既存の定石 adapter）。
 - 範囲: 盤面サイズ 6・8・10 の特定定石 book を、1 対局の中で記録する部品。
