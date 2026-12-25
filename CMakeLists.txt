@@ -114,6 +114,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/opening_bundle.cpp
     src/kadoka_othello/opening_generation.cpp
     src/kadoka_othello/phase_profile.cpp
+    src/kadoka_othello/time_allocation.cpp
     src/kadoka_othello/manual_tuning_record.cpp
     src/kadoka_othello/midgame_evaluator.cpp
     src/kadoka_othello/empty_region.cpp
@@ -2389,6 +2390,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_time_control_tests
         COMMAND kadoka_time_control_tests
+    )
+
+    # Kadoka Best の時間 profile と計算資源の配分（#111）。実時間を測らず、決定的な配分と超過の検査だけを行う
+    add_executable(kadoka_time_allocation_tests
+        src/tests/time_allocation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_time_allocation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_time_allocation_tests
+        COMMAND kadoka_time_allocation_tests
     )
 
     # CLI の数値引数（#53）。共通 helper の単体テストと、各 CLI の不正値の拒否を確かめる

@@ -96,6 +96,7 @@
 | [Script Evaluator Runtime](script-evaluator-runtime.md) | （要約なし） |
 | [Script Evaluator](script-evaluator.md) | （要約なし） |
 | [SearchBudget / SearchDeadline](search-budget.md) | （要約なし） |
+| [時間 profile と計算資源の配分（Kadoka Best）](time-allocation.md) | fast・5sec・strongest/offline の時間 profile、1手の決定期限、探索・MC・exact への配分、序盤の節約の持ち越し、時間超過の回帰検査（Issue #111。実時間は測らず、Kadoka Best への接続は未実装） |
 | [置換表（Zobrist hash と Transposition Table）](transposition-table.md) | 反復深化探索で同じ局面の結果を再利用する置換表の設計と計測（Issue #182） |
 | [探索の回帰 suite（cross-check・決定性・診断 schema）](search-regression-suite.md) | 固定の合成局面で、探索経路どうしの一致・決定性・診断の形を検査する回帰 suite（Issue #186） |
 | [非学習の手の並べ替え（Move Ordering）](move-ordering.md) | 置換表の最善手・前の反復の PV・角・相手のパス・相手の合法手数で読む順を決め、学習値を使わずに枝刈りを早める（既定は無効。根の値・最善手は変えない）（Issue #184） |
