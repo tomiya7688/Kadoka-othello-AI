@@ -114,6 +114,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/fixed_response_candidate.cpp
     src/kadoka_othello/fallback_recipe.cpp
     src/kadoka_othello/frontier_sampler.cpp
+    src/kadoka_othello/book_promotion_gate.cpp
     src/kadoka_othello/opening_bundle.cpp
     src/kadoka_othello/opening_generation.cpp
     src/kadoka_othello/opening_cycle.cpp
@@ -1685,6 +1686,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_frontier_sampler_tests
         COMMAND kadoka_frontier_sampler_tests
+    )
+
+    add_executable(kadoka_book_promotion_gate_tests
+        src/tests/book_promotion_gate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_book_promotion_gate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_book_promotion_gate_tests
+        COMMAND kadoka_book_promotion_gate_tests
     )
 
     add_executable(kadoka_opening_bundle_tests

@@ -71,6 +71,7 @@
 | [frontier 優先サンプリングと専門 Dataset Recipe](frontier-sampling.md) | Book frontier の観測から、頻度・不確実性・不一致・離脱後の悪化を生の要因のまま持ち、Recipe の重みと route quota・anchor の下限で優先サンプルを選ぶ。派生 Dataset 6 種・対称形と分割の跨がりの監査・model metadata を合成の入力で検証（Issue #67）。学習器と実データは未了。 |
 | [特定定石 AI の relabel・提案・学習・bundle](specialized-opening-pipeline.md) | 候補スコア bundle（complete・partial・unresolved、exact の分離）と Book 提案（eligible・hold・reject、衝突、差分）を実装した範囲（Issue #286・#287）。fallback 学習の Recipe と分割（#288）、bundle の manifest・atomic 切替・rollback（#289）、段階実行と再開（#290）を実装。fallback model の学習器本体は未実装。 |
 | [防御型AI の regression gate](defensive-regression-gate.md) | major-blunder・collapse の低減、false-safe、強さの非劣性、exact endgame accuracy の退行、過剰防御、latency を profile で判定し、昇格可否と機械可読な理由を返す（Issue #283。親 #122 の gate 条件）。exact/holdout の実測と #5 への書き出しは未実装。 |
+| [特定定石 Book の Candidate → Champion 昇格 gate](book-promotion-gate.md) | route 別の回帰・非命中の後の成績・holdout frontier の paired A/B・global 非劣性・latency を profile で判定し、昇格可否と機械可読な理由を返す（Issue #70。親 #15）。version 固定と coverage のみの増加を reject。実対局の集計と Book の切替は未実装。 |
 | [Phase Profile（局面 phase と評価 weight の blend）](phase-profile.md) | 有段者型AIの序盤・中盤・偶数理論・終盤の切り替えを、root position から決まる phase と連続 blend として定める（Issue #327）。評価器（#328〜#330）と strategy asset（#439）は未実装で、注入の形に留める。 |
 | [手動 weight 調整と変更根拠の記録](manual-weight-tuning.md) | 線形 evaluator の weight を人間が調整し、差分・根拠・採否を検証つきで残す（Issue #190）。自動探索は対象外。 |
 | [中盤評価器（解放度中心の midgame evaluator）](midgame-evaluator.md) | 有段者型AIの中盤の主評価器を、解放度（unique 数を標準、sum は別名）を中心に定める。候補ごとの raw feature・寄与・診断を純粋関数で出し、深い探索は使わない（Issue #328）。IAIEngine への接続と stable primitive（#394）は未接続。 |
