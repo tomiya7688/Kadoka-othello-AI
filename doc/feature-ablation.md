@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 手書き評価 feature（handcrafted feature）が盤面の score にどれだけ寄与しているかを、feature と interaction を 1 つずつ無効化して比べられるようにする（Issue #188）。
-- 状態: 実装済み（`src/kadoka_othello/feature_ablation.{hpp,cpp}`、テスト `kadoka_feature_ablation_tests`、CLI `kadoka_feature_ablation_tool`）。盤面上の score の差と符号変化を集計し、採否の根拠を JSON と Markdown で残す。CI・定期実行からは CLI を呼ぶ（手順は後述）。
+- 状態: 実装済み（`src/kadoka_othello/feature_ablation.{hpp,cpp}`、テスト `kadoka_feature_ablation_tests`、CLI `kadoka_feature_ablation_tool`）。盤面上の score の差と符号変化を集計し、採否の根拠を JSON と Markdown で残す。CI・定期実行からは CLI を呼ぶ（手順は後述）。結果を固定の baseline として保存し、今回の結果と比べる仕組みを持つ（Issue #94、後述）。
 - 最終確認日: 2026-12-23
 - 関連文書: [非学習 Evaluator の共通基盤](evaluator-core.md)、[安定石評価](stable-evaluator.md)、[mobility 評価](mobility-features.md)、[隅・X/C・辺の評価器](edge-corner-evaluator.md)、[偶数理論](parity-evaluator.md)、[tempo・石差の評価器](tempo-disc-evaluator.md)。
 - 範囲: 盤面サイズ 6・8・10（任意の偶数サイズも条件で指定できる）。盤面と手番だけから決定的に評価する。学習済みの値・棋譜・Dataset は読まない。
@@ -116,7 +116,8 @@ CLI `kadoka_feature_ablation_tool`（ソース `src/tools/feature_ablation_tool.
 | --- | --- |
 | 0 | 成功。JSON と Markdown を書いた |
 | 1 | 実行時の失敗（内訳の整合が崩れた、無効化した feature に寄与が残った、出力先に書けなかった） |
-| 2 | 引数の誤り（未知の引数、値の無い引数、閾値が範囲外） |
+| 2 | 引数の誤り（未知の引数、値の無い引数、閾値・tolerance が範囲外） |
+| 3 | `--compare` で固定 baseline と一致しない（差の一覧は標準エラーに出る） |
 
 引数:
 
@@ -127,10 +128,25 @@ CLI `kadoka_feature_ablation_tool`（ソース `src/tools/feature_ablation_tool.
 | `--min-mean-abs-delta <x>` | 0.001 | material と判定する平均の絶対差の閾値（0 より大きく有限） |
 | `--min-sign-flip-rate <x>` | 0.01 | material と判定する符号変化の割合の閾値（0 より大きく 1 以下） |
 | `--with-feature-only` | なし | one-feature-only の設定も評価する |
+| `--compare <path>` | 比べない | 固定 baseline の JSON と比べる。一致すれば標準エラーに「固定 baseline と一致」と書く |
+| `--tolerance <x>` | 1e-9 | `--compare` で数値の差を許す絶対値（0 以上・有限） |
 
 - 同じ引数・同じ build なら、JSON はバイト単位で同じになる（テストで確かめる）。
 - CI の設定ファイル（`.github/workflows`）への組み込みは、この文書の範囲外。組み込む時は上の手順をそのまま使い、2 の出力を成果物として保存する。
 - 採否の判断は CI では行わない。保存した Markdown と JSON を、人が採否の記録に使う。
+
+## 固定 baseline との比較（Issue #94）
+
+- 目的: ablation の結果（report の JSON）を固定の baseline として残し、後の変更で feature の寄与・判定・根拠の区分が動いたかを機械的に比べられるようにする。
+- 保存の形式: 追加の形式は作らず、`--out` で書いた report の JSON をそのまま基準にする（schema_version 1）。
+- 比較: `parse_ablation_snapshot` で基準を読み（厳密な JSON。schema_version が違えば拒否する）、`compare_ablation_to_snapshot` で今回の report と比べる。
+  - 完全一致で比べる項目: schema・評価器の版・baseline の hash・条件（盤面サイズ・seed・対局数・局面数・feature_only）・閾値・設定の名前・種類・対象・設定 hash・verdict・evidence。
+  - 許容内で比べる数値: 平均の絶対差・符号変化の割合・盤面サイズ別の値・閾値（既定の許容は 1e-9）。
+  - 一致しない項目は 1 件ずつ列挙する。途中では止めない。
+- 基準の場所: `src/tests/fixtures/ablation/handcrafted_baseline.json`（既定の条件で生成した合成の結果。学習データは含まない）。
+- 検査: CTest の `kadoka_feature_ablation_baseline` が、この基準と今回の結果を `--compare` で比べる。手書きの weight や feature を変えると不一致になる。
+- 基準を更新する時: 変更の理由を書いたうえで、`kadoka_feature_ablation_tool --out src/tests/fixtures/ablation/handcrafted_baseline.json` で作り直し、差分をレビューする。自動では更新しない。
+- 対象外: 対局による強さの baseline（Random・Obake 超え）、Champion の固定、非学習依存の検査（Issue #94 の残り。対局の実行と別の仕組みが要る）。
 
 ## テスト
 
@@ -146,6 +162,7 @@ CLI `kadoka_feature_ablation_tool`（ソース `src/tools/feature_ablation_tool.
 - 採否の根拠の区分の境界（閾値と等しければ material、わずかに下なら negligible、baseline・feature_only は none）。不正な閾値（0・負・NaN・符号変化 1 超）が拒否される。
 - CLI の引数の解釈（既定値・各引数の反映）と、不正な引数の拒否。
 - CLI の終了コード（成功 0、書けない出力先 1、引数の誤り 2）と、標準出力・ファイルへの出力。
+- 固定 baseline: 同じ report の JSON との往復で一致する。判定・根拠・値・設定の数の変更を差の一覧に出す。許容内の差は一致し、許容を超えた差は不一致になる。対応外の schema・キーの欠落・型の違い・重複キーを拒否する。CLI の `--compare` が一致で 0、不一致で 3、読めない基準で 1、負の tolerance で 2 を返す。
 
 ## 設計判断の記録
 

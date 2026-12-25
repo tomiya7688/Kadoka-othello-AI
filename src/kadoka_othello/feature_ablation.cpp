@@ -15,6 +15,7 @@
 
 #include "kadoka_othello/board_size.hpp"
 #include "kadoka_othello/edge_corner_evaluator.hpp"
+#include "kadoka_othello/json_reader.hpp"
 #include "kadoka_othello/empty_region.hpp"
 #include "kadoka_othello/mobility_features.hpp"
 #include "kadoka_othello/rules.hpp"
@@ -742,6 +743,227 @@ namespace {
 
 /*
 {
+  "責務": { "json_bool_of": "JSON の値を真偽値として読む（真偽値でなければ拒否する）" },
+  "引数": { "value": "読む値", "what": "エラー表示用の項目名" },
+  "戻り値": { "bool": "読んだ真偽値" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "真偽値でない時" }
+}
+*/
+bool json_bool_of(const JsonValue& value, const std::string& what) {
+    if (value.kind != JsonValue::Kind::Bool) {
+        throw std::invalid_argument(what + " が真偽値ではない");
+    }
+    return value.boolean;
+}
+
+/*
+{
+  "責務": { "json_size_list_of": "JSON の配列を盤面サイズ（0 以上の整数）の一覧として読む" },
+  "引数": { "value": "読む配列", "what": "エラー表示用の項目名" },
+  "戻り値": { "vector<size_t>": "読んだ一覧" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "配列でない・要素が整数でない時" }
+}
+*/
+std::vector<std::size_t> json_size_list_of(const JsonValue& value, const std::string& what) {
+    std::vector<std::size_t> sizes;
+    for (const JsonValue& item : json_array_of(value, what)) {
+        sizes.push_back(static_cast<std::size_t>(json_uint64(item, what + " の要素")));
+    }
+    return sizes;
+}
+
+/*
+{
+  "責務": { "near_value": "2 つの数値が許容以内で等しいかを確かめる（NaN は一致しない）" },
+  "引数": { "a": "数値", "b": "数値", "tolerance": "許容する差の絶対値" },
+  "戻り値": { "bool": "許容以内なら true" },
+  "副作用": "なし"
+}
+*/
+bool near_value(double a, double b, double tolerance) {
+    return std::fabs(a - b) <= tolerance;
+}
+
+}  // namespace
+
+/*
+{
+  "責務": { "parse_ablation_snapshot": "保存された ablation の JSON（report の JSON）を読み、比較に使う値の AblationSnapshot にする" },
+  "処理": [
+    "parse_json_strict で厳密に読む",
+    "schema_version が kAblationSchemaVersion と違えば拒否する",
+    "必要なキーの欠落・型の違いは json_member・json_*_of の例外として拒否する"
+  ],
+  "引数": { "json_text": "保存された JSON の文字列" },
+  "戻り値": { "AblationSnapshot": "読んだ値" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "JSON として不正、キーの欠落、型の違い、schema_version の不一致の時" }
+}
+*/
+AblationSnapshot parse_ablation_snapshot(std::string_view json_text) {
+    const JsonValue root = parse_json_strict(json_text);
+    AblationSnapshot snapshot;
+    snapshot.schema_version = static_cast<std::uint32_t>(json_uint64(json_member(root, "schema_version"), "schema_version"));
+    if (snapshot.schema_version != kAblationSchemaVersion) {
+        throw std::invalid_argument("固定 baseline の schema_version が対応外: " + std::to_string(snapshot.schema_version));
+    }
+    snapshot.evaluator_version = json_string_of(json_member(root, "evaluator_version"), "evaluator_version");
+    snapshot.baseline_config_hash = json_string_of(json_member(root, "baseline_config_hash"), "baseline_config_hash");
+
+    const JsonValue& options = json_object_of(json_member(root, "options"), "options");
+    snapshot.options.board_sizes = json_size_list_of(json_member(options, "board_sizes"), "board_sizes");
+    snapshot.options.seed = json_uint64(json_member(options, "seed"), "seed");
+    snapshot.options.games_per_size = static_cast<std::size_t>(json_uint64(json_member(options, "games_per_size"), "games_per_size"));
+    snapshot.options.samples_per_game = static_cast<std::size_t>(json_uint64(json_member(options, "samples_per_game"), "samples_per_game"));
+    snapshot.options.include_feature_only = json_bool_of(json_member(options, "include_feature_only"), "include_feature_only");
+    snapshot.position_count = static_cast<std::size_t>(json_uint64(json_member(root, "position_count"), "position_count"));
+
+    const JsonValue& thresholds = json_object_of(json_member(root, "thresholds"), "thresholds");
+    snapshot.thresholds.min_mean_abs_delta = json_number_of(json_member(thresholds, "min_mean_abs_delta"), "min_mean_abs_delta");
+    snapshot.thresholds.min_sign_flip_rate = json_number_of(json_member(thresholds, "min_sign_flip_rate"), "min_sign_flip_rate");
+
+    for (const JsonValue& item : json_array_of(json_member(root, "variants"), "variants")) {
+        AblationSnapshotVariant variant;
+        variant.name = json_string_of(json_member(item, "name"), "variants.name");
+        variant.kind = json_string_of(json_member(item, "kind"), "variants.kind");
+        variant.target = json_string_of(json_member(item, "target"), "variants.target");
+        variant.config_hash = json_string_of(json_member(item, "config_hash"), "variants.config_hash");
+        variant.mean_abs_delta = json_number_of(json_member(item, "mean_abs_delta"), "variants.mean_abs_delta");
+        variant.sign_flip_rate = json_number_of(json_member(item, "sign_flip_rate"), "variants.sign_flip_rate");
+        variant.verdict = json_string_of(json_member(item, "verdict"), "variants.verdict");
+        variant.evidence = json_string_of(json_member(item, "evidence"), "variants.evidence");
+        for (const JsonValue& size : json_array_of(json_member(item, "per_size"), "variants.per_size")) {
+            AblationSnapshotSize row;
+            row.board_size = static_cast<std::size_t>(json_uint64(json_member(size, "board_size"), "per_size.board_size"));
+            row.mean_abs_delta = json_number_of(json_member(size, "mean_abs_delta"), "per_size.mean_abs_delta");
+            row.sign_flip_rate = json_number_of(json_member(size, "sign_flip_rate"), "per_size.sign_flip_rate");
+            variant.per_size.push_back(row);
+        }
+        snapshot.variants.push_back(std::move(variant));
+    }
+    return snapshot;
+}
+
+/*
+{
+  "責務": { "compare_ablation_to_snapshot": "今回の report を固定 baseline と比べ、一致しない項目を列挙する（決定的）" },
+  "処理": [
+    "全体の項目（schema・評価器の版・baseline の hash・条件・局面数・閾値）を比べる。数値は tolerance 以内なら一致",
+    "設定の数と並びを確かめ、名前・種類・対象・hash・判定・根拠の区分は完全一致で比べる",
+    "設定ごとの平均の絶対差・符号変化の割合・盤面サイズ別の値は tolerance 以内で比べる",
+    "一致しない項目は differences に 1 件ずつ書き、途中で止めない"
+  ],
+  "引数": {
+    "report": "今回の ablation の結果",
+    "snapshot": "固定 baseline",
+    "tolerance": "数値の差の許容（0 以上・有限）"
+  },
+  "戻り値": { "AblationComparison": "比較の結果" },
+  "副作用": "なし",
+  "エラー": { "std::invalid_argument": "tolerance が負または有限でない時" }
+}
+*/
+AblationComparison compare_ablation_to_snapshot(
+    const AblationReport& report,
+    const AblationSnapshot& snapshot,
+    double tolerance) {
+    if (!std::isfinite(tolerance) || tolerance < 0.0) {
+        throw std::invalid_argument("tolerance は 0 以上の有限な値である必要がある");
+    }
+    AblationComparison result;
+    const auto mismatch = [&result](const std::string& text) {
+        result.matches = false;
+        result.differences.push_back(text);
+    };
+
+    if (report.schema_version != snapshot.schema_version) {
+        mismatch("schema_version が違う");
+    }
+    if (report.evaluator_version != snapshot.evaluator_version) {
+        mismatch("evaluator_version: 基準 " + snapshot.evaluator_version + " / 今回 " + report.evaluator_version);
+    }
+    if (report.baseline_config_hash != snapshot.baseline_config_hash) {
+        mismatch("baseline_config_hash: 基準 " + snapshot.baseline_config_hash + " / 今回 " + report.baseline_config_hash);
+    }
+    if (report.options.board_sizes != snapshot.options.board_sizes) {
+        mismatch("options.board_sizes が違う");
+    }
+    if (report.options.seed != snapshot.options.seed) {
+        mismatch("options.seed が違う");
+    }
+    if (report.options.games_per_size != snapshot.options.games_per_size) {
+        mismatch("options.games_per_size が違う");
+    }
+    if (report.options.samples_per_game != snapshot.options.samples_per_game) {
+        mismatch("options.samples_per_game が違う");
+    }
+    if (report.options.include_feature_only != snapshot.options.include_feature_only) {
+        mismatch("options.include_feature_only が違う");
+    }
+    if (report.position_count != snapshot.position_count) {
+        mismatch("position_count: 基準 " + std::to_string(snapshot.position_count) + " / 今回 " + std::to_string(report.position_count));
+    }
+    if (!near_value(report.thresholds.min_mean_abs_delta, snapshot.thresholds.min_mean_abs_delta, tolerance) ||
+        !near_value(report.thresholds.min_sign_flip_rate, snapshot.thresholds.min_sign_flip_rate, tolerance)) {
+        mismatch("thresholds が違う");
+    }
+
+    if (report.variants.size() != snapshot.variants.size()) {
+        mismatch("設定の数が違う: 基準 " + std::to_string(snapshot.variants.size()) + " / 今回 " +
+                 std::to_string(report.variants.size()));
+        return result;
+    }
+    for (std::size_t vi = 0; vi < report.variants.size(); ++vi) {
+        const VariantImpact& now = report.variants[vi];
+        const AblationSnapshotVariant& base = snapshot.variants[vi];
+        const std::string label = "variants[" + std::to_string(vi) + "] " + base.name;
+        if (now.name != base.name) {
+            mismatch(label + ": 設定の名前が違う（今回 " + now.name + "）");
+            continue;
+        }
+        if (now.kind != base.kind || now.target != base.target || now.config_hash != base.config_hash) {
+            mismatch(label + ": 種類・対象・設定 hash のどれかが違う");
+        }
+        if (now.verdict != base.verdict) {
+            mismatch(label + ": verdict が違う（基準 " + base.verdict + " / 今回 " + now.verdict + "）");
+        }
+        if (now.evidence != base.evidence) {
+            mismatch(label + ": evidence が違う（基準 " + base.evidence + " / 今回 " + now.evidence + "）");
+        }
+        if (!near_value(now.mean_abs_delta, base.mean_abs_delta, tolerance)) {
+            mismatch(label + ": mean_abs_delta が違う（基準 " + format_double(base.mean_abs_delta) + " / 今回 " +
+                     format_double(now.mean_abs_delta) + "）");
+        }
+        if (!near_value(now.sign_flip_rate, base.sign_flip_rate, tolerance)) {
+            mismatch(label + ": sign_flip_rate が違う（基準 " + format_double(base.sign_flip_rate) + " / 今回 " +
+                     format_double(now.sign_flip_rate) + "）");
+        }
+        if (now.per_size.size() != base.per_size.size()) {
+            mismatch(label + ": 盤面サイズの数が違う");
+            continue;
+        }
+        for (std::size_t si = 0; si < now.per_size.size(); ++si) {
+            const SizeImpact& size_now = now.per_size[si];
+            const AblationSnapshotSize& size_base = base.per_size[si];
+            if (size_now.board_size != size_base.board_size) {
+                mismatch(label + ": 盤面サイズの並びが違う");
+                break;
+            }
+            if (!near_value(size_now.mean_abs_delta, size_base.mean_abs_delta, tolerance) ||
+                !near_value(size_now.sign_flip_rate, size_base.sign_flip_rate, tolerance)) {
+                mismatch(label + ": 盤面サイズ " + std::to_string(size_now.board_size) + " の値が違う");
+            }
+        }
+    }
+    return result;
+}
+
+namespace {
+
+/*
+{
   "責務": { "parse_cli_number": "CLI の数値の引数を double にする（全ての文字が数値として読めること）" },
   "引数": { "key": "引数の名前（エラー表示用）", "text": "引数の値" },
   "戻り値": { "double": "読めた値" },
@@ -794,7 +1016,7 @@ AblationCliOptions parse_ablation_cli_args(const std::vector<std::string>& args)
             continue;
         }
         const bool takes_value = key == "--out" || key == "--summary" || key == "--min-mean-abs-delta" ||
-                                 key == "--min-sign-flip-rate";
+                                 key == "--min-sign-flip-rate" || key == "--compare" || key == "--tolerance";
         if (!takes_value) {
             throw std::invalid_argument("未知の引数: " + key);
         }
@@ -806,6 +1028,13 @@ AblationCliOptions parse_ablation_cli_args(const std::vector<std::string>& args)
             options.json_path = value;
         } else if (key == "--summary") {
             options.markdown_path = value;
+        } else if (key == "--compare") {
+            options.compare_path = value;
+        } else if (key == "--tolerance") {
+            options.tolerance = parse_cli_number(key, value);
+            if (!std::isfinite(options.tolerance) || options.tolerance < 0.0) {
+                throw std::invalid_argument("--tolerance は 0 以上の有限な値である必要がある");
+            }
         } else if (key == "--min-mean-abs-delta") {
             options.thresholds.min_mean_abs_delta = parse_cli_number(key, value);
         } else {
@@ -823,7 +1052,8 @@ int run_ablation_cli(const std::vector<std::string>& args, std::ostream& out, st
     } catch (const std::invalid_argument& error) {
         err << "引数の誤り: " << error.what() << "\n"
             << "使い方: kadoka_feature_ablation_tool [--out <json>] [--summary <md>] "
-            << "[--min-mean-abs-delta <x>] [--min-sign-flip-rate <x>] [--with-feature-only]\n";
+            << "[--min-mean-abs-delta <x>] [--min-sign-flip-rate <x>] [--with-feature-only] "
+            << "[--compare <baseline.json>] [--tolerance <x>]\n";
         return 2;
     }
 
@@ -847,6 +1077,34 @@ int run_ablation_cli(const std::vector<std::string>& args, std::ostream& out, st
     if (!cli.markdown_path.empty() && !write_text_file(cli.markdown_path, ablation_report_to_markdown(report), err)) {
         return 1;
     }
+    if (cli.compare_path.empty()) {
+        return 0;
+    }
+
+    // 固定 baseline と比べる（JSON の出力は比較の前に終えている）
+    AblationSnapshot snapshot;
+    try {
+        std::ifstream file(cli.compare_path, std::ios::binary);
+        if (!file) {
+            err << "基準の読み込みに失敗: " << cli.compare_path << "\n";
+            return 1;
+        }
+        std::ostringstream buffer;
+        buffer << file.rdbuf();
+        snapshot = parse_ablation_snapshot(buffer.str());
+    } catch (const std::exception& error) {
+        err << "基準の読み込みに失敗: " << error.what() << "\n";
+        return 1;
+    }
+    const AblationComparison comparison = compare_ablation_to_snapshot(report, snapshot, cli.tolerance);
+    if (!comparison.matches) {
+        err << "固定 baseline と一致しない（" << comparison.differences.size() << " 件）\n";
+        for (const std::string& line : comparison.differences) {
+            err << "- " << line << "\n";
+        }
+        return 3;
+    }
+    err << "固定 baseline と一致\n";
     return 0;
 }
 

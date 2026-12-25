@@ -1390,6 +1390,12 @@ if(BUILD_TESTING)
             kadoka_othello_runtime
     )
 
+    # 固定 baseline（Issue #94）との比較。保存した結果（合成の局面だけで作る）と今回の結果が一致することを確かめる
+    add_test(
+        NAME kadoka_feature_ablation_baseline
+        COMMAND kadoka_feature_ablation_tool --compare ${CMAKE_CURRENT_SOURCE_DIR}/src/tests/fixtures/ablation/handcrafted_baseline.json
+    )
+
     add_executable(kadoka_evaluator_feature_fixture_tests
         src/tests/evaluator_feature_fixture_tests.cpp
     )
