@@ -164,6 +164,7 @@
 
 - `TeacherCandidate` は棋譜・出所（source / model / version / game_id）・盤の一辺・重大悪手の有無を持つ。重大悪手の判定は外部の評価の結果を真偽値で受け取るだけ。
 - `select_teacher_games` は盤の寸法（6/8/10 を分離）と重大悪手で除外し、残りを `plain_records` で通常の棋譜だけにする。出所は Runtime へ渡らない。
+- テスト: `test_teacher_selection_separates_size_and_blunders`（6/8 と重大悪手、出所の保持）と `test_teacher_selection_separates_10x10`（10x10 を単独で取り出す）。
 - `audit_same_position_moves` は全着手を再生し、同一局面の指し手の分布と、指し手が2種類以上ある局面の数を出す。
 - 未対応: Dataset Pool からの抽出は呼び出し側の責務（この関数は候補の一覧を受け取る）。
 
