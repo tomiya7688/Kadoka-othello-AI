@@ -56,6 +56,7 @@
 | [Game Record v1](game-record-v1.md) | （要約なし） |
 | [負けオセロ AI（Misère Othello）](misere-ai.md) | 負けオセロ（石が少ない側が勝ち）専用の評価関数・自己対戦・学習・浅い探索 AI を作る（Parent #158、子 #318〜#325）。標準オセロの評価を符号反転して使わない。 |
 | [Simple Learning 10x10 軽量モデル（mlp10）](simple-learning.md) | 10x10 向けの固定 architecture（301→128→64、policy 101、value 1）の推論・CPU 学習・artifact の save/load と互換性検査（Issue #313）。学習 run の再現情報・checkpoint と再開・局単位の holdout 評価・artifact の version（Parent #155、Issue #314）。 |
+| [KLENT 型 regularized self-play（Candidate 学習器）](klent-candidate.md) | 逆 KL・エントロピーで正則化した目標方策、λ-return、action-Q head と joint 損失の学習、正則化した方策からの合成の自己対局（Issue #171）。Network の artifact は変えない。 |
 | [10x10 の 4 family regression suite](regression-10x10.md) | 10x10 の Evaluate Learning・Simple Learning・Obake Kadoka・Obake Maru の strength・character・性能を、開始局面 64・色の入れ替え・seed 集合で測り、結果 artifact（kadoka.10x10_regression.v1）と gate の判定を残す（Issue #317） |
 | [Kadoka Model Record v2](model-data.md) | （要約なし） |
 | [Kadoka Model Format](model-format.md) | （要約なし） |
