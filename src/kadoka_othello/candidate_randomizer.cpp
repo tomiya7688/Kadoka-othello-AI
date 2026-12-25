@@ -82,6 +82,27 @@ RandomizerProfile make_default_profile(std::string_view name) {
         profile.max_absolute_gap = 2.0;
         profile.max_relative_gap = 0.25;
         profile.max_candidates = 2;
+    } else if (name == "low") {
+        // 強さ帯 low（揺らぎ小）。強さ順は deterministic の次。初期値。#333 / #441 の校正で決める
+        profile.kind = SelectionKind::Softmax;
+        profile.temperature = 0.4;
+        profile.max_absolute_gap = 1.5;
+        profile.max_relative_gap = 0.15;
+        profile.max_candidates = 2;
+    } else if (name == "medium") {
+        // 強さ帯 medium（揺らぎ中）。初期値。#333 / #441 の校正で決める
+        profile.kind = SelectionKind::Softmax;
+        profile.temperature = 0.7;
+        profile.max_absolute_gap = 2.5;
+        profile.max_relative_gap = 0.3;
+        profile.max_candidates = 3;
+    } else if (name == "high") {
+        // 強さ帯 high（揺らぎ大・強さ順は最下位）。初期値。#333 / #441 の校正で決める
+        profile.kind = SelectionKind::Softmax;
+        profile.temperature = 1.0;
+        profile.max_absolute_gap = 4.0;
+        profile.max_relative_gap = 0.5;
+        profile.max_candidates = 4;
     } else {
         throw std::invalid_argument("未知の candidate randomizer profile です: " + std::string(name));
     }

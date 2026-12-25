@@ -5,8 +5,8 @@
 ## 要約
 
 - 目的: 有段者型AIを毎回同じ手にせず、同程度の良手の中から人間らしい揺らぎを持って選ぶ。ただし評価器を壊す明確な悪手は選ばない（Issue #331）。明確な差がある時は揺らさず、近似した候補だけに作用させる（Issue #106）。
-- 状態: 候補の並べ替え（安定順）、eligibility cutoff、softmax 方式・rank 重み方式・決定論方式の選択、one-move fast path、seed の用途 `candidate_choice`、診断（確率の出力）、profile の fingerprint は実装済み。
-- 最終確認日: 2026-12-24
+- 状態（#107 で強さ帯 profile `low`・`medium`・`high` と Glicko-2 校正の仕組みを追加。実対局の測定は未実施）: 候補の並べ替え（安定順）、eligibility cutoff、softmax 方式・rank 重み方式・決定論方式の選択、one-move fast path、seed の用途 `candidate_choice`、診断（確率の出力）、profile の fingerprint は実装済み。
+- 最終確認日: 2026-12-25
 - 関連文書: [中盤評価器](midgame-evaluator.md)、[偶数理論 / parity evaluator](parity-evaluator.md)、[終盤評価器](late-evaluator.md)（score を渡す側）、[ScoreValue](score-value.md)、[SeedContext と Seed 導出](seed-context.md)、[定石 adapter](opening-book-adapter.md)（#326 の weighted 選択と別の stream）。
 - 範囲: 候補ごとの score（`ScoreValue`）を受け取り、1 手を選ぶ純粋関数。盤面・戦略 feature は見ない。
 - 対象外: 候補の score を作ること（#328〜#330 の仕事）、強さの最終調整（#333・#441）、IAIEngine への接続（未接続）、tie の epsilon 判定（導入しない）。
@@ -157,9 +157,50 @@ gap は安定順で単調に増えるため、対象になる候補は常に先�
 - 既定 profile の多様性（ユニーク数、最善手の選択率、平均 gap）
 - profile の検査と fingerprint の変化
 
+## 強さ帯 profile と Glicko-2 校正（#107）
+
+強さ帯は数値の設定ではなく profile の名前で表す。強い順は次の通り。揺らぎ（diversity）はこの逆順に増える。
+
+| 名前 | 方式 | 温度 | max_absolute_gap | max_relative_gap | max_candidates |
+|---|---|---|---|---|---|
+| `deterministic` | 決定論（乱数を使わない） | - | - | - | - |
+| `low` | softmax | 0.4 | 1.5 | 0.15 | 2 |
+| `medium` | softmax | 0.7 | 2.5 | 0.3 | 3 |
+| `high` | softmax | 1.0 | 4.0 | 0.5 | 4 |
+
+- 値は初期値であり、最終値は #333 / #441 で校正する。`high` は揺らぎが最も大きく、強さ順は最下位。
+- `make_default_profile` が 4 つの名前を作り、`strength_calibration` の `make_strength_profile_set` が強い順の一式にする。`dan_like_standard`・`low_variance` は従来の名前としてそのまま残す。
+- 一式の版は `kStrengthProfileSetVersion`（`strength-profiles.v1`）。`strength_profile_set_fingerprint` は版・順序・各 profile の `profile_fingerprint` から作る。校正結果と一緒に保存し、取り違えを検出する。
+
+### 校正の仕組み
+
+`calibrate_profile_ratings` は、基準（anchor）の参加者との対局結果（`AnchorGame`：profile 名と得点 1 / 0.5 / 0）から、profile ごとの Glicko-2 を推定する。
+
+```text
+profile ごとの対局（基準との 1 局ずつ）
+  -> 基準の rating・RD・σ を相手の値として Glicko2Game にする
+  -> 1 つの rating period として glicko2_update に渡す（初期値は 1500 / 350 / 0.06）
+  -> 強い順に ProfileRatingEstimate（rating・RD・σ・games・wins・losses・draws）を返す
+```
+
+- 基準は校正中に固定する。対局がない profile は初期値のまま RD だけが広がる。
+- 未知の profile 名、0・0.5・1 以外の得点、不正な基準の値は拒否する（fail closed）。
+- 実対局の rating 測定はこの関数の外で行い、結果だけを渡す。この Issue では実対局を行わない。
+
+### テスト（合成データ）
+
+`src/tests/strength_calibration_tests.cpp` は、乱数を使わない合成の勝敗（勝率 0.85・0.70・0.55・0.40、各 400 局）で次を確かめる。
+
+- 強い順に rating が厳密に下がる（ordering test）。勝率が基準を上回る profile は 1500 より上
+- 同じ入力なら浮動小数まで同じ結果になる（reproducible）
+- 対局がなければ初期値のまま。不正な入力は拒否する
+- 一式の揺らぎ（温度・gap・件数）が強い順に単調に増える
+- fingerprint は同じ設定で一致し、値や順序を変えると変わる
+
 ## 未実装・保留
 
 - IAIEngine への接続は未実装（候補の score を集めて渡す adapter は後続）。Issue #106 の子 Issue #261〜#263 は、この純粋関数の上に載せる接続側の作業として未了。
-- 強さの最終的な閾値・温度は #333 と #441 で調整する。
+- 強さ帯の最終的な閾値・温度は #333 と #441 で調整する。
+- 強さ帯の実対局による rating 測定（profile 別 rating）、invalid / blunder rate、board size 別の測定は未実施。Issue #107 の子 Issue #264・#265 で行う。
 - epsilon による tie 判定、terminal と heuristic の混在の扱いは決めていない。現状は混在を拒否する。
 - 実対局での多様性の測定は、実データが必要なため保留。
