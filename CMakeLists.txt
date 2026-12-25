@@ -114,6 +114,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/fallback_recipe.cpp
     src/kadoka_othello/opening_bundle.cpp
     src/kadoka_othello/opening_generation.cpp
+    src/kadoka_othello/opening_cycle.cpp
     src/kadoka_othello/phase_profile.cpp
     src/kadoka_othello/time_allocation.cpp
     src/kadoka_othello/manual_tuning_record.cpp
@@ -1643,6 +1644,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_opening_generation_tests
         COMMAND kadoka_opening_generation_tests
+    )
+
+    add_executable(kadoka_opening_cycle_tests
+        src/tests/opening_cycle_tests.cpp
+    )
+
+    target_link_libraries(kadoka_opening_cycle_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_opening_cycle_tests
+        COMMAND kadoka_opening_cycle_tests
     )
 
     add_executable(kadoka_slime_memory_tests
