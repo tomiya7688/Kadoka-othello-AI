@@ -297,6 +297,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/kadoka_othello/relabel_planner.cpp
         src/kadoka_othello/hard_example_loop.cpp
         src/kadoka_othello/exact_handoff.cpp
+        src/kadoka_othello/tree_exact_bridge.cpp
         src/kadoka_othello/relabel_record_schema.cpp
     )
 
@@ -3469,6 +3470,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_exact_handoff_tests
             COMMAND kadoka_exact_handoff_tests
+        )
+
+        add_executable(kadoka_tree_exact_bridge_tests
+            src/tests/tree_exact_bridge_tests.cpp
+        )
+
+        target_link_libraries(kadoka_tree_exact_bridge_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_tree_exact_bridge_tests
+            COMMAND kadoka_tree_exact_bridge_tests
         )
 
         add_executable(kadoka_relabel_record_schema_tests
