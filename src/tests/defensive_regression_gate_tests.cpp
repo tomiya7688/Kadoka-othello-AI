@@ -40,10 +40,11 @@ DefensiveMetrics reference_metrics() {
     m.false_safe_rate = 0.03;
     m.false_risk_rate = 0.05;
     m.best_set_recall = 0.8;
+    m.exact_accuracy = 0.95;
     return m;
 }
 
-// 候補の防御指標。基準より大悪手と壊滅が減り、false-safe は上限内
+// 候補の防御指標。基準より大悪手と壊滅が減り、false-safe は上限内。exact 精度は基準と同じ
 DefensiveMetrics candidate_metrics() {
     DefensiveMetrics m = reference_metrics();
     m.major_blunder_rate = 0.05;
@@ -99,6 +100,31 @@ void test_passing_evidence_is_promotable() {
     KADOKA_REQUIRE(report.promotable);
     KADOKA_REQUIRE(report.failed.empty());
     KADOKA_REQUIRE(report.profile_version == kDefensiveRegressionGateVersion);
+}
+
+// exact endgame accuracy の退行が上限を超えると exact_accuracy_regressed になり、上限内なら合格する
+void test_exact_accuracy_regression() {
+    DefensiveGateProfile profile = default_profile();
+    profile.max_exact_accuracy_regression = 0.02;
+    auto within = run_with_edit(profile, [](BoardEvidence& e) {
+        e.candidate.exact_accuracy = 0.94;  // 基準 0.95 から 0.01 の退行は上限 0.02 以内
+    });
+    KADOKA_REQUIRE(within.promotable);
+    auto report = run_with_edit(profile, [](BoardEvidence& e) {
+        e.candidate.exact_accuracy = 0.90;  // 基準 0.95 から 0.05 の退行は上限を超える
+    });
+    KADOKA_REQUIRE(!report.promotable);
+    KADOKA_REQUIRE(has_reason(report, "exact_accuracy_regressed"));
+}
+
+// exact endgame accuracy の証拠が欠けると insufficient_evidence になる（計測前は通さない）
+void test_exact_accuracy_missing_is_insufficient() {
+    DefensiveGateProfile profile = default_profile();
+    auto report = run_with_edit(profile, [](BoardEvidence& e) {
+        e.candidate.exact_accuracy.reset();
+    });
+    KADOKA_REQUIRE(!report.promotable);
+    KADOKA_REQUIRE(has_reason(report, "insufficient_evidence"));
 }
 
 // 大悪手率が 10% 低減していなければ hard fail になる
@@ -245,6 +271,8 @@ int main() {
         test_false_safe_guard();
         test_strength_floor();
         test_over_defense_regression();
+        test_exact_accuracy_regression();
+        test_exact_accuracy_missing_is_insufficient();
         test_latency_reasons();
         test_latency_without_budget_fails_closed();
         test_missing_board_is_insufficient();
