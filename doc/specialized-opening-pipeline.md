@@ -91,5 +91,5 @@ engine の実行（Edax・内蔵の評価器など）と、局面の抽出は呼
 
 完了条件への対応: one E2E generation（全段階を通すテスト）、interrupted resume（途中失敗後の再実行で成功済みを再利用）、rejected candidate path（gate 不合格で昇格しない）、seed route remains fixed（seed の不一致を失敗にする）。
 
-未実装: 各段階の実処理（collect の対局収集、relabel の engine 実行、学習、benchmark）は呼び出し側が `StagePlan` として渡す。本モジュールは段階の順序・識別子・再開・昇格の条件だけを持つ。generation manifest のファイルへの保存と、#70 の gate との接続は実際の runner で行う。
+未実装: 各段階の実処理（collect の対局収集、relabel の engine 実行、学習、benchmark）は呼び出し側が `StagePlan` として渡す。本モジュールは段階の順序・識別子・再開・昇格の条件だけを持つ。generation manifest のファイルへの保存と、#70 の gate との接続は実際の runner で行う。Book の昇格 gate の判定規則は [Book の昇格 gate](book-promotion-gate.md)（#70）を参照。
 
