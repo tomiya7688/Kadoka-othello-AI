@@ -111,6 +111,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/custom_opening_seed.cpp
     src/kadoka_othello/candidate_score_bundle.cpp
     src/kadoka_othello/book_proposal.cpp
+    src/kadoka_othello/fixed_response_candidate.cpp
     src/kadoka_othello/fallback_recipe.cpp
     src/kadoka_othello/opening_bundle.cpp
     src/kadoka_othello/opening_generation.cpp
@@ -1617,6 +1618,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_book_proposal_tests
         COMMAND kadoka_book_proposal_tests
+    )
+
+    add_executable(kadoka_fixed_response_candidate_tests
+        src/tests/fixed_response_candidate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_fixed_response_candidate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_fixed_response_candidate_tests
+        COMMAND kadoka_fixed_response_candidate_tests
     )
 
     add_executable(kadoka_fallback_recipe_tests

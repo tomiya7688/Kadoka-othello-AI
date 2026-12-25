@@ -9,6 +9,7 @@
 - 最終確認日: 2026-12-06
 - 関連文書: [特定定石 book の schema と lookup](custom-opening-book.md)（#284・#285）、[Multi-engine relabeling](multi-engine-relabeling.md)、[Teacher label](teacher-label.md)、[防御型 regression gate](defensive-regression-gate.md)。
 - 範囲: frontier 局面の複数 engine 評価を bundle にまとめる、Book の提案を作る、提案を Champion から分けて扱う。
+- #68 の範囲: frontier 局面の再評価（bundle）から固定応答候補（accept・hold・reject）を作り、accept の候補だけから差分 Book の材料を作る（`fixed_response_candidate`）。外部 engine は使わず、合成の評価で検証する。
 - 対象外: 外部データ（人間の定石・実戦データ）の利用、Champion の変更、数時間規模の計算。
 
 ## #286: 候補スコア bundle（relabel の結果）
@@ -49,6 +50,38 @@ engine の実行（Edax・内蔵の評価器など）と、局面の抽出は呼
 - #287 seed protected: `seed_locked_conflict` で reject。
 - #287 conflict diagnostics: `conflicting_proposals`・`stale_base`・`supersede_flow_pending` の理由。
 - #287 proposal artifact: `BookProposal` と差分の JSON。永続化は #290 の範囲。
+
+## #68: frontier 局面の固定応答候補と差分 Book
+
+実装は `src/kadoka_othello/fixed_response_candidate.{hpp,cpp}`。テストは `kadoka_fixed_response_candidate_tests`（合成の評価だけで動く）。既存部品（#286 の bundle、#287 の提案、#284 の runtime book）を再利用し、この部品は「bundle から Book の候補 entry を作る経路」だけを足す。
+
+- 入口は `build_fixed_response_candidate(bundle, source, policy)`。`source` は route・候補の版・由来の dataset と game の識別子・正準形の局面を持つ。局面キーと正準形の局面が一致しなければ例外にする。
+- exact の完全読み（`complete` かつ `exact`）があれば、その最善手（同点は位置が小さい方）を提案手にする。`confidence` は 1、`regret_margin` は exact の 1 位と 2 位の値の差。exact を推定の多数決より優先する。
+- exact が無ければ bundle の consensus を提案手にする。判定の規則は次の通り。
+  - `unresolved` は reject（`bundle_unresolved`）。`partial` は `allow_partial` が偽なら hold（`partial_bundle`）。
+  - consensus が無ければ hold（`no_consensus`）。consensus が合法手の一覧に無ければ reject（`illegal_move`）。
+  - `agreement` が下限未満なら hold（`low_confidence`）。`disagreement` が上限超なら hold（`high_disagreement`）。engine 間の食い違いは多数決で消さず、閾値で判定する。
+  - 提案手の engine ごとの最大 regret が上限超なら hold（`regret_over_limit`）。
+  - 2 位の手（regret の中央値が最小の他の手）との差が下限未満なら hold（`small_regret_margin`）。2 位が無い時は判定しない。
+- 既定の閾値（`CandidatePolicy`）は暫定。`min_confidence` 0.8・`max_disagreement` 0.25・`max_regret` 0.5・`min_regret_margin` 0.05・`allow_partial` 偽。
+- `score` は順位ベースの値（評価した engine ごとの 1 / 順位 の平均）。生の評価値の平均は使わない。
+- `build_diff_book_plan(candidates, champion, parent_book_version, generation)` は accept の候補だけから差分 Book の entry を作る。
+  - Champion に同じ局面で別の手の entry があれば上書きせず `conflicts` に入れる。同じ手なら変更なし。
+  - 同じ局面で accept 候補の手が割れたら、勝者を選ばず `skipped` に入れる。
+  - entry の origin は `promoted`、trust は exact なら `exact`、それ以外は `searched`。作った entry は `compile_runtime_book` で合法性と局面キーの重複を検査する。
+- `fixed_response_candidate_to_json()` は `kadoka.fixed_response_candidate.v1` の JSON を作る（キーの順序は固定。同じ入力なら同じ文字列）。
+- 候補は Champion を変えない。昇格は #70 の gate と #289 の atomic promotion の範囲。
+
+完了条件への対応（#68）:
+- frontier 局面から固定応答候補を作る: `build_fixed_response_candidate`（テストあり）。
+- 候補生成は再現可能: 同じ入力で JSON が一致することをテストで確かめる。
+- 評価差を単純多数決で消さない: 一致の割合と不一致の閾値で判定する（2 engine の 1 対 1 は hold）。
+- confidence 不足時は reject・保留: `hold`（`low_confidence` ほか）と `reject`（`bundle_unresolved`・`illegal_move`）。
+- 候補が合法手であることの検証: consensus・exact の手を bundle の合法手と照合し、差分 Book の作成時は `compile_runtime_book` で再検査する。
+- 既存 Book entry を無条件に上書きしない: `conflicts` に入れて差分から外す。
+- candidate artifact から差分 Book を作れる: `build_diff_book_plan` の entry を `compile_runtime_book` に渡して runtime book にする（テストあり）。
+
+未了: 実データの frontier 局面の抽出と engine の実行（外部 engine は使わない方針のため対象外）、候補の永続化（#290 の orchestration の範囲）。
 
 ## #288: fallback 学習の Recipe と分割（学習器本体は未実装）
 
