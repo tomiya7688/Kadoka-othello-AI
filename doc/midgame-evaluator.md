@@ -7,7 +7,7 @@
 - 目的: 有段者型AIの中盤（MIDGAME）の主評価器を定める。中心は解放度（openness）で、解放度を第一判断、mobility・潜在 mobility・frontier・位置の安全性を補助判断にする（Issue #328）。
 - 状態: 候補手ごとの raw feature、weight 付きの寄与、mid_score、診断項目を純粋関数として実装済み。前線（frontier）の前後差・正規化、新規露出（exposure）、大量返し × 露出の交互作用（flip cost）を追加した（Issue #176）。新しい値の既定 weight は 0 で、観測のみ。深い探索は使わない（相手の応手は 1 手分だけ見る）。IAIEngine への接続と、#394 の stable primitive・#403 の最適化版は本リポジトリに無いため未接続。
 - 最終確認日: 2026-12-24（Issue #104 で候補の差分（rank_midgame_candidates）と phase weight の掛け方（phase_weighted_midgame_score）を追加）
-- 関連文書: [Phase Profile](phase-profile.md)（中盤 weight を渡す側）、[ScoreValue](score-value.md)（score の意味と視点）、[定石 adapter](opening-book-adapter.md)（外れた後に midgame へ渡す側）、[Canonical Core API](core-api.md)。
+- 関連文書: [中盤 ablation と採否の判定](midgame-ablation.md)（Issue #105）、[Phase Profile](phase-profile.md)（中盤 weight を渡す側）、[ScoreValue](score-value.md)（score の意味と視点）、[定石 adapter](opening-book-adapter.md)（外れた後に midgame へ渡す側）、[Canonical Core API](core-api.md)。
 - 範囲: 8x8 盤面で、手番のプレイヤーの全合法手を評価し、候補ごとの raw feature・寄与・mid_score を返すこと。
 - 対象外: 探索（minimax・alpha-beta）、終盤の石数評価、偶数理論の評価（#329）、終盤（#330）、bitboard 等の最適化（#403 の後）、strategy asset への保存（#439）、IAIEngine としての接続。
 

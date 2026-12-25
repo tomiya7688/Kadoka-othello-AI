@@ -72,6 +72,7 @@
 | [Phase Profile（局面 phase と評価 weight の blend）](phase-profile.md) | 有段者型AIの序盤・中盤・偶数理論・終盤の切り替えを、root position から決まる phase と連続 blend として定める（Issue #327）。評価器（#328〜#330）と strategy asset（#439）は未実装で、注入の形に留める。 |
 | [手動 weight 調整と変更根拠の記録](manual-weight-tuning.md) | 線形 evaluator の weight を人間が調整し、差分・根拠・採否を検証つきで残す（Issue #190）。自動探索は対象外。 |
 | [中盤評価器（解放度中心の midgame evaluator）](midgame-evaluator.md) | 有段者型AIの中盤の主評価器を、解放度（unique 数を標準、sum は別名）を中心に定める。候補ごとの raw feature・寄与・診断を純粋関数で出し、深い探索は使わない（Issue #328）。IAIEngine への接続と stable primitive（#394）は未接続。 |
+| [中盤評価器の feature ablation と採否の判定](midgame-ablation.md) | 中盤評価器の 19 項目の weight を 1 つずつ 0 にして、参照手の一致の対を符号検定で比べ、slice の条件つきで採否を決める仕組みを定める。実対局は行わず合成局面で検査する（Issue #105）。 |
 | [偶数理論 / parity evaluator（空き領域分解と parity heuristic）](parity-evaluator.md) | 有段者型AIの終盤の偶数理論を、4 近傍の空き領域分解・着手後の再分解・相手の到達可能性・即時 pass・逆 parity の信頼度で定量化する。候補ごとの score と診断を純粋関数で出す（Issue #329）。weight の最終値は #333、共通 primitive は #394 へ委ねる。 |
 | [隅・X/C・辺の評価器（edge-corner evaluator）](edge-corner-evaluator.md) | 隅のアクセス（取得・譲渡・拒否・脅し）、文脈付き X/C の安全性、辺の連結・空き・危険な石を、人間の定義した区分だけで候補ごとに数える評価器を定める（Issue #177）。weight の最終値と midgame・parity への組み込みは後続。 |
 | [終盤評価器（late evaluator）](late-evaluator.md) | 有段者型AIの最終盤だけで石差・確定石・parity・強制列と終局の exact 結果を加える軽量評価器を、候補ごとの raw feature・寄与・診断・ScoreValue として定める（Issue #330）。確定石は #394 の正式版、score semantics は #384、weight の最終値は #333 へ委ねる。 |
