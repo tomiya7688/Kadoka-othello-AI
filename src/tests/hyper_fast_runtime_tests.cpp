@@ -240,6 +240,49 @@ void test_direct_choice_matches_mobility() {
 
 /*
 {
+  "責務": { "test_candidate_buffer_matches_rules": "collect_candidates の結果が rules::legal_moves と行優先の並びで一致し、割り当てなしで候補を読めることを確かめる" },
+  "処理": [
+    "6・8・10 の盤面で固定 seed の対局を進め、各段で両側の候補を buffer へ写す",
+    "buffer の内容を rules::legal_moves と candidate_at の並びと比べる",
+    "計測区間（collect_candidates と choose_min_opp_mobility）で割り当て回数を数え、0 回であることを確かめる"
+  ]
+}
+*/
+void test_candidate_buffer_matches_rules() {
+    for (std::size_t size : {6, 8, 10}) {
+        for (std::uint32_t seed = 31; seed <= 34; ++seed) {
+            const auto steps = make_playout(size, seed, size * size);
+            IncrementalBoard fast(size);
+            Board reference(size);
+            CandidateBuffer buffer{};
+            for (const PlayoutStep& step : steps) {
+                for (Player side : {Player::Black, Player::White}) {
+                    const auto moves = rules::legal_moves(reference, side);
+
+                    g_allocation_count = 0;
+                    g_count_allocations = true;
+                    const std::size_t count = fast.collect_candidates(side, buffer);
+                    (void)fast.choose_min_opp_mobility(side);
+                    g_count_allocations = false;
+                    KADOKA_REQUIRE(g_allocation_count == 0);
+
+                    KADOKA_REQUIRE(count == moves.size());
+                    KADOKA_REQUIRE(buffer.count == moves.size());
+                    for (std::size_t i = 0; i < moves.size(); ++i) {
+                        const std::size_t cell = moves[i].row * size + moves[i].col;
+                        KADOKA_REQUIRE(buffer.moves[i] == cell);
+                        KADOKA_REQUIRE(fast.candidate_at(side, i) == moves[i]);
+                    }
+                }
+                KADOKA_REQUIRE(fast.apply(step.move, step.player));
+                KADOKA_REQUIRE(rules::apply_move(reference, step.move, step.player));
+            }
+        }
+    }
+}
+
+/*
+{
   "責務": { "test_counters_and_allocation_free_hot_path": "着手と取り消しの区間で、heap の割り当てが 0 回であることと、計測値が操作数と一致することを確かめる" },
   "処理": [
     "事前に盤面を作り、着手の列を控えておく（計測区間の外）",
@@ -400,6 +443,7 @@ int main() {
         {"illegal_apply_changes_nothing", test_illegal_apply_changes_nothing},
         {"undo_restores_every_depth", test_undo_restores_every_depth},
         {"direct_choice_matches_mobility", test_direct_choice_matches_mobility},
+        {"candidate_buffer_matches_rules", test_candidate_buffer_matches_rules},
         {"counters_and_allocation_free_hot_path", test_counters_and_allocation_free_hot_path},
         {"invalid_sizes", test_invalid_sizes},
         {"playout_fixture_is_deterministic", test_playout_fixture_is_deterministic},
