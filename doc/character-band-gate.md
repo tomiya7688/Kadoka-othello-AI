@@ -6,7 +6,7 @@
 
 - 目的: character AI（Obake Maru・Obake Kadoka）の強さが、狙った帯の中にあるかを rating で判定する gate を定める（Parent #84・#85）。
 - 状態: 判定関数（`check_maru_kadoka_evaluate_band`・`check_random_neighborhood_below_kadoka`）と固定の fixture テストを実装した。10x10 の測定では Obake Kadoka の校正（#124）後に帯が合格。6・8 盤面の測定は未了。
-- 最終確認日: 2026-12-05
+- 最終確認日: 2026-12-25
 
 ## 目的
 
@@ -45,10 +45,13 @@ character は「強いが特定の弱点を持つ」ように作るため、強�
 - 合格する target と、Random との距離が記録されること。
 - 下限・上限・順序の崩れ・盤面の大きさの各理由が、正しい名前で出ること。
 - 10x10 の入口が同じ判定を使うこと。
+- 合成の勝敗（勝ち・引き分け・負けの対局数）から Elo の式で rating 差を求め、6・8・10 の各盤面で同じ合否になること（#125）。実対局は使わない。
+- Random 近傍の固定 target 列（境界 950・1050 と Kadoka 1400 を含む）の合否一覧が変わらないこと（#125）。
 
 ## 未完了（保留）
 
-- 6・8 盤面の League 測定で帯を確かめること（未了。10x10 だけ校正した）。
+- 6・8 盤面の League 測定で帯を確かめること（未了。10x10 だけ校正した）。Issue #125 の「6/8/10 rating」は、この測定が無いと完了にできない。
+- Obake Maru の target band metadata は `metadata.json` に書かない（participant fingerprint が変わるため）。数値は gate の設定と本文に残す。
 - 「Random 近傍」の半径と Kadoka の上限（Random + 400）は暫定値のままで、測定の後に見直す。
 
 ## 10x10 の測定（#317・校正 #124）
