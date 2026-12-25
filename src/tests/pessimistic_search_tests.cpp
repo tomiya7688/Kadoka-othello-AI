@@ -375,6 +375,53 @@ void test_partial_search_is_not_mixed_with_risk() {
     KADOKA_REQUIRE(!apply_pessimistic_risk_filter(search, calibrated, profile).has_value());
 }
 
+// リスクの重みが探索の評価に反映され、同じスコアでも p_catastrophic の高い手を避けること
+void test_risk_weight_changes_choice_with_same_scores() {
+    Game game(8);
+    const std::vector<Position> moves = game.legal_moves();
+    KADOKA_REQUIRE(moves.size() >= 2);
+
+    // 手0はスコアが最大だが p_catastrophic が 0.3。手1はスコアが少し低く、危険は 0
+    PessimisticSearchResult search;
+    search.status = CompletionStatus::Complete;
+    std::vector<DefensiveCandidate> calibrated;
+    for (std::size_t i = 0; i < moves.size(); ++i) {
+        PessimisticCandidateScore c;
+        c.move = moves[i];
+        c.one_ply = 0.0;
+        c.score = i == 0 ? 10.0 : (i == 1 ? 9.0 : 1.0);
+        c.complete = true;
+        search.candidates.push_back(c);
+
+        DefensiveCandidate candidate;
+        candidate.move = moves[i];
+        candidate.risk.p_catastrophic = i == 0 ? 0.3 : 0.0;
+        candidate.risk.p_safe_within_regret = 0.9;
+        candidate.routing.final_routing_confidence = 0.9;
+        candidate.routing.calibrator_id = "test";
+        calibrated.push_back(candidate);
+    }
+    RiskThresholdProfile profile;
+    profile.profile_id = "test";
+
+    // 重み 0 は従来どおりスコアが最大の手（手0）を選ぶ
+    const std::optional<DefensiveSelectionResult> neutral = apply_pessimistic_risk_filter(search, calibrated, profile, 0.0);
+    KADOKA_REQUIRE(neutral.has_value());
+    KADOKA_REQUIRE(neutral->chosen_index == std::optional<std::size_t>{0});
+
+    // 重み 5 では 10 − 5 × 0.3 = 8.5 < 9 となり、危険の無い手1を選ぶ
+    const std::optional<DefensiveSelectionResult> weighted = apply_pessimistic_risk_filter(search, calibrated, profile, 5.0);
+    KADOKA_REQUIRE(weighted.has_value());
+    KADOKA_REQUIRE(weighted->chosen_index == std::optional<std::size_t>{1});
+    KADOKA_REQUIRE(weighted->decision.move == std::optional<Position>{moves[1]});
+
+    // 負や非有限の重みは invalid_argument で拒否する
+    KADOKA_REQUIRE(throws_invalid_argument([&] { return apply_pessimistic_risk_filter(search, calibrated, profile, -1.0); }));
+    KADOKA_REQUIRE(throws_invalid_argument([&] {
+        return apply_pessimistic_risk_filter(search, calibrated, profile, std::numeric_limits<double>::quiet_NaN());
+    }));
+}
+
 // 不正な設定と不正な評価値は invalid_argument で拒否する
 void test_invalid_inputs_are_rejected() {
     Game game(8);
@@ -442,6 +489,7 @@ int main() {
     test_pass_when_no_legal_move();
     test_risk_filter_rejects_proven_catastrophe();
     test_partial_search_is_not_mixed_with_risk();
+    test_risk_weight_changes_choice_with_same_scores();
     test_invalid_inputs_are_rejected();
     test_json_reports_decision_status_and_metrics();
     return 0;

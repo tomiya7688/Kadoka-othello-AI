@@ -204,17 +204,19 @@ struct PessimisticSearchResult {
   "処理": [
     "calibrated の各手について探索のスコアを求める。破局と証明された手は p_catastrophic を 1、p_safe_within_regret を 0 に置き換える",
     "select_defensive_move で hard reject と least_bad を判定する（#281 の規則）",
-    "least_bad でなければ、除外後に残った候補のうちスコアが最大の手を選ぶ（同点は添字の小さい方）"
+    "least_bad でなければ、除外後に残った候補のうちリスク調整後の効用（score − risk_weight × p_catastrophic）が最大の手を選ぶ（同点は添字の小さい方）",
+    "risk_weight が 0 の時は効用がスコアと一致し、リスクを探索の評価に反映しない（既定の動作）"
   ],
   "引数": {
     "search": "select_pessimistic_move の結果",
     "calibrated": "合法手ごとの校正済み risk と routing。手は search の候補と同じ集合でなければならない",
-    "profile": "適用する threshold profile"
+    "profile": "適用する threshold profile",
+    "risk_weight": "探索の評価へ反映するリスクの重み（0 以上の有限値）。既定 0 はリスクを反映しない。大きいほど p_catastrophic の高い手を避ける"
   },
   "戻り値": "探索で確定した全候補を使った選択結果。探索が途中で止まっていた時は nullopt（部分結果と学習 risk を混ぜない）",
   "副作用": "なし",
   "エラー": {
-    "std::invalid_argument": "calibrated と search の候補の集合が一致しない、profile が不正な時"
+    "std::invalid_argument": "calibrated と search の候補の集合が一致しない、profile が不正な時、risk_weight が負または非有限の時"
   },
   "補足": [
     "探索が証明した破局は学習モデルの校正値より優先する。これは校正値ではなく探索の結果による上書きである",
@@ -225,7 +227,8 @@ struct PessimisticSearchResult {
 [[nodiscard]] std::optional<DefensiveSelectionResult> apply_pessimistic_risk_filter(
     const PessimisticSearchResult& search,
     const std::vector<DefensiveCandidate>& calibrated,
-    const RiskThresholdProfile& profile);
+    const RiskThresholdProfile& profile,
+    double risk_weight = 0.0);
 
 /*
 {
