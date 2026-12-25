@@ -1,5 +1,6 @@
 #include "kadoka_othello/pure_monte_carlo.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -177,6 +178,16 @@ PureMonteCarloAI::PureMonteCarloAI(PureMonteCarloConfig config)
         if (!std::isfinite(config_.selective_confidence_z) || config_.selective_confidence_z < 0.0) {
             throw std::invalid_argument("PureMonteCarloAI selective_confidence_z must be finite and non-negative");
         }
+        if (config_.selective_adaptive) {
+            // adaptive 配分の方針を検査する（#90）。floor が 0 だと候補が観測されず、share が範囲外だと guard が働かない
+            if (config_.selective_exploration_floor == 0) {
+                throw std::invalid_argument("PureMonteCarloAI selective_exploration_floor must be positive");
+            }
+            if (!std::isfinite(config_.selective_max_share) || config_.selective_max_share <= 0.0 ||
+                config_.selective_max_share > 1.0) {
+                throw std::invalid_argument("PureMonteCarloAI selective_max_share must be in (0, 1]");
+            }
+        }
     }
 }
 
@@ -249,6 +260,13 @@ AIInspection PureMonteCarloAI::inspect(const AIInput& input) {
         inspection.diagnostics.push_back({"selective_min_survivors", std::to_string(config_.selective_min_survivors)});
         inspection.diagnostics.push_back({"selective_stages", std::to_string(result.selective_stages)});
         inspection.diagnostics.push_back({"selective_final_candidates", std::to_string(result.selective_final_candidates)});
+        inspection.diagnostics.push_back({"selective_adaptive", config_.selective_adaptive ? "true" : "false"});
+        if (config_.selective_adaptive) {
+            inspection.diagnostics.push_back({"selective_exploration_floor", std::to_string(config_.selective_exploration_floor)});
+            inspection.diagnostics.push_back({"selective_close_extra", std::to_string(config_.selective_close_extra)});
+            inspection.diagnostics.push_back({"selective_max_share", std::to_string(config_.selective_max_share)});
+            inspection.diagnostics.push_back({"selective_max_stage_visits", std::to_string(result.selective_max_stage_visits)});
+        }
     }
     if (config_.allocation == PureMonteCarloAllocation::GumbelSequentialHalving) {
         // Gumbel 配分の時だけ追加する（既定の round-robin の診断は変えない）
@@ -416,22 +434,35 @@ PureMonteCarloSearchResult PureMonteCarloAI::search(const AIInput& input) {
         }
         // 絞り込み：残った候補へ段階ごとに initial_visits 回ずつ追加し、policy で残す候補を減らす。下限に達したら止める
         while (!spent && survivors.size() > config_.selective_min_survivors) {
-            for (const std::size_t index : survivors) {
-                for (std::uint64_t visit = 0; visit < config_.selective_initial_visits && !spent; ++visit) {
+            std::vector<playout::PlayoutStats> stats;
+            stats.reserve(result.candidates.size());
+            for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
+                stats.push_back(candidate.stats);
+            }
+            // 段階ごとの割り当て。adaptive なら探索の最低保証・近い候補への追加・誤集中の guard を適用する（#90）
+            std::vector<std::uint64_t> stage_visits(survivors.size(), config_.selective_initial_visits);
+            if (config_.selective_adaptive) {
+                selective_allocation::AdaptiveVisitParams params;
+                params.exploration_floor = config_.selective_exploration_floor;
+                params.close_extra = config_.selective_close_extra;
+                params.max_share = config_.selective_max_share;
+                params.confidence_z = config_.selective_confidence_z;
+                stage_visits = selective_allocation::adaptive_stage_visits(stats, survivors, params);
+                for (const std::uint64_t visits : stage_visits) {
+                    result.selective_max_stage_visits = std::max(result.selective_max_stage_visits, visits);
+                }
+            }
+            for (std::size_t slot = 0; slot < survivors.size() && !spent; ++slot) {
+                const std::size_t index = survivors[slot];
+                for (std::uint64_t visit = 0; visit < stage_visits[slot] && !spent; ++visit) {
                     if (budget_spent()) {
                         spent = true;
                         break;
                     }
                     play_once(result.candidates[index]);
                 }
-                if (spent) break;
             }
             if (spent) break;
-            std::vector<playout::PlayoutStats> stats;
-            stats.reserve(result.candidates.size());
-            for (const PureMonteCarloCandidateStats& candidate : result.candidates) {
-                stats.push_back(candidate.stats);
-            }
             std::vector<std::size_t> next = selective_allocation::narrow_survivors(
                 stats,
                 survivors,

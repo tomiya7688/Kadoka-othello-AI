@@ -82,4 +82,47 @@ std::vector<std::size_t> narrow_survivors(
     std::size_t min_survivors,
     double confidence_z);
 
+/*
+{
+  "責務": { "AdaptiveVisitParams": "絞り込みの段階で残った候補へ配る playout 数の方針を保持する（Selective MC の adaptive 配分、#90）" },
+  "フィールド": {
+    "exploration_floor": "残った候補それぞれへ、段階ごとに必ず与える最低 playout 数。1 以上",
+    "close_extra": "最良に近い候補（上限が残りの最良の下限以上の候補）へ、追加で与える playout 数。0 以上",
+    "max_share": "1段階の合計に対して1候補が占めてよい割合の上限。0 より大きく 1 以下。1候補への誤集中を防ぐ guard",
+    "confidence_z": "近さを判定する信頼区間の係数。0 以上の有限値"
+  },
+  "補足": ["既定の Selective 配分（全候補へ同じ initial_visits 回）は、この方針を使わない時の挙動"]
+}
+*/
+struct AdaptiveVisitParams {
+    std::uint64_t exploration_floor{1};
+    std::uint64_t close_extra{2};
+    double max_share{0.5};
+    double confidence_z{1.96};
+};
+
+/*
+{
+  "責務": { "adaptive_stage_visits": "絞り込みの1段階で、残った候補それぞれへ与える playout 数を決める（Selective MC、#90）" },
+  "処理": [
+    "残った候補の下限の最大値を基準にする（試行 0 の候補の下限は 0）",
+    "各残存候補へ exploration_floor を与える",
+    "上限が基準以上の候補（最良に近い候補）へ close_extra を追加する",
+    "1候補の割り当てを、段階の合計の max_share 割合（切り上げ）と exploration_floor の大きい方で頭打ちにする（誤集中の guard）",
+    "残存候補の順序（survivors の順）に対応する割り当てを返す"
+  ],
+  "引数": {
+    "stats": "候補ごとの成績。添字は合法手の順序と一致すること",
+    "survivors": "この段階で残っている候補の添字",
+    "params": "探索の最低保証・追加資源・guard の方針"
+  },
+  "戻り値": { "vector<uint64_t>": "survivors と同じ長さの、候補ごとの追加 playout 数（1以上）" },
+  "補足": ["割り当ての合計は呼び出し側の予算（期限・試行上限）で別途止まる。この関数は予算を見ない"]
+}
+*/
+std::vector<std::uint64_t> adaptive_stage_visits(
+    const std::vector<playout::PlayoutStats>& stats,
+    const std::vector<std::size_t>& survivors,
+    const AdaptiveVisitParams& params);
+
 }  // namespace kadoka::othello::selective_allocation

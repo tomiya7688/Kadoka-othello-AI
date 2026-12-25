@@ -735,6 +735,85 @@ void test_selective_invalid_config_is_rejected() {
     KADOKA_REQUIRE(accepts(round_robin));
 }
 
+// adaptive 配分は、残った候補へ探索の最低保証を与え、最良に近い候補へ追加分を与える（#90）
+void test_adaptive_visits_keep_floor_and_extra_for_close_candidates() {
+    // 候補0 は勝率 0.9 で最良に近い。候補1 は 0.01 で明らかに悪い
+    const std::vector<playout::PlayoutStats> stats = {make_stats(90, 10), make_stats(1, 99)};
+    selective_allocation::AdaptiveVisitParams params;
+    params.exploration_floor = 1;
+    params.close_extra = 2;
+    params.max_share = 1.0;
+    const std::vector<std::uint64_t> visits = selective_allocation::adaptive_stage_visits(stats, {0, 1}, params);
+    KADOKA_REQUIRE((visits == std::vector<std::uint64_t>{3, 1}));
+    // 探索の最低保証は、どの残存候補にも必ず残る
+    for (const std::uint64_t value : visits) KADOKA_REQUIRE(value >= params.exploration_floor);
+}
+
+// adaptive 配分の guard は、1候補が段階の合計の max_share を超えて資源を奪うのを防ぐ（#90）
+void test_adaptive_visits_guard_limits_single_candidate_share() {
+    // 3 候補のうち候補0 だけが近い。追加 10 回を与えるが、合計の半分（切り上げ）で頭打ちになる
+    const std::vector<playout::PlayoutStats> stats = {make_stats(50, 50), make_stats(0, 100), make_stats(0, 100)};
+    selective_allocation::AdaptiveVisitParams params;
+    params.exploration_floor = 1;
+    params.close_extra = 10;
+    params.max_share = 0.5;
+    const std::vector<std::uint64_t> visits = selective_allocation::adaptive_stage_visits(stats, {0, 1, 2}, params);
+    KADOKA_REQUIRE((visits == std::vector<std::uint64_t>{7, 1, 1}));
+    for (const std::uint64_t value : visits) KADOKA_REQUIRE(value >= params.exploration_floor);
+}
+
+// adaptive 配分の探索は、試行数の合計を上限と一致させ、同じ seed なら同じ結果になる（#90）
+void test_adaptive_selective_keeps_budget_and_is_reproducible() {
+    const Board board = make_initial_board(8);
+    auto make_adaptive = [](std::uint64_t seed) {
+        PureMonteCarloConfig config = make_selective_config(
+            1000, 4, 2, selective_allocation::SurvivorPolicy::TopK, seed);
+        config.selective_adaptive = true;
+        config.selective_exploration_floor = 2;
+        config.selective_close_extra = 3;
+        config.selective_max_share = 0.5;
+        return config;
+    };
+    PureMonteCarloAI first(make_adaptive(71));
+    PureMonteCarloAI second(make_adaptive(71));
+    const PureMonteCarloSearchResult a = first.search(make_view(board, Player::Black));
+    const PureMonteCarloSearchResult b = second.search(make_view(board, Player::Black));
+    KADOKA_REQUIRE(a.total_playouts == 1000);
+    std::uint64_t sum = 0;
+    for (const PureMonteCarloCandidateStats& candidate : a.candidates) {
+        sum += candidate.stats.playouts;
+        // 初期均等 sampling で全候補は初期 playout 数（4）以上観測される
+        KADOKA_REQUIRE(candidate.stats.playouts >= 4);
+    }
+    KADOKA_REQUIRE(sum == a.total_playouts);
+    KADOKA_REQUIRE(a.selective_stages >= 1);
+    KADOKA_REQUIRE(a.decision.move == b.decision.move);
+    for (std::size_t index = 0; index < a.candidates.size(); ++index) {
+        KADOKA_REQUIRE(a.candidates[index].stats.playouts == b.candidates[index].stats.playouts);
+    }
+}
+
+// adaptive 配分の方針の不正値（floor 0、share の範囲外）は拒否する（#90）
+void test_adaptive_invalid_policy_is_rejected() {
+    using selective_allocation::SurvivorPolicy;
+    PureMonteCarloConfig zero_floor = make_selective_config(100, 4, 2, SurvivorPolicy::TopK, 1);
+    zero_floor.selective_adaptive = true;
+    zero_floor.selective_exploration_floor = 0;
+    KADOKA_REQUIRE(!accepts(zero_floor));
+    PureMonteCarloConfig zero_share = make_selective_config(100, 4, 2, SurvivorPolicy::TopK, 1);
+    zero_share.selective_adaptive = true;
+    zero_share.selective_max_share = 0.0;
+    KADOKA_REQUIRE(!accepts(zero_share));
+    PureMonteCarloConfig large_share = make_selective_config(100, 4, 2, SurvivorPolicy::TopK, 1);
+    large_share.selective_adaptive = true;
+    large_share.selective_max_share = 1.5;
+    KADOKA_REQUIRE(!accepts(large_share));
+    // 既定（adaptive 無効）では方針の値を見ないので、floor 0 でも作れる
+    PureMonteCarloConfig disabled = make_selective_config(100, 4, 2, SurvivorPolicy::TopK, 1);
+    disabled.selective_exploration_floor = 0;
+    KADOKA_REQUIRE(accepts(disabled));
+}
+
 int main() {
     try {
         test_playout_outcomes_are_counted_consistently();
@@ -770,6 +849,10 @@ int main() {
         test_selective_is_reproducible_with_seed();
         test_selective_low_budget_falls_back_to_round_robin();
         test_selective_invalid_config_is_rejected();
+        test_adaptive_visits_keep_floor_and_extra_for_close_candidates();
+        test_adaptive_visits_guard_limits_single_candidate_share();
+        test_adaptive_selective_keeps_budget_and_is_reproducible();
+        test_adaptive_invalid_policy_is_rejected();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

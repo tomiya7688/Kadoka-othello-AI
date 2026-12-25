@@ -50,7 +50,11 @@ enum class PureMonteCarloAllocation {
     "selective_policy": "SelectiveNarrowing の時の絞り込み方式（TopK か ConfidenceBound）。既定 TopK",
     "selective_initial_visits": "SelectiveNarrowing の時の、初期均等 sampling で各候補へ与える playout 数。1 以上。既定 4。以後の各段階でも同じ数を与える",
     "selective_min_survivors": "SelectiveNarrowing の時に残す候補数の下限。1 以上。既定 2",
-    "selective_confidence_z": "ConfidenceBound の信頼区間の係数。0 以上の有限値。既定 1.96（約95%）"
+    "selective_confidence_z": "ConfidenceBound の信頼区間の係数。0 以上の有限値。既定 1.96（約95%）",
+    "selective_adaptive": "true の時、絞り込みの各段階で候補ごとの playout 数を adaptive に決める（#90）。既定 false（全残存候補へ initial_visits 回ずつ与える従来の挙動）",
+    "selective_exploration_floor": "selective_adaptive の時、残った候補へ段階ごとに必ず与える最低 playout 数。1 以上。既定 1",
+    "selective_close_extra": "selective_adaptive の時、最良に近い候補へ段階ごとに追加する playout 数。0 以上。既定 2",
+    "selective_max_share": "selective_adaptive の時、1段階の合計に対して1候補が占めてよい割合の上限。0 より大きく 1 以下。既定 0.5（1候補への誤集中を防ぐ guard）"
   },
   "補足": [
     "AI 実装は1本化し、時間制限だけを設定で変える（Profile ごとにコードを複製しない）",
@@ -70,6 +74,10 @@ struct PureMonteCarloConfig {
     std::uint64_t selective_initial_visits{4};
     std::size_t selective_min_survivors{2};
     double selective_confidence_z{1.96};
+    bool selective_adaptive{false};
+    std::uint64_t selective_exploration_floor{1};
+    std::uint64_t selective_close_extra{2};
+    double selective_max_share{0.5};
 };
 
 /*
@@ -99,7 +107,8 @@ struct PureMonteCarloCandidateStats {
     "gumbel_candidates": "Gumbel 配分で考慮した候補数（Top-k）。round-robin の時は 0。Top-k に選ばれなかった候補は playout を1回も受けない（永久除外）",
     "halving_rounds": "Sequential Halving で候補を半分に絞った段階数。round-robin の時は 0",
     "selective_stages": "SelectiveNarrowing で候補を絞った段階数（初期均等 sampling は含まない）。それ以外は 0",
-    "selective_final_candidates": "SelectiveNarrowing で最後まで残った候補数。それ以外は 0"
+    "selective_final_candidates": "SelectiveNarrowing で最後まで残った候補数。それ以外は 0",
+    "selective_max_stage_visits": "adaptive 配分で、1段階に1候補へ与えた playout 数の最大。adaptive 以外は 0"
   },
   "補足": ["単一の合法手の時は playout を省略し、total_playouts は 0 になる"]
 }
@@ -117,6 +126,8 @@ struct PureMonteCarloSearchResult {
     // Selective MC の時だけ使う診断（絞った段階数と最後まで残った候補数）
     std::size_t selective_stages{0};
     std::size_t selective_final_candidates{0};
+    // Selective MC の adaptive 配分の時だけ使う診断（#90）。段階ごとに候補へ与えた playout 数の最大（guard の確認用）
+    std::uint64_t selective_max_stage_visits{0};
 };
 
 /*

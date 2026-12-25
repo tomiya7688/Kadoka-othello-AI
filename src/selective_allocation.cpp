@@ -113,4 +113,46 @@ std::vector<std::size_t> narrow_survivors(
     return kept;
 }
 
+/*
+{
+  "責務": { "adaptive_stage_visits": "絞り込みの1段階で、残った候補それぞれへ与える playout 数を決める（Selective MC、#90）" },
+  "処理": [
+    "残った候補の下限の最大値を基準にする",
+    "各残存候補へ exploration_floor を与え、上限が基準以上なら close_extra を加える",
+    "合計の max_share 割合（切り上げ）と exploration_floor の大きい方を上限として頭打ちにする"
+  ],
+  "引数": { "stats": "候補ごとの成績", "survivors": "残っている候補の添字", "params": "方針" },
+  "戻り値": { "vector<uint64_t>": "survivors と同じ順序の割り当て" }
+}
+*/
+std::vector<std::uint64_t> adaptive_stage_visits(
+    const std::vector<playout::PlayoutStats>& stats,
+    const std::vector<std::size_t>& survivors,
+    const AdaptiveVisitParams& params) {
+    // 残った候補の下限の最大値を基準にする（これより上限が高い候補は、まだ最良の可能性がある）
+    double best_lower = 0.0;
+    for (const std::size_t index : survivors) {
+        best_lower = std::max(best_lower, win_rate_lower_bound(stats[index], params.confidence_z));
+    }
+    // 探索の最低保証（floor）と、近い候補への追加分を決める
+    std::vector<std::uint64_t> visits;
+    visits.reserve(survivors.size());
+    std::uint64_t total = 0;
+    for (const std::size_t index : survivors) {
+        const bool close = win_rate_upper_bound(stats[index], params.confidence_z) >= best_lower;
+        const std::uint64_t value = params.exploration_floor + (close ? params.close_extra : 0);
+        visits.push_back(value);
+        total += value;
+    }
+    // 1候補が段階の合計の大半を占めないように頭打ちにする（floor は必ず残す）
+    const double share_cap = std::ceil(static_cast<double>(total) * params.max_share);
+    const std::uint64_t cap = std::max(
+        params.exploration_floor,
+        static_cast<std::uint64_t>(share_cap));
+    for (std::uint64_t& value : visits) {
+        value = std::min(value, cap);
+    }
+    return visits;
+}
+
 }  // namespace kadoka::othello::selective_allocation
