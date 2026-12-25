@@ -180,6 +180,7 @@ add_library(kadoka_othello_runtime
     src/simple_learning/path_variant_gate.cpp
     src/simple_learning/runtime.cpp
     src/simple_learning/simple_learning_ai.cpp
+    src/simple_learning/klent.cpp
 )
 
 add_dependencies(kadoka_othello_runtime kadoka_rule_check)
@@ -2761,6 +2762,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_simple_learning_trainer_tests
         COMMAND kadoka_simple_learning_trainer_tests
+    )
+
+    # KLENT 型 regularized self-play の目標方策・λ-return・joint 学習（Issue #171）。合成データだけを使う
+    add_executable(kadoka_simple_learning_klent_tests
+        src/tests/simple_learning_klent_tests.cpp
+    )
+
+    target_link_libraries(kadoka_simple_learning_klent_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_simple_learning_klent_tests
+        COMMAND kadoka_simple_learning_klent_tests
     )
 
     # 転置局面の一致と Path 側 head の学習（#137）。合成データだけを使う
