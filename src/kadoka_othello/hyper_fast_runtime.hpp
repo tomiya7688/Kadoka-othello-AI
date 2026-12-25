@@ -87,6 +87,24 @@ struct PlayoutStep {
 
 /*
 {
+  "責務": { "CandidateBuffer": "1 側の合法手を、固定長の配列に行優先で並べて持つ（割り当て 0 回で候補を受け渡すため）" },
+  "フィールド": {
+    "count": "有効な合法手の数（0 以上 kMaxCells 以下）",
+    "moves": "合法手のマスを行優先で並べた配列。先頭 count 個だけが有効"
+  },
+  "補足": [
+    "固定長なので、候補の取り出しで heap を確保しない",
+    "マスは行 * 盤面の一辺 + 列 の添字で持つ（UndoRecord と同じ表現）"
+  ]
+}
+*/
+struct CandidateBuffer {
+    std::size_t count{};
+    std::array<std::uint8_t, kMaxCells> moves{};
+};
+
+/*
+{
   "責務": { "IncrementalBoard": "盤面を固定長配列で持ち、着手と取り消しを差分で更新する。両側の合法手キャッシュも差分で保つ" },
   "フィールド": {
     "size_": "盤面の一辺（4〜10 の偶数）",
@@ -221,6 +239,27 @@ public:
     }
     */
     [[nodiscard]] Position candidate_at(Player player, std::size_t index) const noexcept;
+
+    /*
+    {
+      "責務": { "collect_candidates": "キャッシュの合法手を、呼び出し側の固定長バッファへ一度の走査で写す（割り当てなし）" },
+      "処理": [
+        "合法フラグを行優先に1回だけ走査し、立っているマスを buffer.moves へ順に書く",
+        "書いた個数を buffer.count に入れる"
+      ],
+      "引数": {
+        "player": "手を打つ側",
+        "buffer": "結果を受け取る固定長バッファ（呼び出し前の内容は無視する）"
+      },
+      "戻り値": { "count": "書いた合法手の数（buffer.count と同じ）" },
+      "副作用": { "buffer": "内容を上書きする。盤面・キャッシュは変えない" },
+      "補足": [
+        "candidate_at を index ごとに呼ぶより走査が1回で済む",
+        "heap を確保しないので、探索の内側で呼んでよい"
+      ]
+    }
+    */
+    std::size_t collect_candidates(Player player, CandidateBuffer& buffer) const noexcept;
 
     /*
     {

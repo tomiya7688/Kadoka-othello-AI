@@ -180,6 +180,40 @@ Position IncrementalBoard::candidate_at(Player player, std::size_t index) const 
 
 /*
 {
+  "責務": { "collect_candidates": "キャッシュの合法手を、呼び出し側の固定長バッファへ一度の走査で写す（割り当てなし）" },
+  "処理": [
+    "合法フラグを行優先に1回だけ走査し、立っているマスを buffer.moves へ順に書く",
+    "書いた個数を buffer.count に入れる"
+  ],
+  "引数": {
+    "player": "手を打つ側",
+    "buffer": "結果を受け取る固定長バッファ（呼び出し前の内容は無視する）"
+  },
+  "戻り値": { "count": "書いた合法手の数（buffer.count と同じ）" },
+  "副作用": { "buffer": "内容を上書きする。盤面・キャッシュは変えない" },
+  "補足": [
+    "candidate_at を index ごとに呼ぶより走査が1回で済む",
+    "heap を確保しないので、探索の内側で呼んでよい"
+  ]
+}
+*/
+std::size_t IncrementalBoard::collect_candidates(Player player, CandidateBuffer& buffer) const noexcept {
+    const auto& flags = legal_[player_index(player)];
+    const std::size_t cell_count = size_ * size_;
+    std::size_t count = 0;
+    // 行優先の1回の走査で、合法なマスを固定長配列へ並べる
+    for (std::size_t cell = 0; cell < cell_count; ++cell) {
+        if (flags[cell] != 0) {
+            buffer.moves[count] = static_cast<std::uint8_t>(cell);
+            ++count;
+        }
+    }
+    buffer.count = count;
+    return count;
+}
+
+/*
+{
   "責務": { "is_legal": "キャッシュを使って、指定の側がマスに打てるかを返す" },
   "引数": {
     "position": "調べるマス",
@@ -346,16 +380,12 @@ DirectChoice IncrementalBoard::choose_min_opp_mobility(Player player) noexcept {
     DirectChoice choice{};
     const Player opp = opponent(player);
 
-    // 候補を固定長の配列へ写し取り、試し打ちで並びが動かないようにする
-    std::array<std::uint8_t, kMaxCells> moves{};
-    const std::size_t move_count = candidate_count(player);
-    for (std::size_t i = 0; i < move_count; ++i) {
-        const Position move = candidate_at(player, i);
-        moves[i] = static_cast<std::uint8_t>(move.row * size_ + move.col);
-    }
+    // 候補を固定長バッファへ一度の走査で写し取り、試し打ちで並びが動かないようにする
+    CandidateBuffer moves{};
+    const std::size_t move_count = collect_candidates(player, moves);
 
     for (std::size_t i = 0; i < move_count; ++i) {
-        const std::size_t cell = moves[i];
+        const std::size_t cell = moves.moves[i];
         const Position move{cell / size_, cell % size_};
         // 候補は合法なので apply は必ず成功する
         if (!apply(move, player)) {
