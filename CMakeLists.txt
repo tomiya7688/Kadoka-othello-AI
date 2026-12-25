@@ -210,6 +210,7 @@ target_link_libraries(kadoka_headless_benchmark
 # same packaged AI/headless path without becoming a dependency of game binaries.
 add_library(kadoka_othello_league_support
     src/glicko2.cpp
+    src/kadoka_othello/strength_calibration.cpp
     src/league.cpp
     src/league_registry.cpp
     src/league_scheduler.cpp
@@ -1408,6 +1409,22 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_candidate_randomizer_tests
         COMMAND kadoka_candidate_randomizer_tests
+    )
+
+    # 強さ帯 profile の順序と Glicko-2 による校正。合成の勝敗だけで検査する（#107）
+    add_executable(kadoka_strength_calibration_tests
+        src/tests/strength_calibration_tests.cpp
+    )
+
+    target_link_libraries(kadoka_strength_calibration_tests
+        PRIVATE
+            kadoka_othello_runtime
+            kadoka_othello_league_support
+    )
+
+    add_test(
+        NAME kadoka_strength_calibration_tests
+        COMMAND kadoka_strength_calibration_tests
     )
 
     # 候補手ランカー（learned move-ranker と uncertainty gating）。合成データだけで検査する（#165）

@@ -123,7 +123,7 @@ struct RandomizerResult {
 /*
 {
   "責務": { "make_default_profile": "名前から既定の profile を作る（#331）" },
-  "引数": { "name": "deterministic・dan_like_standard・low_variance のいずれか" },
+  "引数": { "name": "deterministic・dan_like_standard・low_variance・low・medium・high のいずれか（low・medium・high は強さ帯。#107）" },
   "戻り値": { "RandomizerProfile": "その名前の既定設定" },
   "副作用": "なし",
   "エラー": { "std::invalid_argument": "未知の名前の時" },
