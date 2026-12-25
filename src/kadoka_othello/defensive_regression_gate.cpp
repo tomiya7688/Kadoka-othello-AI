@@ -25,6 +25,7 @@ void validate_metrics(const DefensiveMetrics& m) {
     validate_rate(m.false_safe_rate, "false_safe_rate");
     validate_rate(m.false_risk_rate, "false_risk_rate");
     validate_rate(m.best_set_recall, "best_set_recall");
+    if (m.exact_accuracy.has_value()) validate_rate(*m.exact_accuracy, "exact_accuracy");
     if (!std::isfinite(m.mean_regret) || m.mean_regret < 0.0) {
         throw std::invalid_argument("mean_regret は 0 以上の有限値にしてください");
     }
@@ -109,6 +110,17 @@ DefensiveGateReport evaluate_defensive_regression_gate(
         }
         add_check(report, coverage);
         for (const auto& base : profile.required_baselines) {
+            // exact endgame accuracy は候補と比較対象の両方に必要。欠ければ判定しない
+            DefensiveGateCheck exact_cov{"exact_accuracy_coverage", board, base, false, "", ""};
+            auto base_it = e->baselines.find(base);
+            if (!e->candidate.exact_accuracy.has_value() || base_it == e->baselines.end() ||
+                !base_it->second.exact_accuracy.has_value()) {
+                exact_cov.reason = "insufficient_evidence";
+                exact_cov.detail = "exact endgame accuracy の証拠が無い";
+            } else {
+                exact_cov.passed = true;
+            }
+            add_check(report, exact_cov);
             DefensiveGateCheck c{"paired_evaluation", board, base, false, "", ""};
             auto b = e->baselines.find(base);
             auto p = e->paired_games.find(base);
@@ -162,6 +174,15 @@ DefensiveGateReport evaluate_defensive_regression_gate(
             if (!collapse.passed) collapse.reason = "catastrophe_increased";
             collapse.detail = "candidate=" + num(cand.catastrophic_rate) + " baseline=" + num(ref.catastrophic_rate);
             add_check(report, collapse);
+
+            // exact endgame accuracy は比較対象からの退行を上限以内に抑える（未計測は coverage で弾く）
+            if (cand.exact_accuracy.has_value() && ref.exact_accuracy.has_value()) {
+                DefensiveGateCheck exact{"exact_accuracy", board, base, false, "", ""};
+                exact.passed = *cand.exact_accuracy >= *ref.exact_accuracy - profile.max_exact_accuracy_regression;
+                if (!exact.passed) exact.reason = "exact_accuracy_regressed";
+                exact.detail = "candidate=" + num(*cand.exact_accuracy) + " baseline=" + num(*ref.exact_accuracy);
+                add_check(report, exact);
+            }
         }
 
         // false-safe は比較対象に依らない絶対上限で守る

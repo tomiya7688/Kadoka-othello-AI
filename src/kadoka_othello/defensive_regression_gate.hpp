@@ -26,7 +26,8 @@ inline constexpr const char* kDefensiveRegressionReportFormat = "kadoka.defensiv
     "catastrophic_rate": "壊滅的な手（破局）を選んだ割合",
     "false_safe_rate": "危険なのに安全と判定して選んだ割合（見逃し）",
     "false_risk_rate": "安全なのに危険と判定して捨てた割合（過剰防御の指標）",
-    "best_set_recall": "最善手の集合のうち候補に残った割合"
+    "best_set_recall": "最善手の集合のうち候補に残った割合",
+    "exact_accuracy": "exact endgame（終局まで読める局面）で正しい結果・石差を選んだ割合（0〜1）。未計測なら空。空の時は coverage で insufficient_evidence にする"
   },
   "補足": ["割合は 0〜1 の有限値。範囲外は検査で拒否する"]
 }
@@ -39,6 +40,7 @@ struct DefensiveMetrics {
     double false_safe_rate{0.0};
     double false_risk_rate{0.0};
     double best_set_recall{0.0};
+    std::optional<double> exact_accuracy;
 };
 
 /*
@@ -80,6 +82,7 @@ struct BoardEvidence {
     "max_false_safe_rate": "false-safe 率の上限（絶対値）",
     "strength_margin": "強さの非劣性の余裕。得点率が 0.5 - この値 以上であることを要求する",
     "max_over_defense_regression": "normal Evaluate に対する過剰防御率の増加の上限（絶対値）",
+    "max_exact_accuracy_regression": "exact endgame accuracy の比較対象からの退行の上限（絶対値）。既定 0 は「下がらないこと」を要求する",
     "max_p95_think_us": "p95 思考時間の上限（マイクロ秒）。未設定なら latency は不合格（計測前は通さない）"
   },
   "補足": ["既定値は初期値。実測後に見直すときは version を上げる"]
@@ -100,6 +103,7 @@ struct DefensiveGateProfile {
     double strength_margin{0.02};
     double z{1.96};
     double max_over_defense_regression{0.02};
+    double max_exact_accuracy_regression{0.0};
     std::optional<double> max_p95_think_us;
 };
 
@@ -114,7 +118,7 @@ struct DefensiveGateProfile {
     "reason": "不合格の機械可読な理由コード（空なら合格）",
     "detail": "人が読むための補足（数値の内訳）"
   },
-  "補足": ["reason は insufficient_evidence・blunder_not_reduced・catastrophe_increased・false_safe_exceeded・strength_below_floor・over_defense_regressed・latency_over_budget・latency_unmeasured のいずれか"]
+  "補足": ["reason は insufficient_evidence・blunder_not_reduced・catastrophe_increased・false_safe_exceeded・strength_below_floor・over_defense_regressed・exact_accuracy_regressed・latency_over_budget・latency_unmeasured のいずれか"]
 }
 */
 struct DefensiveGateCheck {
@@ -152,6 +156,7 @@ struct DefensiveGateReport {
     "必須の盤面サイズ・比較対象・slice の証拠が揃っているかを確認し、足りなければ insufficient_evidence にする",
     "各盤面・各比較対象で、大悪手率の相対低減（比較対象が 0 なら増えないこと）を確認する",
     "各盤面・各比較対象で、壊滅的な手の率が増えていないことを確認する",
+    "各盤面・各比較対象で、exact endgame accuracy が比較対象から上限以上に下がっていないことを確認する（未計測は insufficient_evidence）",
     "候補の false-safe 率が上限以下であることを確認する（盤面・比較対象に依らない）",
     "各比較対象との対戦で、候補の得点率が 0.5 - strength_margin 以上であることを確認する",
     "over-defense slice ごとに、normal Evaluate からの過剰防御率の増加が上限以下であることを確認する",

@@ -69,7 +69,7 @@
 | [特定定石 seed route の文書・validator・book 化](seed-opening-routes.md) | 座標 transcript を正本にした seed 文書（入口 3・後攻牛の分岐 2）の読み込み、全手順の合法手 replay、合流の固定手の一致検査、正準形への変換と版の出力（Issue #65）。同梱の seed は合成 fixture で、定石の正本ではない。 |
 | [特定定石 book の対局中の滞在・離脱の計測](book-session-telemetry.md) | 対局中の book 滞在・最初の離脱局面・直前の相手の着手を 1 行の JSON で記録する（Issue #66・#477）。frontier 集約・Dataset 接続は未了。 |
 | [特定定石 AI の relabel・提案・学習・bundle](specialized-opening-pipeline.md) | 候補スコア bundle（complete・partial・unresolved、exact の分離）と Book 提案（eligible・hold・reject、衝突、差分）を実装した範囲（Issue #286・#287）。fallback 学習の Recipe と分割（#288）、bundle の manifest・atomic 切替・rollback（#289）、段階実行と再開（#290）を実装。fallback model の学習器本体は未実装。 |
-| [防御型AI の regression gate](defensive-regression-gate.md) | major-blunder・collapse の低減、false-safe、強さの非劣性、過剰防御、latency を profile で判定し、昇格可否と機械可読な理由を返す（Issue #283）。exact/holdout の実測と #5 への書き出しは未実装。 |
+| [防御型AI の regression gate](defensive-regression-gate.md) | major-blunder・collapse の低減、false-safe、強さの非劣性、exact endgame accuracy の退行、過剰防御、latency を profile で判定し、昇格可否と機械可読な理由を返す（Issue #283。親 #122 の gate 条件）。exact/holdout の実測と #5 への書き出しは未実装。 |
 | [Phase Profile（局面 phase と評価 weight の blend）](phase-profile.md) | 有段者型AIの序盤・中盤・偶数理論・終盤の切り替えを、root position から決まる phase と連続 blend として定める（Issue #327）。評価器（#328〜#330）と strategy asset（#439）は未実装で、注入の形に留める。 |
 | [手動 weight 調整と変更根拠の記録](manual-weight-tuning.md) | 線形 evaluator の weight を人間が調整し、差分・根拠・採否を検証つきで残す（Issue #190）。自動探索は対象外。 |
 | [中盤評価器（解放度中心の midgame evaluator）](midgame-evaluator.md) | 有段者型AIの中盤の主評価器を、解放度（unique 数を標準、sum は別名）を中心に定める。候補ごとの raw feature・寄与・診断を純粋関数で出し、深い探索は使わない（Issue #328）。IAIEngine への接続と stable primitive（#394）は未接続。 |
