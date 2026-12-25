@@ -5,11 +5,11 @@
 ## 要約
 
 - 目的: 「負けた手」ではなく、再評価で危険度を教師化する。候補の合法手ごとに、悪さ（badness）・危険（risk）・壊滅（collapse）の目標と、その信頼度と出所（provenance）を残す（Issue #118）。
-- 状態: 教師ラベルからの行の生成・検査・JSON Lines の往復は実装済み（`kadoka_defensive_label_tests`）。Othello 固有の特徴量（corner・X/C・parity など）と、実データの relabel への接続は未実装（#275・#276）。
-- 最終確認日: 2026-12-24
+- 状態: 教師ラベルからの行の生成・検査・JSON Lines の往復は実装済み（`kadoka_defensive_label_tests`）。relabel 記録（`RelabelRecord`）から行を作って JSON Lines へ書き出す経路も実装済み（`kadoka_defensive_label_export_tests`）。Othello 固有の特徴量（corner・X/C・parity など）と、実データの生成・CLI への接続は未実装（#275・#276 の残件）。
+- 最終確認日: 2026-12-25
 - 関連文書: [Teacher Label](teacher-label.md)（教師の品質 T0〜T4 と regret）、[学習の例（TrainingSample）](training-sample.md)（盤面サイズ 6・8・10 と JSON の書式）、[Confidence / Uncertainty](confidence-uncertainty.md)（risk 校正と防御的な候補選択）、[防御型AI の regression gate](defensive-regression-gate.md)。
 - 範囲: 1つの `TeacherLabel` から、候補ごとの `DefensiveLabelRow` を作る純粋関数。盤面は使わず、教師の regret・評価の分散・エンジン数・品質だけを入力にする。
-- 対象外: 盤面からの特徴量抽出（#275）、強い教師の実行と relabel runner への接続（#276）、学習の実行、学習データの読み込み。
+- 対象外: 盤面からの特徴量抽出（#275）、強い教師を実際に走らせる relabel runner と CLI への配線、学習の実行、学習データの読み込み。
 
 ## 入力と出力
 
@@ -89,6 +89,17 @@
 
 数値は 17 桁で書き、読み直しても同じ値になる。読み込みは厳密な JSON 読み取り（重複キー・末尾の余分な文字を拒否）を使い、検査（`validate_defensive_label_row`）に通らない行は読まない。
 
+## relabel 記録からの書き出し（#276）
+
+`defensive_label_export.hpp` の2関数が、relabel の出力から防御型ラベルを作って書き出す経路である。
+
+1. `build_defensive_label_export(records)`: 記録ごとに `build_teacher_label` で教師ラベルを作り（label_id は `relabel:<game_id>:<ply>`）、`build_defensive_label_rows` で行を作る。教師が T4 の記録は行を作らず `skipped_t4` に数える。戻り値の `DefensiveLabelExport` は行の列と、飛ばした数（T4 の記録数・regret が無い候補数）を持つ。
+2. `write_defensive_label_jsonl(path, rows)`: 行を JSON Lines として `path.tmp` に書き、成功時に `path` へ置き換える。行が検査に通らなければファイルを作る前に拒否する。`path` が空なら拒否する。
+
+学習データは読まず、合成の relabel 記録だけでテストする（`kadoka_defensive_label_export_tests`）。確かめること: T0 の記録は出所 exact・信頼度 1.0 で4行になる、T2 の記録は出所 multi_engine・エンジン数 2・分散ありになる、候補の無い記録は T4 として数えるだけ、盤面 7 は拒否する、書き出した行は読み直して同じ JSON になる、一時ファイルは残らない、空の書き出し先は拒否する。
+
+CLI（`kadoka_relabel_tool`）からの呼び出しは未配線である。今は関数として使い、実データの relabel への接続は残件とする。
+
 ## API
 
 | 関数 | 役割 |
@@ -97,6 +108,8 @@
 | `defensive_label_source_for_quality(quality)` | 品質から出所を決める。T4 は拒否 |
 | `build_defensive_label_rows(label)` | 教師ラベルから行を作る |
 | `validate_defensive_label_row(row)` | 書式・provenance・閾値・判定・範囲の検査 |
+| `build_defensive_label_export(records)` | relabel 記録の列から行を作る（T4 は数えるだけ）。`defensive_label_export.hpp` |
+| `write_defensive_label_jsonl(path, rows)` | 行を JSON Lines として一時ファイル経由で書き出す |
 | `defensive_label_row_to_json(row)` / `defensive_label_row_from_json(text)` | JSON Lines の1行への往復 |
 
 ## テスト
@@ -123,5 +136,5 @@
 ## 残件
 
 - Othello 固有のラベル（eval drop 以外の corner concession・X/C risk・stable loss・parity damage・exact endgame loss・mobility damage・collapse の盤面由来の判定）は、盤面からの特徴量抽出（#275）の後で行を増やす。本文書の行は教師の regret だけから作る。
-- 強い教師（strong search・exact）の relabel 記録から、この行を実データで生成する接続は #276 で行う。実データの閾値の校正は #280 の範囲である。
+- 強い教師（strong search・exact）の relabel 記録から、この行を実データで生成する接続（CLI・runner への配線）は #276 の残件である。関数としての経路（relabel 記録 → 行 → JSON Lines）は実装済みで、合成の入力で確かめている。実データの閾値の校正は #280 の範囲である。
 - 閾値の既定値は暫定である。変えた時は `criterion` の版（`teacher_regret:v1`）と検査の期待値を同時に更新する。
