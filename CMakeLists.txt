@@ -296,6 +296,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/teacher_label_dataset.cpp
         src/kadoka_othello/weak_solved_import.cpp
         src/kadoka_othello/training_sample.cpp
+        src/kadoka_othello/distill_target.cpp
         src/kadoka_othello/defensive_label.cpp
         src/kadoka_othello/defensive_label_export.cpp
         src/kadoka_othello/defensive_board_features.cpp
@@ -3513,6 +3514,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_training_sample_tests
             COMMAND kadoka_training_sample_tests
+        )
+
+        add_executable(kadoka_distill_target_tests
+            src/tests/distill_target_tests.cpp
+        )
+
+        target_link_libraries(kadoka_distill_target_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_distill_target_tests
+            COMMAND kadoka_distill_target_tests
         )
 
         add_executable(kadoka_defensive_label_tests
