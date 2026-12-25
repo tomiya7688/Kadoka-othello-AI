@@ -135,6 +135,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/dan_diagnostics.cpp
     src/kadoka_othello/dan_fixture.cpp
     src/kadoka_othello/dan_strength_gate.cpp
+    src/kadoka_othello/fast_profile_gate.cpp
     src/kadoka_othello/randomizer_promotion_gate.cpp
     src/kadoka_othello/midgame_ablation.cpp
     src/kadoka_othello/slime_experience.cpp
@@ -1482,6 +1483,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_dan_strength_gate_tests
         COMMAND kadoka_dan_strength_gate_tests
+    )
+
+    # fast profile の速度と強さの複合 gate（#100）。合成の計測値と合成の勝敗だけで検査し、実対局は行わない
+    add_executable(kadoka_fast_profile_gate_tests
+        src/tests/fast_profile_gate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_fast_profile_gate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_fast_profile_gate_tests
+        COMMAND kadoka_fast_profile_gate_tests
     )
 
     # Randomizer AI の promotion gate（#108）。合成の勝敗と blunder 数だけで検査し、実対局は行わない

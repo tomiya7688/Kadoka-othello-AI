@@ -117,6 +117,7 @@
 | [固定 benchmark corpus](benchmark-corpus.md) | 回帰・ablation 専用の固定局面 corpus（6x6・8x8・10x10、分類ごとの期待 feature・安全手・exact annotation）を、seed 固定の生成と再計算の検査で定める。training 投入は DataRole::Benchmark で拒否する（Issue #187）。学習レシピ本体への接続は未実装。 |
 | [探索の ablation と nodes/latency benchmark runner](search-ablation-benchmark.md) | 固定 benchmark corpus の上で、置換表の on/off を fixed-depth・fixed-node・fixed-time の3条件で比べ、ノード数・経過時間・完了深さを機械可読な JSON で出す runner。回帰の閾値は設定可能。PVS 等は未実装として報告する（Issue #189）。 |
 | [Hot path の latency profile と p95 regression gate](hot-path-latency-profile.md) | hot path（position_mobility・frontier）の p50・p95・p99・max と throughput を、cold・warm を分けて固定 corpus で測る。基準 profile に対する warm p95 の相対比（上限比は引数、既定 1.5）で regression を判定する。games/sec は未実装（Issue #99）。 |
+| [fast profile の速度と強さの複合 gate（Champion の判定）](fast-profile-gate.md) | fast profile の候補を、盤サイズごとに速度の上限を先に見て、合格した時だけ強さの下限（Wilson 下限）で判定する規則を定める（Issue #100）。合成の計測値と勝敗で検査し、実測と Champion の確定は保留。 |
 | [校正済み Multi-ProbCut（selective pruning）](multi-probcut.md) | 浅い探索と深い探索の校正（合成局面の最小二乗と sigma）から、探索の一部を安全側の条件で切る MPC を既定無効で実装する。監査・根の比較実験の記録を含む。偽の切りが約18%のため採用は未了（Issue #162）。 |
 | [Teacher Label（教師品質・派生値・昇格履歴）](teacher-label.md) | relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。 |
 | [学習の例（TrainingSample）と教師の目標の契約](training-sample.md) | 教師ラベルから学習の1例を作る契約。目標の出所（exact / search / terminal）・policy と value の検査・盤面サイズ 6・8・10・JSON の往復（Issue #235）。 |
