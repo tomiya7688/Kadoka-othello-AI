@@ -124,6 +124,7 @@
 | [校正済み Multi-ProbCut（selective pruning）](multi-probcut.md) | 浅い探索と深い探索の校正（合成局面の最小二乗と sigma）から、探索の一部を安全側の条件で切る MPC を既定無効で実装する。監査・根の比較実験の記録を含む。偽の切りが約18%のため採用は未了（Issue #162）。 |
 | [Teacher Label（教師品質・派生値・昇格履歴）](teacher-label.md) | relabel 記録から、教師の品質（T0〜T4）・候補ごとの regret / policy / rank を派生し、より強い教師への昇格を履歴付きで残す。 |
 | [学習の例（TrainingSample）と教師の目標の契約](training-sample.md) | 教師ラベルから学習の1例を作る契約。目標の出所（exact / search / terminal）・policy と value の検査・盤面サイズ 6・8・10・JSON の往復（Issue #235）。 |
+| [蒸留目標（DistillTarget）：探索・exact の結果を policy・Q・value の教師へ変換する](distill-target.md) | 教師ラベルの候補値から、規則（recipe）つきで policy（教師方策・Q の softmax・訪問数・同点一様）・Q・value・代替手・出所を作る（Issue #170）。 |
 | [防御型ラベル（badness / risk / collapse）](defensive-label.md) | 教師ラベルの候補ごとに、悪さ・危険・壊滅の目標と信頼度・出所（exact / strong search / multi-engine / single engine）を作り、JSON Lines の書式と往復を定める。盤面サイズ 6・8・10。盤面由来の特徴量と実データへの接続は #275・#276（Issue #118）。 |
 | [盤面由来の防御型特徴量](defensive-board-features.md) | 候補の手ごとに、隅・X/C・mobility・frontier・stable・parity の手前後の差を求め、盤面サイズで正規化した board_badness と risk を作る。合成の盤面だけで検証済み。ラベル行への書き込みと実データは #276（Issue #275）。 |
 | [防御型 model の training pipeline（badness / risk / collapse）](defensive-model.md) | 3 出力（badness 回帰・risk と collapse の logistic）の小さい線形 model を、全例の勾配降下で決定的に学習し、JSON・ファイルの checkpoint から途中再開する。Platt 校正と holdout の評価を含む。合成データだけで検証済み。実データの特徴量と実測は #275・#276・#278・#279（Issue #120）。 |
