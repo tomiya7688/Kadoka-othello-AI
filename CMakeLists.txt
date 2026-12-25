@@ -134,6 +134,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/dan_diagnostics.cpp
     src/kadoka_othello/dan_fixture.cpp
     src/kadoka_othello/dan_strength_gate.cpp
+    src/kadoka_othello/randomizer_promotion_gate.cpp
     src/kadoka_othello/midgame_ablation.cpp
     src/kadoka_othello/slime_experience.cpp
     src/kadoka_othello/slime_curriculum.cpp
@@ -1462,6 +1463,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_dan_strength_gate_tests
         COMMAND kadoka_dan_strength_gate_tests
+    )
+
+    # Randomizer AI の promotion gate（#108）。合成の勝敗と blunder 数だけで検査し、実対局は行わない
+    add_executable(kadoka_randomizer_promotion_gate_tests
+        src/tests/randomizer_promotion_gate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_randomizer_promotion_gate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_randomizer_promotion_gate_tests
+        COMMAND kadoka_randomizer_promotion_gate_tests
     )
 
     # 中盤評価器の feature ablation と採否の判定（Issue #105）。合成局面だけを使い、実対局は行わない
