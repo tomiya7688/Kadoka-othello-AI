@@ -45,15 +45,19 @@ struct CharacterBandOptions {
   "フィールド": {
     "passed": "すべての条件を満たせば true",
     "distance_from_random": "target と Random の rating の差の絶対値。判定に失敗しても必ず記録する",
-    "reasons": "失敗した条件の名前の一覧。合格なら空"
+    "reasons": "失敗した条件の名前の一覧。合格なら空",
+    "band_lower": "判定した帯の下端の rating（target band metadata。Maru の rating、または Random - 半径）",
+    "band_upper": "判定した帯の上端の rating（target band metadata。Evaluate の rating、または Random + 半径）"
   },
-  "補足": ["reasons の名前は設計書 doc/obake-maru.md の表と一致させる"]
+  "補足": ["reasons の名前は設計書 doc/obake-maru.md の表と一致させる", "band_lower と band_upper は、判定が不合格でも必ず記録する"]
 }
 */
 struct CharacterBandReport {
     bool passed{false};
     double distance_from_random{};
     std::vector<std::string> reasons;
+    double band_lower{};
+    double band_upper{};
 };
 
 /*

@@ -87,6 +87,43 @@ void test_random_neighborhood_gate_rejects_outside_neighborhood() {
     KADOKA_REQUIRE(!has_reason(report, "over_strength"));
 }
 
+// 帯の metadata（下端・上端）は、合格でも不合格でも記録される（#124 の target band metadata）
+void test_band_records_metadata_on_pass_and_fail() {
+    const CharacterBandReport pass = check_maru_kadoka_evaluate_band(1200.0, fixture_ratings());
+    KADOKA_REQUIRE(pass.band_lower == 1100.0);
+    KADOKA_REQUIRE(pass.band_upper == 1800.0);
+
+    const CharacterBandReport fail = check_maru_kadoka_evaluate_band(1900.0, fixture_ratings());
+    KADOKA_REQUIRE(!fail.passed);
+    KADOKA_REQUIRE(fail.band_lower == 1100.0);
+    KADOKA_REQUIRE(fail.band_upper == 1800.0);
+
+    const CharacterBandReport neighborhood =
+        check_random_neighborhood_below_kadoka(1020.0, fixture_ratings());
+    KADOKA_REQUIRE(neighborhood.band_lower == 950.0);
+    KADOKA_REQUIRE(neighborhood.band_upper == 1050.0);
+}
+
+// Maru と同じ rating の target は「Maru より強い」を満たさず、too_weak_for_band で不合格になる（境界）
+void test_band_rejects_target_equal_to_maru() {
+    const CharacterBandReport report = check_maru_kadoka_evaluate_band(1100.0, fixture_ratings());
+    KADOKA_REQUIRE(!report.passed);
+    KADOKA_REQUIRE(has_reason(report, "too_weak_for_band"));
+}
+
+// 盤面の大きさ 6・8・10 は Maru–Evaluate の帯判定でも受け付け、それ以外は拒否する（#124 の 6/8/10）
+void test_band_board_sizes_six_eight_ten() {
+    CharacterBandOptions options;
+    for (const std::size_t size : {std::size_t{6}, std::size_t{8}, std::size_t{10}}) {
+        options.board_size = size;
+        KADOKA_REQUIRE(check_maru_kadoka_evaluate_band(1200.0, fixture_ratings(), options).passed);
+    }
+    options.board_size = 9;
+    const CharacterBandReport report = check_maru_kadoka_evaluate_band(1200.0, fixture_ratings(), options);
+    KADOKA_REQUIRE(!report.passed);
+    KADOKA_REQUIRE(has_reason(report, "unsupported_board_size"));
+}
+
 // 10x10 の character slice の入口として、board_size 10 でも同じ判定が働く（#299 の hook）
 void test_ten_by_ten_slice_hook_uses_same_gate() {
     CharacterBandOptions options;
@@ -113,6 +150,9 @@ int main() {
         test_random_neighborhood_gate_rejects_too_weak();
         test_random_neighborhood_gate_rejects_outside_neighborhood();
         test_ten_by_ten_slice_hook_uses_same_gate();
+        test_band_records_metadata_on_pass_and_fail();
+        test_band_rejects_target_equal_to_maru();
+        test_band_board_sizes_six_eight_ten();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

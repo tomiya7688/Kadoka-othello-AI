@@ -19,6 +19,9 @@ CharacterBandReport check_maru_kadoka_evaluate_band(
     const CharacterBandOptions& options) {
     CharacterBandReport report;
     report.distance_from_random = std::fabs(target - ratings.random);
+    // 帯の端は判定の前に記録する（不合格でも metadata を残す）
+    report.band_lower = ratings.maru;
+    report.band_upper = ratings.evaluate;
 
     if (!is_supported_board_size(options.board_size)) {
         report.reasons.emplace_back("unsupported_board_size");
@@ -45,6 +48,9 @@ CharacterBandReport check_random_neighborhood_below_kadoka(
     const CharacterBandOptions& options) {
     CharacterBandReport report;
     report.distance_from_random = std::fabs(target - ratings.random);
+    // Random 近傍の帯の端は判定の前に記録する（不合格でも metadata を残す）
+    report.band_lower = ratings.random - options.random_radius;
+    report.band_upper = ratings.random + options.random_radius;
 
     if (!is_supported_board_size(options.board_size)) {
         report.reasons.emplace_back("unsupported_board_size");
