@@ -4,7 +4,7 @@
 
 ## 要約
 
-公開研究の weak-solved 結果（例: 8x8 Othello の初期局面の game-theoretic value）を、**検証 oracle・exact 教師・opening regression** に使うための部品を定めます。目的は、外部の結果を取り込む前後で「値・最善手・由来・検証の有無」を失わずに残し、教師ラベルとして使える形にすることです。状態は、取り込みの書式・検証・変換の部品を `src/kadoka_othello/weak_solved_import.{hpp,cpp}` に実装し、合成の小さい局面（6x6・8x8 の終盤寄り）で決定的なテストを通した段階です（Issue #172）。外部データは取り込んでいません。外部の棋譜・book・結果ファイルは、リポジトリにもテストにも含めません。最終確認日は 2026-12-20 です。関連文書は `doc/exact-solver.md`、`doc/teacher-label.md`、`doc/custom-opening-book.md`、`doc/dataset-pool.md` です。
+公開研究の weak-solved 結果（例: 8x8 Othello の初期局面の game-theoretic value）を、**検証 oracle・exact 教師・opening regression** に使うための部品を定めます。目的は、外部の結果を取り込む前後で「値・最善手・由来・検証の有無」を失わずに残し、教師ラベルとして使える形にすることです。状態は、取り込みの書式・検証・変換の部品を `src/kadoka_othello/weak_solved_import.{hpp,cpp}` に実装し、合成の小さい局面（6x6・8x8 の終盤寄り）で決定的なテストを通した段階です（Issue #172）。外部データは取り込んでいません。外部の棋譜・book・結果ファイルは、リポジトリにもテストにも含めません。最終確認日は 2026-12-25 です。関連文書は `doc/exact-solver.md`、`doc/teacher-label.md`、`doc/custom-opening-book.md`、`doc/dataset-pool.md` です。
 
 ## 目的
 
@@ -68,6 +68,10 @@
 | `import_external_oracle` | 出所と盤を確かめ、`self_verify` の時は自前の完全読みと照合して取り込む |
 | `verified_entry_to_json` / `verified_entry_from_json` | 1行の JSON への書き出しと、checksum 付きの読み込み |
 | `to_teacher_label` | entry を教師ラベル（T0・exact）へ変換する |
+| `verified_book_to_jsonl` / `verified_book_from_jsonl` | entry 列と JSON Lines（1行1 entry）の往復。盤の一辺の混在と同じ局面の重複を拒否する |
+| `write_verified_book_file` | 検証用 book を1ファイルへ書く。同名のファイルは上書きせず、一時ファイル経由で置く |
+| `check_verified_book_regression` | 各 entry を自前の完全読みで解き直し、石差と最善手の集合が記録どおりかを確かめる（exact 回帰）。失敗は例外で止めず報告に残す |
+| `make_verified_teacher_split` | entry 列を T0 の教師ラベルにし、family 単位で train と validation に分けた派生 Dataset Entry を作る。書き出しは `write_family_split_teacher_datasets` を使う |
 
 教師ラベルへの変換の規則は次のとおりです。
 
@@ -80,6 +84,15 @@
 
 書き出した1行は `teacher_label_to_json` の形式で、`*.teacher_labels.jsonl`（`kTeacherLabelRowsSuffix`）の行として使えます。Dataset Pool への登録は、既存の `write_family_split_teacher_datasets` の手続きで行います（本 Issue では登録まではしません）。
 
+## 取り込み結果の経路（book ファイルと teacher dataset）
+
+取り込んだ entry は、次の順で検証用 book と teacher dataset にします。外部データは使わず、合成の局面だけで動きます。
+
+1. `write_verified_book_file` で検証用 book（JSON Lines）を書く。盤の一辺は1ファイルで1種類だけにする。
+2. `check_verified_book_regression` で、書いた entry を自前の完全読みで解き直す（exact 回帰）。不一致が1件でもあれば book を使わない。
+3. `make_verified_teacher_split` で family 単位の train と validation に分ける。同じ family の局面は同じ側に入るため、対称形の局面が train と validation の両方に入らない（train と holdout の分離）。
+4. `write_family_split_teacher_datasets` で側ごとの教師ラベル・分割の記録・派生 Entry を書く。Dataset Pool への登録は既存の手続きで行う（本 Issue では登録しない）。
+
 ## 検証
 
 - 自前の完全読みの値・最善手・全手の値は、配列版の exact 参照（`holdout::solve_exact_root`）と一致することをテストで確かめます（6x6・8x8 の合成局面）。
@@ -87,11 +100,15 @@
 - 改変（石差の数字の書き換え）は checksum で拒否します。
 - 外部結果の取り込みは、一致する時だけ通ります。石差を変えた結果は拒否されます。
 - 教師ラベルは T0・exact で、`teacher_label_to_json` の行を `teacher_label_from_json` で読み戻せます。
+- book ファイルは JSON Lines で往復し、checksum が一致します。同名のファイルは上書きしません。
+- 石差を書き換えた entry は、exact 回帰で不一致として報告されます。
+- 検証用 book から作った train と validation は、family 単位で両側が空でなく、教師データへ書き出せます（合成の 8x8 局面）。
 
 テストは `src/tests/weak_solved_import_tests.cpp`（ターゲット `kadoka_weak_solved_import_tests`）にあります。合成の局面は初期局面から最初の合法手で決定的に進めて作ります。外部データは使いません。
 
 ## 残件
 
 - 外部の公開結果の実データを取り込む作業は、出所とライセンスを確認してから別の作業単位で行います（本 Issue では行いません）。
-- 8x8 の検証 slice を #112 の gate へ追加する作業は、後続の Issue で扱います。
+- 8x8 の検証 slice を #112 の gate へ追加する作業は、後続の Issue で扱います（Issue #172 の未完了項目）。
+- Dataset Pool への登録と、実際の公開データの取り込みは、後続の Issue で扱います。
 - 検証用 book を Dataset Pool に登録する手続きは、既存の dataset 登録の規則に従って後続で行います。

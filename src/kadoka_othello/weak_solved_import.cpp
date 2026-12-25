@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -15,6 +18,7 @@
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/score_value.hpp"
 #include "kadoka_othello/teacher_quality.hpp"
+#include "kadoka_othello/teacher_label_dataset.hpp"
 
 namespace kadoka::othello::weak_solved {
 
@@ -682,6 +686,151 @@ TeacherLabel to_teacher_label(const VerifiedExactEntry& entry, std::string label
     const CanonicalFamily family = make_canonical_family(
         make_position_identity(board, entry.side, RulesetIdentity{}));
     return with_canonical_position(std::move(label), family);
+}
+
+std::string verified_book_to_jsonl(const std::vector<VerifiedExactEntry>& entries) {
+    // 盤の一辺の混在と、同じ盤面・手番の重複を確かめる（book は1つの board-size identity に限る）
+    std::set<std::string> seen;
+    std::string text;
+    for (const VerifiedExactEntry& entry : entries) {
+        if (entry.board_size != entries.front().board_size) {
+            throw std::invalid_argument("検証用 book の盤の一辺が混在しています（6x6 と 8x8 を混ぜない）");
+        }
+        if (!seen.insert(side_name(entry.side) + ":" + entry.board_text).second) {
+            throw std::invalid_argument("検証用 book に同じ盤面・手番の entry が重複しています");
+        }
+        text += verified_entry_to_json(entry);
+        text += '\n';
+    }
+    return text;
+}
+
+std::vector<VerifiedExactEntry> verified_book_from_jsonl(std::string_view text) {
+    std::vector<VerifiedExactEntry> entries;
+    std::set<std::string> seen;
+    std::size_t begin = 0;
+    while (begin <= text.size()) {
+        std::size_t end = text.find('\n', begin);
+        if (end == std::string_view::npos) {
+            end = text.size();
+        }
+        const std::string_view line = text.substr(begin, end - begin);
+        if (!line.empty()) {
+            VerifiedExactEntry entry = verified_entry_from_json(line);
+            if (!entries.empty() && entry.board_size != entries.front().board_size) {
+                throw std::invalid_argument("検証用 book の盤の一辺が混在しています");
+            }
+            if (!seen.insert(side_name(entry.side) + ":" + entry.board_text).second) {
+                throw std::invalid_argument("検証用 book に同じ盤面・手番の entry が重複しています");
+            }
+            entries.push_back(std::move(entry));
+        }
+        if (end == text.size()) {
+            break;
+        }
+        begin = end + 1;
+    }
+    return entries;
+}
+
+void write_verified_book_file(const std::string& path, const std::vector<VerifiedExactEntry>& entries) {
+    namespace fs = std::filesystem;
+    // 既存の内容を上書きしない
+    if (fs::exists(path)) {
+        throw std::runtime_error("検証用 book の書き出し先に同名のファイルがあります（上書きしません）");
+    }
+    const std::string text = verified_book_to_jsonl(entries);
+    const std::string temp_path = path + ".tmp";
+    {
+        std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            throw std::runtime_error("検証用 book の一時ファイルを開けませんでした");
+        }
+        out << text;
+        out.flush();
+        if (!out) {
+            out.close();
+            std::error_code ignored;
+            fs::remove(temp_path, ignored);
+            throw std::runtime_error("検証用 book の一時ファイルへの書き込みに失敗しました");
+        }
+    }
+    std::error_code error;
+    fs::rename(temp_path, path, error);
+    if (error) {
+        std::error_code ignored;
+        fs::remove(temp_path, ignored);
+        throw std::runtime_error("検証用 book の一時ファイルを正式な名前へ置けませんでした");
+    }
+}
+
+BookRegressionReport check_verified_book_regression(
+    const std::vector<VerifiedExactEntry>& entries,
+    std::uint64_t max_nodes) {
+    BookRegressionReport report;
+    for (const VerifiedExactEntry& entry : entries) {
+        ++report.checked;
+        const std::string label = entry.board_text + ":" + side_name(entry.side);
+        try {
+            const Board board = parse_board_text(entry.board_size, entry.board_text);
+            // 記録の値・最善手を、自前の完全読みで解き直して照合する
+            const VerifiedExactEntry solved = solve_verified_entry(board, entry.side, max_nodes);
+            if (solved.disc_difference != entry.disc_difference || solved.best_moves != entry.best_moves) {
+                report.failures.push_back(label + ": 記録の石差または最善手の集合が完全読みと一致しません");
+                continue;
+            }
+            ++report.passed;
+        } catch (const std::exception& error) {
+            report.failures.push_back(label + ": 再検証できませんでした（" + error.what() + "）");
+        }
+    }
+    return report;
+}
+
+TeacherLabelDatasetEntries make_verified_teacher_split(
+    const std::vector<VerifiedExactEntry>& entries,
+    const std::string& dataset_prefix,
+    const std::string& created_at,
+    const FamilySplitRule& rule) {
+    if (entries.empty()) {
+        throw std::invalid_argument("教師ラベルにする検証用 entry が空です");
+    }
+    if (dataset_prefix.empty()) {
+        throw std::invalid_argument("派生 Dataset Entry の接頭辞は空にできません");
+    }
+    const std::string license = entries.front().provenance.license;
+    std::vector<TeacherLabel> labels;
+    labels.reserve(entries.size());
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        const VerifiedExactEntry& entry = entries[index];
+        if (entry.board_size != entries.front().board_size) {
+            throw std::invalid_argument("検証用 book の盤の一辺が混在しています（6x6 と 8x8 を混ぜない）");
+        }
+        if (entry.provenance.license != license) {
+            throw std::invalid_argument("検証用 book の出所のライセンスが entry 間で違います");
+        }
+        labels.push_back(to_teacher_label(entry, dataset_prefix + "-label-" + std::to_string(index)));
+    }
+
+    // 親の Dataset Entry は、全 entry の game_id を持つ（局面単位の game_id を派生の元にする）
+    DatasetEntry parent;
+    parent.dataset_id = dataset_prefix + "-source";
+    parent.usage = DatasetUsage::Training;
+    parent.provenance.source_type = "weak_solved_import";
+    parent.provenance.board_size = entries.front().board_size;
+    parent.provenance.created_at = created_at;
+    parent.provenance.license = license;
+    for (const TeacherLabel& label : labels) {
+        parent.provenance.game_ids.push_back(label.game_id);
+    }
+    return make_family_split_teacher_datasets(
+        parent,
+        dataset_prefix + "-train",
+        dataset_prefix + "-validation",
+        "weak_solved_import",
+        created_at,
+        labels,
+        rule);
 }
 
 }  // namespace kadoka::othello::weak_solved

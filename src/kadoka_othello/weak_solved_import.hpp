@@ -9,7 +9,10 @@
 
 #include "kadoka_othello/bitboard_exact.hpp"
 #include "kadoka_othello/board.hpp"
+#include "kadoka_othello/dataset_pool.hpp"
+#include "kadoka_othello/family_split.hpp"
 #include "kadoka_othello/teacher_label.hpp"
+#include "kadoka_othello/teacher_label_dataset.hpp"
 #include "kadoka_othello/types.hpp"
 
 namespace kadoka::othello::weak_solved {
@@ -305,5 +308,127 @@ struct ImportOptions {
 [[nodiscard]] TeacherLabel to_teacher_label(
     const VerifiedExactEntry& entry,
     std::string label_id);
+
+/*
+{
+  "責務": { "BookRegressionReport": "検証用 book の再検証（exact 回帰）の結果を保持する（Issue #172）" },
+  "フィールド": {
+    "checked": "再検証した entry の件数",
+    "passed": "石差と最善手の集合が一致した件数",
+    "failures": "一致しなかった entry の説明（盤面と理由）。空なら全件一致"
+  },
+  "補足": ["failures が空でも checked が 0 なら検証は行っていない"]
+}
+*/
+struct BookRegressionReport {
+    std::size_t checked{};
+    std::size_t passed{};
+    std::vector<std::string> failures;
+};
+
+/*
+{
+  "責務": { "verified_book_to_jsonl": "検証用 book の entry 列を JSON Lines（1行1 entry）にする" },
+  "処理": [
+    "盤の一辺が全件で同じか確かめる（6x6 と 8x8 を1つの book に混ぜない）",
+    "同じ盤面・同じ手番の entry が重複していないか確かめる",
+    "各 entry を verified_entry_to_json で1行にし、改行で連結する"
+  ],
+  "引数": { "entries": "書き出す entry 列" },
+  "戻り値": { "string": "各行が改行で終わる JSON Lines" },
+  "エラー": { "std::invalid_argument": "盤の一辺が混在する、重複がある、または entry が不正な時" },
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] std::string verified_book_to_jsonl(const std::vector<VerifiedExactEntry>& entries);
+
+/*
+{
+  "責務": { "verified_book_from_jsonl": "検証用 book の JSON Lines を読み、entry 列にする（各行の checksum と整合を検査する）" },
+  "処理": [
+    "空行は読み飛ばす",
+    "各行を verified_entry_from_json で読む",
+    "盤の一辺の混在と、同じ盤面・手番の重複を拒否する"
+  ],
+  "引数": { "text": "JSON Lines の全文" },
+  "戻り値": { "std::vector<VerifiedExactEntry>": "読んだ entry 列（ファイルの行順）" },
+  "エラー": { "std::invalid_argument": "いずれかの行が不正、盤の一辺の混在、重複の時" },
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] std::vector<VerifiedExactEntry> verified_book_from_jsonl(std::string_view text);
+
+/*
+{
+  "責務": { "write_verified_book_file": "検証用 book を1つのファイルへ書く。既存のファイルは上書きしない" },
+  "処理": [
+    "path に同名のファイルが既にあれば拒否する",
+    "verified_book_to_jsonl の内容を path + .tmp へ書き、成功したら rename で正式な名前へ置く",
+    "書き込みに失敗したら一時ファイルを消して拒否する"
+  ],
+  "引数": {
+    "path": "書き出すファイルのパス",
+    "entries": "書き出す entry 列"
+  },
+  "戻り値": "なし",
+  "エラー": {
+    "std::runtime_error": "既存のファイルがある、または書き込み・置き換えに失敗した時",
+    "std::invalid_argument": "entry 列が verified_book_to_jsonl の規則に反する時"
+  },
+  "副作用": "path に1ファイルを作る。失敗時は一時ファイルを消す"
+}
+*/
+void write_verified_book_file(const std::string& path, const std::vector<VerifiedExactEntry>& entries);
+
+/*
+{
+  "責務": { "check_verified_book_regression": "検証用 book の各 entry を自前の完全読みで解き直し、石差と最善手の集合が記録どおりかを確かめる（exact 回帰）" },
+  "処理": [
+    "entry ごとに、盤面と手番から solve_verified_entry を max_nodes の上限で実行する",
+    "石差と最善手の集合が記録と一致すれば passed を増やす",
+    "不一致、またはノード上限で完全読みが終わらなかった entry は failures に盤面と理由を書く（例外で止めない）"
+  ],
+  "引数": {
+    "entries": "再検証する entry 列",
+    "max_nodes": "完全読みのノード上限"
+  },
+  "戻り値": { "BookRegressionReport": "件数と不一致の説明" },
+  "エラー": "なし（entry ごとの失敗は failures に残す）",
+  "副作用": "なし"
+}
+*/
+[[nodiscard]] BookRegressionReport check_verified_book_regression(
+    const std::vector<VerifiedExactEntry>& entries,
+    std::uint64_t max_nodes);
+
+/*
+{
+  "責務": { "make_verified_teacher_split": "検証用 book の entry 列を教師ラベルにし、family 単位で train と validation に分けた派生 Dataset Entry を作る（ファイルへは書かない）" },
+  "処理": [
+    "entry 列が空、盤の一辺が混在、出所のライセンスが entry 間で違う時は拒否する",
+    "各 entry を to_teacher_label で T0 の教師ラベルにする（label_id は dataset_prefix と連番）",
+    "親の Dataset Entry（source_type は weak_solved_import、game_id は全件）を作る",
+    "make_family_split_teacher_datasets で family 単位の分割にする。train と validation は dataset_prefix の -train と -validation"
+  ],
+  "引数": {
+    "entries": "教師ラベルにする検証用 entry 列",
+    "dataset_prefix": "派生 Dataset Entry の ID の接頭辞。空は不可",
+    "created_at": "派生 Entry の作成時刻",
+    "rule": "分割規則（seed と validation の比率）"
+  },
+  "戻り値": { "TeacherLabelDatasetEntries": "派生 Entry 2件と書き出し内容" },
+  "エラー": {
+    "std::invalid_argument": "entry 列が空、接頭辞が空、盤の一辺・ライセンスが混在、または entry が不正な時",
+    "std::runtime_error": "分割の結果どちらかの側が空になる時（make_family_split_teacher_datasets の規則）"
+  },
+  "副作用": "なし。ファイルへは書かない",
+  "補足": ["同じ family の局面は同じ側に入る（対称形の漏えいを避ける）。validation は train と重ならない"]
+}
+*/
+[[nodiscard]] TeacherLabelDatasetEntries make_verified_teacher_split(
+    const std::vector<VerifiedExactEntry>& entries,
+    const std::string& dataset_prefix,
+    const std::string& created_at,
+    const FamilySplitRule& rule);
 
 }  // namespace kadoka::othello::weak_solved
