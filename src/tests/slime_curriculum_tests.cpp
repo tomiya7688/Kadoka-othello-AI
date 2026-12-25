@@ -287,11 +287,35 @@ void test_teacher_selection_separates_size_and_blunders() {
     const std::vector<GameRecord> plain = plain_records(selection);
     KADOKA_REQUIRE(plain.size() == 2);
     KADOKA_REQUIRE(plain[0].game_id == "g-0");
+    // 出所（provenance）は選別の後も選別結果の側に残る
+    KADOKA_REQUIRE(selection.accepted[0].provenance.source == "league");
+    KADOKA_REQUIRE(selection.accepted[0].provenance.game_id == "g-0");
     // 盤を区別しない指定なら、重大悪手の除外だけ効く
     TeacherSelectOptions any;
     const TeacherSelection all = select_teacher_games(pool, any);
     KADOKA_REQUIRE(all.accepted.size() == 5);
     KADOKA_REQUIRE(all.rejected_size == 0);
+}
+
+// #141: 10x10 の教師棋譜も 6x6 / 8x8 と分離される（寸法ごとに別々に取り出せる）
+void test_teacher_selection_separates_10x10() {
+    std::vector<TeacherCandidate> pool;
+    for (std::size_t i = 0; i < 3; ++i) {
+        TeacherCandidate candidate;
+        const std::size_t size = (i == 0) ? 6 : (i == 1 ? 8 : 10);
+        candidate.record = make_random_game(size, 300 + i, 30, "t-" + std::to_string(i));
+        candidate.provenance.source = "champion";
+        candidate.provenance.game_id = candidate.record.game_id;
+        candidate.board_size = size;
+        pool.push_back(candidate);
+    }
+    TeacherSelectOptions ten;
+    ten.board_size = 10;
+    const TeacherSelection only10 = select_teacher_games(pool, ten);
+    KADOKA_REQUIRE(only10.accepted.size() == 1);
+    KADOKA_REQUIRE(only10.rejected_size == 2);
+    KADOKA_REQUIRE(only10.accepted[0].board_size == 10);
+    KADOKA_REQUIRE(plain_records(only10)[0].game_id == "t-2");
 }
 
 // 反復カリキュラム: 遭遇頻度に応じて反復し、同じ seed なら同じ順序になる
@@ -500,6 +524,7 @@ int main() {
         test_augmentation_counts_and_identity();
         test_same_position_audit_counts();
         test_teacher_selection_separates_size_and_blunders();
+        test_teacher_selection_separates_10x10();
         test_curriculum_schedule_is_reproducible_and_bounded();
         test_final_polish_phases();
         test_feed_replays_into_store_and_refreshes();
