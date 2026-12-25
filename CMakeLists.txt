@@ -133,6 +133,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/dan_diagnostics.cpp
     src/kadoka_othello/dan_fixture.cpp
     src/kadoka_othello/dan_strength_gate.cpp
+    src/kadoka_othello/midgame_ablation.cpp
     src/kadoka_othello/slime_experience.cpp
     src/kadoka_othello/slime_curriculum.cpp
     src/kadoka_othello/slime_benchmark.cpp
@@ -1457,6 +1458,21 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_dan_strength_gate_tests
         COMMAND kadoka_dan_strength_gate_tests
+    )
+
+    # 中盤評価器の feature ablation と採否の判定（Issue #105）。合成局面だけを使い、実対局は行わない
+    add_executable(kadoka_midgame_ablation_tests
+        src/tests/midgame_ablation_tests.cpp
+    )
+
+    target_link_libraries(kadoka_midgame_ablation_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_midgame_ablation_tests
+        COMMAND kadoka_midgame_ablation_tests
     )
 
     add_executable(kadoka_defensive_regression_gate_tests
