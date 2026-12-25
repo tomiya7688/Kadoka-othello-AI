@@ -23,6 +23,7 @@ Tuned Tree は、Pure Tree（`doc/pure-tree.md`）の木と統計をそのまま
 | progressive simulation（学習ステップごとの試行上限の段階表） | 実装・テスト済み（合成の段階表。固定・適応の比較は未了） |
 | 未訪問 Q の初期化（zero・親・network・兄弟平均・conservative） | 実装・テスト済み（合成局面の式と展開順） |
 | 同じ計算量での学習曲線の比較（#169 実験 A・B） | **未了**（学習の実行はしない。計算量の会計用の計測値だけ用意） |
+| 終盤ノードの exact 連携と探索内部の Dataset 出力（#116） | 探索の外で木を走査して行う（`doc/tree-exact-bridge.md`）。探索中の exact 値の利用は未実装 |
 
 最終確認日: 2026-12-24
 
