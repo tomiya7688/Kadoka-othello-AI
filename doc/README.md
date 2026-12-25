@@ -67,7 +67,8 @@
 | [定石 adapter（general opening book）](opening-book-adapter.md) | 8x8 の序盤で定石を引き、候補を選び、外れたら midgame へ渡す adapter の設計を定める（Issue #326）。定石の中身と contract（#440・#391）は未実装で保留。 |
 | [特定定石 book の schema と lookup](custom-opening-book.md) | source/runtime の 2 層、局面キーと checksum、6・8・10 の正準形の lookup と対称変換の戻し（Issue #284・#285）。hit で固定手を返す `CustomOpeningBookAI`、版の表示と固定（#64）。定石データと対局中の再入場 policy は範囲外。 |
 | [特定定石 seed route の文書・validator・book 化](seed-opening-routes.md) | 座標 transcript を正本にした seed 文書（入口 3・後攻牛の分岐 2）の読み込み、全手順の合法手 replay、合流の固定手の一致検査、正準形への変換と版の出力（Issue #65）。同梱の seed は合成 fixture で、定石の正本ではない。 |
-| [特定定石 book の対局中の滞在・離脱の計測](book-session-telemetry.md) | 対局中の book 滞在・最初の離脱局面・直前の相手の着手を 1 行の JSON で記録する（Issue #66・#477）。frontier 集約・Dataset 接続は未了。 |
+| [特定定石 book の対局中の滞在・離脱の計測](book-session-telemetry.md) | 対局中の book 滞在・最初の離脱局面・直前の相手の着手を 1 行の JSON で記録する（Issue #66・#477）。frontier の観測への集計は [frontier 優先サンプリング](frontier-sampling.md) で実装済み。Dataset 接続と実データの集計は未了。 |
+| [frontier 優先サンプリングと専門 Dataset Recipe](frontier-sampling.md) | Book frontier の観測から、頻度・不確実性・不一致・離脱後の悪化を生の要因のまま持ち、Recipe の重みと route quota・anchor の下限で優先サンプルを選ぶ。派生 Dataset 6 種・対称形と分割の跨がりの監査・model metadata を合成の入力で検証（Issue #67）。学習器と実データは未了。 |
 | [特定定石 AI の relabel・提案・学習・bundle](specialized-opening-pipeline.md) | 候補スコア bundle（complete・partial・unresolved、exact の分離）と Book 提案（eligible・hold・reject、衝突、差分）を実装した範囲（Issue #286・#287）。fallback 学習の Recipe と分割（#288）、bundle の manifest・atomic 切替・rollback（#289）、段階実行と再開（#290）を実装。fallback model の学習器本体は未実装。 |
 | [防御型AI の regression gate](defensive-regression-gate.md) | major-blunder・collapse の低減、false-safe、強さの非劣性、exact endgame accuracy の退行、過剰防御、latency を profile で判定し、昇格可否と機械可読な理由を返す（Issue #283。親 #122 の gate 条件）。exact/holdout の実測と #5 への書き出しは未実装。 |
 | [Phase Profile（局面 phase と評価 weight の blend）](phase-profile.md) | 有段者型AIの序盤・中盤・偶数理論・終盤の切り替えを、root position から決まる phase と連続 blend として定める（Issue #327）。評価器（#328〜#330）と strategy asset（#439）は未実装で、注入の形に留める。 |
