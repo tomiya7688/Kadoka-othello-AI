@@ -5,8 +5,8 @@
 ## 要約
 
 - 目的: 特定定石 AI（#15）の book を、frontier 局面の relabel から提案・学習・bundle・昇格までつなぐ設計と実装の範囲を定める（Issue #286〜#290）。
-- 状態: relabel の候補スコア bundle（#286）、Book 提案の適格性・衝突・差分（#287）、fallback 学習の Recipe・分割・metadata（#288）を実装済み。bundle の manifest と atomic 切替・rollback（#289）、段階実行の orchestration（#290）も実装済み。fallback model の実学習（学習器の本体と GPU 実行）は本リポジトリに学習器が無いため未実装。数時間規模の relabel と学習は、この作業では実施しない。
-- 最終確認日: 2026-12-06
+- 状態: relabel の候補スコア bundle（#286）、Book 提案の適格性・衝突・差分（#287）、fallback 学習の Recipe・分割・metadata（#288）を実装済み。bundle の manifest と atomic 切替・rollback（#289）、段階実行の orchestration（#290）も実装済み。 1 周の流れ（Issue #71）として、前段の中身を次段へ渡す collect→aggregate→mine→relabel→audit→propose→train→build_bundle→gate→promote を合成データで通せるようにした。fallback model の実学習（学習器の本体と GPU 実行）は本リポジトリに学習器が無いため未実装。数時間規模の relabel と学習は、この作業では実施しない。
+- 最終確認日: 2026-12-25
 - 関連文書: [特定定石 book の schema と lookup](custom-opening-book.md)（#284・#285）、[Multi-engine relabeling](multi-engine-relabeling.md)、[Teacher label](teacher-label.md)、[防御型 regression gate](defensive-regression-gate.md)。
 - 範囲: frontier 局面の複数 engine 評価を bundle にまとめる、Book の提案を作る、提案を Champion から分けて扱う。
 - #68 の範囲: frontier 局面の再評価（bundle）から固定応答候補（accept・hold・reject）を作り、accept の候補だけから差分 Book の材料を作る（`fixed_response_candidate`）。外部 engine は使わず、合成の評価で検証する。
@@ -126,3 +126,40 @@ engine の実行（Edax・内蔵の評価器など）と、局面の抽出は呼
 
 未実装: 各段階の実処理（collect の対局収集、relabel の engine 実行、学習、benchmark）は呼び出し側が `StagePlan` として渡す。本モジュールは段階の順序・識別子・再開・昇格の条件だけを持つ。generation manifest のファイルへの保存と、#70 の gate との接続は実際の runner で行う。
 
+
+## #71: 1 周の実行（collect → mine → relabel → train → promote）
+
+実装は `src/kadoka_othello/opening_cycle.{hpp,cpp}`。テストは `kadoka_opening_cycle_tests`。#290 の `run_generation` を使い、段階の順序・識別子・再開・昇格の条件はそのまま再利用する。
+
+- 1 回の呼び出し（`run_opening_cycle`）が 1 周を実行する。入力は観測の一覧（`Observation`）、開始時の正式版（`ChampionBook`）、設定（`CycleOptions`）。
+- 段階の中身は `CyclePayload` として、成果物の checksum を鍵に `CyclePayloadStore` へ保存する。次の段階は前段の checksum から中身を読むので、段階の結果が次の段階へ渡る。
+- 同じ `ArtifactStore` と `CyclePayloadStore` を渡して再実行すると、成功済みの段階は中身を読むだけにし、engine を呼び直さない。途中で落ちた周は正式版を変えない。
+- 段階の内容:
+  - collect: off-book の観測だけを残す。合法手の無い観測は除く。
+  - aggregate: 局面キーごとに頻度を合計し、不確かさは最大、route を連結する。
+  - mine: 頻度と不確かさの積で順位を付け、`min_frequency` 以上を `max_frontier`（budget）の件数まで選ぶ。
+  - relabel: `run_relabel_batch`（#286）で engine に評価させる。
+  - worst_reply_audit: 危険フラグを frontier の局面に対応させる。監査の結果が無い局面は危険扱い（安全側）。
+  - propose: `make_proposal`（#287）と `resolve_conflicts` で提案を作る。
+  - train: 呼び出し側の `TrainFunction` で fallback model を作る。学習関数が無ければ train が failed になる。
+  - build_bundle: seed の checksum を確かめる（#290 の `seed_route_changed`）。
+  - gate: eligible が 1 件以上、holdout の改善が `min_holdout_gain` 以上、global の退行が `max_global_regression` 以下の時だけ合格。
+  - promote（任意）: gate が合格の時だけ、eligible の提案を次の正式版にする。世代は 1 つ進む。
+- coverage は frontier のうち正式版に entry がある割合を、周の前後で比べる。
+- 報告は `kadoka.opening_cycle_report.v1` の JSON（`opening_cycle_report_to_json`）。book_version の前後・frontier 件数・coverage の前後・提案の件数・model の holdout 精度と global の退行・gate の理由・段階の記録を含む。
+
+合成データのテスト（`opening_cycle_tests.cpp`）:
+
+- 1 周の E2E: frontier の 2 局面が eligible になり、正式版が 1 段だけ広がる（世代 0 → 1、coverage 0 → 1）。
+- gate 不合格（global の退行が上限超え）と監査の欠落（未監査は hold）では、正式版は変わらない。
+- 学習関数が無い時は failed になり、promote は実行されない。
+- 途中失敗からの再開: 成功済みの段階（mine・relabel・propose）は再利用され、engine は呼び直されない。
+- 完了済みの周の再実行: 二重登録せず、同じ正式版を返す。
+- dry-run は promote を飛ばす。全 engine が失敗した局面（unresolved）は reject され、正式版へ入らない。
+
+未実装（この作業の範囲外）:
+
+- 学習器の本体（fallback model の学習・GPU 実行）と、実際の holdout・global の benchmark。`TrainFunction` を呼び出し側が渡す形にしてあり、合成の学習関数だけで検証している。
+- 対局の収集（collect の実データ）と、実 engine での relabel。実対局データは使わず、リポジトリにも入れない。
+- route 別の coverage（全体の coverage だけを出す）と、1 周の manifest ファイルの読み込み（現在は関数の引数で 1 周を指定する）。
+- 「実対局データを追加するだけで次の改善対象が自動抽出される」は、collect の入力に観測を渡せば mine までの経路が動くところまでを満たす。実データの取り込み口は後続。
