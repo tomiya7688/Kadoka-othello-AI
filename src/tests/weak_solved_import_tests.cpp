@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -13,6 +16,7 @@
 #include "kadoka_othello/rules.hpp"
 #include "kadoka_othello/score_value.hpp"
 #include "kadoka_othello/teacher_label.hpp"
+#include "kadoka_othello/teacher_label_dataset.hpp"
 #include "kadoka_othello/teacher_quality.hpp"
 #include "test_support.hpp"
 
@@ -441,6 +445,127 @@ void test_unverified_import_yields_only_best_candidates() {
     KADOKA_REQUIRE(label.exact);
 }
 
+/*
+{
+  "責務": { "make_synthetic_book": "合成の局面から、検証用 book の entry 列を作る（テスト専用。外部データではない）" },
+  "引数": {
+    "size": "盤の一辺",
+    "empties": "空きマス数の目標の列",
+    "max_entries": "作る件数の上限"
+  },
+  "戻り値": { "std::vector<VerifiedExactEntry>": "自前の完全読みで作った entry 列" }
+}
+*/
+std::vector<weak::VerifiedExactEntry> make_synthetic_book(std::size_t size, const std::vector<std::size_t>& empties) {
+    std::vector<weak::VerifiedExactEntry> entries;
+    for (const std::size_t target : empties) {
+        Player side = Player::Black;
+        const Board board = synthetic_position(size, target, side);
+        entries.push_back(weak::solve_verified_entry(board, side, kTestBudget));
+    }
+    return entries;
+}
+
+/*
+{
+  "責務": { "test_book_file_round_trip_and_regression": "検証用 book の JSON Lines の往復、ファイルへの書き出し（上書き拒否）、exact 回帰（改変の検出）を確かめる" }
+}
+*/
+void test_book_file_round_trip_and_regression() {
+    const std::vector<weak::VerifiedExactEntry> entries = make_synthetic_book(6, {8, 10, 12});
+    KADOKA_REQUIRE(entries.size() == 3);
+
+    // JSON Lines を読み戻すと、件数と checksum が一致する
+    const std::string text = weak::verified_book_to_jsonl(entries);
+    const std::vector<weak::VerifiedExactEntry> back = weak::verified_book_from_jsonl(text);
+    KADOKA_REQUIRE(back.size() == entries.size());
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        KADOKA_REQUIRE(back[index].checksum == entries[index].checksum);
+    }
+
+    // 回帰は全件一致する
+    const weak::BookRegressionReport clean = weak::check_verified_book_regression(back, kTestBudget);
+    KADOKA_REQUIRE(clean.checked == entries.size());
+    KADOKA_REQUIRE(clean.passed == entries.size());
+    KADOKA_REQUIRE(clean.failures.empty());
+
+    // 石差を変えた entry（checksum は作り直さない）は回帰で不一致になる
+    std::vector<weak::VerifiedExactEntry> tampered = entries;
+    tampered[1].disc_difference += 2;
+    const weak::BookRegressionReport broken = weak::check_verified_book_regression(tampered, kTestBudget);
+    KADOKA_REQUIRE(broken.checked == entries.size());
+    KADOKA_REQUIRE(broken.passed == entries.size() - 1);
+    KADOKA_REQUIRE(broken.failures.size() == 1);
+
+    // ファイルへ書き出し、同名のファイルは上書きしない
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "kadoka_weak_solved_import_test";
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "book.verified_exact_book.jsonl").string();
+    std::filesystem::remove(path);
+    weak::write_verified_book_file(path, entries);
+    KADOKA_REQUIRE(std::filesystem::exists(path));
+    KADOKA_REQUIRE(!std::filesystem::exists(path + ".tmp"));
+    KADOKA_REQUIRE(throws<std::runtime_error>([&] { weak::write_verified_book_file(path, entries); }));
+    std::ifstream in(path, std::ios::binary);
+    const std::string written((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    KADOKA_REQUIRE(written == text);
+    std::filesystem::remove(path);
+    std::filesystem::remove(dir);
+}
+
+/*
+{
+  "責務": { "test_book_rejects_mixed_sizes_and_duplicates": "1つの book に盤の一辺の混在と同じ局面の重複があれば拒否することを確かめる" }
+}
+*/
+void test_book_rejects_mixed_sizes_and_duplicates() {
+    const std::vector<weak::VerifiedExactEntry> six = make_synthetic_book(6, {8});
+    const std::vector<weak::VerifiedExactEntry> eight = make_synthetic_book(8, {8});
+    std::vector<weak::VerifiedExactEntry> mixed = six;
+    mixed.push_back(eight.front());
+    KADOKA_REQUIRE(throws<std::invalid_argument>([&] { (void)weak::verified_book_to_jsonl(mixed); }));
+
+    std::vector<weak::VerifiedExactEntry> duplicated = six;
+    duplicated.push_back(six.front());
+    KADOKA_REQUIRE(throws<std::invalid_argument>([&] { (void)weak::verified_book_to_jsonl(duplicated); }));
+    const std::string text = weak::verified_book_to_jsonl(six) + weak::verified_book_to_jsonl(six);
+    KADOKA_REQUIRE(throws<std::invalid_argument>([&] { (void)weak::verified_book_from_jsonl(text); }));
+}
+
+/*
+{
+  "責務": { "test_split_teacher_dataset_keeps_families_on_one_side": "検証用 book から family 単位の train と validation の教師データを作り、両側が空でないことを確かめる" }
+}
+*/
+void test_split_teacher_dataset_keeps_families_on_one_side() {
+    const std::vector<weak::VerifiedExactEntry> entries = make_synthetic_book(8, {8, 10, 12, 14});
+    TeacherLabelDatasetEntries found;
+    bool both_sides = false;
+    for (std::uint64_t seed = 1; seed <= 64 && !both_sides; ++seed) {
+        found = weak::make_verified_teacher_split(entries, "verified-8x8", "2026-02-01T00:00:00Z", FamilySplitRule{seed, 500});
+        both_sides = !found.artifact.train_jsonl.empty() && !found.artifact.validation_jsonl.empty();
+    }
+    KADOKA_REQUIRE(both_sides);
+    KADOKA_REQUIRE(found.train.usage == DatasetUsage::Training);
+    KADOKA_REQUIRE(found.validation.usage == DatasetUsage::Validation);
+    KADOKA_REQUIRE(found.artifact.train_label_count + found.artifact.validation_label_count == entries.size());
+
+    // 側の教師ラベルは exact（T0）で、family の跨がりが無い
+    const std::string dir_name = "kadoka_weak_solved_split_test";
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / dir_name;
+    std::filesystem::remove_all(dir);
+    write_family_split_teacher_datasets(dir.string(), found);
+    KADOKA_REQUIRE(std::filesystem::exists(dir / ("verified-8x8-train" + std::string(kTeacherLabelRowsSuffix))));
+    std::filesystem::remove_all(dir);
+
+    // 盤の一辺が混在すれば拒否する
+    std::vector<weak::VerifiedExactEntry> mixed = entries;
+    mixed.push_back(make_synthetic_book(6, {8}).front());
+    KADOKA_REQUIRE(throws<std::invalid_argument>([&] {
+        (void)weak::make_verified_teacher_split(mixed, "verified-mixed", "2026-02-01T00:00:00Z", FamilySplitRule{1, 300});
+    }));
+}
+
 int main() {
     test_solved_entry_matches_exact_reference();
     test_board_text_round_trip_and_rejects_bad_input();
@@ -449,5 +574,8 @@ int main() {
     test_external_import_rejects_malformed_input();
     test_teacher_label_is_exact_t0();
     test_unverified_import_yields_only_best_candidates();
+    test_book_file_round_trip_and_regression();
+    test_book_rejects_mixed_sizes_and_duplicates();
+    test_split_teacher_dataset_keeps_families_on_one_side();
     return 0;
 }
