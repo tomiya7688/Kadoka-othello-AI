@@ -39,7 +39,7 @@
 | [Context Routing](context-routing.md) | （要約なし） |
 | [Canonical Core API](core-api.md) | （要約なし） |
 | [Pure Tree（node/edge 統計・保存形式・更新器）](pure-tree.md) | 経路で識別する木のノード統計（訪問数・W/D/L・石差）、辺と子への link、対局結果の差分更新、版つき保存（kadoka.pure_tree.v1）と復元の検査、局面の同一性方針（#113）、木だけで手を選ぶ実行時（PureTreeAI・未知局面の fallback）、Random 超えの判定の仕組み（#114。実対局の実測は未了） |
-| [Tuned Tree（UCT/PUCT・prior/value・分散つき選択）](tuned-tree.md) | Pure Tree の木を使う PUCT 形の選択、任意の policy prior と value、分散項、試行上限と計測値、seed による決定性（#115）。Pure Tree を上回る gate は実対局が要るため未了 |
+| [Tuned Tree（UCT/PUCT・prior/value・分散つき選択）](tuned-tree.md) | Pure Tree の木を使う PUCT 形の選択、任意の policy prior と value、分散項、試行上限と計測値、seed による決定性（#115）。同予算で Pure Tree を統計的に上回るかの判定の仕組み（Wilson 下限・同予算の検査）を #117 で入れた。実対局の測定は未了 |
 | [Tree の exact 連携と探索内部 Dataset 出力](tree-exact-bridge.md) | 木の終盤ノードを exact solver で引き、厳密な結果を TrainingSample（exact・T0）として JSON Lines へ書き出す経路。投入判定は exact_handoff（#207）、solver は ExactSolver 契約を再利用（#116）。盤サイズ 10 と実対局の大量収集は未了 |
 | [MCGS（transposition を DAG で共有する探索・実験）](mcgs.md) | 同一局面を 1 ノードへ統合する DAG 探索。辺の訪問数・値の集計・prior を分けて持つ。Tuned Tree と同条件で完全一致する ablation、多親・非循環・パスの不変条件（#168）。対局の強さとメモリの測定は未了 |
 | [Batched Neural Search（breadth-first の波と batch 推論）](batched-search.md) | 葉を波ごとに集めて 1 回の batch 推論にまとめる探索、posterior policy、deadline・メモリ上限、batch と逐次の同値性（合成推論器、#167。強さの比較は未了） |

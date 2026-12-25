@@ -4,7 +4,7 @@
 
 ## 要約
 
-Tuned Tree は、Pure Tree（`doc/pure-tree.md`）の木と統計をそのまま使い、一様 playout の代わりに PUCT 形の式で子を選ぶ探索です。1 試行は「選択・展開・一様 playout・逆伝播」の 4 段で、試行上限（`playout_limit`）まで繰り返します。選択点数は、平均価値・探索項（`exploration_c · prior · √親訪問 / (1 + 子訪問)`）・任意の分散項（UCB-V 形）の和です。policy prior は任意で、省くと一様分布になります。value は任意で、省くと展開順は prior 順になります。乱数は seed から作るため、同じ入力と seed なら木と結果が一致します。実装は `src/kadoka_othello/tuned_tree.hpp` と `src/kadoka_othello/tuned_tree.cpp`、テストは `src/tests/tuned_tree_tests.cpp`（CTest 名 `kadoka_tuned_tree_tests`）です。親は #6、関連は #73・#5、本 Issue は #115 です。Pure Tree を上回るかの gate（同じ試行数での実対局）は未了です。
+Tuned Tree は、Pure Tree（`doc/pure-tree.md`）の木と統計をそのまま使い、一様 playout の代わりに PUCT 形の式で子を選ぶ探索です。1 試行は「選択・展開・一様 playout・逆伝播」の 4 段で、試行上限（`playout_limit`）まで繰り返します。選択点数は、平均価値・探索項（`exploration_c · prior · √親訪問 / (1 + 子訪問)`）・任意の分散項（UCB-V 形）の和です。policy prior は任意で、省くと一様分布になります。value は任意で、省くと展開順は prior 順になります。乱数は seed から作るため、同じ入力と seed なら木と結果が一致します。実装は `src/kadoka_othello/tuned_tree.hpp` と `src/kadoka_othello/tuned_tree.cpp`、テストは `src/tests/tuned_tree_tests.cpp`（CTest 名 `kadoka_tuned_tree_tests`）です。親は #6、関連は #73・#5、本 Issue は #115 です。Pure Tree を同じ予算で上回るかの判定の仕組み（`evaluate_tuned_tree_gate`・#117）は入れました。実対局の測定は未了です。
 
 ## 状態
 
@@ -18,7 +18,8 @@ Tuned Tree は、Pure Tree（`doc/pure-tree.md`）の木と統計をそのまま
 | deterministic fixed seed | 実装・テスト済み（6・8・10 で同一木を確認） |
 | config の差替え | 実装・テスト済み（`exploration_c` の変更で木が変わる） |
 | 3 盤面（6・8・10） | テスト済み（合成データ） |
-| Pure Tree を同じ試行数で上回る gate | **未了**（実対局の測定が要る。判定の仕組みまでは本書の範囲） |
+| Pure Tree を同じ予算で上回る gate の判定の仕組み（#117） | 実装・テスト済み（合成の集計。Wilson 下限・同予算の検査・対局数の下限） |
+| Pure Tree を同じ予算で上回る gate の実測（実対局・色交換・6/8/10） | **未了**（実対局の測定が要る。本 Issue では実施しない） |
 | 学習済み prior / value の接続 | 未実装（範囲外） |
 | progressive simulation（学習ステップごとの試行上限の段階表） | 実装・テスト済み（合成の段階表。固定・適応の比較は未了） |
 | 未訪問 Q の初期化（zero・親・network・兄弟平均・conservative） | 実装・テスト済み（合成局面の式と展開順） |
@@ -115,6 +116,17 @@ score = Q + c · P · √N_parent / (1 + n_child) + v · √( var · ln N_parent
 | `value_evaluations` | value 関数を呼んだ回数（未訪問 Q の推定と展開順で数える） |
 | `effective_playout_limit` | 段階表を適用した後の試行上限 |
 
+## Pure Tree を同予算で上回る gate（#117）
+
+`evaluate_tuned_tree_gate`（`src/kadoka_othello/tuned_tree_gate.hpp` と `.cpp`）は、Tuned Tree と Pure Tree の同予算対局の集計から、Pending・Pass・Fail を返します。テストは `src/tests/tuned_tree_gate_tests.cpp`（CTest 名 `kadoka_tuned_tree_gate_tests`）で、合成の集計だけを使います。
+
+- 予算の検査: `tuned_playouts` と `pure_playouts` が一致しない集計は拒否します。予算の違う比較は統計として扱わないためです。
+- 対局数の下限: 対局数が `min_games` に届かなければ Pending です。既定は #333 の `kDanMinGames`（200）です。
+- 統計的な判定: 得点率（勝ち 1・引き分け 0.5）の Wilson 下限（#333 の `dan_gate::wilson_lower_bound`、既定 `z` は 1.96）が `score_threshold`（既定 0.5）を超えれば Pass です。点数だけで 0.5 を超えても、対局数が少なく下限が届かなければ Fail になります。
+- 整合性: 勝ち・引き分け・負けの合計が対局数と一致しない時、`min_games` が 0 の時、`z` が正でない時は `std::invalid_argument` で拒否します。
+
+判定に使わないもの（別の工程で扱う）: Evaluate との比較、Pure MC との比較、Hall of Fame、latency・node の計測、色交換（先手後手を入れ替えた対局の組み立て）。判定は集計の数だけを見ます。対局の組み立てと計測は実測の設計で入れます。
+
 ## 判断記録
 
 - 木は Pure Tree をそのまま使う: 統計の加算・保存・検査を 1 箇所にまとめるため。Tuned Tree 専用の統計は持たない。
@@ -128,7 +140,7 @@ score = Q + c · P · √N_parent / (1 + n_child) + v · √( var · ln N_parent
 
 ## 未了
 
-- Pure Tree との gate（同じ試行数での実対局の勝率）は未了です。実対局の測定が要るため、判定の仕組みまでを実装しています。
+- Pure Tree との gate の実測（同じ予算での実対局の勝率、色交換、6・8・10）は未了です。判定の仕組み（`evaluate_tuned_tree_gate`）は実装済みです（#117）。
 - 同じ計算量での学習曲線（#169 の完了条件）は未了です。学習の実行は本 Issue の範囲外で、計算量の計測値（試行・value 評価回数）だけを用意しています。
 - 適応的な progressive schedule（エントロピー・value 誤差・強さで増やす）と、Champion gate への接続は未了です。
 - 学習済みの policy・value の接続、時間制御（残り時間で試行数を決める）は未実装です。
