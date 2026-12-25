@@ -86,6 +86,7 @@
 | [handcrafted feature の ablation runner と比較 report](feature-ablation.md) | feature と interaction を 1 つずつ無効化し、盤面 score の差・符号変化・判定を盤面サイズ別に集計する runner と report を定める。対局・League/Glicko は後続（Issue #188）。 |
 | [tempo・石差・空きマス数の評価器（tempo disc evaluator）](tempo-disc-evaluator.md) | 有段者型AIの終盤で、空きマス数・領域の偶奇・即時 pass による tempo・石差・最後の手の推定を、候補ごとの heuristic feature として純粋関数で出す（Issue #179）。late weight は呼び出し側が渡す。weight の最終値は #333、#174 の集約への接続は未実施。 |
 | [Randomizer AI の promotion gate（多様性と大悪手の両立）](randomizer-promotion-gate.md) | Randomizer の候補を昇格させる判定。目標の強さの帯（Wilson 区間）・多様性の下限・大悪手率の上限と base からの増加の上限・deterministic base との一致を、色と盤面サイズ別に全条件検査する純粋関数。合成データだけで検査し、実対局は行わない（Issue #108）。 |
+| [Kadoka Best の総合最強 promotion gate（Champion suite と Hall of Fame）](kadoka-best-promotion-gate.md) | Champion suite に同じ時間 profile で上回ること（Wilson 下限）・Hall of Fame に退行しないこと・Glicko 優位・序盤/中盤/終盤と色・盤面サイズ別の重大な弱点なし・既存 gate の合否の束ねを判定する純粋関数。合成の成績だけで検査し、実対局は行わない（Issue #112）。 |
 | [候補手の randomizer（top-candidate weighted randomizer と seed replay）](candidate-randomizer.md) | 有段者型AIの候補 score から、eligibility cutoff と softmax / rank 重み（決定論モードを含む）で 1 手を選ぶ純粋関数を定める。安定順・one-move fast path・`candidate_choice` の seed stream・確率の診断を持つ（Issue #331）。明確差では不発、近似候補だけに作用する（Issue #106）。強さ帯 profile（deterministic・low・medium・high）と Glicko-2 による校正の仕組みを持つ（Issue #107）。IAIEngine への接続、実対局の rating 測定と強さの最終調整（#333・#441）は未実装。 |
 | [プロジェクト入口（README）の設計](project-entry.md) | README を初見利用者向けの入口として再構成する方針と構成（Issue #20） |
 | [Position Identity](position-identity.md) | （要約なし） |
