@@ -9,7 +9,8 @@
 - 状態表現の I/F（#101・#250）: position-only（301 次元、既定、既存の入力と同じ）と history-aware（305 次元、経路の特徴を足す）を `encode_state_input` の同じ I/F で切り替える。テスト `kadoka_simple_learning_state_representation_tests`。
 - 親: [Simple Learning 10x10 軽量モデル（mlp10）](simple-learning.md)。関連: [D4 の正準形（canonical family）](ai-family-catalog.md)、[局面の同一性](position-identity.md)。
 - 学習の入力 variant（#102）: position-only・last-N・route identity の定義と入力次元を `training_variant_input_size` と `encode_training_variant_input` で固定する。テスト `kadoka_simple_learning_training_variant_tests`。学習への配線は未接続（#252）。
-- 最終確認日: 2026-12-23
+- #103 の採否 gate: path-history 系 variant を position-only control と比べ、採用するかを決める判定規則を `evaluate_path_variant_gate` で固定する（合成の実測値だけで検査。テスト `kadoka_simple_learning_path_variant_gate_tests`）。学習・League の実測は未実施。
+- 最終確認日: 2026-12-25
 
 ## 目的と範囲
 
@@ -96,9 +97,32 @@
 - 既存部品の再利用: 局面の入力は `encode_state_input`（position-only）、経路の同一性は `route_identity`、直近 N 手は `path_view`、手番は `step_player`。Dataset Recipe（#312）と学習 run（#314）の書式は変えない。
 - 制限（学習への未接続）: `TrainingExample` と `Network` は固定の 301 次元のままなので、last-N と route identity の入力は学習にまだ流せない。学習への配線（入力次元を変える Network と trainer）は子 Issue #252 の作業。#251 の position-only control は、この variant の position-only（301）を既存の trainer で使う。
 
+## #103 採否 gate（path-history 系 variant と position-only control の比較）
+
+- 目的: 経路を入れただけで採用せず、position-only control と同じ計算量・容量で比べ、採否を機械的に決める。
+- 実装: `src/simple_learning/path_variant_gate.{hpp,cpp}`。版の識別子 `kadoka.simple_learning.path_variant_gate.v1`。テスト `src/tests/simple_learning_path_variant_gate_tests.cpp`（合成データだけ）。
+- 入力（`PathVariantEvidence`）: 同じ計算量・容量か、対象スライスの改善（差と下限）、転置局面の value のばらつきの差、unseen-history と global holdout の差、League の差、経路 shuffle による性能低下量。
+- 判定条件（この順に固定）:
+
+| 名前 | 合格の条件 |
+| --- | --- |
+| `same_compute` | control と同じ計算量・容量で学習した |
+| `target_slice_gain` | 対象スライスの改善の下限が `min_target_gain_lower` を超える（既定は 0 より大きい） |
+| `intrinsic_consistency` | 転置局面のばらつきの増加が `max_variance_increase` 以下 |
+| `unseen_history` | unseen-history の退行が `max_unseen_regression` 以内 |
+| `global_holdout` | global holdout の退行が `max_global_regression` 以内 |
+| `league_vs_champion` | League を実施し、退行が `max_league_regression` 以内 |
+| `history_ablation` | 対照を実施し、経路 shuffle で性能が `min_ablation_drop` を超えて落ちる（寄与の確認） |
+
+- 結論: 全条件が合格なら `adopt_path_variant`。1 つでも不合格なら `keep_position_only`（失敗ではなく、position-only を正式採用する結論）。
+- fail closed: League・対照が未実施なら、その条件は不合格にする。`same_compute` が false なら比較は無効として扱う。
+- 不正な入力: 閾値が負・非有限、実測値が NaN や無限大なら `std::invalid_argument`。
+- 報告: `path_variant_gate_report_json` が version・variant・decision・checks・rejection_reasons を固定の順の JSON にする。不採用の理由の保存に使う。
+- 既定の閾値は退行を許さない（すべて 0）。最終値は実測で校正する。
+
 ## 未対応と残り
 
 - State 側の D4 不変性（転置した盤面で State の value を一致させる学習の損失）は未実装。`transposition_stats` で測るだけで、学習しない。
 - artifact・学習 CLI・trainer への配線は未実装。経路付きの学習例の生成元（棋譜や教師からの経路）も未接続。
-- #103 ablation への接続（経路あり・なし・dropout・shuffle の比較）は未実施。採用条件（intrinsic value の一致を悪化させず、対象スライスで改善し、unseen-history で退行しない）の評価は次の作業。
-- 採用条件を満たすまで、path-aware の value は正式採用しない。
+- #103 の実測（学習・League・shuffle の実行）は未実施。採否 gate の判定規則（下の「#103 採否 gate」）だけを実装した。
+- 採用条件を満たすまで、path-aware の value は正式採用しない。gate が不合格なら position-only を正式採用し、結果と不採用理由を保存する。
