@@ -287,6 +287,7 @@ if(KADOKA_BUILD_AI_CREATOR)
         src/kadoka_othello/weak_solved_import.cpp
         src/kadoka_othello/training_sample.cpp
         src/kadoka_othello/defensive_label.cpp
+        src/kadoka_othello/defensive_board_features.cpp
         src/kadoka_othello/defensive_model.cpp
         src/kadoka_othello/blame_assignment.cpp
         src/kadoka_othello/candidate_coverage.cpp
@@ -3363,6 +3364,20 @@ if(BUILD_TESTING)
         add_test(
             NAME kadoka_defensive_label_tests
             COMMAND kadoka_defensive_label_tests
+        )
+
+        add_executable(kadoka_defensive_board_features_tests
+            src/tests/defensive_board_features_tests.cpp
+        )
+
+        target_link_libraries(kadoka_defensive_board_features_tests
+            PRIVATE
+                kadoka_othello_creator_support
+        )
+
+        add_test(
+            NAME kadoka_defensive_board_features_tests
+            COMMAND kadoka_defensive_board_features_tests
         )
 
         add_executable(kadoka_defensive_model_tests

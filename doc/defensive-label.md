@@ -5,7 +5,7 @@
 ## 要約
 
 - 目的: 「負けた手」ではなく、再評価で危険度を教師化する。候補の合法手ごとに、悪さ（badness）・危険（risk）・壊滅（collapse）の目標と、その信頼度と出所（provenance）を残す（Issue #118）。
-- 状態: 教師ラベルからの行の生成・検査・JSON Lines の往復は実装済み（`kadoka_defensive_label_tests`）。Othello 固有の特徴量（corner・X/C・parity など）と、実データの relabel への接続は未実装（#275・#276）。
+- 状態: 教師ラベルからの行の生成・検査・JSON Lines の往復は実装済み（`kadoka_defensive_label_tests`）。盤面由来の特徴量（corner・X/C・mobility・frontier・stable・parity）は [盤面由来の防御型特徴量](defensive-board-features.md) で候補ごとに作る（#275、合成の盤面で検証済み）。ラベル行への書き込みと、実データの relabel への接続は未実装（#276）。
 - 最終確認日: 2026-12-24
 - 関連文書: [Teacher Label](teacher-label.md)（教師の品質 T0〜T4 と regret）、[学習の例（TrainingSample）](training-sample.md)（盤面サイズ 6・8・10 と JSON の書式）、[Confidence / Uncertainty](confidence-uncertainty.md)（risk 校正と防御的な候補選択）、[防御型AI の regression gate](defensive-regression-gate.md)。
 - 範囲: 1つの `TeacherLabel` から、候補ごとの `DefensiveLabelRow` を作る純粋関数。盤面は使わず、教師の regret・評価の分散・エンジン数・品質だけを入力にする。
@@ -122,6 +122,6 @@
 
 ## 残件
 
-- Othello 固有のラベル（eval drop 以外の corner concession・X/C risk・stable loss・parity damage・exact endgame loss・mobility damage・collapse の盤面由来の判定）は、盤面からの特徴量抽出（#275）の後で行を増やす。本文書の行は教師の regret だけから作る。
+- 盤面由来の特徴量（corner concession・X/C risk・stable loss・parity damage・mobility damage）は [盤面由来の防御型特徴量](defensive-board-features.md) で作るが、ラベル行にはまだ入れない。行への書き込みは #276 で書式版を含めて決める。本文書の行は教師の regret だけから作る。exact endgame loss は未実装。
 - 強い教師（strong search・exact）の relabel 記録から、この行を実データで生成する接続は #276 で行う。実データの閾値の校正は #280 の範囲である。
 - 閾値の既定値は暫定である。変えた時は `criterion` の版（`teacher_regret:v1`）と検査の期待値を同時に更新する。
