@@ -1,7 +1,10 @@
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <exception>
 #include <iostream>
 #include <string>
+#include <utility>
 
 #include "kadoka_othello/character_band.hpp"
 
@@ -137,6 +140,76 @@ void test_ten_by_ten_slice_hook_uses_same_gate() {
     KADOKA_REQUIRE(has_reason(report, "unsupported_board_size"));
 }
 
+// 合成の勝敗（勝ち・引き分け・負け）から、Random との rating 差を Elo の式で求める
+// 引数: wins・draws・losses は対局数。random_rating は基準の rating
+// 戻り値: Random を基準にした rating（random_rating + 400 * log10(得点率 / (1 - 得点率))）
+// 副作用: なし。得点率が 0 か 1 の時は境界の値で止め、対数が発散しないようにする
+double synthetic_rating_from_results(int wins, int draws, int losses, double random_rating) {
+    const double games = static_cast<double>(wins + draws + losses);
+    double score = (static_cast<double>(wins) + 0.5 * static_cast<double>(draws)) / games;
+    // 得点率が 0 か 1 でも対数が発散しないように、わずかに内側へ寄せる
+    score = std::min(std::max(score, 1e-6), 1.0 - 1e-6);
+    return random_rating + 400.0 * std::log10(score / (1.0 - score));
+}
+
+// 合成の勝敗から作った rating の判定が、盤面の大きさ（6・8・10）に依らず同じ結果になる（#125）
+void test_synthetic_results_verdict_is_same_for_each_board_size() {
+    // 勝敗は 1000 局の合成。Random 1000 からの差は約 -382 から +510 まで
+    struct SyntheticCase {
+        int wins;
+        int draws;
+        int losses;
+        bool expect_pass;
+        const char* expect_reason;  // 不合格の時に出る理由（合格なら nullptr）
+    };
+    const SyntheticCase cases[] = {
+        {500, 0, 500, true, nullptr},                          // 差 0（Random と同等）
+        {543, 0, 457, true, nullptr},                          // 差 約 +30（Random 近傍の上側）
+        {100, 0, 900, false, "too_weak"},                      // 差 約 -382 は下限 950 より下
+        {900, 0, 100, false, "outside_random_neighborhood"},   // 差 約 +382 は Kadoka 未満だが近傍の外
+        {950, 0, 50, false, "over_strength"},                  // 差 約 +510 は Kadoka 以上
+    };
+    const std::size_t sizes[] = {6, 8, 10};
+    const CharacterRatings ratings = fixture_ratings();
+
+    for (const SyntheticCase& c : cases) {
+        const double target = synthetic_rating_from_results(c.wins, c.draws, c.losses, ratings.random);
+        for (const std::size_t size : sizes) {
+            CharacterBandOptions options;
+            options.board_size = size;
+            const CharacterBandReport report =
+                check_random_neighborhood_below_kadoka(target, ratings, options);
+            KADOKA_REQUIRE(report.passed == c.expect_pass);
+            if (c.expect_reason != nullptr) {
+                KADOKA_REQUIRE(has_reason(report, c.expect_reason));
+            }
+            KADOKA_REQUIRE(report.distance_from_random == std::fabs(target - ratings.random));
+        }
+    }
+
+    // 対応外の盤面（7）は、勝敗が正しくても必ず不合格にする
+    CharacterBandOptions odd;
+    odd.board_size = 7;
+    const double near = synthetic_rating_from_results(543, 0, 457, ratings.random);
+    const CharacterBandReport odd_report = check_random_neighborhood_below_kadoka(near, ratings, odd);
+    KADOKA_REQUIRE(!odd_report.passed);
+    KADOKA_REQUIRE(has_reason(odd_report, "unsupported_board_size"));
+}
+
+// 固定の target 列で、Random 近傍かつ Kadoka 未満の判定を一覧として固定する（character fixture regression・#125）
+void test_random_neighborhood_fixture_regression() {
+    const CharacterRatings ratings = fixture_ratings();
+    // target と期待する合否（半径 50 の境界 950・1050、Kadoka 1400 の境界を含む）
+    const std::pair<double, bool> table[] = {
+        {949.0, false}, {950.0, true},   {1000.0, true}, {1050.0, true},
+        {1051.0, false}, {1399.0, false}, {1400.0, false},
+    };
+    for (const auto& row : table) {
+        const CharacterBandReport report = check_random_neighborhood_below_kadoka(row.first, ratings);
+        KADOKA_REQUIRE(report.passed == row.second);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -153,6 +226,8 @@ int main() {
         test_band_records_metadata_on_pass_and_fail();
         test_band_rejects_target_equal_to_maru();
         test_band_board_sizes_six_eight_ten();
+        test_synthetic_results_verdict_is_same_for_each_board_size();
+        test_random_neighborhood_fixture_regression();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
