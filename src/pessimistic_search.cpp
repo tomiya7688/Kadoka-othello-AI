@@ -323,7 +323,11 @@ PessimisticSearchResult select_pessimistic_move(
 std::optional<DefensiveSelectionResult> apply_pessimistic_risk_filter(
     const PessimisticSearchResult& search,
     const std::vector<DefensiveCandidate>& calibrated,
-    const RiskThresholdProfile& profile) {
+    const RiskThresholdProfile& profile,
+    const double risk_weight) {
+    if (!std::isfinite(risk_weight) || risk_weight < 0.0) {
+        throw std::invalid_argument("risk_weight must be a finite non-negative number");
+    }
     // 途中で止まった探索の部分結果は学習 risk と混ぜない
     for (const PessimisticCandidateScore& candidate : search.candidates) {
         if (!candidate.complete) {
@@ -360,19 +364,21 @@ std::optional<DefensiveSelectionResult> apply_pessimistic_risk_filter(
         return selection;
     }
 
-    // 除外後に残った候補から、証明された破局を後回しにしてスコアが最大の手を選ぶ
+    // 除外後に残った候補から、証明された破局を後回しにし、リスク調整後の効用が最大の手を選ぶ
+    // 効用は score − risk_weight × p_catastrophic。risk_weight が 0 なら score と一致する
+    const auto utility = [&](const std::size_t index) {
+        return *scores[index]->score - risk_weight * candidates[index].risk.p_catastrophic;
+    };
     std::optional<std::size_t> chosen;
     for (const std::size_t index : selection.remaining_indices) {
         if (!chosen.has_value()) {
             chosen = index;
             continue;
         }
-        const PessimisticCandidateScore& candidate = *scores[index];
-        const PessimisticCandidateScore& best = *scores[*chosen];
-        const auto key = [](const PessimisticCandidateScore& c) {
-            return std::make_tuple(c.proven_catastrophic ? 1 : 0, -*c.score);
+        const auto key = [&](const std::size_t i) {
+            return std::make_tuple(scores[i]->proven_catastrophic ? 1 : 0, -utility(i));
         };
-        if (key(candidate) < key(best)) {
+        if (key(index) < key(*chosen)) {
             chosen = index;
         }
     }

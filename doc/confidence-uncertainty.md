@@ -529,6 +529,7 @@ hard reject の指標（`RiskHardMetrics`）は次を数えます。
 
 - 候補の選択は、確定した候補のうち破局と証明されていないものを優先し、その中でスコアが最大の手を選びます（同点は盤上の添字が小さい方）。
 - `catastrophe_threshold` 以下のスコアの手は破局と証明されます。`apply_pessimistic_risk_filter()` では、その手の `p_catastrophic` を 1、`p_safe_within_regret` を 0 に上書きします。これは学習モデルの校正値ではなく探索の結果による上書きです。
+- リスクを探索の評価に反映する時は、`apply_pessimistic_risk_filter()` の `risk_weight`（0 以上の有限値、既定 0）を使います。除外後の候補はリスク調整後の効用 `score − risk_weight × p_catastrophic` が最大の手を選びます（同点は添字の小さい方）。`risk_weight` が 0 の時は効用がスコアと一致し、従来どおりスコアだけで選びます。同じスコアの候補のうち `p_catastrophic` の高い手を避けるための重みで、値は実データで決めるまでの初期値として 0 を既定にします。
 - 探索が途中で止まっていた時は、学習 risk との統合を行わず `std::nullopt` を返します。呼び出し側は `search.decision`（fallback を含む）を使います。
 - 全手が危険な時（least_bad）は #281 の結果をそのまま使います。
 
@@ -551,6 +552,7 @@ hard reject の指標（`RiskHardMetrics`）は次を数えます。
 - ノード数の上限と期限（fake clock）で止まり、fallback を返すこと。`max_time_ms` が期限の無い時に換算されること。
 - 遅延の指標が件数と経過時間を返すこと。合法手が無い時の Pass。
 - 探索が証明した破局が、安全な校正値を持っていても risk filter で選ばれないこと。
+- リスクの重みが 0 の時はスコアの最大の手、重みを上げると `p_catastrophic` の高い手を避けた手を選ぶこと（スコアと危険の組で決まる合成データ）。負や非有限の重みは拒否すること。
 - 途中で止まった探索は学習 risk と統合されないこと。
 - 不正な設定と非有限の評価値の拒否、JSON の内容。
 
