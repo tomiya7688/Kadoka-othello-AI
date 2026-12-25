@@ -38,6 +38,7 @@ add_library(kadoka_othello_runtime
     src/kadoka_othello/pure_tree_ai.cpp
     src/kadoka_othello/pure_tree_gate.cpp
     src/kadoka_othello/tuned_tree.cpp
+    src/kadoka_othello/tuned_tree_gate.cpp
     src/kadoka_othello/mcgs.cpp
     src/kadoka_othello/batched_search.cpp
     src/kadoka_othello/family_split.cpp
@@ -2186,6 +2187,20 @@ if(BUILD_TESTING)
     add_test(
         NAME kadoka_tuned_tree_tests
         COMMAND kadoka_tuned_tree_tests
+    )
+
+    add_executable(kadoka_tuned_tree_gate_tests
+        src/tests/tuned_tree_gate_tests.cpp
+    )
+
+    target_link_libraries(kadoka_tuned_tree_gate_tests
+        PRIVATE
+            kadoka_othello_runtime
+    )
+
+    add_test(
+        NAME kadoka_tuned_tree_gate_tests
+        COMMAND kadoka_tuned_tree_gate_tests
     )
 
     add_executable(kadoka_mcgs_tests
