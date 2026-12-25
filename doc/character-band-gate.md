@@ -6,7 +6,7 @@
 
 - 目的: character AI（Obake Maru・Obake Kadoka）の強さが、狙った帯の中にあるかを rating で判定する gate を定める（Parent #84・#85）。
 - 状態: 判定関数（`check_maru_kadoka_evaluate_band`・`check_random_neighborhood_below_kadoka`）と固定の fixture テストを実装した。10x10 の測定では Obake Kadoka の校正（#124）後に帯が合格。6・8 盤面の測定は未了。
-- 最終確認日: 2026-12-05
+- 最終確認日: 2026-12-25
 
 ## 目的
 
@@ -34,9 +34,21 @@ character は「強いが特定の弱点を持つ」ように作るため、強�
 
 半径の既定値は 50 rating。判定の結果は必ず `distance_from_random`（target と Random の差の絶対値）を記録する。
 
+### 帯の metadata（#124）
+
+判定の結果（`CharacterBandReport`）は、合格か不合格かに関係なく、判定した帯の端を `band_lower`・`band_upper` に記録する。
+
+| 判定 | `band_lower` | `band_upper` |
+| --- | --- | --- |
+| Maru < target < Evaluate | Maru の rating | Evaluate の rating |
+| Random 近傍 | Random - 半径 | Random + 半径 |
+
+これにより、結果の artifact を読んだ人が「どの帯で判定したか」を rating の数値だけで確かめられる。
+
 ## 盤面の大きさ
 
 `board_size` は 6・8・10 だけを受け付ける。他の値は `unsupported_board_size` で不合格にする。10x10 の character slice は、`board_size` を 10 にして同じ関数を呼ぶ入口とする。測定は保留。
+Maru–Evaluate の帯判定でも、6・8・10 は受け付け、9 などは `unsupported_board_size` で拒否する（合成の rating で検査）。
 
 ## テスト
 
@@ -45,6 +57,11 @@ character は「強いが特定の弱点を持つ」ように作るため、強�
 - 合格する target と、Random との距離が記録されること。
 - 下限・上限・順序の崩れ・盤面の大きさの各理由が、正しい名前で出ること。
 - 10x10 の入口が同じ判定を使うこと。
+- 帯の端（`band_lower`・`band_upper`）が合格・不合格の両方で記録されること。
+- target が Maru と同じ rating のとき、「Maru より強い」条件で不合格になること（境界）。
+- Maru–Evaluate の判定で盤面 6・8・10 を受け付け、9 を拒否すること。
+
+これらの入力は合成の rating で、League の対局結果は使わない。
 
 ## 未完了（保留）
 
